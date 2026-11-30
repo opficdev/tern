@@ -139,7 +139,27 @@ pub enum ThreadActivity {
     NeedsUser,
     Working,
     Failed,
+    /// A run finished since the user last saw the thread.
+    Unread,
     Quiet,
+}
+
+/// Whether a run finished since the user last saw the thread. A thread never
+/// visited counts as seen, and a stopped run is no news.
+///
+/// Ported from `hasUnseenCompletion` in `upstream/apps/web/src/components/Sidebar.logic.ts`.
+pub fn has_unseen_completion(thread: &ThreadShell) -> bool {
+    if matches!(
+        thread.status,
+        ShellThreadStatus::Interrupted | ShellThreadStatus::Cancelled
+    ) {
+        return false;
+    }
+    match (&thread.latest_run_completed_at, &thread.last_visited_at) {
+        // The timestamps are UTC in one fixed-width format, so text order is time order.
+        (Some(completed), Some(visited)) => completed > visited,
+        _ => false,
+    }
 }
 
 impl From<&ThreadShell> for ThreadActivity {
@@ -151,6 +171,8 @@ impl From<&ThreadShell> for ThreadActivity {
             Self::Working
         } else if thread.status == ShellThreadStatus::Failed {
             Self::Failed
+        } else if has_unseen_completion(thread) {
+            Self::Unread
         } else {
             Self::Quiet
         }
@@ -324,6 +346,27 @@ mod tests {
         thread.pending_runtime_request = None;
         thread.status = ShellThreadStatus::Failed;
         assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Failed);
+    }
+
+    #[test]
+    fn a_run_finished_since_the_last_visit_is_unread() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let thread = &mut shell.threads[0];
+        thread.status = ShellThreadStatus::Completed;
+        thread.latest_run_completed_at = Some("2026-11-30T02:00:00.000Z".into());
+        // Never visited counts as seen.
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
+
+        thread.last_visited_at = Some("2026-11-30T01:00:00.000Z".into());
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Unread);
+        thread.last_visited_at = Some("2026-11-30T03:00:00.000Z".into());
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
+
+        // A stopped run is no news.
+        thread.last_visited_at = Some("2026-11-30T01:00:00.000Z".into());
+        thread.status = ShellThreadStatus::Interrupted;
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
     }
 
     #[test]

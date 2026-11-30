@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
+use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{Endpoint, Shell, ThreadActivity, archive, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
@@ -43,6 +44,10 @@ pub struct Workspace {
     /// The archived threads while the sidebar shows them instead of the
     /// thread list. Empty until they arrive.
     archive: Option<ArchivedShellSnapshot>,
+    /// Tells the server the user sees the selected thread.
+    visits: VisitTracker,
+    /// A visit held back by the throttle.
+    _pending_visit: Option<Task<()>>,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
@@ -96,6 +101,8 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            visits: VisitTracker::default(),
+            _pending_visit: None,
             archive: None,
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
@@ -125,6 +132,7 @@ impl Workspace {
                     backend.get_archived();
                 }
                 self.open_launched(cx);
+                self.track_visit(cx);
                 if let Some(selected) = &self.selected
                     && !self
                         .shell
@@ -184,11 +192,14 @@ impl Workspace {
         }
         self.draft = None;
         self.selected = thread.clone();
+        self.visits = VisitTracker::default();
+        self._pending_visit = None;
         self.thread_view
             .update(cx, |view, cx| view.open(thread.clone(), cx));
         if let Some(backend) = &self.backend {
             backend.open_thread(thread);
         }
+        self.track_visit(cx);
         cx.notify();
     }
 
@@ -538,6 +549,29 @@ impl Workspace {
         .detach();
     }
 
+    /// Records on the server that the user sees the selected thread, as its
+    /// row changes.
+    fn track_visit(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.selected_thread().cloned() else {
+            return;
+        };
+        match self.visits.on_row(&thread, std::time::Instant::now()) {
+            Visit::Send { visited_at, opened } => {
+                self._pending_visit = None;
+                if let Some(backend) = &self.backend {
+                    backend.dispatch(command::visit(thread.id, visited_at, opened));
+                }
+            }
+            Visit::Wait(delay) => {
+                self._pending_visit = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |this, cx| this.track_visit(cx));
+                }));
+            }
+            Visit::Nothing => {}
+        }
+    }
+
     /// Shows an empty thread in `project` that its first message starts.
     fn new_thread(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let Some(title) = self
@@ -639,6 +673,9 @@ impl Workspace {
                     })
                 };
                 menu.item(pin)
+                    .item(action("Mark as unread", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::mark_unread(id), cx)
+                    }))
                     .item(action("Rename…", rename_thread_dialog))
                     .item(action("Archive", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::archive_thread(id), cx)
@@ -650,6 +687,7 @@ impl Workspace {
             ThreadActivity::Working => item.suffix(|_, _| Spinner::new()),
             ThreadActivity::NeedsUser => item.suffix(|_, cx| dot(cx.theme().warning)),
             ThreadActivity::Failed => item.suffix(|_, cx| dot(cx.theme().danger)),
+            ThreadActivity::Unread => item.suffix(|_, cx| dot(cx.theme().info)),
             ThreadActivity::Quiet => item,
         }
     }

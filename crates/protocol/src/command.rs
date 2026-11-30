@@ -58,6 +58,21 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Records that the user saw the thread as of `visited_at`.
+    #[serde(rename = "thread.visit", rename_all = "camelCase")]
+    ThreadVisit {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        visited_at: String,
+        /// The user opened the thread, as opposed to new activity on an open one.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        opened: bool,
+    },
+    #[serde(rename = "thread.mark-unread", rename_all = "camelCase")]
+    ThreadMarkUnread {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
     /// Moves an archived thread back into the thread list.
     #[serde(rename = "thread.unarchive", rename_all = "camelCase")]
     ThreadUnarchive {

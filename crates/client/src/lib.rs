@@ -15,7 +15,8 @@ mod shell;
 pub mod terminal;
 mod thread;
 pub mod timeline;
+pub mod visits;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
-pub use shell::{Shell, ThreadActivity};
+pub use shell::{Shell, ThreadActivity, has_unseen_completion};
 pub use thread::{Author, Message, PendingApproval, PendingQuestions, Thread};

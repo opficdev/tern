@@ -85,6 +85,22 @@ pub fn unpin_thread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn visit(thread: ThreadId, visited_at: String, opened: bool) -> Command {
+    Command::ThreadVisit {
+        command_id: new_id(),
+        thread_id: thread,
+        visited_at,
+        opened,
+    }
+}
+
+pub fn mark_unread(thread: ThreadId) -> Command {
+    Command::ThreadMarkUnread {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
 pub fn unarchive_thread(thread: ThreadId) -> Command {
     Command::ThreadUnarchive {
         command_id: new_id(),

@@ -140,6 +140,13 @@ pub struct ThreadShell {
     /// Orders pinned threads that were arranged by hand.
     #[serde(default)]
     pub pin_order_key: Option<String>,
+    /// When the latest run ended, if it has.
+    #[serde(default)]
+    pub latest_run_completed_at: Option<String>,
+    /// When a user last saw the thread. `None` on a server that does not
+    /// track visits.
+    #[serde(default)]
+    pub last_visited_at: Option<String>,
 }
 
 /// A provider instance and a model, with the provider's options for it.
