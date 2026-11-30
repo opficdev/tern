@@ -19,6 +19,7 @@ use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::relocate::{self, Move};
 use tern_client::shell::Shelves;
+use tern_client::title::{self, Outcome};
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
@@ -28,7 +29,7 @@ use tern_client::{search, snooze};
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
-use tern_protocol::ids::{ProjectId, RunId, ThreadId};
+use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
@@ -43,7 +44,8 @@ use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5,
     JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread, NextThread,
-    PreviousThread, SteerQueued, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions,
+    PreviousThread, RegenerateTitle, SteerQueued, TogglePin, ToggleSettle, ToggleSidebar,
+    ToggleSuggestions,
 };
 use crate::{prefs, saved};
 
@@ -87,6 +89,10 @@ pub struct Workspace {
     _search_changes: Subscription,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
+    /// News of a change that went through, such as a title kept.
+    notice: Option<SharedString>,
+    /// The title generations asked for and not yet ended.
+    regenerating: Vec<(ThreadId, CommandId)>,
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
@@ -176,6 +182,8 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            notice: None,
+            regenerating: Vec::new(),
             focus_handle,
             search,
             _search_changes: search_changes,
@@ -447,6 +455,11 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
+            .on_action(cx.listener(|this, _: &RegenerateTitle, _, cx| {
+                if let Some(thread) = this.selected.clone() {
+                    this.regenerate_title(thread, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleSettle, _, cx| this.toggle_settle(cx)))
             .on_action(cx.listener(|this, _: &JumpToThread1, _, cx| this.jump_to_thread(0, cx)))
             .on_action(cx.listener(|this, _: &JumpToThread2, _, cx| this.jump_to_thread(1, cx)))

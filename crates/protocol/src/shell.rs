@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{MessageId, ProjectId, RuntimeRequestId, ThreadId};
+use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
 
 /// Streams [`ShellStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
@@ -164,6 +164,44 @@ pub struct ThreadShell {
     /// track visits.
     #[serde(default)]
     pub last_visited_at: Option<String>,
+    /// A new title the server is generating, while it is.
+    #[serde(default)]
+    pub title_regeneration: Option<TitleRegeneration>,
+    /// How the latest title generation ended.
+    #[serde(default)]
+    pub last_title_regeneration: Option<LastTitleRegeneration>,
+}
+
+/// A title generation under way.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleRegeneration {
+    /// The command that asked for it.
+    pub request_id: CommandId,
+}
+
+/// How a title generation ended.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastTitleRegeneration {
+    /// The command that asked for it.
+    pub request_id: CommandId,
+    pub status: TitleRegenerationStatus,
+    /// Why it failed, when it did.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleRegenerationStatus {
+    Renamed,
+    /// The title already fit, so it was kept.
+    Unchanged,
+    Failed,
+    /// A status this version of tern does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A provider instance and a model, with the provider's options for it.

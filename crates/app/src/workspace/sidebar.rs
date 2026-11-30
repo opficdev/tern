@@ -164,6 +164,8 @@ impl Workspace {
         let can_move_up = pin_index.is_some_and(|index| index > 0);
         let can_move_down = pin_index.is_some_and(|index| index + 1 < pin_count);
         let settled = is_settled(thread);
+        let regenerating = thread.title_regeneration.is_some()
+            || self.regenerating.iter().any(|(id, _)| id == &thread.id);
         let snoozed = snooze::is_snoozed(thread, now);
         let snoozable = !snoozed && snooze::can_snooze(thread);
         let snooze_id = thread.id.clone();
@@ -287,6 +289,14 @@ impl Workspace {
                         dispatch(&workspace, command::mark_unread(id), cx)
                     }))
                     .item(action("Rename…", rename_thread_dialog))
+                    .item(
+                        action("Regenerate Title", |id, _, workspace, _, cx| {
+                            // The workspace outlives its menus.
+                            let _ = workspace
+                                .update(cx, |workspace, cx| workspace.regenerate_title(id, cx));
+                        })
+                        .disabled(regenerating),
+                    )
                     .item(action("Archive", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::archive_thread(id), cx)
                     }))
@@ -364,6 +374,19 @@ impl Workspace {
                                     .label("Disconnect")
                                     .on_click(cx.listener(|this, _, _, cx| this.forget_server(cx))),
                             )
+                        })
+                        .when_some(self.notice.clone(), |this, notice| {
+                            this.child(div().text_color(cx.theme().muted_foreground).child(notice))
+                                .child(
+                                    Button::new("dismiss-notice")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Dismiss")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.notice = None;
+                                            cx.notify();
+                                        })),
+                                )
                         })
                         .when_some(self.error.clone(), |this, error| {
                             this.child(

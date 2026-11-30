@@ -43,6 +43,14 @@ pub enum Command {
         thread_id: ThreadId,
         title: String,
     },
+    /// Asks the server for a new title that fits the conversation.
+    #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]
+    ThreadRegenerateTitle {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        /// Always true.
+        regenerate_title: bool,
+    },
     /// Moves a thread out of the thread list, to the archive.
     #[serde(rename = "thread.archive", rename_all = "camelCase")]
     ThreadArchive {

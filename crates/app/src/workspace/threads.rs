@@ -49,6 +49,57 @@ impl Workspace {
         }
     }
 
+    /// Asks the server for a title that fits `thread`'s conversation.
+    pub(super) fn regenerate_title(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        let busy = self
+            .shell
+            .threads
+            .iter()
+            .any(|row| row.id == thread && row.title_regeneration.is_some());
+        if busy || self.regenerating.iter().any(|(id, _)| id == &thread) {
+            return;
+        }
+        self.error = None;
+        self.notice = None;
+        let (request, command) = title::regenerate(thread.clone());
+        backend.dispatch(command);
+        self.regenerating.push((thread, request));
+        cx.notify();
+    }
+
+    /// Tells how the title generations that ended went.
+    pub(super) fn settle_regenerations(&mut self) {
+        let shell = &self.shell;
+        let mut ended = Vec::new();
+        self.regenerating.retain(|(thread, request)| {
+            let Some(row) = shell.threads.iter().find(|row| &row.id == thread) else {
+                // A thread deleted meanwhile has no title to tell of.
+                return false;
+            };
+            match title::outcome(row, request) {
+                Some(outcome) => {
+                    ended.push(outcome);
+                    false
+                }
+                None => true,
+            }
+        });
+        for outcome in ended {
+            match outcome {
+                Outcome::Renamed => {}
+                Outcome::Kept => {
+                    self.notice = Some("Title kept: the current one already fits.".into())
+                }
+                Outcome::Failed(reason) => {
+                    self.error = Some(format!("Could not regenerate the title: {reason}").into())
+                }
+            }
+        }
+    }
+
     /// Opens the thread at `index` of the sidebar's list.
     pub(super) fn jump_to_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();

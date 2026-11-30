@@ -33,6 +33,8 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Pins the thread on screen, or unpins it.
         TogglePin,
+        /// Asks the server for a title that fits the thread on screen.
+        RegenerateTitle,
         /// Settles the thread on screen and opens the next, or unsettles it.
         ToggleSettle,
         /// Opens the thread listed first in the sidebar.
@@ -125,6 +127,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         Menu::new("Thread").items([
             MenuItem::action("Pin or Unpin", TogglePin),
             MenuItem::action("Settle or Unsettle", ToggleSettle),
+            MenuItem::action("Regenerate Title", RegenerateTitle),
             MenuItem::action("Send Next Queued Message Now", SteerQueued),
             MenuItem::separator(),
             MenuItem::Action {

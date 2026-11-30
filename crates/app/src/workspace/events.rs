@@ -31,6 +31,7 @@ impl Workspace {
                     backend.get_archived();
                 }
                 self.open_launched(cx);
+                self.settle_regenerations();
                 self.track_visit(cx);
                 if let Some(selected) = &self.selected
                     && !self
