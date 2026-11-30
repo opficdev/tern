@@ -436,126 +436,157 @@ pub(super) fn render_row(
                 fork: fork.clone(),
                 rewind: *rewind,
             };
+            let theme = cx.theme();
+            let copy = (!*streaming && !text.is_empty()).then(|| {
+                let copied = text.clone();
+                look::row_icon_button(
+                    SharedString::from(format!("copy-{id}")),
+                    Lucide::Copy,
+                    t(cx).copy_tooltip,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
+                })
+            });
+            // The actions and the time show while the pointer is on the
+            // message, or a control in it has focus, as Orca's do. They keep
+            // their room, so the row's height does not change.
+            let actions = h_flex()
+                .gap_0p5()
+                .invisible()
+                .group_hover(MESSAGE_GROUP, |style| style.visible())
+                .children(copy);
+            let time = time
+                .clone()
+                .map(|time| div().px_1().text_color(theme.muted_foreground).child(time));
             let message = match author {
                 // The user's words are shown as typed, not read as Markdown.
-                Author::User => message.alignment(MessageAlignment::End).content(
-                    MessageContent::new().bubble(
-                        Bubble::new()
-                            .with_variant(BubbleVariant::Secondary)
-                            .when(!text.is_empty(), |this| {
-                                this.child(div().whitespace_normal().child(text.clone()))
-                            })
-                            .when_some(attachments.clone(), |this, attachments| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(attachments),
-                                )
-                            })
-                            .when_some(*rewind, |this, turn_count| {
-                                let (view, text) = (view.clone(), text.clone());
-                                this.child(
-                                    h_flex().justify_end().child(
-                                        Button::new(SharedString::from(format!("rewind-{id}")))
-                                            .ghost()
-                                            .xsmall()
-                                            .label(t(cx).rewind)
-                                            .tooltip(t(cx).rewind_tooltip)
-                                            .on_click(move |_, window, cx| {
-                                                let text = text.clone();
-                                                // The view outlives its list, so the update only fails while it closes.
-                                                let _ = view.update(cx, |view, cx| {
-                                                    view.ask_rewind(turn_count, text, window, cx)
-                                                });
-                                            }),
-                                    ),
-                                )
-                            }),
-                    ),
-                ),
-                Author::Assistant => message.content(
-                    MessageContent::new().bubble(
-                        Bubble::new()
-                            .with_variant(BubbleVariant::Ghost)
-                            .child(
-                                TextView::markdown(id.clone(), text.clone())
-                                    .on_link_click(|href, event, _, cx| {
-                                        if menus::is_right_click(event) {
-                                            menus::note_link(href, cx)
-                                        } else {
-                                            crate::workspace::open_link(href, cx)
-                                        }
-                                    })
-                                    .selectable(true)
-                                    .stream_fade(*streaming),
-                            )
-                            .child({
-                                let copy = (!*streaming && !text.is_empty()).then(|| {
-                                    let copied = text.clone();
-                                    Button::new(SharedString::from(format!("copy-{id}")))
-                                        .ghost()
-                                        .xsmall()
-                                        .label(t(cx).copy)
-                                        .tooltip(t(cx).copy_tooltip)
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copied.to_string(),
-                                            ))
-                                        })
-                                });
-                                let fork = fork.clone().map(|(thread, run)| {
-                                    let view = view.clone();
-                                    Button::new(SharedString::from(format!("fork-{id}")))
-                                        .ghost()
-                                        .xsmall()
-                                        .label(t(cx).fork)
-                                        .tooltip(t(cx).fork_tooltip)
-                                        .on_click(move |_, _, cx| {
-                                            let (thread, run) = (thread.clone(), run.clone());
-                                            // The view outlives its list, so the update only fails while it closes.
-                                            let _ = view.update(cx, |_, cx| {
-                                                cx.emit(ThreadViewEvent::Fork(thread, run))
-                                            });
-                                        })
-                                });
-                                let muted = cx.theme().muted_foreground;
+                Author::User => {
+                    let rewind = rewind.map(|turn_count| {
+                        let (view, text) = (view.clone(), text.clone());
+                        look::row_icon_button(
+                            SharedString::from(format!("rewind-{id}")),
+                            Lucide::Undo2,
+                            t(cx).rewind_tooltip,
+                        )
+                        .on_click(move |_, window, cx| {
+                            let text = text.clone();
+                            // The view outlives its list, so the update only fails while it closes.
+                            let _ = view.update(cx, |view, cx| {
+                                view.ask_rewind(turn_count, text, window, cx)
+                            });
+                        })
+                    });
+                    let bubble = v_flex()
+                        .max_w(relative(0.8))
+                        .gap_1()
+                        .px_3p5()
+                        .py_2p5()
+                        .rounded(px(look::RADIUS_XL))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.muted)
+                        .text_sm()
+                        .line_height(relative(1.625))
+                        .when(!text.is_empty(), |this| {
+                            this.child(div().whitespace_normal().child(text.clone()))
+                        })
+                        .when_some(attachments.clone(), |this, attachments| {
+                            this.child(
                                 h_flex()
                                     .gap_1()
                                     .text_xs()
-                                    .text_color(muted)
-                                    .children(unfinished.map(|status| {
-                                        div()
-                                            .px_1p5()
-                                            .rounded_full()
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .child(status)
-                                    }))
-                                    .children(copy)
-                                    .children(fork)
-                                    .children(time.clone().map(|time| div().px_1().child(time)))
-                            }),
-                    ),
-                ),
-            }
-            .into_any_element();
+                                    .text_color(theme.muted_foreground)
+                                    .child(Icon::new(Lucide::Paperclip).size_3())
+                                    .child(attachments),
+                            )
+                        });
+                    v_flex()
+                        .w_full()
+                        .items_end()
+                        .gap_1()
+                        .child(bubble)
+                        .child(
+                            h_flex()
+                                .text_xs()
+                                .child(actions.children(time).children(rewind)),
+                        )
+                        .into_any_element()
+                }
+                Author::Assistant => {
+                    let fork = fork.clone().map(|(thread, run)| {
+                        let view = view.clone();
+                        look::row_icon_button(
+                            SharedString::from(format!("fork-{id}")),
+                            Lucide::GitFork,
+                            t(cx).fork_tooltip,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let (thread, run) = (thread.clone(), run.clone());
+                            // The view outlives its list, so the update only fails while it closes.
+                            let _ = view
+                                .update(cx, |_, cx| cx.emit(ThreadViewEvent::Fork(thread, run)));
+                        })
+                    });
+                    message
+                        .content(
+                            MessageContent::new().bubble(
+                                Bubble::new().with_variant(BubbleVariant::Ghost).child(
+                                    markdown(id.clone(), text.clone(), cx)
+                                        .on_link_click(|href, event, _, cx| {
+                                            if menus::is_right_click(event) {
+                                                menus::note_link(href, cx)
+                                            } else {
+                                                crate::workspace::open_link(href, cx)
+                                            }
+                                        })
+                                        .stream_fade(*streaming),
+                                ),
+                            ),
+                        )
+                        .footer(
+                            MessageFooter::new()
+                                .font_normal()
+                                .children(unfinished.map(|status| {
+                                    h_flex()
+                                        .gap_1()
+                                        .px_1p5()
+                                        .h_5()
+                                        .rounded_full()
+                                        .bg(theme.warning.opacity(0.1))
+                                        .text_color(theme.warning)
+                                        .child(Icon::new(Lucide::CircleAlert).size_3())
+                                        .child(status)
+                                }))
+                                .child(actions.children(fork).children(time)),
+                        )
+                        .into_any_element()
+                }
+            };
             menus::with_menu(message, id, target, view)
         }
-        Row::Plan { id, markdown } => v_flex()
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t(cx).plan),
-            )
-            .child(TextView::markdown(id.clone(), markdown.clone()).selectable(true))
-            .into_any_element(),
+        Row::Plan { id, markdown: text } => {
+            let theme = cx.theme();
+            v_flex()
+                .gap_2()
+                .px_3p5()
+                .py_3()
+                .rounded(px(look::RADIUS_XL))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(theme.muted_foreground)
+                        .child(Icon::new(Lucide::ListTodo).size_3p5())
+                        .child(t(cx).plan),
+                )
+                .child(markdown(id.clone(), text.clone(), cx))
+                .into_any_element()
+        }
         Row::Changes {
             id,
             turn_count,
@@ -569,21 +600,21 @@ pub(super) fn render_row(
                 .child(
                     h_flex()
                         .id(id.clone())
-                        .gap_2()
-                        .px_2()
-                        .py_1()
+                        .gap_1p5()
+                        .h_7()
+                        .px_2p5()
                         .rounded_md()
                         .border_1()
                         .border_color(theme.border)
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
-                        .hover(|style| style.bg(theme.accent))
+                        .hover(|style| style.bg(theme.accent).text_color(theme.foreground))
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(t(cx).show_changes_tooltip)
                                 .build(window, cx)
                         })
-                        .child(Icon::new(IconName::FileText).xsmall())
+                        .child(Icon::new(Lucide::FileText).size_3p5())
                         .child((t(cx).files_changed)(*files))
                         .child(crate::changes_panel::counts(*additions, *deletions, cx))
                         .on_click(move |_, _, cx| {
@@ -596,7 +627,7 @@ pub(super) fn render_row(
                 .into_any_element()
         }
         Row::Work(steps) => v_flex()
-            .gap_1()
+            .gap_0p5()
             .children(
                 steps
                     .iter()
@@ -615,29 +646,51 @@ pub(super) fn render_step(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let (marker, color) = match step.status {
-        WorkStatus::InProgress => ("◌", theme.muted_foreground),
-        WorkStatus::Completed | WorkStatus::Idle => ("✓", theme.muted_foreground),
-        WorkStatus::Failed => ("✕", theme.danger),
-        WorkStatus::Declined | WorkStatus::Stopped => ("–", theme.warning),
+    // Orca's tool line: the status, then the label in faint text that
+    // brightens on hover, then a chevron when there is more to show.
+    let status = match step.status {
+        WorkStatus::InProgress => Spinner::new()
+            .xsmall()
+            .color(theme.muted_foreground)
+            .into_any_element(),
+        WorkStatus::Completed | WorkStatus::Idle => Icon::new(Lucide::Check)
+            .size_3()
+            .text_color(theme.success)
+            .into_any_element(),
+        WorkStatus::Failed => Icon::new(Lucide::CircleX)
+            .size_3p5()
+            .text_color(theme.danger.opacity(0.7))
+            .into_any_element(),
+        WorkStatus::Declined | WorkStatus::Stopped => Icon::new(Lucide::Ban)
+            .size_3p5()
+            .text_color(theme.warning)
+            .into_any_element(),
     };
     let label_color = match step.tone {
         Tone::Error => theme.danger,
         Tone::Warning => theme.warning,
+        _ if step.status == WorkStatus::InProgress => theme.foreground,
         _ => theme.muted_foreground,
     };
+    let group = SharedString::from(format!("step-{}", step.id));
     let line = h_flex()
         .id(step.id.clone())
+        .group(group.clone())
         .gap_2()
         .min_w_0()
+        .min_h(px(26.))
+        .px_1p5()
+        .rounded_md()
         .text_sm()
-        .child(div().flex_none().w_4().text_color(color).child(
-            if step.status == WorkStatus::InProgress {
-                Spinner::new().into_any_element()
-            } else {
-                marker.into_any_element()
-            },
-        ))
+        .child(
+            div()
+                .flex_none()
+                .size_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(status),
+        )
         .child(
             div()
                 .min_w_0()
@@ -657,20 +710,34 @@ pub(super) fn render_step(
                 Need::Nothing
             };
             let (view, id) = (view.clone(), step.id.clone());
+            let (accent, foreground) = (theme.accent, theme.foreground);
             this.cursor_pointer()
-                .hover(|style| style.text_color(theme.foreground))
+                .when(expanded, |this| this.bg(accent))
+                .hover(move |style| style.bg(accent))
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(if expanded { "▾" } else { "▸" }),
+                        // Shown on hover, and while open, as Orca's disclosure.
+                        .when(!expanded, |this| {
+                            this.invisible()
+                                .group_hover(group.clone(), |style| style.visible())
+                        })
+                        .child(
+                            Icon::new(if expanded {
+                                Lucide::ChevronDown
+                            } else {
+                                Lucide::ChevronRight
+                            })
+                            .size_3p5(),
+                        ),
                 )
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     // The view outlives its list, so the update only fails while it closes.
                     let _ = view.update(cx, |view, cx| view.toggle_step(id, need, row, cx));
                 })
+                .group_hover(group.clone(), move |style| style.text_color(foreground))
         });
     let line = match &step.detail {
         Some(StepDetail::Command { input, output }) => {
@@ -685,12 +752,14 @@ pub(super) fn render_step(
     let mono = theme.mono_font_family.clone();
     let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
         let body = div()
-            .ml_6()
+            .ml(px(30.))
             .px_3()
             .py_2()
-            .rounded_md()
-            .bg(theme.secondary)
-            .text_sm()
+            .rounded(px(look::RADIUS_LG))
+            .border_1()
+            .border_color(theme.border)
+            .bg(code_surface(cx))
+            .text_xs()
             .whitespace_normal();
         match detail {
             StepDetail::Code(text) => body
@@ -775,8 +844,8 @@ pub(super) fn render_step(
     // A diff the stream left out has nothing to show until it arrives.
     let loading = (expanded && step.fetch && step.detail.is_none()).then(|| {
         div()
-            .ml_6()
-            .text_sm()
+            .ml(px(30.))
+            .text_xs()
             .text_color(theme.muted_foreground)
             .child(t(cx).loading)
     });
@@ -785,6 +854,53 @@ pub(super) fn render_step(
         .child(line)
         .children(detail)
         .children(loading)
+}
+
+/// The hover group of a message, whose actions show while it is pointed at.
+pub(super) const MESSAGE_GROUP: &str = "message";
+
+/// The surface of code and command output: the page mixed with a little of
+/// the text color, as Orca's `chat-code-surface`.
+pub(super) fn code_surface(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let share = if theme.is_dark() { 0.035 } else { 0.02 };
+    theme.background.blend(theme.foreground.opacity(share))
+}
+
+/// Markdown as the conversation shows it: selectable, with a copy button
+/// in the corner of each code block.
+pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextView {
+    let surface = code_surface(cx);
+    TextView::markdown(id, text)
+        .selectable(true)
+        .style(
+            gpui_kit::component::text::TextViewStyle::default().code_block(
+                StyleRefinement::default()
+                    .rounded(px(look::RADIUS_LG))
+                    .bg(surface)
+                    .text_xs(),
+            ),
+        )
+        // The language sits beside the button, where the block shows it
+        // without actions.
+        .code_block_actions(|block, _, cx| {
+            let code = block.code();
+            h_flex()
+                .gap_1()
+                .children(block.lang().filter(|lang| !lang.is_empty()).map(|lang| {
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(lang)
+                }))
+                .child(
+                    look::row_icon_button("copy", Lucide::Copy, t(cx).copy_tooltip).on_click(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
+                        },
+                    ),
+                )
+        })
 }
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
@@ -822,7 +938,7 @@ fn styled_output(output: &CommandText, cx: &App) -> StyledText {
         }
         .into()
     };
-    let (dark, background) = (theme.is_dark(), rgb(theme.secondary));
+    let (dark, background) = (theme.is_dark(), rgb(code_surface(cx)));
     let mut start = 0;
     let mut highlights = Vec::new();
     for (len, pen) in output.spans.iter() {

@@ -4,7 +4,6 @@ use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
@@ -47,6 +46,7 @@ use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
+use crate::look::{self, Lucide};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
@@ -870,18 +870,16 @@ impl Workspace {
         }
         let t = t(cx);
         let shell = self.shell();
-        let message = match self.status() {
-            None => "",
+        let (icon, message) = match self.status() {
             // Until the first snapshot lands there are no rows to choose from, and
             // the sidebar footer already says why.
-            Some(_) if !shell.synchronized => "",
-            Some(_) if shell.projects.is_empty() => t.add_a_project,
-            Some(_) if shell.threads.is_empty() => t.no_threads_yet,
-            Some(_) => t.select_a_thread,
+            None => return main,
+            Some(_) if !shell.synchronized => return main,
+            Some(_) if shell.projects.is_empty() => (Lucide::FolderPlus, t.add_a_project),
+            Some(_) if shell.threads.is_empty() => (Lucide::MessagesSquare, t.no_threads_yet),
+            Some(_) => (Lucide::MessagesSquare, t.select_a_thread),
         };
-        main.items_center()
-            .justify_center()
-            .child(Label::new(message).text_color(cx.theme().muted_foreground))
+        main.child(look::empty_state(icon, message, None, cx))
     }
 }
 

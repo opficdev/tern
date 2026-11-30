@@ -7,8 +7,7 @@ use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
+use gpui_kit::component::message::{Message, MessageContent, MessageFooter};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextView;
@@ -33,6 +32,7 @@ use tern_protocol::thread::{
 };
 
 use crate::l10n::{self, t};
+use crate::look::{self, Lucide};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
 mod composer;
@@ -466,13 +466,13 @@ impl ThreadView {
         }
     }
 
-    fn render_placeholder(&self, text: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .child(Label::new(text).text_color(cx.theme().muted_foreground))
-            .into_any_element()
+    fn render_placeholder(
+        &self,
+        icon: Lucide,
+        text: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        look::empty_state(icon, text, None, cx).into_any_element()
     }
 }
 
@@ -485,23 +485,15 @@ impl Render for ThreadView {
         self.prepare_questions(window, cx);
         let t = t(cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(
-                    Label::new((t.start_thread_in)(project))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .into_any_element()
+            self.render_placeholder(Lucide::MessagesSquare, (t.start_thread_in)(project), cx)
         } else if self.thread.projection.is_none() {
             // The stream's first item is the snapshot, so this lasts a moment.
             match &self.closed {
-                Some(_) => self.render_placeholder(t.thread_not_loaded, cx),
-                None => self.render_placeholder("", cx),
+                Some(_) => self.render_placeholder(Lucide::CircleAlert, t.thread_not_loaded, cx),
+                None => div().into_any_element(),
             }
         } else if self.rows.is_empty() {
-            self.render_placeholder(t.no_messages_yet, cx)
+            self.render_placeholder(Lucide::MessagesSquare, t.no_messages_yet, cx)
         } else {
             self.render_conversation(cx)
         };

@@ -59,6 +59,7 @@ pub(super) fn with_menu(
     let view = view.clone();
     div()
         .id(SharedString::from(format!("message-menu-{id}")))
+        .group(super::rows::MESSAGE_GROUP)
         .w_full()
         // Before the text view sees the press, which may end a selection.
         .capture_any_mouse_down(|event, window, cx| {

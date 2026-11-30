@@ -175,6 +175,7 @@ impl ThreadView {
                 let selected = questions::is_selected(question, draft, &value);
                 option_index += 1;
                 let (request, question) = (request.clone(), question.id.clone());
+                let hover = theme.accent;
                 h_flex()
                     .id(("question-option", index * 1024 + option_index))
                     .gap_2()
@@ -182,17 +183,28 @@ impl ThreadView {
                     .py_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(if selected {
-                        theme.primary
-                    } else {
-                        theme.border
-                    })
-                    .bg(if selected {
-                        theme.accent
-                    } else {
-                        theme.background
-                    })
+                    .border_color(if selected { theme.ring } else { theme.border })
+                    .when(selected, |this| this.bg(hover))
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if selected { theme.primary } else { theme.input })
+                            .when(selected, |this| {
+                                this.bg(theme.primary).child(
+                                    Icon::new(Lucide::Check)
+                                        .size_3()
+                                        .text_color(theme.primary_foreground),
+                                )
+                            }),
+                    )
                     .child(
                         v_flex()
                             .min_w_0()
@@ -231,13 +243,14 @@ impl ThreadView {
                 .children(input)
         });
 
-        v_flex()
+        request_card(cx)
             .gap_3()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.warning)
-            .bg(theme.secondary)
+            .child(request_header(
+                Lucide::MessageCircleQuestionMark,
+                theme.info,
+                t(cx).question_title,
+                cx,
+            ))
             .children(questions.collect::<Vec<_>>())
             .child(if pending.can_respond {
                 h_flex()
@@ -298,24 +311,25 @@ impl ThreadView {
                 }
             });
 
-        v_flex()
+        request_card(cx)
             .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.warning)
-            .bg(theme.secondary)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(title),
-            )
+            .child(request_header(
+                Lucide::TriangleAlert,
+                theme.warning,
+                title,
+                cx,
+            ))
             .when_some(approval.prompt, |this, prompt| {
                 this.child(
                     div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(look::RADIUS_LG))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(super::rows::code_surface(cx))
                         .font_family(theme.mono_font_family.clone())
-                        .text_sm()
+                        .text_xs()
                         .whitespace_normal()
                         .child(prompt.to_owned()),
                 )
@@ -343,6 +357,38 @@ impl ThreadView {
                     .into_any_element()
             })
     }
+}
+
+/// The card a pending approval or question shows in, above the composer, as
+/// Orca's cards: `rounded-xl border bg-card px-3.5 py-3 shadow-xs`.
+fn request_card(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .px_3p5()
+        .py_3()
+        .rounded(px(look::RADIUS_XL))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .shadow_xs()
+        .text_sm()
+}
+
+/// The first line of a request card: what it waits for, after an icon in
+/// the color of its kind.
+fn request_header(
+    icon: Lucide,
+    color: Hsla,
+    title: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    h_flex()
+        .gap_1p5()
+        .text_xs()
+        .font_medium()
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(icon).size_3p5().text_color(color))
+        .child(title.into())
 }
 
 /// What an approval of each kind is called, and what its prompt names.
