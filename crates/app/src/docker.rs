@@ -541,7 +541,7 @@ async fn run(binary: &Path, args: &[String], timeout: Duration) -> Result<String
 }
 
 /// What a failed command said, from its error output or else its output.
-fn error_text(stderr: &[u8], stdout: &[u8]) -> String {
+pub(crate) fn error_text(stderr: &[u8], stdout: &[u8]) -> String {
     let stderr = String::from_utf8_lossy(stderr);
     let text = if stderr.trim().is_empty() {
         String::from_utf8_lossy(stdout)
@@ -583,7 +583,7 @@ async fn list(binary: &Path) -> Result<Vec<Container>, String> {
 }
 
 /// Whether `path` is a file this user can run.
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     path.metadata()
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)

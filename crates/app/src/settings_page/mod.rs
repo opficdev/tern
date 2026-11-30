@@ -40,6 +40,7 @@ enum Section {
     Notifications,
     Devices,
     Integrations,
+    LocalServer,
     Ai,
     Shortcuts,
 }
@@ -64,18 +65,23 @@ enum Item {
     Xcode,
     Suggestions,
     DockerCli,
+    LocalAutoConnect,
+    LocalAutoStart,
+    LocalKeepRunning,
+    T3Cli,
     /// The shortcut at this index of [`shortcuts`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 9] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
         Section::Notifications,
         Section::Devices,
         Section::Integrations,
+        Section::LocalServer,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -88,6 +94,7 @@ impl Section {
             Section::Notifications => t.section_notifications,
             Section::Devices => t.section_devices,
             Section::Integrations => t.section_integrations,
+            Section::LocalServer => t.section_local_server,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -101,6 +108,7 @@ impl Section {
             Section::Notifications => t.section_notifications_help,
             Section::Devices => t.section_devices_help,
             Section::Integrations => t.section_integrations_help,
+            Section::LocalServer => t.section_local_server_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -130,6 +138,12 @@ impl Section {
             Section::Notifications => vec![Item::Notifications],
             Section::Devices => vec![Item::DeviceFrame, Item::Xcode],
             Section::Integrations => vec![Item::DockerCli],
+            Section::LocalServer => vec![
+                Item::LocalAutoConnect,
+                Item::LocalAutoStart,
+                Item::LocalKeepRunning,
+                Item::T3Cli,
+            ],
             Section::Ai => vec![Item::Suggestions],
             Section::Shortcuts => (0..shortcuts).map(Item::Shortcut).collect(),
         }
@@ -150,7 +164,7 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::Integrations,
             ],
         ),
-        (t.group_server, &[Section::Ai]),
+        (t.group_server, &[Section::LocalServer, Section::Ai]),
         (t.group_help, &[Section::Shortcuts]),
     ]
 }
@@ -238,6 +252,26 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_docker_cli_help,
             t.setting_docker_cli_keywords,
         ],
+        Item::LocalAutoConnect => [
+            t.setting_local_auto_connect,
+            t.setting_local_auto_connect_help,
+            t.setting_local_keywords,
+        ],
+        Item::LocalAutoStart => [
+            t.setting_local_auto_start,
+            t.setting_local_auto_start_help,
+            t.setting_local_keywords,
+        ],
+        Item::LocalKeepRunning => [
+            t.setting_local_keep_running,
+            t.setting_local_keep_running_help,
+            t.setting_local_keywords,
+        ],
+        Item::T3Cli => [
+            t.setting_t3_cli,
+            t.setting_t3_cli_help,
+            t.setting_t3_cli_keywords,
+        ],
         Item::Shortcut(_) => ["", "", ""],
     }
 }
@@ -309,6 +343,36 @@ pub enum SettingsEvent {
     Close,
 }
 
+/// What checking the `t3` CLI found.
+enum T3Check {
+    Checking,
+    /// Its version, at its path.
+    Found(String, String),
+    Failed(String, crate::local_server::CheckError),
+    /// Nothing chosen, and nothing found automatically.
+    NotFound,
+}
+
+/// Lets the user pick the `t3` CLI, and keeps their choice.
+pub fn choose_t3_cli(cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t(cx).t3_choose_prompt.into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        if let Some(path) = paths.first() {
+            let path = path.to_string_lossy().into_owned();
+            cx.update(|cx| prefs::set_t3_cli(Some(path), cx));
+        }
+    })
+    .detach();
+}
+
 /// What checking the Docker CLI found.
 enum DockerCheck {
     Checking,
@@ -331,7 +395,13 @@ pub struct SettingsPage {
     docker_checked: Option<Option<String>>,
     docker_check: DockerCheck,
     _docker_check_task: Option<Task<()>>,
-    _changes: [Subscription; 6],
+    /// The `t3` CLI path, as typed.
+    t3_path: Entity<InputState>,
+    /// The setting the `t3` CLI was last checked for.
+    t3_checked: Option<Option<String>>,
+    t3_check: T3Check,
+    _t3_check_task: Option<Task<()>>,
+    _changes: [Subscription; 7],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -363,6 +433,10 @@ impl SettingsPage {
             this.docker_path
                 .update(cx, |input, cx| input.set_placeholder(automatic, window, cx));
             this.check_docker(window, cx);
+            this.t3_path.update(cx, |input, cx| {
+                input.set_placeholder(t.docker_cli_automatic, window, cx)
+            });
+            this.check_t3(window, cx);
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
@@ -394,6 +468,17 @@ impl SettingsPage {
                 prefs::set_docker_cli(Some(value), cx);
             }
         });
+        let t3_path = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(cx).docker_cli_automatic)
+                .default_value(prefs::get(cx).t3_cli.unwrap_or_default())
+        });
+        let t3_typing = cx.subscribe(&t3_path, |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let value = input.read(cx).value().to_string();
+                prefs::set_t3_cli(Some(value), cx);
+            }
+        });
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             search,
@@ -403,10 +488,97 @@ impl SettingsPage {
             docker_checked: None,
             docker_check: DockerCheck::Checking,
             _docker_check_task: None,
-            _changes: [typing, prefs, server, editing, checked, docker_typing],
+            t3_path,
+            t3_checked: None,
+            t3_check: T3Check::Checking,
+            _t3_check_task: None,
+            _changes: [
+                typing,
+                prefs,
+                server,
+                editing,
+                checked,
+                docker_typing,
+                t3_typing,
+            ],
         };
         page.check_docker(window, cx);
+        page.check_t3(window, cx);
         page
+    }
+
+    /// Checks the `t3` CLI the setting names, or the one found
+    /// automatically, unless it was checked already. A path chosen from the
+    /// connect form shows in the field.
+    fn check_t3(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = prefs::get(cx).t3_cli;
+        if self.t3_checked.as_ref() == Some(&chosen) {
+            return;
+        }
+        self.t3_checked = Some(chosen.clone());
+        let typed = self.t3_path.read(cx).value().to_string();
+        if typed.trim() != chosen.as_deref().unwrap_or_default() {
+            let value = chosen.clone().unwrap_or_default();
+            self.t3_path
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.t3_check = T3Check::Checking;
+        let check = cx.background_spawn(async move {
+            let path = match chosen {
+                Some(chosen) => crate::local_server::chosen_path(&chosen),
+                None => crate::local_server::locate_cli(None),
+            };
+            let Some(path) = path else {
+                return T3Check::NotFound;
+            };
+            let shown = path.to_string_lossy().into_owned();
+            match crate::local_server::check(&path) {
+                Ok(version) => T3Check::Found(shown, version),
+                Err(error) => T3Check::Failed(shown, error),
+            }
+        });
+        self._t3_check_task = Some(cx.spawn(async move |this, cx| {
+            let result = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.t3_check = result;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_t3_cli(&self, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let status: (SharedString, Hsla) = match &self.t3_check {
+            T3Check::Checking => (t.docker_cli_checking.into(), theme.muted_foreground),
+            T3Check::Found(path, version) => (
+                (t.t3_cli_found)(version, path).into(),
+                theme.muted_foreground,
+            ),
+            T3Check::Failed(path, error) => {
+                let error = match error {
+                    crate::local_server::CheckError::Missing => t.docker_cli_missing,
+                    crate::local_server::CheckError::NotExecutable => t.docker_cli_not_executable,
+                    crate::local_server::CheckError::Failed(error) => error.as_str(),
+                };
+                ((t.docker_cli_failed)(path, error).into(), theme.danger)
+            }
+            T3Check::NotFound => (t.t3_cli_none.into(), theme.warning),
+        };
+        cli_path_setting(
+            CliPath {
+                id: "t3-cli",
+                label: t.setting_t3_cli,
+                help: t.setting_t3_cli_help,
+                input: &self.t3_path,
+                chosen: prefs::get(cx).t3_cli.is_some(),
+                choose: choose_t3_cli,
+                reset: |cx| prefs::set_t3_cli(None, cx),
+                status,
+            },
+            cx,
+        )
     }
 
     /// Checks the Docker CLI the setting names, or the one found
@@ -763,6 +935,21 @@ impl SettingsPage {
                 );
             }
             Item::DockerCli => return self.render_docker_cli(cx),
+            Item::LocalAutoConnect => Switch::new("local-auto-connect")
+                .checked(prefs.local_auto_connect)
+                .on_change(|on, _, cx| prefs::set_local_auto_connect(*on, cx))
+                .into_any_element(),
+            // Starting a server only leads somewhere when tern connects to it.
+            Item::LocalAutoStart => Switch::new("local-auto-start")
+                .checked(prefs.local_auto_start == Some(true))
+                .disabled(!prefs.local_auto_connect)
+                .on_change(|on, _, cx| prefs::set_local_auto_start(*on, cx))
+                .into_any_element(),
+            Item::LocalKeepRunning => Switch::new("local-keep-running")
+                .checked(prefs.local_keep_running)
+                .on_change(|on, _, cx| prefs::set_local_keep_running(*on, cx))
+                .into_any_element(),
+            Item::T3Cli => return self.render_t3_cli(cx),
             Item::Shortcut(index) => {
                 let Some(shortcut) = shortcuts.get(index) else {
                     return div().into_any_element();

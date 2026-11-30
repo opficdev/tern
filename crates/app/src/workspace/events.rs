@@ -29,6 +29,10 @@ impl Workspace {
                 } else {
                     self.notice = Some((t.server_session_rejected)(&name).into());
                 }
+                // This Mac's server can be paired with again on its own.
+                if local_server::is_loopback(from.origin()) {
+                    self.relook_local(cx);
+                }
                 cx.notify();
                 return;
             }

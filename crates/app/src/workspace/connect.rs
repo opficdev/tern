@@ -30,6 +30,9 @@ impl Workspace {
                 this.pairing = false;
                 match result {
                     Ok(endpoint) => {
+                        // Paired by hand, a server on this Mac the user
+                        // removed is theirs again.
+                        prefs::set_local_dismissed(&endpoint.origin, false, cx);
                         if let Err(error) = saved::add(&endpoint) {
                             let error = (t(cx).connected_but_unsaved)(&error.to_string());
                             this.notice = Some(error.into());
@@ -56,6 +59,7 @@ impl Workspace {
     /// With no server yet, the form already fills the window.
     pub(super) fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pair_error = None;
+        self.look_for_local(false, window, cx);
         if self.servers.is_empty() {
             self.pair_code.focus_handle(cx).focus(window, cx);
             cx.notify();
@@ -72,7 +76,7 @@ impl Workspace {
                 this.read(cx).pair_code.focus_handle(cx).focus(window, cx);
             }
             let pairing = this.read(cx).pairing;
-            let fields = this.read(cx).connect_fields(cx);
+            let fields = this.read(cx).connect_fields(this.downgrade(), cx);
             let t = t(cx);
             let pair = move |window: &mut Window, cx: &mut App| {
                 this.update(cx, |this, cx| this.pair(window, cx));
@@ -105,14 +109,20 @@ impl Workspace {
     /// it.
     pub(super) fn remove_server(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
         saved::remove(key.origin());
+        // tern would pair with this Mac's server again on its next launch.
+        if local_server::is_loopback(key.origin()) {
+            prefs::set_local_dismissed(key.origin(), true, cx);
+        }
         self.drop_server(key, cx);
     }
 
-    /// The connect form's help, fields and error.
-    fn connect_fields(&self, cx: &App) -> AnyElement {
+    /// What the form says about this Mac's server, then its help, fields
+    /// and error.
+    fn connect_fields(&self, workspace: WeakEntity<Self>, cx: &App) -> AnyElement {
         let (theme, t) = (cx.theme(), t(cx));
         v_flex()
             .gap_3()
+            .children(self.render_local(workspace, cx))
             .child(
                 div()
                     .text_sm()
@@ -134,7 +144,7 @@ impl Workspace {
             .w(px(420.))
             .gap_3()
             .child(div().text_lg().child(t.connect_heading))
-            .child(self.connect_fields(cx))
+            .child(self.connect_fields(cx.weak_entity(), cx))
             .child(
                 h_flex().justify_end().child(
                     Button::new("pair")

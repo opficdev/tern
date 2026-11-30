@@ -53,6 +53,21 @@ pub struct Prefs {
     /// The `docker` CLI the user pointed tern at, tried before tern looks
     /// for one itself.
     pub docker_cli: Option<String>,
+    /// Whether tern pairs with the T3 server running on this Mac on its own.
+    pub local_auto_connect: bool,
+    /// Whether tern starts a server on this Mac when none runs: `None`
+    /// until the user answers when tern first asks.
+    pub local_auto_start: Option<bool>,
+    /// Whether the server tern started keeps running after tern quits.
+    pub local_keep_running: bool,
+    /// The port the server tern started took, which it starts on again.
+    pub local_port: Option<u16>,
+    /// The `t3` CLI the user pointed tern at, tried before tern looks for
+    /// one itself.
+    pub t3_cli: Option<String>,
+    /// The origins of servers on this Mac the user removed from tern, which
+    /// tern does not pair with again on its own.
+    pub dismissed_local: BTreeSet<String>,
 }
 
 impl Default for Prefs {
@@ -75,6 +90,12 @@ impl Default for Prefs {
             device_frame: true,
             xcode_path: None,
             docker_cli: None,
+            local_auto_connect: true,
+            local_auto_start: None,
+            local_keep_running: false,
+            local_port: None,
+            t3_cli: None,
+            dismissed_local: BTreeSet::new(),
         }
     }
 }
@@ -331,6 +352,29 @@ fn parse(text: &str) -> Prefs {
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
+        local_auto_connect: value
+            .get("localServerAutoConnect")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        local_auto_start: value
+            .get("localServerAutoStart")
+            .and_then(serde_json::Value::as_bool),
+        local_keep_running: value
+            .get("localServerKeepRunning")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        local_port: value
+            .get("localServerPort")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port != 0),
+        t3_cli: key("t3CliPath")
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
+        dismissed_local: strings(value.get("localServersDismissed"))
+            .map(str::to_owned)
+            .collect(),
     }
 }
 
@@ -391,6 +435,11 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ),
         ("deviceFrame", json!(prefs.device_frame)),
         ("dockerCliPath", json!(prefs.docker_cli)),
+        ("localServerAutoConnect", json!(prefs.local_auto_connect)),
+        ("localServerKeepRunning", json!(prefs.local_keep_running)),
+        ("localServerPort", json!(prefs.local_port)),
+        ("t3CliPath", json!(prefs.t3_cli)),
+        ("localServersDismissed", json!(prefs.dismissed_local)),
     ];
     for (name, value) in fields {
         object.insert(name.to_owned(), value);
@@ -407,6 +456,11 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
     match &prefs.xcode_path {
         Some(path) => object.insert("xcodePath".to_owned(), json!(path)),
         None => object.remove("xcodePath"),
+    };
+    // Left out until the user answers, so tern asks.
+    match prefs.local_auto_start {
+        Some(on) => object.insert("localServerAutoStart".to_owned(), json!(on)),
+        None => object.remove("localServerAutoStart"),
     };
     serde_json::Value::Object(object).to_string()
 }
@@ -544,6 +598,56 @@ pub fn set_docker_cli(path: Option<String>, cx: &mut App) {
     }
 }
 
+/// Points tern at a `t3` CLI, or lets it look for one itself with `None`,
+/// and keeps it for the next launch.
+pub fn set_t3_cli(path: Option<String>, cx: &mut App) {
+    let path = path
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty());
+    if get(cx).t3_cli != path {
+        update(cx, |prefs| prefs.t3_cli = path);
+    }
+}
+
+/// Turns pairing with this Mac's server on its own on or off, and keeps it
+/// for the next launch.
+pub fn set_local_auto_connect(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.local_auto_connect = on);
+}
+
+/// Sets whether tern starts a server on this Mac when none runs, and keeps
+/// it for the next launch.
+pub fn set_local_auto_start(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.local_auto_start = Some(on));
+}
+
+/// Remembers the port the server tern started took, for the next start.
+pub fn set_local_port(port: u16, cx: &mut App) {
+    if get(cx).local_port != Some(port) {
+        update(cx, |prefs| prefs.local_port = Some(port));
+    }
+}
+
+/// Sets whether the server tern started keeps running after tern quits, and
+/// keeps it for the next launch.
+pub fn set_local_keep_running(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.local_keep_running = on);
+}
+
+/// Remembers that the user removed this Mac's server at `origin`, or with
+/// `dismissed` false, that they paired with it again.
+pub fn set_local_dismissed(origin: &str, dismissed: bool, cx: &mut App) {
+    if get(cx).dismissed_local.contains(origin) != dismissed {
+        update(cx, |prefs| {
+            if dismissed {
+                prefs.dismissed_local.insert(origin.to_owned());
+            } else {
+                prefs.dismissed_local.remove(origin);
+            }
+        });
+    }
+}
+
 fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     let mut prefs = get(cx);
     change(&mut prefs);
@@ -638,6 +742,12 @@ mod tests {
             device_frame: false,
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
             docker_cli: Some("/opt/docker/bin/docker".into()),
+            local_auto_connect: false,
+            local_auto_start: Some(true),
+            local_keep_running: true,
+            local_port: Some(59527),
+            t3_cli: Some("/opt/t3/bin/t3".into()),
+            dismissed_local: ["ws://127.0.0.1:3773".to_owned()].into(),
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), &prefs);
@@ -655,5 +765,23 @@ mod tests {
         let text = merged(Some(&text), &automatic);
         assert!(!text.contains("xcodePath"));
         assert_eq!(parse(&text), automatic);
+    }
+
+    #[test]
+    fn tern_asks_before_starting_a_server_until_answered() {
+        let fresh = Prefs::default();
+        assert!(fresh.local_auto_connect);
+        assert_eq!(fresh.local_auto_start, None);
+        let text = merged(None, &fresh);
+        assert!(!text.contains("localServerAutoStart"));
+        assert_eq!(parse(&text).local_auto_start, None);
+        let declined = Prefs {
+            local_auto_start: Some(false),
+            ..fresh
+        };
+        assert_eq!(
+            parse(&merged(Some(&text), &declined)).local_auto_start,
+            Some(false)
+        );
     }
 }

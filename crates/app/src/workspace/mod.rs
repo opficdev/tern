@@ -27,7 +27,8 @@ use tern_client::title::{self, Outcome};
 use tern_client::undo::{self, Undos};
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Locale, Shell, archive, command, is_settled, new_thread, pairing, pin_order, project,
+    Endpoint, Locale, Shell, archive, command, is_settled, local_server, new_thread, pairing,
+    pin_order, project,
 };
 use tern_client::{folders, search, snooze};
 use tern_protocol::attachments::Attachment;
@@ -68,6 +69,7 @@ mod events;
 mod folder_browser;
 mod git;
 mod git_actions;
+mod local;
 mod menus;
 mod palette;
 mod pull_requests;
@@ -85,6 +87,7 @@ use menus::FileAction;
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
+pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
 
 /// A server tern follows, and what it sent.
@@ -231,6 +234,8 @@ pub struct Workspace {
     pair_code: Entity<InputState>,
     pairing: bool,
     pair_error: Option<SharedString>,
+    /// This Mac's server, which tern pairs with and starts on its own.
+    local: local::LocalState,
     _thread_view_events: Subscription,
     /// Keeps the Changes tab on the thread's turns as they end.
     _thread_view_changes: Subscription,
@@ -272,6 +277,7 @@ impl Workspace {
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
+            this.local_settings_changed(window, cx);
             // Such as the status bar turned on or off.
             cx.notify();
         });
@@ -326,6 +332,7 @@ impl Workspace {
             pair_code,
             pairing: false,
             pair_error: None,
+            local: local::LocalState::default(),
             servers: Servers::default(),
             adding_server: false,
             selected: None,
@@ -434,6 +441,7 @@ impl Workspace {
                 this.notice = Some(error);
             }
         }
+        this.look_for_local(true, window, cx);
         this
     }
 

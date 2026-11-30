@@ -13,6 +13,7 @@ mod docker;
 mod docker_panel;
 mod file_panel;
 mod l10n;
+mod local_server;
 mod look;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod mac_app;
@@ -465,6 +466,12 @@ fn main() {
                 .detach();
             }
             set_menus(cx);
+            // The server tern started stops with it, unless the user keeps it.
+            cx.on_app_quit(|cx| {
+                workspace::finish_local_server(cx);
+                async {}
+            })
+            .detach();
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

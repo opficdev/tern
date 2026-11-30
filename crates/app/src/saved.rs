@@ -342,6 +342,22 @@ pub fn add(endpoint: &Endpoint) -> std::io::Result<()> {
     write_file(&with_server(file, &endpoint.origin))
 }
 
+/// The file with `origin` added, or kept in its place if it is there,
+/// leaving the active server as it was, or making it active if there was
+/// none.
+fn beside(mut file: SavedFile, origin: &str) -> SavedFile {
+    file.insert(ServerKey(origin.to_owned()), None);
+    file
+}
+
+/// Saves a server tern paired with on its own, beside the one the window
+/// shows.
+pub fn add_beside(endpoint: &Endpoint) -> std::io::Result<()> {
+    store().set(&endpoint.origin, &endpoint.bearer_token)?;
+    let file = read_file().map(|(file, _)| file).unwrap_or_default();
+    write_file(&beside(file, &endpoint.origin))
+}
+
 /// Remembers which server the window shows.
 pub fn set_active(origin: &str) {
     if let Some((mut file, _)) = read_file()
@@ -537,6 +553,17 @@ mod tests {
         let (file, _) = parse(&format!(r#"{{"origin":"{A}"}}"#)).unwrap();
         let file = with_server(file, B);
         assert_eq!(origins(&file), [(A, None), (B, None)]);
+        assert_eq!(file.active_key().map(ServerKey::origin), Some(B));
+    }
+
+    #[test]
+    fn a_server_found_on_its_own_goes_last_and_leaves_the_active_one() {
+        let (file, _) = parse(&format!(r#"{{"origin":"{A}"}}"#)).unwrap();
+        let file = beside(file, B);
+        assert_eq!(origins(&file), [(A, None), (B, None)]);
+        assert_eq!(file.active_key().map(ServerKey::origin), Some(A));
+        // With none saved, it is the one the window shows.
+        let file = beside(SavedFile::default(), B);
         assert_eq!(file.active_key().map(ServerKey::origin), Some(B));
     }
 
