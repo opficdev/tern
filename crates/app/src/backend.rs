@@ -124,6 +124,9 @@ pub enum Event {
     // Only the macOS device stream sends it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     DeviceScreen(String, ScreenConfig),
+    /// The outlines of the followed device's screens, from its profile.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    DeviceShapes(String, Vec<tern_client::device::ScreenShape>),
     /// Why the followed device's video is not coming.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     DeviceStatus(String, String),

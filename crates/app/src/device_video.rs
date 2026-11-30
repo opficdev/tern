@@ -51,6 +51,15 @@ impl Frame {
             CVPixelBufferGetHeight(&self.buffer) as f32,
         )
     }
+
+    /// The size of the frame the hub sent, before it was turned.
+    pub fn sent_size(&self) -> (f32, f32) {
+        let (width, height) = self.size();
+        match self.degrees {
+            90 | -90 => (height, width),
+            _ => (width, height),
+        }
+    }
 }
 
 impl std::fmt::Debug for Frame {

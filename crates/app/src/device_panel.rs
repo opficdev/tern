@@ -10,8 +10,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::device::{
-    Fold, Orientation, ScreenConfig, TouchPhase, fit, hinge_message, home_message,
-    orientation_message, touch_message,
+    Fold, Orientation, ScreenConfig, ScreenShape, TouchPhase, fit, hinge_message, home_message,
+    orientation_message, shape_for, touch_message,
 };
 
 /// The width the picture takes before the panel has been measured.
@@ -30,6 +30,8 @@ pub struct DevicePanel {
     status: Option<SharedString>,
     #[cfg(target_os = "macos")]
     frame: Option<crate::device_video::Frame>,
+    /// The outlines of the device's screens, when its profile is on this Mac.
+    shapes: Vec<ScreenShape>,
     /// The space the picture can take, as last laid out.
     area: Rc<Cell<gpui_kit::Size<Pixels>>>,
     /// Where the picture was last drawn, to place touches in it.
@@ -45,6 +47,7 @@ impl DevicePanel {
             status: None,
             #[cfg(target_os = "macos")]
             frame: None,
+            shapes: Vec::new(),
             area: Rc::default(),
             bounds: Rc::default(),
             touching: false,
@@ -73,6 +76,11 @@ impl DevicePanel {
 
     pub fn set_status(&mut self, status: String, cx: &mut Context<Self>) {
         self.status = Some(status.into());
+        cx.notify();
+    }
+
+    pub fn set_shapes(&mut self, shapes: Vec<ScreenShape>, cx: &mut Context<Self>) {
+        self.shapes = shapes;
         cx.notify();
     }
 
@@ -106,6 +114,20 @@ impl DevicePanel {
             Some(screen) => (screen.aspect(), screen.rotation()),
             None => (9. / 19.5, 0),
         }
+    }
+
+    /// The picture's corner radii as fractions of its width, clockwise from
+    /// the top left, when the screen's outline is known.
+    fn corners(&self) -> Option<[f32; 4]> {
+        #[cfg(target_os = "macos")]
+        if let Some(frame) = &self.frame {
+            let (width, height) = frame.sent_size();
+            return shape_for(&self.shapes, width, height)
+                .map(|shape| shape.corners(frame.degrees));
+        }
+        let screen = self.screen.as_ref()?;
+        shape_for(&self.shapes, screen.width, screen.height)
+            .map(|shape| shape.corners(screen.rotation()))
     }
 
     /// Sends a touch at `position`, in window coordinates, when it falls on
@@ -163,15 +185,18 @@ impl DevicePanel {
         } else {
             (PICTURE_WIDTH, PICTURE_WIDTH / aspect)
         };
+        let radii = self
+            .corners()
+            .map(|corners| corners.map(|corner| corner * width));
         let bounds = self.bounds.clone();
         let theme = cx.theme();
-        let placeholder = theme.muted;
+        let (background, placeholder) = (theme.background, theme.muted);
         let frame = div()
             .id("device-picture")
             .relative()
             .w(px(width))
             .h(px(height))
-            .rounded_md()
+            .when(radii.is_none(), |this| this.rounded_md())
             .overflow_hidden()
             .bg(placeholder)
             .on_mouse_down(
@@ -197,16 +222,46 @@ impl DevicePanel {
                     .object_fit(ObjectFit::Fill),
             )
         });
+        // A video surface takes no rounded corners, so the screen's outline
+        // is drawn over it in the panel's color, after the picture.
         frame
             .child(
-                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
+                canvas(
+                    move |area, _, _| bounds.set(area),
+                    move |area, _, window, _| {
+                        if let Some(radii) = radii {
+                            window.paint_quad(screen_outline(area, radii, background));
+                        }
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
             .into_any_element()
     }
+}
+
+/// A frame around `area` in `color` whose inner edge has the screen's corner
+/// `radii`, clockwise from the top left. It is as wide as the largest radius,
+/// so its rounded outer edge still covers each corner of the picture.
+fn screen_outline(area: Bounds<Pixels>, radii: [f32; 4], color: Hsla) -> PaintQuad {
+    let width = radii.iter().copied().fold(0., f32::max) + 1.;
+    let [top_left, top_right, bottom_right, bottom_left] = radii.map(|radius| px(radius + width));
+    quad(
+        area.dilate(px(width)),
+        Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        },
+        transparent_black(),
+        px(width),
+        color,
+        BorderStyle::Solid,
+    )
 }
 
 impl Render for DevicePanel {
