@@ -25,6 +25,36 @@ pub struct GetTurnItemInput {
     pub item_id: TurnItemId,
 }
 
+/// Takes a [`SubscribeCommandOutputInput`] and streams [`CommandOutputFrame`]s
+/// of a running command's output, until it ends.
+pub const SUBSCRIBE_COMMAND_OUTPUT: &str = "orchestration.subscribeCommandOutput";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeCommandOutputInput {
+    pub thread_id: ThreadId,
+    pub item_id: TurnItemId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CommandOutputFrame {
+    pub kind: OutputFrameKind,
+    pub text: String,
+    /// Earlier output was dropped to keep the tail bounded.
+    pub truncated: bool,
+    /// `false` on the last frame.
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputFrameKind {
+    /// The text replaces what came before.
+    Replace,
+    /// The text follows what came before.
+    Append,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct GetTurnItemResult {
     /// `None` when the item is gone.

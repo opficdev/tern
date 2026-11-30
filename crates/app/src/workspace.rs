@@ -78,6 +78,11 @@ impl Workspace {
                 }
             }
             ThreadViewEvent::StartThread(text) => this.start_thread(text, cx),
+            ThreadViewEvent::FollowOutput(thread, item) => {
+                if let Some(backend) = &this.backend {
+                    backend.follow_output(thread.clone(), item.clone());
+                }
+            }
             ThreadViewEvent::FetchItem(thread, item) => {
                 if let Some(backend) = &this.backend {
                     backend.get_turn_item(thread.clone(), item.clone());
@@ -146,6 +151,12 @@ impl Workspace {
                 if self.archive.is_some() {
                     self.archive = Some(snapshot);
                 }
+            }
+            Event::CommandOutput(thread, item, frame) => {
+                self.thread_view.update(cx, |view, cx| {
+                    view.command_output(&thread, item, &frame, cx)
+                });
+                return;
             }
             Event::TurnItem(thread, item) => {
                 self.thread_view

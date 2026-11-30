@@ -15,12 +15,14 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::questions::{self, Draft};
+use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
-    ApprovalDecision, RuntimeRequestKind, ThreadStreamItem, TurnItem, UserInputQuestion,
+    ApprovalDecision, CommandOutputFrame, RuntimeRequestKind, ThreadStreamItem, TurnItem,
+    UserInputQuestion,
 };
 
 /// One entry of the conversation as the list draws it. Texts are shared
@@ -96,6 +98,8 @@ pub struct ThreadView {
     /// Turn items fetched whole, and those asked for.
     fetched: HashMap<TurnItemId, TurnItem>,
     requested: HashSet<TurnItemId>,
+    /// The output of running commands opened to show it, as it streams.
+    live_output: HashMap<TurnItemId, CommandOutput>,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
@@ -126,6 +130,18 @@ pub enum ThreadViewEvent {
     StartThread(String),
     /// A turn item to fetch whole, for what the stream left out.
     FetchItem(ThreadId, TurnItemId),
+    /// A running command whose output to stream.
+    FollowOutput(ThreadId, TurnItemId),
+}
+
+/// What opening a step asks of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    Nothing,
+    /// The item whole, for what the stream left out.
+    Fetch,
+    /// The output of the running command, as it streams.
+    Follow,
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -159,6 +175,7 @@ impl ThreadView {
             expanded: Rc::default(),
             fetched: HashMap::new(),
             requested: HashSet::new(),
+            live_output: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
@@ -502,6 +519,7 @@ impl ThreadView {
         self.expanded = Rc::default();
         self.fetched.clear();
         self.requested.clear();
+        self.live_output.clear();
         self.set_rows(cx);
         cx.notify();
     }
@@ -551,6 +569,7 @@ impl ThreadView {
             .into_iter()
             .enumerate()
             .map(|(index, entry)| row(self.rows.get(index), entry))
+            .map(|row| with_live_output(row, &self.live_output))
             .collect();
 
         let unchanged = self
@@ -718,6 +737,22 @@ impl ThreadView {
             .into_any_element()
     }
 
+    /// Adds a frame of a running command's output.
+    pub fn command_output(
+        &mut self,
+        thread: &ThreadId,
+        item: TurnItemId,
+        frame: &CommandOutputFrame,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        self.live_output.entry(item).or_default().apply(frame);
+        self.set_rows(cx);
+        cx.notify();
+    }
+
     /// Keeps an item fetched whole and shows what it adds.
     pub fn fetched(&mut self, thread: &ThreadId, item: TurnItem, cx: &mut Context<Self>) {
         if self.open.as_ref() != Some(thread) {
@@ -730,16 +765,19 @@ impl ThreadView {
 
     /// Opens or closes a step's detail, fetching what the stream left out the
     /// first time. Its row changes height.
-    fn toggle_step(&mut self, step: SharedString, fetch: bool, row: usize, cx: &mut Context<Self>) {
+    fn toggle_step(&mut self, step: SharedString, need: Need, row: usize, cx: &mut Context<Self>) {
         let expanded = Rc::make_mut(&mut self.expanded);
         if !expanded.remove(&step) {
             expanded.insert(step.clone());
             let item = TurnItemId(step.to_string());
-            if fetch
+            if need != Need::Nothing
                 && let Some(thread) = self.open.clone()
                 && self.requested.insert(item.clone())
             {
-                cx.emit(ThreadViewEvent::FetchItem(thread, item));
+                cx.emit(match need {
+                    Need::Fetch => ThreadViewEvent::FetchItem(thread, item),
+                    _ => ThreadViewEvent::FollowOutput(thread, item),
+                });
             }
         }
         self.scroller.update(cx, |scroller, cx| {
@@ -762,6 +800,42 @@ impl ThreadView {
         .size_full()
         .into_any_element()
     }
+}
+
+/// `row` with the streamed output of its running commands. A finished command
+/// shows what the server keeps instead, once fetched.
+fn with_live_output(row: Row, live: &HashMap<TurnItemId, CommandOutput>) -> Row {
+    let Row::Work(steps) = &row else {
+        return row;
+    };
+    let streamed = |step: &Step| live.get(&TurnItemId(step.id.to_string()));
+    if !steps.iter().any(|step| {
+        matches!(step.detail, Some(StepDetail::Command { output: None, .. }))
+            && streamed(step).is_some()
+    }) {
+        return row;
+    }
+    Row::Work(
+        steps
+            .iter()
+            .map(|step| match (&step.detail, streamed(step)) {
+                (
+                    Some(StepDetail::Command {
+                        input,
+                        output: None,
+                    }),
+                    Some(output),
+                ) if !output.text.is_empty() => Step {
+                    detail: Some(StepDetail::Command {
+                        input: input.clone(),
+                        output: Some(output.text.trim_end().to_owned().into()),
+                    }),
+                    ..step.clone()
+                },
+                _ => step.clone(),
+            })
+            .collect(),
+    )
 }
 
 /// The row for `entry`, reusing what `old` already holds of it.
@@ -944,7 +1018,16 @@ fn render_step(
                 .child(step.label.clone()),
         )
         .when(step.detail.is_some() || step.fetch, |this| {
-            let (view, id, fetch) = (view.clone(), step.id.clone(), step.fetch);
+            let need = if step.fetch {
+                Need::Fetch
+            } else if step.status == WorkStatus::InProgress
+                && matches!(step.detail, Some(StepDetail::Command { .. }))
+            {
+                Need::Follow
+            } else {
+                Need::Nothing
+            };
+            let (view, id) = (view.clone(), step.id.clone());
             this.cursor_pointer()
                 .hover(|style| style.text_color(theme.foreground))
                 .child(
@@ -957,7 +1040,7 @@ fn render_step(
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     // The view outlives its list, so the update only fails while it closes.
-                    let _ = view.update(cx, |view, cx| view.toggle_step(id, fetch, row, cx));
+                    let _ = view.update(cx, |view, cx| view.toggle_step(id, need, row, cx));
                 })
         });
     let mono = theme.mono_font_family.clone();

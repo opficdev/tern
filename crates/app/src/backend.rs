@@ -18,7 +18,8 @@ use tern_protocol::shell::{
     SubscribeShellInput,
 };
 use tern_protocol::thread::{
-    GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult, SUBSCRIBE_THREAD, SubscribeThreadInput,
+    CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult,
+    SUBSCRIBE_COMMAND_OUTPUT, SUBSCRIBE_THREAD, SubscribeCommandOutputInput, SubscribeThreadInput,
     ThreadStreamItem, TurnItem,
 };
 use tokio::sync::mpsc;
@@ -53,6 +54,8 @@ pub enum Event {
     TurnItem(ThreadId, Box<TurnItem>),
     /// The archived threads.
     Archived(ArchivedShellSnapshot),
+    /// Output of a running command.
+    CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
 }
 
 #[derive(Debug)]
@@ -64,6 +67,7 @@ enum Request {
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
+    FollowOutput(ThreadId, TurnItemId),
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -109,6 +113,12 @@ impl Backend {
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
         let _ = self.requests.send(Request::Dispatch(command));
+    }
+
+    /// Streams a running command's output, as [`Event::CommandOutput`], until
+    /// the command ends.
+    pub fn follow_output(&self, thread: ThreadId, item: TurnItemId) {
+        let _ = self.requests.send(Request::FollowOutput(thread, item));
     }
 
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
@@ -232,6 +242,28 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::FollowOutput(thread, item) => {
+                    let input = SubscribeCommandOutputInput {
+                        thread_id: thread.clone(),
+                        item_id: item.clone(),
+                    };
+                    let mut frames = match connection
+                        .subscribe::<CommandOutputFrame>(SUBSCRIBE_COMMAND_OUTPUT, input)
+                    {
+                        Ok(frames) => frames,
+                        Err(error) => return error.to_string(),
+                    };
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        // The stream ends with the command, or with the connection.
+                        while let Some(Ok(frame)) = frames.next().await {
+                            let event = Event::CommandOutput(thread.clone(), item.clone(), frame);
+                            if events.send(event).is_err() {
+                                break;
+                            }
+                        }
+                    });
                 }
                 Request::GetArchived => {
                     let connection = connection.clone();

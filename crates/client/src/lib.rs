@@ -12,6 +12,7 @@ pub mod new_thread;
 pub mod project;
 pub mod questions;
 mod shell;
+pub mod terminal;
 mod thread;
 pub mod timeline;
 
