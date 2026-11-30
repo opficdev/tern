@@ -27,8 +27,8 @@ use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
-    ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadStreamItem,
-    TurnItem, UserInputQuestion,
+    ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
+    ThreadStreamItem, TurnItem, UserInputQuestion,
 };
 
 use crate::l10n::{self, t};
@@ -159,6 +159,8 @@ pub struct ThreadView {
     /// The text field of each question that takes typed answers.
     question_inputs: HashMap<(RuntimeRequestId, String), QuestionInput>,
     _composer_events: Subscription,
+    /// Loads older rows when the user scrolls near the top.
+    _scrolling: Subscription,
     /// The language the rows were built in.
     locale: Locale,
 }
@@ -190,6 +192,8 @@ pub enum ThreadViewEvent {
     FollowOutput(ThreadId, TurnItemId),
     /// A new thread to fork from a thread at the end of a run.
     Fork(ThreadId, RunId),
+    /// The page of a thread's conversation before a cursor, to fetch.
+    LoadOlder(ThreadId, String),
 }
 
 /// What opening a step asks of the server.
@@ -225,6 +229,10 @@ impl ThreadView {
                     _ => {}
                 },
             );
+        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        // The scroller tells its observers of every scroll, which is the
+        // moment to see whether the top is near.
+        let scrolling = cx.observe(&scroller, |this, _, cx| this.load_older_near_top(cx));
         Self {
             open: None,
             draft: None,
@@ -241,7 +249,7 @@ impl ThreadView {
             fetched: HashMap::new(),
             requested: HashSet::new(),
             live_output: HashMap::new(),
-            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            scroller,
             composer,
             command_error: None,
             attachments: Vec::new(),
@@ -250,6 +258,7 @@ impl ThreadView {
             question_drafts: HashMap::new(),
             question_inputs: HashMap::new(),
             _composer_events: composer_events,
+            _scrolling: scrolling,
             locale,
         }
     }

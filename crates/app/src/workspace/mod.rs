@@ -205,6 +205,11 @@ impl Workspace {
                 }
             }
             ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
+            ThreadViewEvent::LoadOlder(thread, cursor) => {
+                if let Some(backend) = &this.backend {
+                    backend.load_older(thread.clone(), cursor.clone());
+                }
+            }
             ThreadViewEvent::FetchItem(thread, item) => {
                 if let Some(backend) = &this.backend {
                     backend.get_turn_item(thread.clone(), item.clone());

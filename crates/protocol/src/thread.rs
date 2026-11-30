@@ -64,9 +64,9 @@ pub struct GetTurnItemResult {
     pub item: Option<TurnItem>,
 }
 
-/// The `accept*` flags of the upstream input are left out on purpose. Each one
-/// opts in to a smaller encoding the client then has to undo, and without them
-/// the server sends plain ids and whole bodies.
+/// The other `accept*` flags of the upstream input are left out on purpose.
+/// Each one opts in to a smaller encoding the client then has to undo, and
+/// without them the server sends plain ids and whole bodies.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribeThreadInput {
@@ -77,6 +77,28 @@ pub struct SubscribeThreadInput {
     /// Ask for a [`ThreadStreamItem::Synchronized`] once the client has caught up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_completion_marker: Option<bool>,
+    /// Take a snapshot of the recent part of the conversation only, with a
+    /// cursor to read older pages from [`THREAD_HISTORY_PATH`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accept_bounded_snapshot: Option<bool>,
+}
+
+/// The HTTP route, under `/api/orchestration/threads/{threadId}`, that returns
+/// a [`ThreadHistoryPage`]: the page of the conversation before the `cursor`
+/// query parameter.
+pub const THREAD_HISTORY_PATH: &str = "history";
+
+/// The header every orchestration HTTP request names its protocol in.
+pub const ORCHESTRATION_PROTOCOL_HEADER: &str = "x-t3-orchestration-protocol";
+
+/// Rows of the conversation before a cursor, oldest first.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadHistoryPage {
+    pub items: Vec<ProjectedTurnItem>,
+    /// Where the page before this one starts.
+    pub next_cursor: Option<String>,
+    pub has_more_history: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -89,6 +111,13 @@ pub enum ThreadStreamItem {
         snapshot_sequence: u64,
         /// Boxed because a projection is far larger than the other items.
         projection: Box<ThreadProjection>,
+        /// For a bounded snapshot, where the page before its rows starts.
+        #[serde(default)]
+        history_cursor: Option<String>,
+        /// For a bounded snapshot, whether the conversation has older rows
+        /// than it holds.
+        #[serde(default)]
+        has_more_history: bool,
     },
     /// One change. The server merges changes that land within 50 ms of each
     /// other into one frame, but each still has its own sequence.

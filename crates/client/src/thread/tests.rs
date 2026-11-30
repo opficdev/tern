@@ -1,8 +1,8 @@
 use super::*;
 use tern_protocol::rpc::{ServerMessage, decode_frame};
-use tern_protocol::thread::ThreadEvent;
 use tern_protocol::thread::TurnItemStatus;
 use tern_protocol::thread::{ProviderCapabilities, ProviderThread, ProviderTurn, TurnCapabilities};
+use tern_protocol::thread::{ThreadEvent, ThreadHistoryPage};
 
 /// The frames `tern-protocol` records from an upstream server: a thread
 /// that takes one message and answers with a turn that waits for an
@@ -754,4 +754,197 @@ fn a_superseded_interrupt_result_shows_only_with_its_request() {
     assert_eq!(projection(&thread).visible_turn_items.len(), rows + 1);
     next(&mut thread, ThreadChange::TurnItem(Box::new(result)));
     assert_eq!(projection(&thread).visible_turn_items.len(), rows + 2);
+}
+
+/// The recorded thread as a bounded snapshot holds it: without its first
+/// `older` rows, which the server keeps for a page before `cursor`.
+fn bounded(older: usize, cursor: &str) -> (Thread, Vec<ProjectedTurnItem>) {
+    let mut whole = projection(&recorded_thread()).clone();
+    let page: Vec<ProjectedTurnItem> = whole.visible_turn_items.drain(..older).collect();
+    renumber(&mut whole.visible_turn_items);
+    whole
+        .turn_items
+        .retain(|item| !page.iter().any(|row| row.source_item_id == item.id));
+    let mut thread = Thread::default();
+    thread.apply(ThreadStreamItem::Snapshot {
+        snapshot_sequence: recorded_thread().sequence,
+        projection: Box::new(whole),
+        history_cursor: Some(cursor.to_owned()),
+        has_more_history: true,
+    });
+    (thread, page)
+}
+
+fn page(items: Vec<ProjectedTurnItem>, next: Option<&str>) -> ThreadHistoryPage {
+    ThreadHistoryPage {
+        items,
+        has_more_history: next.is_some(),
+        next_cursor: next.map(str::to_owned),
+    }
+}
+
+fn row_ids(thread: &Thread) -> Vec<&str> {
+    projection(thread)
+        .visible_turn_items
+        .iter()
+        .map(|row| row.source_item_id.as_str())
+        .collect()
+}
+
+#[test]
+fn an_older_page_goes_before_the_loaded_rows() {
+    let whole = recorded_thread();
+    let (mut thread, older) = bounded(2, "c1");
+    assert!(thread.has_older());
+
+    let cursor = thread.request_older().unwrap();
+    assert!(thread.apply_older(&cursor, page(older, None)));
+
+    assert_eq!(row_ids(&thread), row_ids(&whole));
+    assert!(
+        projection(&thread)
+            .visible_turn_items
+            .iter()
+            .enumerate()
+            .all(|(position, row)| row.position as usize == position)
+    );
+    assert_eq!(texts(&thread), texts(&whole));
+    let mut held: Vec<&str> = projection(&thread)
+        .turn_items
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    let mut all: Vec<&str> = projection(&whole)
+        .turn_items
+        .iter()
+        .map(|item| item.id.as_str())
+        .collect();
+    held.sort();
+    all.sort();
+    assert_eq!(held, all);
+    // The beginning is reached, so nothing more is asked for.
+    assert!(!thread.has_older());
+    assert_eq!(thread.request_older(), None);
+}
+
+#[test]
+fn asks_for_one_older_page_at_a_time() {
+    let (mut thread, mut older) = bounded(2, "c1");
+    assert_eq!(thread.request_older().as_deref(), Some("c1"));
+    assert!(thread.loading_older());
+    assert_eq!(thread.request_older(), None);
+
+    let first = older.split_off(1);
+    assert!(thread.apply_older("c1", page(first, Some("c2"))));
+    assert!(!thread.loading_older());
+    assert!(thread.has_older());
+    assert_eq!(thread.request_older().as_deref(), Some("c2"));
+    assert!(thread.apply_older("c2", page(older, None)));
+    assert_eq!(row_ids(&thread), row_ids(&recorded_thread()));
+}
+
+#[test]
+fn a_page_repeats_no_row_it_shares_with_the_loaded_ones() {
+    let whole = recorded_thread();
+    let (mut thread, mut older) = bounded(2, "c1");
+    // The page reaches into the loaded rows, which the stream has updated since.
+    let mut shared = projection(&thread).visible_turn_items[0].clone();
+    older.push(shared.clone());
+    shared.item.status = TurnItemStatus::Failed;
+    projection_mut(&mut thread).visible_turn_items[0] = shared.clone();
+
+    let cursor = thread.request_older().unwrap();
+    assert!(thread.apply_older(&cursor, page(older, None)));
+
+    assert_eq!(row_ids(&thread), row_ids(&whole));
+    assert_eq!(projection(&thread).visible_turn_items[2].item, shared.item);
+}
+
+fn projection_mut(thread: &mut Thread) -> &mut ThreadProjection {
+    thread.projection.as_mut().unwrap()
+}
+
+#[test]
+fn a_page_asked_for_before_a_new_snapshot_is_dropped() {
+    let (mut thread, older) = bounded(2, "c1");
+    let cursor = thread.request_older().unwrap();
+    let (fresh, _) = bounded(2, "c1");
+    let snapshot = ThreadStreamItem::Snapshot {
+        snapshot_sequence: fresh.sequence,
+        projection: Box::new(projection(&fresh).clone()),
+        history_cursor: Some("c1".into()),
+        has_more_history: true,
+    };
+    thread.apply(snapshot);
+
+    let before = thread.clone();
+    assert!(!thread.apply_older(&cursor, page(older, None)));
+    assert_eq!(thread, before);
+    // The new snapshot's own page can still be asked for.
+    assert_eq!(thread.request_older().as_deref(), Some("c1"));
+}
+
+#[test]
+fn a_page_that_failed_can_be_asked_for_again() {
+    let (mut thread, older) = bounded(2, "c1");
+    let cursor = thread.request_older().unwrap();
+    thread.older_failed(&cursor, "timed out".into());
+    assert_eq!(thread.older_error(), Some("timed out"));
+    assert!(!thread.loading_older());
+
+    assert_eq!(thread.request_older().as_deref(), Some("c1"));
+    assert_eq!(thread.older_error(), None);
+    assert!(thread.apply_older("c1", page(older, None)));
+    assert_eq!(row_ids(&thread), row_ids(&recorded_thread()));
+}
+
+#[test]
+fn a_page_leaves_out_rows_the_stream_has_hidden_since() {
+    let (mut thread, older) = bounded(2, "c1");
+    let (_, mut run) = first_message(&recorded_thread());
+    run.status = RunStatus::RolledBack;
+    let sequence = thread.sequence + 1;
+    thread.apply(event(&thread, sequence, ThreadChange::Run(run)));
+
+    let cursor = thread.request_older().unwrap();
+    assert!(!thread.apply_older(&cursor, page(older, None)));
+    assert!(projection(&thread).visible_turn_items.is_empty());
+    assert!(!thread.has_older());
+}
+
+#[test]
+fn the_stream_still_updates_rows_after_a_page() {
+    let (mut thread, older) = bounded(2, "c1");
+    let cursor = thread.request_older().unwrap();
+    thread.apply_older(&cursor, page(older, None));
+    let rows = projection(&thread).visible_turn_items.len();
+
+    // A streamed update to the newest row keeps its place.
+    let mut newest = projection(&thread).visible_turn_items[rows - 1]
+        .item
+        .clone();
+    newest.status = TurnItemStatus::Failed;
+    let sequence = thread.sequence + 1;
+    assert!(thread.apply(event(
+        &thread,
+        sequence,
+        ThreadChange::TurnItem(Box::new(newest.clone()))
+    )));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows);
+    assert_eq!(
+        projection(&thread).visible_turn_items[rows - 1].item,
+        newest
+    );
+
+    // A new item lands after every row, old and new.
+    let mut next = newest;
+    next.id = TurnItemId("turn-item:next".into());
+    next.ordinal += 1;
+    assert!(thread.apply(event(
+        &thread,
+        sequence + 1,
+        ThreadChange::TurnItem(Box::new(next))
+    )));
+    assert_eq!(row_ids(&thread).last(), Some(&"turn-item:next"));
+    assert_eq!(row_ids(&thread).len(), rows + 1);
 }

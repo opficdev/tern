@@ -32,14 +32,20 @@ use tern_protocol::shell::{
     SubscribeShellInput,
 };
 use tern_protocol::thread::{
-    CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult, PromptSuggestion,
-    SUBSCRIBE_COMMAND_OUTPUT, SUBSCRIBE_PROMPT_SUGGESTION, SUBSCRIBE_THREAD,
-    SubscribeCommandOutputInput, SubscribePromptSuggestionInput, SubscribeThreadInput,
+    CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult,
+    ORCHESTRATION_PROTOCOL_HEADER, PromptSuggestion, SUBSCRIBE_COMMAND_OUTPUT,
+    SUBSCRIBE_PROMPT_SUGGESTION, SUBSCRIBE_THREAD, SubscribeCommandOutputInput,
+    SubscribePromptSuggestionInput, SubscribeThreadInput, THREAD_HISTORY_PATH, ThreadHistoryPage,
     ThreadStreamItem, TurnItem,
 };
 use tokio::sync::mpsc;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// How long a page of older history may take, as upstream allows.
+const HISTORY_TIMEOUT: Duration = Duration::from_secs(6);
+/// The most a page of older history may hold. The server stops a page at
+/// 1 MiB of rows, which decode larger without the compact encodings.
+const HISTORY_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionStatus {
@@ -103,6 +109,13 @@ pub enum Event {
     CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
     /// The server's folders at a path it was asked to list, or why it could not.
     Folders(String, Result<BrowseResult, String>),
+    /// The page of a thread's conversation before a cursor, or why it did not
+    /// load.
+    OlderPage {
+        thread: ThreadId,
+        cursor: String,
+        result: Result<ThreadHistoryPage, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -125,6 +138,7 @@ enum Request {
     },
     FollowOutput(ThreadId, TurnItemId),
     Browse(String),
+    LoadOlder(ThreadId, String),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -225,6 +239,12 @@ impl Backend {
     /// Lists the server's folders at `path`. They arrive as [`Event::Folders`].
     pub fn browse(&self, path: String) {
         let _ = self.requests.send(Request::Browse(path));
+    }
+
+    /// Fetches the page of a thread's conversation before `cursor`. It
+    /// arrives as [`Event::OlderPage`].
+    pub fn load_older(&self, thread: ThreadId, cursor: String) {
+        let _ = self.requests.send(Request::LoadOlder(thread, cursor));
     }
 
     /// Changes a project. A failure arrives as [`Event::CommandFailed`].
@@ -395,6 +415,14 @@ async fn session(
                                 break;
                             }
                         }
+                    });
+                }
+                Request::LoadOlder(thread, cursor) => {
+                    let events = events.clone();
+                    let endpoint = endpoint.clone();
+                    tokio::spawn(async move {
+                        let result = older_page(&endpoint, &thread, &cursor).await;
+                        let _ = events.send(Event::OlderPage { thread, cursor, result });
                     });
                 }
                 Request::GetArchived => {
@@ -656,6 +684,52 @@ async fn upload(
     Ok(file_attachment(&url.attachment_id, &file))
 }
 
+/// Reads the page of `thread` before `cursor`. The server serves it over
+/// HTTP only.
+async fn older_page(
+    endpoint: &Endpoint,
+    thread: &ThreadId,
+    cursor: &str,
+) -> Result<ThreadHistoryPage, String> {
+    let target = format!(
+        "{}/api/orchestration/threads/{}/{THREAD_HISTORY_PATH}",
+        http_origin(&endpoint.origin),
+        thread.as_str(),
+    );
+    let token = endpoint.bearer_token.clone();
+    let cursor = cursor.to_owned();
+    // ureq blocks, so the request runs off the runtime's threads.
+    tokio::task::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(HISTORY_TIMEOUT))
+            .build()
+            .into();
+        let mut response = agent
+            .get(&target)
+            .query("cursor", &cursor)
+            .header("authorization", &format!("Bearer {token}"))
+            .header(
+                ORCHESTRATION_PROTOCOL_HEADER,
+                &tern_protocol::ORCHESTRATION_PROTOCOL_VERSION.to_string(),
+            )
+            .call()
+            .map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("the server answered {}", response.status()));
+        }
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(HISTORY_LIMIT)
+            .read_to_vec()
+            .map_err(|error| error.to_string())?;
+        serde_json::from_slice(&body).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// The HTTP origin of a server tern reaches at `origin` over WebSocket.
 fn http_origin(origin: &str) -> String {
     origin
@@ -775,6 +849,8 @@ fn follow(
                 thread_id: id.clone(),
                 after_sequence: None,
                 request_completion_marker: Some(true),
+                // A long thread opens with its recent rows; older ones load on scroll.
+                accept_bounded_snapshot: Some(true),
             };
             connection.subscribe(SUBSCRIBE_THREAD, input)
         })

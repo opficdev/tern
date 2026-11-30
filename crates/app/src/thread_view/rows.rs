@@ -22,20 +22,75 @@ impl ThreadView {
             .take_while(|(old, new)| old == new)
             .count();
         let (old, new) = (self.rows.len(), rows.len());
-        let same_rows = old == new
-            && self.rows[unchanged..]
-                .iter()
-                .zip(&rows[unchanged..])
-                .all(|(old, new)| old.id() == new.id());
+        // The rows at the end that are still there, and of those the ones
+        // that did not change. Older rows that land before them are then a
+        // splice at the top, which keeps the rows on screen in place.
+        let kept: Vec<bool> = self.rows[unchanged..]
+            .iter()
+            .rev()
+            .zip(rows[unchanged..].iter().rev())
+            .map_while(|(old, new)| (old.id() == new.id()).then_some(old == new))
+            .collect();
+        let kept_tail = kept.len();
+        let same_tail = kept.iter().take_while(|same| **same).count();
         self.rows = rows;
         self.scroller.update(cx, |scroller, cx| {
-            if same_rows {
-                // Only texts changed: the rows keep their place and get a new height.
-                scroller.remeasure_items(unchanged..new, cx);
-            } else {
-                scroller.splice(unchanged..old, new - unchanged, cx);
+            if old != new || kept_tail != new - unchanged {
+                scroller.splice(unchanged..old - kept_tail, new - unchanged - kept_tail, cx);
+            }
+            // Rows that only changed keep their place and get a new height.
+            let changed = new - kept_tail..new - same_tail;
+            if !changed.is_empty() {
+                scroller.remeasure_items(changed, cx);
             }
         });
+    }
+
+    /// Asks for the page before the loaded rows once the user has scrolled
+    /// within a few rows of the top.
+    pub(super) fn load_older_near_top(&mut self, cx: &mut Context<Self>) {
+        const NEAR_TOP: usize = 3;
+        let scroller = self.scroller.read(cx);
+        if scroller.is_following_tail() || scroller.logical_scroll_top().item_ix >= NEAR_TOP {
+            return;
+        }
+        // After a failure the user asks again, so a scroll does not retry forever.
+        if self.thread.older_error().is_none() {
+            self.load_older(cx);
+        }
+    }
+
+    /// Asks for the page before the loaded rows, unless one is on its way or
+    /// there is none.
+    pub(super) fn load_older(&mut self, cx: &mut Context<Self>) {
+        if let Some(thread) = self.open.clone()
+            && let Some(cursor) = self.thread.request_older()
+        {
+            cx.emit(ThreadViewEvent::LoadOlder(thread, cursor));
+            cx.notify();
+        }
+    }
+
+    /// Puts a fetched page before the loaded rows, or shows why it did not load.
+    pub fn older_page(
+        &mut self,
+        thread: &ThreadId,
+        cursor: &str,
+        result: Result<ThreadHistoryPage, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        match result {
+            Ok(page) => {
+                if self.thread.apply_older(cursor, page) {
+                    self.set_rows(cx);
+                }
+            }
+            Err(error) => self.thread.older_failed(cursor, error),
+        }
+        cx.notify();
     }
 
     /// Adds a frame of a running command's output.
@@ -99,13 +154,76 @@ impl ThreadView {
         let view = cx.weak_entity();
         // The list asks only for rows it was told about, and `set_rows` tells it
         // in the same update that replaces `rows`.
-        MessageScroller::new(
+        let scroller = MessageScroller::new(
             "conversation",
             self.scroller.clone(),
             move |index, _, cx| render_row(index, &rows[index], &expanded, &view, cx),
         )
-        .size_full()
-        .into_any_element()
+        .size_full();
+        div()
+            .relative()
+            .size_full()
+            .child(scroller)
+            .children(self.render_older_status(cx))
+            .into_any_element()
+    }
+
+    /// Over the top of the list: that older rows are on their way, why they
+    /// did not come, or, when the top row shows, a way to ask for them.
+    fn render_older_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = t(cx);
+        let at_top = self.scroller.read(cx).logical_scroll_top().item_ix == 0;
+        let content = if self.thread.loading_older() {
+            h_flex()
+                .gap_2()
+                .child(Spinner::new())
+                .child(t.loading_earlier)
+                .into_any_element()
+        } else if let Some(error) = self.thread.older_error() {
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child((t.earlier_failed)(error)),
+                )
+                .child(self.load_earlier_button(t.load_earlier, cx))
+                .into_any_element()
+        } else if self.thread.has_older() && at_top {
+            self.load_earlier_button(t.load_earlier, cx)
+        } else {
+            return None;
+        };
+        Some(
+            h_flex()
+                .absolute()
+                .top_2()
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(content),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn load_earlier_button(&self, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("load-earlier")
+            .xsmall()
+            .ghost()
+            .label(label)
+            .on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
+            .into_any_element()
     }
 }
 

@@ -16,6 +16,7 @@ use tern_protocol::thread::{
     TurnItem, TurnItemContent, TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
 };
 
+mod history;
 mod queue;
 mod requests;
 
@@ -27,6 +28,8 @@ pub struct Thread {
     pub projection: Option<ThreadProjection>,
     /// Whether the thread is current as of the moment the client subscribed.
     pub synchronized: bool,
+    /// The older rows the server holds beyond the snapshot's.
+    history: history::History,
 }
 
 /// Who wrote a [`Message`].
@@ -126,9 +129,13 @@ impl Thread {
             ThreadStreamItem::Snapshot {
                 snapshot_sequence,
                 projection,
+                history_cursor,
+                has_more_history,
             } => {
                 self.sequence = snapshot_sequence;
                 self.projection = Some(*projection);
+                // Pages loaded before are gone with the rows they joined.
+                self.history = history::History::new(history_cursor, has_more_history);
                 true
             }
             ThreadStreamItem::Synchronized => {

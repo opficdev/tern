@@ -125,7 +125,11 @@ impl Thread {
             .max_by_key(|run| run.ordinal)
             .filter(|run| run.status.is_live())
             .map(|run| &run.id);
-        let start = checkpoint(projection, 0).map(|_| 0);
+        // With older history still on the server, the first loaded run is not
+        // the thread's first, so the thread start is not its target.
+        let start = checkpoint(projection, 0)
+            .filter(|_| !self.has_older())
+            .map(|_| 0);
         let mut target_by_run: HashMap<&RunId, Option<u64>> = HashMap::new();
         let mut previous: Option<&RunId> = None;
         for row in &projection.visible_turn_items {
@@ -263,6 +267,27 @@ mod tests {
         assert_eq!(targets.len(), 1);
         assert_eq!(targets.get(first_message(&thread)), Some(&0));
         assert!(thread.rewind_targets(false).is_empty());
+    }
+
+    /// `thread` as a bounded snapshot with older history on the server.
+    fn with_older_history(thread: Thread) -> Thread {
+        let mut bounded = Thread::default();
+        bounded.apply(ThreadStreamItem::Snapshot {
+            snapshot_sequence: thread.sequence,
+            projection: Box::new(thread.projection.unwrap()),
+            history_cursor: Some("older".into()),
+            has_more_history: true,
+        });
+        bounded
+    }
+
+    #[test]
+    fn the_first_loaded_message_of_a_longer_thread_does_not_rewind_to_its_start() {
+        let thread = with_older_history(with_second_run());
+        let targets = thread.rewind_targets(true);
+        assert_eq!(targets.get(first_message(&thread)), None);
+        // The run before a later message is loaded, so it still rewinds.
+        assert_eq!(targets.get(&TurnItemId("second-message".into())), Some(&1));
     }
 
     #[test]
