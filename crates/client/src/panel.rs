@@ -11,6 +11,8 @@
 pub enum ToolTab {
     /// The files of the thread's folder.
     Explorer,
+    /// The text of the files in the thread's folder.
+    Search,
     /// The changes in the thread's folder.
     SourceControl,
     /// What the thread's runs changed, as a diff.
@@ -25,8 +27,9 @@ pub enum ToolTab {
 
 impl ToolTab {
     /// Every tool, in the order the panel starts with.
-    pub const ALL: [ToolTab; 6] = [
+    pub const ALL: [ToolTab; 7] = [
         ToolTab::Explorer,
+        ToolTab::Search,
         ToolTab::SourceControl,
         ToolTab::Changes,
         ToolTab::PullRequest,
@@ -38,6 +41,7 @@ impl ToolTab {
     pub fn key(self) -> &'static str {
         match self {
             ToolTab::Explorer => "explorer",
+            ToolTab::Search => "search",
             ToolTab::SourceControl => "source-control",
             ToolTab::Changes => "changes",
             ToolTab::PullRequest => "pull-request",
@@ -547,8 +551,9 @@ mod tests {
         assert_eq!(
             layout.order(),
             [
-                ToolTab::SourceControl,
+                ToolTab::Search,
                 ToolTab::Explorer,
+                ToolTab::SourceControl,
                 ToolTab::Changes,
                 ToolTab::PullRequest,
                 ToolTab::Device,
@@ -571,6 +576,7 @@ mod tests {
             [
                 ToolTab::Device,
                 ToolTab::Explorer,
+                ToolTab::Search,
                 ToolTab::SourceControl,
                 ToolTab::Changes,
                 ToolTab::PullRequest,

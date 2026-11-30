@@ -34,6 +34,7 @@ pub mod palette;
 pub mod panel;
 pub mod pin_order;
 pub mod project;
+pub mod project_search;
 pub mod pull_request;
 pub mod questions;
 pub mod relocate;
