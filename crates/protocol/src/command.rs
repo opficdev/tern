@@ -321,11 +321,34 @@ pub struct LaunchThread {
 }
 
 /// Where the thread works.
+///
+/// Ported from `OrchestrationV2ThreadLaunchWorkspaceStrategy` in
+/// `upstream/packages/contracts/src/orchestrationV2.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum WorkspaceStrategy {
-    /// In the project's own folder.
-    Root,
+    /// In the project's own folder, on the branch checked out there.
+    Root {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// In a worktree another thread made.
+    ExistingWorktree {
+        worktree_path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// In a new worktree the server makes from `base_ref`, on a new branch
+    /// it names unless `branch` does.
+    Worktree {
+        base_ref: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -86,7 +86,7 @@ fn continue_in(thread: &ThreadShell, project: &ProjectId, environment: &str) -> 
         model_selection: thread.model_selection.clone(),
         runtime_mode: thread.runtime_mode.clone(),
         interaction_mode: thread.interaction_mode.clone(),
-        workspace_strategy: WorkspaceStrategy::Root,
+        workspace_strategy: WorkspaceStrategy::Root { branch: None },
         initial_message: InitialMessage {
             message_id: MessageId(Uuid::new_v4().to_string()),
             text,

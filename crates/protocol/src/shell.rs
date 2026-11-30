@@ -140,6 +140,9 @@ pub struct ThreadShell {
     /// Orders pinned threads that were arranged by hand.
     #[serde(default)]
     pub pin_order_key: Option<String>,
+    /// The branch the thread works on, when the server knows it.
+    #[serde(default)]
+    pub branch: Option<String>,
     /// The worktree the thread works in, when it has its own rather than its
     /// project's folder.
     #[serde(default)]

@@ -126,7 +126,7 @@ pub fn launch(
         model_selection,
         runtime_mode,
         interaction_mode,
-        workspace_strategy: WorkspaceStrategy::Root,
+        workspace_strategy: WorkspaceStrategy::Root { branch: None },
         initial_message: InitialMessage {
             message_id: MessageId(Uuid::new_v4().to_string()),
             text: text.to_owned(),
