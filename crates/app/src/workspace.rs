@@ -1043,6 +1043,16 @@ impl Workspace {
                                     .text_color(cx.theme().danger)
                                     .child(format!("Could not do that: {error}")),
                             )
+                            .child(
+                                Button::new("dismiss-error")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Dismiss")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.error = None;
+                                        cx.notify();
+                                    })),
+                            )
                         }),
                 ),
             )
@@ -1325,9 +1335,12 @@ impl Render for Workspace {
 /// Sends `command` through the workspace's backend.
 fn dispatch(workspace: &WeakEntity<Workspace>, command: Command, cx: &mut App) {
     // The workspace outlives its sidebar and dialogs.
-    let _ = workspace.update(cx, |workspace, _| {
+    let _ = workspace.update(cx, |workspace, cx| {
         if let Some(backend) = &workspace.backend {
+            // The error shown is about an earlier command.
+            workspace.error = None;
             backend.dispatch(command);
+            cx.notify();
         }
     });
 }

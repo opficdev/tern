@@ -49,12 +49,13 @@ pub enum ConnectError {
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum RpcError {
-    /// An error the RPC declares, as the server encoded it.
-    #[error("the server rejected the request: {0}")]
+    /// An error the RPC declares, as the server encoded it. It shows as the
+    /// server's own message when it has one.
+    #[error("the server rejected the request: {}", reason(.0))]
     Failed(Value),
     /// An unexpected server failure. An unknown method or a payload the server
     /// cannot decode also ends this way.
-    #[error("the server failed while handling the request: {0}")]
+    #[error("the server failed while handling the request: {}", reason(.0))]
     Defect(Value),
     #[error("the request was interrupted")]
     Interrupted,
@@ -64,6 +65,15 @@ pub enum RpcError {
     Decode(String),
     #[error("the request payload could not be encoded: {0}")]
     Encode(String),
+}
+
+/// What a server error says, for people: its `message` when it has one, as
+/// upstream's errors carry, or else the error as the server sent it.
+fn reason(error: &Value) -> String {
+    match error.get("message").and_then(Value::as_str) {
+        Some(message) if !message.trim().is_empty() => message.to_owned(),
+        _ => error.to_string(),
+    }
 }
 
 /// A handle to an open connection. Clones share the same socket, which closes
@@ -434,4 +444,33 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RpcError> {
 
 fn closed(reason: &str) -> RpcError {
     RpcError::Closed(reason.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_server_error_shows_its_message() {
+        let error = RpcError::Failed(json!({
+            "_tag": "OrchestrationV2DispatchCommandError",
+            "commandType": "thread.settle",
+            "message": "Thread t has a queued message.",
+            "cause": { "message": "Failed to dispatch" },
+        }));
+        assert_eq!(
+            error.to_string(),
+            "the server rejected the request: Thread t has a queued message."
+        );
+    }
+
+    #[test]
+    fn an_error_without_a_message_shows_whole() {
+        let error = RpcError::Defect(json!({ "_tag": "Oops", "message": " " }));
+        assert_eq!(
+            error.to_string(),
+            r#"the server failed while handling the request: {"_tag":"Oops","message":" "}"#
+        );
+    }
 }
