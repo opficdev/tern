@@ -519,7 +519,6 @@ pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
         Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
         Appearance::Dark => Theme::change(ThemeMode::Dark, window, cx),
     }
-    crate::look::apply_theme(cx);
     // A theme may carry a text size of its own.
     apply_text_size(cx);
     crate::surfaces::apply_backdrop(cx);

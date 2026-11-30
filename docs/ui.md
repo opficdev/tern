@@ -83,7 +83,7 @@ The text size setting sets the rem, so every size above follows it.
 
 | Radius | Orca | tern |
 | --- | --- | --- |
-| 8px | `rounded-md`: buttons, inputs, rows | `theme.radius`, `look::RADIUS_MD` |
+| 8px | `rounded-md`: buttons, inputs, rows | `theme.radius` |
 | 10px | `rounded-lg`: code blocks, popovers | `theme.radius_lg`, `look::RADIUS_LG` |
 | 14px | `rounded-xl`: the user's bubble, the composer, cards | `look::RADIUS_XL` |
 | full | send button, pills, badges | `rounded_full` |
