@@ -159,6 +159,63 @@ pub struct ServerProvider {
     /// `Some(false)` when the provider cannot rewind a conversation.
     #[serde(default)]
     pub supports_conversation_rollback: Option<bool>,
+    /// The provider's own slash commands, such as `/compact`.
+    #[serde(default)]
+    pub slash_commands: Vec<ProviderSlashCommand>,
+    /// The skills the provider found on the machine.
+    #[serde(default)]
+    pub skills: Vec<ProviderSkill>,
+    /// The commands and skills of the folders the provider scanned, which
+    /// replace the machine's for a thread in that folder.
+    #[serde(default)]
+    pub workspace_snapshots: Option<Vec<ProviderWorkspaceSnapshot>>,
+}
+
+/// A slash command a provider runs itself.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSlashCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub input: Option<ProviderSlashCommandInput>,
+}
+
+/// What a slash command takes after its name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProviderSlashCommandInput {
+    pub hint: String,
+}
+
+/// A skill a provider can run, which `$name` in a message invokes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSkill {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    pub enabled: bool,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub short_description: Option<String>,
+    /// `Some(false)` for a skill only the agent may start.
+    #[serde(default)]
+    pub user_invocable: Option<bool>,
+}
+
+/// The commands and skills a provider found in one folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderWorkspaceSnapshot {
+    pub cwd: String,
+    #[serde(default)]
+    pub slash_commands: Vec<ProviderSlashCommand>,
+    #[serde(default)]
+    pub skills: Vec<ProviderSkill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
