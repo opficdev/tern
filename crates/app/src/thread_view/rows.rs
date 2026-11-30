@@ -1,0 +1,537 @@
+//! The conversation as rows: messages, plans, and steps of work.
+
+use super::*;
+
+impl ThreadView {
+    /// Rebuilds the rows from the thread and tells the list which ones changed.
+    pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
+        let rows: Rc<[Row]> = self
+            .thread
+            .timeline_with(&self.fetched)
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| row(self.rows.get(index), entry))
+            .map(|row| with_live_output(row, &self.live_output))
+            .collect();
+
+        let unchanged = self
+            .rows
+            .iter()
+            .zip(rows.iter())
+            .take_while(|(old, new)| old == new)
+            .count();
+        let (old, new) = (self.rows.len(), rows.len());
+        let same_rows = old == new
+            && self.rows[unchanged..]
+                .iter()
+                .zip(&rows[unchanged..])
+                .all(|(old, new)| old.id() == new.id());
+        self.rows = rows;
+        self.scroller.update(cx, |scroller, cx| {
+            if same_rows {
+                // Only texts changed: the rows keep their place and get a new height.
+                scroller.remeasure_items(unchanged..new, cx);
+            } else {
+                scroller.splice(unchanged..old, new - unchanged, cx);
+            }
+        });
+    }
+
+    /// Adds a frame of a running command's output.
+    pub fn command_output(
+        &mut self,
+        thread: &ThreadId,
+        item: TurnItemId,
+        frame: &CommandOutputFrame,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        self.live_output.entry(item).or_default().apply(frame);
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    /// Keeps an item fetched whole and shows what it adds.
+    pub fn fetched(&mut self, thread: &ThreadId, item: TurnItem, cx: &mut Context<Self>) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        self.fetched.insert(item.id.clone(), item);
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    /// Opens or closes a step's detail, fetching what the stream left out the
+    /// first time. Its row changes height.
+    pub(super) fn toggle_step(
+        &mut self,
+        step: SharedString,
+        need: Need,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let expanded = Rc::make_mut(&mut self.expanded);
+        if !expanded.remove(&step) {
+            expanded.insert(step.clone());
+            let item = TurnItemId(step.to_string());
+            if need != Need::Nothing
+                && let Some(thread) = self.open.clone()
+                && self.requested.insert(item.clone())
+            {
+                cx.emit(match need {
+                    Need::Fetch => ThreadViewEvent::FetchItem(thread, item),
+                    _ => ThreadViewEvent::FollowOutput(thread, item),
+                });
+            }
+        }
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(row..row + 1, cx)
+        });
+        cx.notify();
+    }
+
+    pub(super) fn render_conversation(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.rows.clone();
+        let expanded = self.expanded.clone();
+        let view = cx.weak_entity();
+        // The list asks only for rows it was told about, and `set_rows` tells it
+        // in the same update that replaces `rows`.
+        MessageScroller::new(
+            "conversation",
+            self.scroller.clone(),
+            move |index, _, cx| render_row(index, &rows[index], &expanded, &view, cx),
+        )
+        .size_full()
+        .into_any_element()
+    }
+}
+
+/// `row` with the streamed output of its running commands. A finished command
+/// shows what the server keeps instead, once fetched.
+pub(super) fn with_live_output(row: Row, live: &HashMap<TurnItemId, CommandOutput>) -> Row {
+    let Row::Work(steps) = &row else {
+        return row;
+    };
+    let streamed = |step: &Step| live.get(&TurnItemId(step.id.to_string()));
+    if !steps.iter().any(|step| {
+        matches!(step.detail, Some(StepDetail::Command { output: None, .. }))
+            && streamed(step).is_some()
+    }) {
+        return row;
+    }
+    Row::Work(
+        steps
+            .iter()
+            .map(|step| match (&step.detail, streamed(step)) {
+                (
+                    Some(StepDetail::Command {
+                        input,
+                        output: None,
+                    }),
+                    Some(output),
+                ) if !output.text.is_empty() => Step {
+                    detail: Some(StepDetail::Command {
+                        input: input.clone(),
+                        output: Some(output.text.trim_end().to_owned().into()),
+                    }),
+                    ..step.clone()
+                },
+                _ => step.clone(),
+            })
+            .collect(),
+    )
+}
+
+/// The row for `entry`, reusing what `old` already holds of it.
+pub(super) fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
+    match entry {
+        Entry::Message(message) => {
+            let old_text = match old {
+                Some(Row::Message { id, text, .. }) if id.as_ref() == message.id.as_str() => {
+                    Some(text)
+                }
+                _ => None,
+            };
+            Row::Message {
+                id: share(old.map(Row::id), message.id.as_str()),
+                author: message.author,
+                text: share(old_text, &relocate::display_text(message.text)),
+                streaming: message.streaming,
+                attachments: (!message.attachments.is_empty())
+                    .then(|| format!("Attached {}", message.attachments.join(", ")).into()),
+                fork: message
+                    .fork
+                    .map(|(thread, run)| (thread.clone(), run.clone())),
+                unfinished: message.unfinished,
+                time: message
+                    .updated_at
+                    .filter(|_| !message.streaming)
+                    .and_then(timestamps::day_aware_now)
+                    .map(SharedString::from),
+            }
+        }
+        Entry::Plan { id, markdown } => {
+            let old_markdown = match old {
+                Some(Row::Plan { markdown, .. }) => Some(markdown),
+                _ => None,
+            };
+            Row::Plan {
+                id: share(old.map(Row::id), id.as_str()),
+                markdown: share(old_markdown, markdown),
+            }
+        }
+        Entry::Work(work) => {
+            let old_steps = match old {
+                Some(Row::Work(steps)) => &steps[..],
+                _ => &[],
+            };
+            let steps: Rc<[Step]> = work
+                .iter()
+                .enumerate()
+                .map(|(index, work)| step(old_steps.get(index), work))
+                .collect();
+            match old {
+                Some(Row::Work(old)) if *old == steps => Row::Work(old.clone()),
+                _ => Row::Work(steps),
+            }
+        }
+    }
+}
+
+pub(super) fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
+    let old = old.filter(|old| old.id.as_ref() == work.id.as_str());
+    let old_detail = old.and_then(|old| match &old.detail {
+        Some(
+            StepDetail::Text(text)
+            | StepDetail::Code(text)
+            | StepDetail::Diff(text)
+            | StepDetail::Lines(text)
+            | StepDetail::Command { input: text, .. },
+        ) => Some(text),
+        Some(StepDetail::Tool { .. }) | None => None,
+    });
+    let old_output = old.and_then(|old| match &old.detail {
+        Some(StepDetail::Command { output, .. }) => output.as_ref(),
+        _ => None,
+    });
+    Step {
+        id: share(old.map(|old| &old.id), work.id.as_str()),
+        label: share(old.map(|old| &old.label), &work.label),
+        detail: work.detail.clone().map(|detail| match detail {
+            Detail::Text(text) => StepDetail::Text(share(old_detail, text)),
+            Detail::Code(text) => StepDetail::Code(share(old_detail, text)),
+            Detail::Diff(text) => StepDetail::Diff(share(old_detail, text)),
+            Detail::Command { input, output } => StepDetail::Command {
+                input: share(old_detail, input),
+                output: output.map(|output| share(old_output, output)),
+            },
+            Detail::Tool { input, output } => StepDetail::Tool {
+                input: input.map(SharedString::from),
+                output: output.map(SharedString::from),
+            },
+            Detail::Lines(lines) => StepDetail::Lines(share(old_detail, &lines)),
+        }),
+        fetch: work.fetch,
+        status: work.status,
+        tone: work.tone,
+    }
+}
+
+pub(super) fn render_row(
+    index: usize,
+    row: &Row,
+    expanded: &HashSet<SharedString>,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    match row {
+        Row::Message {
+            id,
+            author,
+            text,
+            streaming,
+            attachments,
+            fork,
+            unfinished,
+            time,
+        } => {
+            let message = Message::new().id(id.clone());
+            match author {
+                // The user's words are shown as typed, not read as Markdown.
+                Author::User => message.alignment(MessageAlignment::End).content(
+                    MessageContent::new().bubble(
+                        Bubble::new()
+                            .with_variant(BubbleVariant::Secondary)
+                            .when(!text.is_empty(), |this| {
+                                this.child(div().whitespace_normal().child(text.clone()))
+                            })
+                            .when_some(attachments.clone(), |this, attachments| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(attachments),
+                                )
+                            }),
+                    ),
+                ),
+                Author::Assistant => message.content(
+                    MessageContent::new().bubble(
+                        Bubble::new()
+                            .with_variant(BubbleVariant::Ghost)
+                            .child(
+                                TextView::markdown(id.clone(), text.clone())
+                                    .on_link_click(|href, _, _, cx| {
+                                        crate::workspace::open_link(href, cx)
+                                    })
+                                    .selectable(true)
+                                    .stream_fade(*streaming),
+                            )
+                            .child({
+                                let copy = (!*streaming && !text.is_empty()).then(|| {
+                                    let copied = text.clone();
+                                    Button::new(SharedString::from(format!("copy-{id}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Copy")
+                                        .tooltip("Copy this answer as Markdown")
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copied.to_string(),
+                                            ))
+                                        })
+                                });
+                                let fork = fork.clone().map(|(thread, run)| {
+                                    let view = view.clone();
+                                    Button::new(SharedString::from(format!("fork-{id}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Fork")
+                                        .tooltip("Start a new thread from this answer")
+                                        .on_click(move |_, _, cx| {
+                                            let (thread, run) = (thread.clone(), run.clone());
+                                            // The view outlives its list, so the update only fails while it closes.
+                                            let _ = view.update(cx, |_, cx| {
+                                                cx.emit(ThreadViewEvent::Fork(thread, run))
+                                            });
+                                        })
+                                });
+                                let muted = cx.theme().muted_foreground;
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .children(unfinished.map(|status| {
+                                        div()
+                                            .px_1p5()
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .child(status)
+                                    }))
+                                    .children(copy)
+                                    .children(fork)
+                                    .children(time.clone().map(|time| div().px_1().child(time)))
+                            }),
+                    ),
+                ),
+            }
+            .into_any_element()
+        }
+        Row::Plan { id, markdown } => v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Plan"),
+            )
+            .child(TextView::markdown(id.clone(), markdown.clone()).selectable(true))
+            .into_any_element(),
+        Row::Work(steps) => v_flex()
+            .gap_1()
+            .children(
+                steps
+                    .iter()
+                    .map(|step| render_step(index, step, expanded.contains(&step.id), view, cx)),
+            )
+            .into_any_element(),
+    }
+}
+
+/// Ported from `WorkLogRow` in `upstream/apps/web`, as one line per step.
+pub(super) fn render_step(
+    row: usize,
+    step: &Step,
+    expanded: bool,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (marker, color) = match step.status {
+        WorkStatus::InProgress => ("◌", theme.muted_foreground),
+        WorkStatus::Completed | WorkStatus::Idle => ("✓", theme.muted_foreground),
+        WorkStatus::Failed => ("✕", theme.danger),
+        WorkStatus::Declined | WorkStatus::Stopped => ("–", theme.warning),
+    };
+    let label_color = match step.tone {
+        Tone::Error => theme.danger,
+        Tone::Warning => theme.warning,
+        _ => theme.muted_foreground,
+    };
+    let line = h_flex()
+        .id(step.id.clone())
+        .gap_2()
+        .min_w_0()
+        .text_sm()
+        .child(div().flex_none().w_4().text_color(color).child(
+            if step.status == WorkStatus::InProgress {
+                Spinner::new().into_any_element()
+            } else {
+                marker.into_any_element()
+            },
+        ))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(label_color)
+                .when(step.tone == Tone::Thinking, |this| this.italic())
+                .child(step.label.clone()),
+        )
+        .when(step.detail.is_some() || step.fetch, |this| {
+            let need = if step.fetch {
+                Need::Fetch
+            } else if step.status == WorkStatus::InProgress
+                && matches!(step.detail, Some(StepDetail::Command { .. }))
+            {
+                Need::Follow
+            } else {
+                Need::Nothing
+            };
+            let (view, id) = (view.clone(), step.id.clone());
+            this.cursor_pointer()
+                .hover(|style| style.text_color(theme.foreground))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(if expanded { "▾" } else { "▸" }),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    // The view outlives its list, so the update only fails while it closes.
+                    let _ = view.update(cx, |view, cx| view.toggle_step(id, need, row, cx));
+                })
+        });
+    let mono = theme.mono_font_family.clone();
+    let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
+        let body = div()
+            .ml_6()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(theme.secondary)
+            .text_sm()
+            .whitespace_normal();
+        match detail {
+            StepDetail::Code(text) => body
+                .font_family(mono.clone())
+                .child(text.clone())
+                .into_any_element(),
+            StepDetail::Command { input, output } => body
+                .font_family(mono.clone())
+                .child(div().child(format!("$ {input}")))
+                .when_some(output.clone(), |this, output| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child(output),
+                    )
+                })
+                .when(output.is_none() && step.fetch, |this| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child("Loading output…"),
+                    )
+                })
+                .into_any_element(),
+            StepDetail::Lines(text) => body
+                .font_family(mono.clone())
+                .child(text.clone())
+                .into_any_element(),
+            StepDetail::Tool { input, output } => body
+                .font_family(mono.clone())
+                .when_some(input.clone(), |this, input| this.child(div().child(input)))
+                .when_some(output.clone(), |this, output| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child(output),
+                    )
+                })
+                .when(output.is_none() && step.fetch, |this| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child("Loading output…"),
+                    )
+                })
+                .into_any_element(),
+            StepDetail::Diff(text) => body
+                .font_family(mono.clone())
+                .children(text.lines().map(|line| {
+                    let color = if line.starts_with("+++") || line.starts_with("---") {
+                        theme.muted_foreground
+                    } else if line.starts_with('+') {
+                        theme.success
+                    } else if line.starts_with('-') {
+                        theme.danger
+                    } else if line.starts_with("@@") {
+                        theme.info
+                    } else {
+                        theme.foreground
+                    };
+                    div()
+                        .text_color(color)
+                        .child(SharedString::from(line.to_owned()))
+                }))
+                .into_any_element(),
+            StepDetail::Text(text) => body
+                .text_color(theme.muted_foreground)
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("{}-detail", step.id)),
+                        text.clone(),
+                    )
+                    .selectable(true),
+                )
+                .into_any_element(),
+        }
+    });
+    // A diff the stream left out has nothing to show until it arrives.
+    let loading = (expanded && step.fetch && step.detail.is_none()).then(|| {
+        div()
+            .ml_6()
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child("Loading…")
+    });
+    v_flex()
+        .gap_1()
+        .child(line)
+        .children(detail)
+        .children(loading)
+}

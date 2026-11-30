@@ -1,0 +1,412 @@
+//! The conversation of the open thread.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gpui_kit::component::bubble::{Bubble, BubbleVariant};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogClose, DialogFooter};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tern_client::attachments;
+use tern_client::drafts::{self, Drafts};
+use tern_client::questions::{self, Draft};
+use tern_client::relocate;
+use tern_client::terminal::CommandOutput;
+use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
+use tern_client::timestamps;
+use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
+use tern_protocol::attachments::ImageUpload;
+use tern_protocol::command::Command;
+use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
+use tern_protocol::thread::{
+    ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadStreamItem,
+    TurnItem, UserInputQuestion,
+};
+
+mod composer;
+mod queue;
+mod requests;
+mod rows;
+
+/// One entry of the conversation as the list draws it. Texts are shared
+/// strings, so drawing a frame copies none, and a row that did not change is
+/// reused as it was.
+#[derive(Debug, Clone, PartialEq)]
+enum Row {
+    Message {
+        id: SharedString,
+        author: Author,
+        text: SharedString,
+        streaming: bool,
+        /// The names of what came with it, such as images.
+        attachments: Option<SharedString>,
+        /// Where a fork from it starts, for a finished answer.
+        fork: Option<(ThreadId, RunId)>,
+        /// For an answer that did not complete, its status.
+        unfinished: Option<&'static str>,
+        /// When it last changed, once it stopped streaming.
+        time: Option<SharedString>,
+    },
+    Plan {
+        id: SharedString,
+        markdown: SharedString,
+    },
+    /// Steps the agent took between two messages.
+    Work(Rc<[Step]>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Step {
+    id: SharedString,
+    label: SharedString,
+    detail: Option<StepDetail>,
+    /// Whether the server holds more to show, fetched when the step opens.
+    fetch: bool,
+    status: WorkStatus,
+    tone: Tone,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum StepDetail {
+    Text(SharedString),
+    Code(SharedString),
+    Command {
+        input: SharedString,
+        output: Option<SharedString>,
+    },
+    Diff(SharedString),
+    Tool {
+        input: Option<SharedString>,
+        output: Option<SharedString>,
+    },
+    Lines(SharedString),
+}
+
+impl Row {
+    /// Identifies the row across updates, as the id of its first item.
+    fn id(&self) -> &SharedString {
+        match self {
+            Self::Message { id, .. } | Self::Plan { id, .. } => id,
+            Self::Work(steps) => &steps[0].id,
+        }
+    }
+}
+
+/// `text` as a shared string, reusing `old` when it already holds the same text.
+fn share(old: Option<&SharedString>, text: &str) -> SharedString {
+    match old {
+        Some(old) if old.as_ref() == text => old.clone(),
+        _ => SharedString::from(text.to_owned()),
+    }
+}
+
+pub struct ThreadView {
+    /// The thread on screen. Stream items of any other thread are stale.
+    open: Option<ThreadId>,
+    /// With no thread open, the project a new thread would start in.
+    draft: Option<SharedString>,
+    thread: Thread,
+    /// Why the thread's stream ended, if it did.
+    closed: Option<SharedString>,
+    rows: Rc<[Row]>,
+    /// The steps opened to show their detail.
+    expanded: Rc<HashSet<SharedString>>,
+    /// Turn items fetched whole, and those asked for.
+    fetched: HashMap<TurnItemId, TurnItem>,
+    requested: HashSet<TurnItemId>,
+    /// The output of running commands opened to show it, as it streams.
+    live_output: HashMap<TurnItemId, CommandOutput>,
+    scroller: Entity<MessageScrollerState>,
+    composer: Entity<TextareaState>,
+    /// Why the last command failed, until the next one goes out.
+    command_error: Option<SharedString>,
+    /// Images to send with the next message.
+    images: Vec<ImageUpload>,
+    /// The drafts of the threads, and new threads, not on screen.
+    drafts: Drafts<Place, ImageUpload>,
+    /// Where the composer's draft belongs.
+    place: Option<Place>,
+    /// The provider's guess at the next prompt for the open thread.
+    suggestion: Option<PromptSuggestion>,
+    /// The run whose suggestion the user put away.
+    dismissed_suggestion: Option<RunId>,
+    /// Text to put in the composer at the next render, which has the window
+    /// setting it needs.
+    restore: Option<String>,
+    /// Approvals answered and not yet resolved. Their buttons stay disabled,
+    /// so a second click does not send a second answer.
+    responding: HashSet<RuntimeRequestId>,
+    /// Whether a stop went out and the run has not ended yet.
+    stopping: bool,
+    /// The answers given so far to each pending request's questions, by
+    /// question id.
+    question_drafts: HashMap<RuntimeRequestId, HashMap<String, Draft>>,
+    /// The text field of each question that takes typed answers.
+    question_inputs: HashMap<(RuntimeRequestId, String), QuestionInput>,
+    _composer_events: Subscription,
+}
+
+struct QuestionInput {
+    state: Entity<InputState>,
+    _changes: Subscription,
+}
+
+/// Where a draft belongs: a thread, or the new thread a project is about to
+/// start.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Place {
+    Thread(ThreadId),
+    New(SharedString),
+}
+
+/// What the view asks of the workspace.
+pub enum ThreadViewEvent {
+    /// A command for the backend to send.
+    Dispatch(Command),
+    /// A message to send with images, stored first.
+    Send(Command, Vec<ImageUpload>),
+    /// The first message of a new thread.
+    StartThread(String, Vec<ImageUpload>),
+    /// A turn item to fetch whole, for what the stream left out.
+    FetchItem(ThreadId, TurnItemId),
+    /// A running command whose output to stream.
+    FollowOutput(ThreadId, TurnItemId),
+    /// A new thread to fork from a thread at the end of a run.
+    Fork(ThreadId, RunId),
+}
+
+/// What opening a step asks of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Need {
+    Nothing,
+    /// The item whole, for what the stream left out.
+    Fetch,
+    /// The output of the running command, as it streams.
+    Follow,
+}
+
+impl EventEmitter<ThreadViewEvent> for ThreadView {}
+
+impl ThreadView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder("Ask anything. Shift+Enter adds a line.")
+        });
+        // Enter sends and Shift+Enter adds a line, as in other chat clients.
+        let composer_events =
+            cx.subscribe_in(
+                &composer,
+                window,
+                |this, _, event, window, cx| match event {
+                    InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+                    // The send button follows whether there is anything to send.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            );
+        Self {
+            open: None,
+            draft: None,
+            drafts: Drafts::default(),
+            place: None,
+            suggestion: None,
+            dismissed_suggestion: None,
+            restore: None,
+            thread: Thread::default(),
+            closed: None,
+            rows: Rc::from([]),
+            expanded: Rc::default(),
+            fetched: HashMap::new(),
+            requested: HashSet::new(),
+            live_output: HashMap::new(),
+            scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            composer,
+            command_error: None,
+            images: Vec::new(),
+            responding: HashSet::new(),
+            stopping: false,
+            question_drafts: HashMap::new(),
+            question_inputs: HashMap::new(),
+            _composer_events: composer_events,
+        }
+    }
+
+    /// Shows an empty conversation whose first message starts a thread in
+    /// `project`.
+    pub fn start_draft(&mut self, project: SharedString, cx: &mut Context<Self>) {
+        self.open(None, cx);
+        self.draft = Some(project);
+        self.move_draft(cx);
+        cx.notify();
+    }
+
+    /// Shows why the server refused the last command.
+    pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
+        self.command_error = Some(reason.into());
+        self.stopping = false;
+        // The failed command may be an answer, so let the user answer again.
+        self.responding.clear();
+        cx.notify();
+    }
+
+    /// Shows `thread`, empty until its first snapshot lands.
+    pub fn open(&mut self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
+        if self.open == thread {
+            return;
+        }
+        self.open = thread;
+        self.draft = None;
+        self.command_error = None;
+        self.suggestion = None;
+        self.dismissed_suggestion = None;
+        self.move_draft(cx);
+        self.reset(cx);
+    }
+
+    /// Forgets what the thread held. After a reconnect the server sends a new
+    /// snapshot, and until then the old conversation may be out of date.
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.thread = Thread::default();
+        self.closed = None;
+        self.responding.clear();
+        self.stopping = false;
+        self.question_drafts.clear();
+        self.question_inputs.clear();
+        self.expanded = Rc::default();
+        self.fetched.clear();
+        self.requested.clear();
+        self.live_output.clear();
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    pub fn apply(&mut self, thread: &ThreadId, item: ThreadStreamItem, cx: &mut Context<Self>) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        self.thread.apply(item);
+        if !self.thread.is_working() {
+            self.stopping = false;
+        }
+        // What was given for a request that no longer waits is of no more use.
+        let pending: HashSet<RuntimeRequestId> = self
+            .thread
+            .pending_approvals()
+            .into_iter()
+            .map(|approval| approval.request_id.clone())
+            .chain(
+                self.thread
+                    .pending_questions()
+                    .into_iter()
+                    .map(|pending| pending.request_id.clone()),
+            )
+            .collect();
+        self.responding.retain(|request| pending.contains(request));
+        self.question_drafts
+            .retain(|request, _| pending.contains(request));
+        self.question_inputs
+            .retain(|(request, _), _| pending.contains(request));
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, thread: &ThreadId, reason: String, cx: &mut Context<Self>) {
+        if self.open.as_ref() == Some(thread) {
+            self.closed = Some(reason.into());
+            cx.notify();
+        }
+    }
+
+    fn render_placeholder(&self, text: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .child(Label::new(text).text_color(cx.theme().muted_foreground))
+            .into_any_element()
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(text) = self.restore.take() {
+            self.composer
+                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+        }
+        self.prepare_questions(window, cx);
+        let body = if let (None, Some(project)) = (&self.open, &self.draft) {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(
+                    Label::new(format!("Send a message to start a thread in {project}."))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .into_any_element()
+        } else if self.thread.projection.is_none() {
+            // The stream's first item is the snapshot, so this lasts a moment.
+            match &self.closed {
+                Some(_) => self.render_placeholder("This thread could not be loaded.", cx),
+                None => self.render_placeholder("", cx),
+            }
+        } else if self.rows.is_empty() {
+            self.render_placeholder("No messages yet.", cx)
+        } else {
+            self.render_conversation(cx)
+        };
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .child(div().flex_1().min_h_0().child(body))
+            .when(self.thread.is_working(), |this| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .px_4()
+                        .py_2()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Spinner::new())
+                        .child(div().flex_1().child(if self.stopping {
+                            "Stopping…"
+                        } else {
+                            "Working…"
+                        }))
+                        .child(
+                            Button::new("stop")
+                                .small()
+                                .outline()
+                                .label("Stop")
+                                .disabled(self.stopping)
+                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                        ),
+                )
+            })
+            .when_some(self.closed.clone(), |this, reason| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(reason),
+                )
+            })
+            .child(self.render_composer(cx))
+    }
+}
