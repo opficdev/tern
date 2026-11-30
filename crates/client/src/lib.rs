@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod attachments;
+pub mod branches;
 pub mod changes;
 pub mod command;
 mod connection;

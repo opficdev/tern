@@ -103,12 +103,14 @@ pub fn resolve(
     Some((model, runtime_mode, interaction_mode))
 }
 
-/// The request that starts a thread in `project` with `text`, or `None` when
-/// there is nothing to send or no model to start with.
+/// The request that starts a thread in `project` with `text`, working where
+/// `workspace` says, or `None` when there is nothing to send or no model to
+/// start with.
 pub fn launch(
     shell: &Shell,
     project: ProjectId,
     overrides: &Overrides,
+    workspace: WorkspaceStrategy,
     text: &str,
     images: bool,
 ) -> Option<LaunchThread> {
@@ -126,7 +128,7 @@ pub fn launch(
         model_selection,
         runtime_mode,
         interaction_mode,
-        workspace_strategy: WorkspaceStrategy::Root { branch: None },
+        workspace_strategy: workspace,
         initial_message: InitialMessage {
             message_id: MessageId(Uuid::new_v4().to_string()),
             text: text.to_owned(),
@@ -161,6 +163,10 @@ mod tests {
         shell.threads[1].model_selection = model("new");
         shell.threads[1].runtime_mode = "approval-required".into();
         shell
+    }
+
+    fn root() -> WorkspaceStrategy {
+        WorkspaceStrategy::Root { branch: None }
     }
 
     fn model(name: &str) -> ModelSelection {
@@ -210,7 +216,14 @@ mod tests {
         let project = shell.projects[0].id.clone();
         assert_eq!(settings(&shell, &project), None);
         assert_eq!(
-            launch(&shell, project.clone(), &Overrides::default(), "hi", false),
+            launch(
+                &shell,
+                project.clone(),
+                &Overrides::default(),
+                root(),
+                "hi",
+                false
+            ),
             None
         );
 
@@ -219,7 +232,7 @@ mod tests {
             model: Some(model("chosen")),
             ..Default::default()
         };
-        let launch = launch(&shell, project, &chosen, "hi", false).unwrap();
+        let launch = launch(&shell, project, &chosen, root(), "hi", false).unwrap();
         assert_eq!(launch.model_selection, model("chosen"));
         assert_eq!(launch.runtime_mode, "full-access");
     }
@@ -232,7 +245,7 @@ mod tests {
             model: Some(model("chosen")),
             ..Default::default()
         };
-        let launch = launch(&shell, project, &chosen, "hi", false).unwrap();
+        let launch = launch(&shell, project, &chosen, root(), "hi", false).unwrap();
         assert_eq!(launch.model_selection, model("chosen"));
         assert_eq!(launch.runtime_mode, "approval-required");
     }
@@ -252,11 +265,38 @@ mod tests {
     }
 
     #[test]
+    fn the_launch_works_where_the_user_chose() {
+        let shell = shell();
+        let project = shell.projects[0].id.clone();
+        let worktree = WorkspaceStrategy::Worktree {
+            base_ref: "main".into(),
+            branch: None,
+        };
+        let launch = launch(
+            &shell,
+            project,
+            &Overrides::default(),
+            worktree.clone(),
+            "hi",
+            false,
+        )
+        .unwrap();
+        assert_eq!(launch.workspace_strategy, worktree);
+    }
+
+    #[test]
     fn blank_text_is_not_sent() {
         let shell = shell();
         let project = shell.projects[0].id.clone();
         assert_eq!(
-            launch(&shell, project, &Overrides::default(), " \n ", false),
+            launch(
+                &shell,
+                project,
+                &Overrides::default(),
+                root(),
+                " \n ",
+                false
+            ),
             None
         );
     }

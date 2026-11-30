@@ -219,6 +219,7 @@ impl Workspace {
             self.shell(),
             project,
             &self.draft_overrides,
+            tern_protocol::command::WorkspaceStrategy::Root { branch: None },
             text,
             has_images,
         ) {
