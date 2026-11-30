@@ -27,6 +27,7 @@ use tern_client::{
 use tern_client::{search, snooze};
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
+use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::search::ThreadSearchMatch;
@@ -36,6 +37,7 @@ use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
+use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
@@ -83,6 +85,10 @@ pub struct Workspace {
     shelves: Shelves,
     /// The file open beside the conversation.
     file_panel: Option<FilePanel>,
+    /// The server's devices and which thread has which open.
+    device_state: DeviceServiceState,
+    /// The device the selected thread has open, beside the conversation.
+    device: Option<(String, Entity<DevicePanel>, Subscription)>,
     /// The id of the server's machine, which a thread reference names.
     environment: Option<String>,
     /// The thread whose work a new thread is starting to carry on.
@@ -172,6 +178,8 @@ impl Workspace {
             shelves: Shelves::default(),
             message_search: None,
             file_panel: None,
+            device_state: DeviceServiceState::default(),
+            device: None,
             environment: None,
             moving_from: None,
             _search_wait: None,
@@ -375,6 +383,30 @@ impl Workspace {
                 }
                 Err(error) => self.error = Some(format!("Could not open {path}: {error}").into()),
             },
+            Event::DeviceState(state) => {
+                self.device_state = state;
+                self.follow_device(cx);
+            }
+            Event::DeviceScreen(device, screen) => {
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_screen(screen, cx));
+                }
+                return;
+            }
+            Event::DeviceStatus(device, status) => {
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_status(status, cx));
+                }
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            Event::DeviceFrame(device, frame) => {
+                // Only the panel draws again, not the rest of the window.
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_frame(frame, cx));
+                }
+                return;
+            }
             Event::SearchResults(query, matches) => {
                 // A slower answer for an older query is out of date.
                 let current = search::server_query(&self.search.read(cx).value());
@@ -438,6 +470,7 @@ impl Workspace {
             backend.open_thread(thread);
         }
         self.track_visit(cx);
+        self.follow_device(cx);
         cx.notify();
     }
 
@@ -989,6 +1022,50 @@ impl Workspace {
         backend.update_settings(SettingsPatch {
             prompt_suggestions_enabled: Some(!settings.prompt_suggestions_enabled),
         });
+    }
+
+    /// The device panel, when it shows `device`.
+    fn device_panel(&self, device: &str) -> Option<Entity<DevicePanel>> {
+        self.device
+            .as_ref()
+            .filter(|(shown, _, _)| shown == device)
+            .map(|(_, panel, _)| panel.clone())
+    }
+
+    /// Shows the iOS device the selected thread has open, following it as the
+    /// agent opens, closes or turns it, or hides the panel when there is none.
+    fn follow_device(&mut self, cx: &mut Context<Self>) {
+        let session = self.selected.as_ref().and_then(|thread| {
+            self.device_state
+                .sessions
+                .iter()
+                .find(|session| &session.thread_id == thread && session.platform == "ios")
+        });
+        let wanted = session.map(|session| session.device_id.clone());
+        let shown = self.device.as_ref().map(|(device, _, _)| device.clone());
+        if wanted == shown {
+            return;
+        }
+        if let Some(backend) = &self.backend {
+            backend.watch_device(wanted.clone());
+        }
+        self.device = wanted.map(|device| {
+            let name = self
+                .device_state
+                .devices
+                .iter()
+                .find(|row| row.id == device)
+                .map(|row| row.name.clone())
+                .unwrap_or_else(|| "Device".into());
+            let panel = cx.new(|_| DevicePanel::new(name));
+            let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
+                if let Some(backend) = &this.backend {
+                    backend.device_input(message.clone());
+                }
+            });
+            (device, panel, input)
+        });
+        cx.notify();
     }
 
     /// The folder the selected thread works in: its worktree, else its
@@ -1705,6 +1782,7 @@ impl Render for Workspace {
                         this.child(self.render_sidebar(cx))
                     })
                     .child(self.render_main(cx))
+                    .children(self.device.as_ref().map(|(_, panel, _)| panel.clone()))
                     .children(file_panel),
             )
     }

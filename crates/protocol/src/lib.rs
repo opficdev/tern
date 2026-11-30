@@ -6,6 +6,7 @@
 
 pub mod attachments;
 pub mod command;
+pub mod device;
 pub mod ids;
 pub mod project;
 pub mod rpc;

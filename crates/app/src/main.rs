@@ -1,4 +1,9 @@
 mod backend;
+mod device_panel;
+#[cfg(target_os = "macos")]
+mod device_stream;
+#[cfg(target_os = "macos")]
+mod device_video;
 mod file_panel;
 mod prefs;
 mod saved;

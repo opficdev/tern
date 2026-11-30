@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use tern_client::device::ScreenConfig;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::attachments::{
     ImageUpload, PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments,
@@ -13,6 +14,7 @@ use tern_protocol::attachments::{
 use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
+use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
@@ -79,6 +81,15 @@ pub enum Event {
         line: Option<u32>,
         result: Result<ReadFileResult, String>,
     },
+    /// The server's devices and which thread has which open.
+    DeviceState(DeviceServiceState),
+    /// How the followed device's screen is set up now.
+    DeviceScreen(String, ScreenConfig),
+    /// Why the followed device's video is not coming.
+    DeviceStatus(String, String),
+    /// A picture of the followed device, upright.
+    #[cfg(target_os = "macos")]
+    DeviceFrame(String, crate::device_video::Frame),
     /// What the server found for a message search, with the query it ran.
     /// A search that failed finds nothing.
     SearchResults(String, Vec<ThreadSearchMatch>),
@@ -96,6 +107,8 @@ enum Request {
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
     SearchThreads(String),
+    WatchDevice(Option<String>),
+    DeviceInput(Vec<u8>),
     UpdateSettings(SettingsPatch),
     ReadFile {
         cwd: String,
@@ -177,6 +190,18 @@ impl Backend {
         let _ = self.requests.send(Request::ReadFile { cwd, path, line });
     }
 
+    /// Follows `device` through the hub, in place of any other, or stops
+    /// following. Its pictures arrive as [`Event::DeviceFrame`] and its
+    /// screen changes as [`Event::DeviceScreen`].
+    pub fn watch_device(&self, device: Option<String>) {
+        let _ = self.requests.send(Request::WatchDevice(device));
+    }
+
+    /// Sends input, such as a touch, to the followed device.
+    pub fn device_input(&self, message: Vec<u8>) {
+        let _ = self.requests.send(Request::DeviceInput(message));
+    }
+
     /// Searches the threads' messages for `query`. The matches arrive as
     /// [`Event::SearchResults`].
     pub fn search_threads(&self, query: String) {
@@ -209,11 +234,22 @@ async fn run(
 ) {
     // Kept across connections, so a reconnect picks the thread up again.
     let mut open = None;
+    let mut device = Watched::default();
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
         let reason = match Connection::connect(endpoint).await {
-            Ok(connection) => session(connection, events, requests, &mut open).await,
+            Ok(connection) => {
+                session(
+                    connection,
+                    endpoint,
+                    events,
+                    requests,
+                    &mut open,
+                    &mut device,
+                )
+                .await
+            }
             Err(ConnectError::Refused { status: 401, .. }) => {
                 let _ = events.send(Event::Status(ConnectionStatus::Unauthorized));
                 return;
@@ -229,9 +265,11 @@ async fn run(
 /// it ended.
 async fn session(
     connection: Connection,
+    endpoint: &Endpoint,
     events: &mpsc::UnboundedSender<Event>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     open: &mut Option<ThreadId>,
+    device: &mut Watched,
 ) -> String {
     // Each session starts from full snapshots, which replace what the UI
     // holds, so nothing has to be resumed after a reconnect.
@@ -250,6 +288,9 @@ async fn session(
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
     // Dropped with the session, which ends its stream.
     let mut _suggestions = follow_suggestions(&connection, events, open.as_ref());
+    let mut device_states = connection
+        .subscribe::<DeviceServiceState>(SUBSCRIBE_DEVICE_STATE, serde_json::json!({}))
+        .ok();
     {
         // Beside the streams: the config is large and nothing waits on it.
         let (connection, events) = (connection.clone(), events.clone());
@@ -298,7 +339,19 @@ async fn session(
                     }
                 }
             },
+            Some(state) = next_device_state(&mut device_states) => match state {
+                Ok(state) => {
+                    if let Some(base) = &state.hub_base_path {
+                        device.hub_base_path = base.clone();
+                    }
+                    let _ = events.send(Event::DeviceState(state));
+                }
+                // A server without devices refuses the stream; nothing else depends on it.
+                Err(_) => device_states = None,
+            },
             Some(request) = requests.recv() => match request {
+                Request::WatchDevice(id) => device.watch(endpoint, id, events),
+                Request::DeviceInput(message) => device.send(message),
                 Request::Open(id) => {
                     // Dropping the old subscription interrupts its stream on the server.
                     thread = match follow(&connection, id.as_ref()) {
@@ -525,6 +578,73 @@ fn follow_suggestions(
             let _ = events.send(Event::PromptSuggestion(thread.clone(), suggestion));
         }
     })))
+}
+
+/// The next device state, or forever none when there is no stream.
+async fn next_device_state(
+    states: &mut Option<Subscription<DeviceServiceState>>,
+) -> Option<Result<DeviceServiceState, RpcError>> {
+    match states {
+        Some(states) => states.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The device being followed, kept across connections like the open thread.
+pub struct Watched {
+    hub_base_path: String,
+    id: Option<String>,
+    #[cfg(target_os = "macos")]
+    stream: Option<crate::device_stream::DeviceStream>,
+}
+
+impl Default for Watched {
+    fn default() -> Self {
+        Self {
+            hub_base_path: "/api/device-hub".into(),
+            id: None,
+            #[cfg(target_os = "macos")]
+            stream: None,
+        }
+    }
+}
+
+impl Watched {
+    fn watch(
+        &mut self,
+        endpoint: &Endpoint,
+        id: Option<String>,
+        events: &mpsc::UnboundedSender<Event>,
+    ) {
+        if self.id == id {
+            return;
+        }
+        self.id = id.clone();
+        #[cfg(target_os = "macos")]
+        {
+            // Dropping the old stream stops it before the new one starts.
+            self.stream = None;
+            self.stream = id.map(|id| {
+                crate::device_stream::DeviceStream::start(
+                    endpoint,
+                    &self.hub_base_path,
+                    id,
+                    events.clone(),
+                )
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (endpoint, events);
+    }
+
+    fn send(&self, message: Vec<u8>) {
+        #[cfg(target_os = "macos")]
+        if let Some(stream) = &self.stream {
+            stream.send(message);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = message;
+    }
 }
 
 /// A task that stops when its handle goes, so a stream it reads closes too.

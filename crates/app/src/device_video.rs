@@ -1,0 +1,325 @@
+//! Decodes a device's H.264 frames into CoreVideo buffers GPUI draws as they
+//! are, turned upright in hardware when the screen is drawn sideways.
+//!
+//! GPUI's `surface` takes a Metal-compatible `420YpCbCr8BiPlanarFullRange`
+//! buffer, so the decoder outputs that format and the picture goes to the GPU
+//! without a copy through the CPU.
+//!
+//! VideoToolbox and CoreMedia are C APIs, so this module is the one place in
+//! tern that needs `unsafe`. Every block states what it relies on.
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+use std::ptr::{self, NonNull};
+use std::sync::Mutex;
+
+use objc2_core_foundation::{
+    CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, kCFAllocatorNull,
+};
+use objc2_core_media::{
+    CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets,
+};
+use objc2_core_video::{
+    CVImageBuffer, CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetHeight,
+    CVPixelBufferGetWidth, kCVPixelBufferIOSurfacePropertiesKey,
+    kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey,
+    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+};
+use objc2_video_toolbox::{
+    VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
+    VTDecompressionSession, VTPixelRotationSession, VTSession, VTSessionSetProperty,
+    kVTPixelRotationPropertyKey_Rotation, kVTRotation_180, kVTRotation_CCW90, kVTRotation_CW90,
+};
+use tern_client::device::{DecoderConfig, decoder_config};
+
+/// A decoded frame. CoreVideo buffers are reference counted and safe to hand
+/// between threads.
+#[derive(Clone)]
+pub struct Frame(pub CFRetained<CVPixelBuffer>);
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (width, height) = (
+            CVPixelBufferGetWidth(&self.0),
+            CVPixelBufferGetHeight(&self.0),
+        );
+        write!(f, "Frame({width}x{height})")
+    }
+}
+
+// SAFETY: CVPixelBuffer is a thread-safe CoreFoundation type.
+unsafe impl Send for Frame {}
+
+/// Turns avcC descriptions and AVCC frames into pixel buffers.
+pub struct Decoder {
+    session: CFRetained<VTDecompressionSession>,
+    format: CFRetained<CMFormatDescription>,
+    /// Where the output callback leaves the latest frame. Boxed so its
+    /// address stays put for the callback.
+    output: Box<Mutex<Option<Frame>>>,
+}
+
+// SAFETY: a decompression session may be used from one thread at a time,
+// which is how the video thread uses it.
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    /// A decoder for the stream `avcc` describes, or `None` when VideoToolbox
+    /// cannot decode it.
+    pub fn new(avcc: &[u8]) -> Option<Self> {
+        let config = decoder_config(avcc)?;
+        let format = format_description(&config)?;
+        let output: Box<Mutex<Option<Frame>>> = Box::new(Mutex::new(None));
+        let callback = VTDecompressionOutputCallbackRecord {
+            decompressionOutputCallback: Some(on_output),
+            decompressionOutputRefCon: (&*output as *const Mutex<Option<Frame>>) as *mut c_void,
+        };
+        let attributes = surface_attributes();
+        let mut session: *mut VTDecompressionSession = ptr::null_mut();
+        // SAFETY: the pointers are valid for the call, and the refcon outlives
+        // the session, which `Drop` invalidates first.
+        let status = unsafe {
+            VTDecompressionSession::create(
+                None,
+                &format,
+                None,
+                Some(attributes.as_opaque()),
+                &callback,
+                NonNull::from(&mut session),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: a successful create returned a retained session.
+        let session = unsafe { CFRetained::from_raw(NonNull::new(session)?) };
+        Some(Self {
+            session,
+            format,
+            output,
+        })
+    }
+
+    /// Decodes one AVCC frame, and returns the picture when it makes one.
+    pub fn decode(&mut self, frame: &[u8]) -> Option<Frame> {
+        let mut block: *mut CMBlockBuffer = ptr::null_mut();
+        // SAFETY: the block points at `frame` without owning it, and the
+        // decode below is synchronous, so the bytes outlive it.
+        let status = unsafe {
+            CMBlockBuffer::create_with_memory_block(
+                None,
+                frame.as_ptr() as *mut c_void,
+                frame.len(),
+                kCFAllocatorNull,
+                ptr::null(),
+                0,
+                frame.len(),
+                0,
+                NonNull::from(&mut block),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: a successful create returned a retained block buffer.
+        let block = unsafe { CFRetained::from_raw(NonNull::new(block)?) };
+        let size = frame.len();
+        let mut sample: *mut CMSampleBuffer = ptr::null_mut();
+        // SAFETY: the pointers are valid for the call.
+        let status = unsafe {
+            CMSampleBuffer::create_ready(
+                None,
+                Some(&block),
+                Some(&self.format),
+                1,
+                0,
+                ptr::null(),
+                1,
+                &size,
+                NonNull::from(&mut sample),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: a successful create returned a retained sample buffer.
+        let sample = unsafe { CFRetained::from_raw(NonNull::new(sample)?) };
+        let mut info = VTDecodeInfoFlags(0);
+        // SAFETY: synchronous decode; the callback writes into `output`.
+        let status = unsafe {
+            self.session
+                .decode_frame(&sample, VTDecodeFrameFlags(0), ptr::null_mut(), &mut info)
+        };
+        if status != 0 {
+            return None;
+        }
+        self.output.lock().ok()?.take()
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        // SAFETY: no decode runs while the decoder drops.
+        unsafe { self.session.invalidate() };
+    }
+}
+
+unsafe extern "C-unwind" fn on_output(
+    refcon: *mut c_void,
+    _frame_refcon: *mut c_void,
+    status: i32,
+    _info: VTDecodeInfoFlags,
+    image: *mut CVImageBuffer,
+    _presentation: CMTime,
+    _duration: CMTime,
+) {
+    if status != 0 || image.is_null() || refcon.is_null() {
+        return;
+    }
+    // SAFETY: the refcon is the decoder's output slot, alive while the session is.
+    let output = unsafe { &*(refcon as *const Mutex<Option<Frame>>) };
+    // SAFETY: VideoToolbox passes a valid pixel buffer it keeps until the
+    // callback returns; retaining keeps it beyond.
+    let buffer = unsafe { CFRetained::retain(NonNull::new_unchecked(image as *mut CVPixelBuffer)) };
+    if let Ok(mut slot) = output.lock() {
+        *slot = Some(Frame(buffer));
+    }
+}
+
+fn format_description(config: &DecoderConfig) -> Option<CFRetained<CMFormatDescription>> {
+    let sets: Vec<&Vec<u8>> = config.sps.iter().chain(&config.pps).collect();
+    let mut pointers: Vec<NonNull<u8>> = sets
+        .iter()
+        .map(|set| NonNull::new(set.as_ptr() as *mut u8))
+        .collect::<Option<_>>()?;
+    let mut sizes: Vec<usize> = sets.iter().map(|set| set.len()).collect();
+    let mut format: *const CMFormatDescription = ptr::null();
+    // SAFETY: the arrays hold `sets.len()` valid parameter sets.
+    let status = unsafe {
+        CMVideoFormatDescriptionCreateFromH264ParameterSets(
+            None,
+            sets.len(),
+            NonNull::new(pointers.as_mut_ptr())?,
+            NonNull::new(sizes.as_mut_ptr())?,
+            i32::from(config.nal_length_size),
+            NonNull::from(&mut format),
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    // SAFETY: a successful create returned a retained description.
+    Some(unsafe { CFRetained::from_raw(NonNull::new(format as *mut CMFormatDescription)?) })
+}
+
+/// Buffers GPUI can draw: biplanar 4:2:0, Metal-compatible, backed by an
+/// IOSurface.
+fn surface_attributes() -> CFRetained<CFDictionary<CFString, CFType>> {
+    let format = CFNumber::new_i32(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange as i32);
+    let metal = CFBoolean::new(true);
+    let surface: CFRetained<CFDictionary<CFString, CFType>> = CFDictionary::from_slices(&[], &[]);
+    // SAFETY: the keys are CoreVideo's constants.
+    let keys = unsafe {
+        [
+            kCVPixelBufferPixelFormatTypeKey,
+            kCVPixelBufferMetalCompatibilityKey,
+            kCVPixelBufferIOSurfacePropertiesKey,
+        ]
+    };
+    let values: [&CFType; 3] = [format.as_ref(), metal.as_ref(), surface.as_ref()];
+    CFDictionary::from_slices(&keys, &values)
+}
+
+/// Turns frames a quarter or a half, reusing its output buffers.
+pub struct Rotator {
+    session: CFRetained<VTPixelRotationSession>,
+    degrees: i32,
+}
+
+// SAFETY: used from one thread at a time, like the decoder.
+unsafe impl Send for Rotator {}
+
+impl Rotator {
+    pub fn new() -> Option<Self> {
+        let mut session: *mut VTPixelRotationSession = ptr::null_mut();
+        // SAFETY: the out pointer is valid.
+        let status = unsafe { VTPixelRotationSession::create(None, NonNull::from(&mut session)) };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: a successful create returned a retained session.
+        let session = unsafe { CFRetained::from_raw(NonNull::new(session)?) };
+        Some(Self {
+            session,
+            degrees: 0,
+        })
+    }
+
+    /// `frame` turned `degrees` clockwise: 0, 90, -90 or 180.
+    pub fn rotate(&mut self, frame: &Frame, degrees: i32) -> Option<Frame> {
+        if degrees == 0 {
+            return Some(frame.clone());
+        }
+        if degrees != self.degrees {
+            // SAFETY: the constants are VideoToolbox's rotation values.
+            let value = unsafe {
+                match degrees {
+                    90 => kVTRotation_CW90,
+                    -90 => kVTRotation_CCW90,
+                    _ => kVTRotation_180,
+                }
+            };
+            let session: &VTSession = self.session.as_ref();
+            // SAFETY: the key and value are a documented pair.
+            let status = unsafe {
+                VTSessionSetProperty(
+                    session,
+                    kVTPixelRotationPropertyKey_Rotation,
+                    Some(value.as_ref()),
+                )
+            };
+            if status != 0 {
+                return None;
+            }
+            self.degrees = degrees;
+        }
+        let (width, height) = (
+            CVPixelBufferGetWidth(&frame.0),
+            CVPixelBufferGetHeight(&frame.0),
+        );
+        let (width, height) = if degrees == 180 {
+            (width, height)
+        } else {
+            (height, width)
+        };
+        let attributes = surface_attributes();
+        let mut output: *mut CVPixelBuffer = ptr::null_mut();
+        // SAFETY: the out pointer is valid.
+        let status = unsafe {
+            CVPixelBufferCreate(
+                None,
+                width,
+                height,
+                kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                Some(attributes.as_opaque()),
+                NonNull::from(&mut output),
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        // SAFETY: a successful create returned a retained buffer.
+        let output = unsafe { CFRetained::from_raw(NonNull::new(output)?) };
+        // SAFETY: both buffers are valid and sized for the turn.
+        let status = unsafe { self.session.rotate_image(&frame.0, &output) };
+        (status == 0).then_some(Frame(output))
+    }
+}
+
+impl Drop for Rotator {
+    fn drop(&mut self) {
+        // SAFETY: no rotation runs while it drops.
+        unsafe { self.session.invalidate() };
+    }
+}

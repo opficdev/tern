@@ -16,3 +16,14 @@ tokio.workspace = true
 
 [lints]
 workspace = true
+
+# The device panel decodes H.264 with VideoToolbox and draws the frames as
+# CoreVideo surfaces.
+[target.'cfg(target_os = "macos")'.dependencies]
+futures-util.workspace = true
+tokio-tungstenite.workspace = true
+ureq.workspace = true
+objc2-core-foundation = "0.3"
+objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync"] }
+objc2-core-video = "0.3"
+objc2-video-toolbox = { version = "0.3", features = ["VTDecompressionSession", "VTDecompressionProperties", "VTPixelRotationSession", "VTPixelRotationProperties", "VTSession", "VTErrors", "objc2-core-media", "objc2-core-video"] }
