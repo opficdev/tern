@@ -83,7 +83,7 @@ impl Shell {
             }
             ShellStreamItem::ProjectUpdated { sequence, project } => {
                 self.advance(sequence, |shell| {
-                    upsert(&mut shell.projects, project, |row| row.id.clone());
+                    upsert(&mut shell.projects, *project, |row| row.id.clone());
                 })
             }
             ShellStreamItem::ProjectRemoved {

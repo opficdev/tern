@@ -55,7 +55,8 @@ pub enum ShellStreamItem {
     #[serde(rename = "project.updated")]
     ProjectUpdated {
         sequence: u64,
-        project: ProjectShell,
+        /// Boxed because a project row is far larger than most items.
+        project: Box<ProjectShell>,
     },
     #[serde(rename = "project.removed", rename_all = "camelCase")]
     ProjectRemoved {
@@ -110,9 +111,41 @@ pub struct ProjectShell {
     /// The model a new thread of this project starts with, if the project names one.
     #[serde(default)]
     pub default_model_selection: Option<ModelSelection>,
+    /// The repository the project's folder belongs to, once the server
+    /// resolved it. `None` for a folder outside any repository.
+    #[serde(default)]
+    pub repository_identity: Option<RepositoryIdentity>,
     /// ISO 8601, like every timestamp in this module.
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// The repository a project's folder belongs to.
+///
+/// Ported from `RepositoryIdentity` in
+/// `upstream/packages/contracts/src/environment.ts`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryIdentity {
+    /// Names the repository the same way on every machine, such as
+    /// `github.com/owner/repo`.
+    pub canonical_key: String,
+    /// The work tree's root.
+    #[serde(default)]
+    pub root_path: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// The repository a fork came from, which groups the fork with it.
+    #[serde(default)]
+    pub origin: Option<RepositoryOrigin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryOrigin {
+    pub canonical_key: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -171,9 +204,23 @@ pub struct ThreadShell {
     /// When it was snoozed.
     #[serde(default)]
     pub snoozed_at: Option<String>,
+    /// When the latest run was asked for.
+    #[serde(default)]
+    pub latest_run_requested_at: Option<String>,
+    /// When the latest run started, if it has.
+    #[serde(default)]
+    pub latest_run_started_at: Option<String>,
     /// When the latest run ended, if it has.
     #[serde(default)]
     pub latest_run_completed_at: Option<String>,
+    /// When the work under way began, which can be before the latest run,
+    /// such as a run that woke for a background task.
+    #[serde(default)]
+    pub activity_run_started_at: Option<String>,
+    /// The provider instance running the thread, which can differ from the
+    /// one its model selection names after a switch.
+    #[serde(default)]
+    pub provider_instance_id: Option<String>,
     /// When a user last saw the thread: `None` on a server that does not
     /// track visits, and `Some(None)` for a thread nobody has opened yet.
     #[serde(default, deserialize_with = "present")]
@@ -181,6 +228,10 @@ pub struct ThreadShell {
     /// When a user last sent a message in it.
     #[serde(default)]
     pub latest_user_message_at: Option<String>,
+    /// When the user last wrote a message in it, leaving out messages sent
+    /// for them, such as a queued follow-up.
+    #[serde(default)]
+    pub latest_user_authored_message_at: Option<String>,
     /// How often and lately the user opened it, which ranks search results.
     /// Stats tern cannot read are none, as upstream reads them.
     #[serde(default, deserialize_with = "lenient_opens")]
