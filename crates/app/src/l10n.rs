@@ -776,7 +776,7 @@ pub static EN: Strings = Strings {
     },
     pairing_error: PairingError::to_string,
 
-    search_placeholder: "Search threads",
+    search_placeholder: "Search",
     no_archived_threads: "No archived threads.",
     no_thread_matches: "No thread matches.",
     archived_threads: "Archived threads",
@@ -1531,7 +1531,7 @@ pub static KO: Strings = Strings {
         PairingError::Unreachable(reason) => format!("서버에 연결할 수 없어요: {reason}"),
     },
 
-    search_placeholder: "스레드 검색",
+    search_placeholder: "검색",
     no_archived_threads: "보관된 스레드가 없어요.",
     no_thread_matches: "일치하는 스레드가 없어요.",
     archived_threads: "보관된 스레드",
