@@ -49,6 +49,63 @@ impl Workspace {
         }
     }
 
+    /// Opens the thread at `index` of the sidebar's list.
+    pub(super) fn jump_to_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value();
+        let shown = self.shelves_shown(&query);
+        let thread = self
+            .shell
+            .sidebar_order(&query, shown, Timestamp::now())
+            .get(index)
+            .map(|thread| thread.id.clone());
+        if thread.is_some() {
+            self.select(thread, cx);
+        }
+    }
+
+    /// Settles the thread on screen, or unsettles it when it is settled.
+    pub(super) fn toggle_settle(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.selected_thread() else {
+            return;
+        };
+        let id = thread.id.clone();
+        if is_settled(thread) {
+            if let Some(backend) = &self.backend {
+                self.error = None;
+                backend.dispatch(command::unsettle_thread(id));
+            }
+        } else {
+            self.settle(id, cx);
+        }
+    }
+
+    /// Settles `thread`. When it is on screen, opens the next thread still
+    /// open, or a new thread in its project when there is none.
+    pub(super) fn settle(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        self.error = None;
+        backend.dispatch(command::settle_thread(thread.clone()));
+        if self.selected.as_ref() == Some(&thread) {
+            let query = self.search.read(cx).value();
+            let shown = self.shelves_shown(&query);
+            let project = self.selected_thread().map(|row| row.project_id.clone());
+            match self
+                .shell
+                .after_settling(&thread, &query, shown, Timestamp::now())
+            {
+                Some(next) => self.select(Some(next), cx),
+                None => {
+                    if let Some(project) = project {
+                        self.new_thread(project, cx);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// Opens a new thread in the project on screen: the new thread's, the
     /// selected thread's, or else the first.
     pub(super) fn new_thread_here(&mut self, cx: &mut Context<Self>) {

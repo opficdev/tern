@@ -214,7 +214,8 @@ impl Workspace {
                     })
                 } else {
                     action("Settle", |id, _, workspace, _, cx| {
-                        dispatch(&workspace, command::settle_thread(id), cx)
+                        // The workspace outlives its menus.
+                        let _ = workspace.update(cx, |workspace, cx| workspace.settle(id, cx));
                     })
                 };
                 let wake = action("Wake", |id, _, workspace, _, cx| {

@@ -41,8 +41,9 @@ use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
-    FindThread, NewThread, NextThread, PreviousThread, SteerQueued, TogglePin, ToggleSidebar,
-    ToggleSuggestions,
+    FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5,
+    JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread, NextThread,
+    PreviousThread, SteerQueued, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions,
 };
 use crate::{prefs, saved};
 
@@ -446,6 +447,16 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
+            .on_action(cx.listener(|this, _: &ToggleSettle, _, cx| this.toggle_settle(cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread1, _, cx| this.jump_to_thread(0, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread2, _, cx| this.jump_to_thread(1, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread3, _, cx| this.jump_to_thread(2, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread4, _, cx| this.jump_to_thread(3, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread5, _, cx| this.jump_to_thread(4, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread6, _, cx| this.jump_to_thread(5, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread7, _, cx| this.jump_to_thread(6, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread8, _, cx| this.jump_to_thread(7, cx)))
+            .on_action(cx.listener(|this, _: &JumpToThread9, _, cx| this.jump_to_thread(8, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleSuggestions, _, cx| this.toggle_suggestions(cx)),
             )

@@ -33,6 +33,26 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Pins the thread on screen, or unpins it.
         TogglePin,
+        /// Settles the thread on screen and opens the next, or unsettles it.
+        ToggleSettle,
+        /// Opens the thread listed first in the sidebar.
+        JumpToThread1,
+        /// Opens the thread listed second in the sidebar.
+        JumpToThread2,
+        /// Opens the thread listed third in the sidebar.
+        JumpToThread3,
+        /// Opens the thread listed fourth in the sidebar.
+        JumpToThread4,
+        /// Opens the thread listed fifth in the sidebar.
+        JumpToThread5,
+        /// Opens the thread listed sixth in the sidebar.
+        JumpToThread6,
+        /// Opens the thread listed seventh in the sidebar.
+        JumpToThread7,
+        /// Opens the thread listed eighth in the sidebar.
+        JumpToThread8,
+        /// Opens the thread listed ninth in the sidebar.
+        JumpToThread9,
         /// Sends the next queued message into the run under way.
         SteerQueued,
         /// Turns the server's guesses at the next prompt on or off.
@@ -104,6 +124,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         ]),
         Menu::new("Thread").items([
             MenuItem::action("Pin or Unpin", TogglePin),
+            MenuItem::action("Settle or Unsettle", ToggleSettle),
             MenuItem::action("Send Next Queued Message Now", SteerQueued),
             MenuItem::separator(),
             MenuItem::Action {
@@ -131,6 +152,16 @@ fn main() {
                 KeyBinding::new("cmd-shift-]", NextThread, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-shift-p", TogglePin, None),
+                KeyBinding::new("cmd-shift-s", ToggleSettle, None),
+                KeyBinding::new("cmd-1", JumpToThread1, None),
+                KeyBinding::new("cmd-2", JumpToThread2, None),
+                KeyBinding::new("cmd-3", JumpToThread3, None),
+                KeyBinding::new("cmd-4", JumpToThread4, None),
+                KeyBinding::new("cmd-5", JumpToThread5, None),
+                KeyBinding::new("cmd-6", JumpToThread6, None),
+                KeyBinding::new("cmd-7", JumpToThread7, None),
+                KeyBinding::new("cmd-8", JumpToThread8, None),
+                KeyBinding::new("cmd-9", JumpToThread9, None),
                 KeyBinding::new("cmd-shift-enter", SteerQueued, None),
             ]);
             cx.set_global(prefs::load());

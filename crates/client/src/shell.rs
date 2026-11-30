@@ -227,6 +227,28 @@ impl Shell {
         Some(order[index].id.clone())
     }
 
+    /// The thread to open once `current` is settled: the next one the sidebar
+    /// lists that is neither settled nor snoozed, wrapping round to the top.
+    /// `None` when there is none, or `current` is not listed.
+    ///
+    /// Ported from `planForwardNavigation` in
+    /// `upstream/apps/web/src/components/Sidebar.tsx`.
+    pub fn after_settling(
+        &self,
+        current: &ThreadId,
+        query: &str,
+        shown: Shelves,
+        now: Timestamp,
+    ) -> Option<ThreadId> {
+        let order = self.sidebar_order(query, shown, now);
+        let index = order.iter().position(|thread| &thread.id == current)?;
+        order[index + 1..]
+            .iter()
+            .chain(&order[..index])
+            .find(|thread| !matches!(section(thread, now), Section::Settled | Section::Snoozed))
+            .map(|thread| thread.id.clone())
+    }
+
     fn remove_project(&mut self, id: &ProjectId) {
         self.projects.retain(|project| &project.id != id);
     }
@@ -502,6 +524,41 @@ mod tests {
             shell.step_thread(None, 1, "nothing", Shelves::default(), now()),
             None
         );
+    }
+
+    #[test]
+    fn settling_moves_on_to_the_next_thread_still_open() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let mut third = shell.threads[0].clone();
+        third.id = ThreadId("third".into());
+        shell.threads.push(third);
+        // Listed newest first: third, second, first.
+        for (thread, at) in shell.threads.iter_mut().zip(["01", "02", "03"]) {
+            thread.updated_at = format!("2026-11-30T{at}:00:00.000Z");
+        }
+        let ids: Vec<ThreadId> = shell
+            .threads
+            .iter()
+            .map(|thread| thread.id.clone())
+            .collect();
+        let (first, second, third) = (&ids[0], &ids[1], &ids[2]);
+        let shown = Shelves {
+            snoozed: true,
+            settled: true,
+        };
+        assert_eq!(
+            shell.after_settling(second, "", shown, now()),
+            Some(first.clone())
+        );
+        // A settled thread is passed over, and the list wraps round.
+        shell.threads[0].settled_override = Some(SettledOverride::Settled);
+        assert_eq!(
+            shell.after_settling(second, "", shown, now()),
+            Some(third.clone())
+        );
+        shell.threads[2].settled_override = Some(SettledOverride::Settled);
+        assert_eq!(shell.after_settling(second, "", shown, now()), None);
     }
 
     #[test]
