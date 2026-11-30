@@ -169,6 +169,14 @@ pub enum Command {
         run_id: RunId,
         text: String,
     },
+    /// Sends a queued message into the run under way, instead of after it.
+    #[serde(rename = "queued-message.promote-to-steer", rename_all = "camelCase")]
+    QueuedMessagePromoteToSteer {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        queued_run_id: RunId,
+        target_run_id: RunId,
+    },
     /// Drops a message waiting in the queue, with the run it would start.
     #[serde(rename = "queued-run.cancel", rename_all = "camelCase")]
     QueuedRunCancel {

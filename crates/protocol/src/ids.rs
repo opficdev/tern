@@ -35,4 +35,6 @@ string_id!(
     NodeId,
     TurnItemId,
     CommandId,
+    ProviderSessionId,
+    ProviderThreadId,
 );

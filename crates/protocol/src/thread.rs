@@ -9,7 +9,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::ids::{MessageId, NodeId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId};
+use crate::ids::{
+    MessageId, NodeId, ProviderSessionId, ProviderThreadId, RunAttemptId, RunId, RuntimeRequestId,
+    ThreadId, TurnItemId,
+};
 
 /// Streams [`ThreadStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
@@ -118,6 +121,16 @@ pub enum ThreadChange {
     RuntimeRequest(RuntimeRequest),
     /// `message.updated`.
     Message(ConversationMessage),
+    /// `thread.metadata-updated`.
+    Thread(AppThread),
+    /// `provider-session.attached` and `provider-session.updated`.
+    ProviderSession(ProviderSession),
+    /// `provider-session.detached`.
+    ProviderSessionDetached(ProviderSessionDetached),
+    /// `provider-thread.updated`.
+    ProviderThread(ProviderThread),
+    /// `provider-turn.updated`.
+    ProviderTurn(ProviderTurn),
     /// An event tern does not act on, or one a newer server added.
     Other,
 }
@@ -147,6 +160,15 @@ impl<'de> Deserialize<'de> for ThreadEvent {
             "turn-item.updated" => ThreadChange::TurnItem(entity(raw.payload)?),
             "runtime-request.updated" => ThreadChange::RuntimeRequest(entity(raw.payload)?),
             "message.updated" => ThreadChange::Message(entity(raw.payload)?),
+            "thread.metadata-updated" => ThreadChange::Thread(entity(raw.payload)?),
+            "provider-session.attached" | "provider-session.updated" => {
+                ThreadChange::ProviderSession(entity(raw.payload)?)
+            }
+            "provider-session.detached" => {
+                ThreadChange::ProviderSessionDetached(entity(raw.payload)?)
+            }
+            "provider-thread.updated" => ThreadChange::ProviderThread(entity(raw.payload)?),
+            "provider-turn.updated" => ThreadChange::ProviderTurn(entity(raw.payload)?),
             _ => ThreadChange::Other,
         };
         Ok(Self {
@@ -172,11 +194,100 @@ pub struct ThreadProjection {
     /// The conversation in display order. It can also hold items inherited
     /// from the thread this one was forked from.
     pub visible_turn_items: Vec<ProjectedTurnItem>,
+    /// The provider sessions the thread ran in, with what they can do.
+    #[serde(default)]
+    pub provider_sessions: Vec<ProviderSession>,
+    /// The provider's own threads behind this one.
+    #[serde(default)]
+    pub provider_threads: Vec<ProviderThread>,
+    /// The provider's own turns behind the runs.
+    #[serde(default)]
+    pub provider_turns: Vec<ProviderTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppThread {
     pub id: ThreadId,
+    /// The provider thread new runs go to, once there is one.
+    #[serde(default)]
+    pub active_provider_thread_id: Option<ProviderThreadId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSession {
+    pub id: ProviderSessionId,
+    /// Such as `ready`, `stopped` or `error`.
+    pub status: String,
+    pub capabilities: ProviderCapabilities,
+}
+
+/// What a provider can do. Only the parts tern acts on are here.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ProviderCapabilities {
+    #[serde(default)]
+    pub turns: TurnCapabilities,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnCapabilities {
+    /// New input can join a turn while it runs.
+    #[serde(default)]
+    pub supports_active_steering: bool,
+    #[serde(default)]
+    pub supports_interrupt: bool,
+    /// New input can join by interrupting the turn and starting it again.
+    #[serde(default)]
+    pub supports_steering_by_interrupt_restart: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderThread {
+    pub id: ProviderThreadId,
+    #[serde(default)]
+    pub app_thread_id: Option<ThreadId>,
+    #[serde(default)]
+    pub provider_session_id: Option<ProviderSessionId>,
+    /// Such as `not_loaded` or `active`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub first_run_ordinal: Option<u64>,
+    #[serde(default)]
+    pub native_thread_ref: Option<Value>,
+}
+
+impl ProviderThread {
+    /// A provider thread made for a queued run that has not started: the
+    /// thread does not move to it yet.
+    ///
+    /// Ported from `isQueuedProviderThreadPlaceholder` in
+    /// `upstream/packages/contracts/src/orchestrationV2.ts`.
+    pub fn is_queued_placeholder(&self) -> bool {
+        self.status == "not_loaded"
+            && self.first_run_ordinal.is_none()
+            && self.native_thread_ref.is_none()
+            && self.provider_session_id.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSessionDetached {
+    pub provider_session_id: ProviderSessionId,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTurn {
+    pub id: String,
+    #[serde(default)]
+    pub run_attempt_id: Option<RunAttemptId>,
+    /// Such as `running` or `completed`.
+    pub status: String,
 }
 
 /// One turn: the work a user message starts.
@@ -197,6 +308,16 @@ pub struct Run {
     /// does after a stop.
     #[serde(default)]
     pub queue_held: bool,
+    /// The provider thread the run goes to, once known.
+    #[serde(default)]
+    pub provider_thread_id: Option<ProviderThreadId>,
+    /// The attempt under way, while one is.
+    #[serde(default)]
+    pub active_attempt_id: Option<RunAttemptId>,
+    /// Whether the run starts the provider afresh, without the conversation so
+    /// far. Such a run cannot join another.
+    #[serde(default)]
+    pub fresh_context: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

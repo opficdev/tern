@@ -239,6 +239,18 @@ pub fn edit_queued(
     })
 }
 
+/// The command that sends a queued message into the run under way, or `None`
+/// when that run cannot take it.
+pub fn steer_queued(thread: ThreadId, message: &crate::QueuedMessage<'_>) -> Option<Command> {
+    let target = message.steer_into?;
+    Some(Command::QueuedMessagePromoteToSteer {
+        command_id: new_id(),
+        thread_id: thread,
+        queued_run_id: message.run.clone(),
+        target_run_id: target.clone(),
+    })
+}
+
 /// The command that drops a queued message before its run starts.
 pub fn cancel_queued(thread: ThreadId, run: RunId) -> Command {
     Command::QueuedRunCancel {
@@ -324,6 +336,7 @@ mod tests {
             run: &run,
             text: "old",
             attachments,
+            steer_into: None,
         };
         assert_eq!(edit_queued(thread(), &queued(false), "old"), None);
         assert_eq!(edit_queued(thread(), &queued(false), " \n "), None);

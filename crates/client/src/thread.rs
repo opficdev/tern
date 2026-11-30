@@ -9,10 +9,10 @@ use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 
 use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
-    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, ResponseCapabilityKind, Run,
-    RunAttempt, RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus,
-    ThreadChange, ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent,
-    TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
+    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, ProviderSession,
+    ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus, RuntimeRequestKind,
+    RuntimeRequestStatus, ThreadChange, ThreadProjection, ThreadStreamItem, TurnItem,
+    TurnItemContent, TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -59,6 +59,9 @@ pub struct QueuedMessage<'a> {
     pub text: &'a str,
     /// Whether it carries attachments, such as images.
     pub attachments: bool,
+    /// The run under way it can join now instead of waiting, when the
+    /// provider can take it.
+    pub steer_into: Option<&'a RunId>,
 }
 
 /// An approval the provider waits on.
@@ -146,6 +149,7 @@ impl Thread {
         let Some(projection) = &self.projection else {
             return Vec::new();
         };
+        let steer_target = steer_target(projection);
         let mut queued: Vec<((u64, u64), QueuedMessage<'_>)> = projection
             .messages
             .iter()
@@ -163,6 +167,7 @@ impl Thread {
                         run: &run.id,
                         text: &message.text,
                         attachments: !message.attachments.is_empty(),
+                        steer_into: steer_target.filter(|_| !run.fresh_context),
                     },
                 ))
             })
@@ -372,7 +377,117 @@ fn apply_change(projection: &mut ThreadProjection, change: ThreadChange) -> bool
             });
             true
         }
+        ThreadChange::Thread(thread) => {
+            projection.thread = thread;
+            true
+        }
+        ThreadChange::ProviderSession(session) => {
+            upsert(&mut projection.provider_sessions, session, |session| {
+                &session.id
+            });
+            true
+        }
+        ThreadChange::ProviderSessionDetached(detached) => {
+            projection
+                .provider_sessions
+                .retain(|session| session.id != detached.provider_session_id);
+            true
+        }
+        ThreadChange::ProviderThread(provider_thread) => {
+            // The thread moves to a provider thread once one really serves it.
+            if provider_thread.app_thread_id.as_ref() == Some(&projection.thread.id)
+                && !provider_thread.is_queued_placeholder()
+            {
+                projection.thread.active_provider_thread_id = Some(provider_thread.id.clone());
+            }
+            upsert(
+                &mut projection.provider_threads,
+                provider_thread,
+                |thread| &thread.id,
+            );
+            true
+        }
+        ThreadChange::ProviderTurn(turn) => {
+            upsert(&mut projection.provider_turns, turn, |turn| &turn.id);
+            true
+        }
         ThreadChange::Other => false,
+    }
+}
+
+/// The run under way a queued message can join now, if any.
+///
+/// Ported from `deriveThreadQueueWorkflowState` in
+/// `upstream/packages/client-runtime/src/state/threadWorkflows.ts`, short of
+/// compaction, which tern does not start.
+fn steer_target(projection: &ThreadProjection) -> Option<&RunId> {
+    let active = projection.runs.iter().rev().find(|run| {
+        matches!(
+            run.status,
+            RunStatus::Preparing | RunStatus::Starting | RunStatus::Running | RunStatus::Waiting
+        )
+    })?;
+    // The server refuses to steer into a run that Stop has reached.
+    let stop_requested = projection
+        .turn_items
+        .iter()
+        .any(|item| item.run_id.as_ref() == Some(&active.id) && is_interrupt_request(item));
+    if stop_requested {
+        return None;
+    }
+    let turns = provider_session(projection, active).map(|session| &session.capabilities.turns);
+    let can_steer = turns.is_some_and(|turns| {
+        turns.supports_active_steering
+            || (turns.supports_interrupt && turns.supports_steering_by_interrupt_restart)
+    });
+    let steerable_turn = active.status == RunStatus::Running
+        && active.active_attempt_id.as_ref().is_some_and(|attempt| {
+            projection.provider_turns.iter().any(|turn| {
+                turn.run_attempt_id.as_ref() == Some(attempt) && turn.status == "running"
+            })
+        });
+    let starting = matches!(active.status, RunStatus::Preparing | RunStatus::Starting);
+    // Before the session attaches, a steer can wait for its provider turn.
+    let allowed = (starting && (turns.is_none() || can_steer)) || (steerable_turn && can_steer);
+    allowed.then_some(&active.id)
+}
+
+/// The provider session serving `active`, or else the thread's latest live
+/// one.
+///
+/// Ported from `resolveThreadProviderSession` in
+/// `upstream/packages/client-runtime/src/state/threadWorkflows.ts`.
+fn provider_session<'a>(
+    projection: &'a ThreadProjection,
+    active: &Run,
+) -> Option<&'a ProviderSession> {
+    let provider_thread_id = active
+        .provider_thread_id
+        .as_ref()
+        .or(projection.thread.active_provider_thread_id.as_ref());
+    let provider_thread = provider_thread_id
+        .and_then(|id| {
+            projection
+                .provider_threads
+                .iter()
+                .find(|thread| &thread.id == id)
+        })
+        .or_else(|| {
+            projection.provider_threads.iter().find(|thread| {
+                thread.app_thread_id.as_ref() == Some(&projection.thread.id)
+                    && thread.provider_session_id.is_some()
+            })
+        });
+    match provider_thread.and_then(|thread| thread.provider_session_id.as_ref()) {
+        Some(id) => projection
+            .provider_sessions
+            .iter()
+            .find(|session| &session.id == id),
+        None => projection
+            .provider_sessions
+            .iter()
+            .rev()
+            .find(|session| session.status != "stopped" && session.status != "error"),
     }
 }
 
@@ -544,6 +659,9 @@ mod tests {
     use tern_protocol::rpc::{ServerMessage, decode_frame};
     use tern_protocol::thread::ThreadEvent;
     use tern_protocol::thread::TurnItemStatus;
+    use tern_protocol::thread::{
+        ProviderCapabilities, ProviderThread, ProviderTurn, TurnCapabilities,
+    };
 
     /// The frames `tern-protocol` records from an upstream server: a thread
     /// that takes one message and answers with a turn that waits for an
@@ -846,6 +964,118 @@ mod tests {
             .map(|message| message.text)
             .collect();
         assert_eq!(texts, ["sent 3", "sent 2"]);
+    }
+
+    /// The recorded thread with a run under way in a provider session that
+    /// steers as `turns` says, and one message queued behind it.
+    fn running_with_queue(turns: TurnCapabilities) -> Thread {
+        use tern_protocol::ids::{MessageId, ProviderSessionId, ProviderThreadId};
+        let mut thread = recorded_thread();
+        let projection = thread.projection.as_mut().unwrap();
+        let attempt = projection.attempts[0].id.clone();
+        let mut active = projection.runs[0].clone();
+        active.id = RunId("active".into());
+        active.ordinal = 2;
+        active.status = RunStatus::Running;
+        active.active_attempt_id = Some(attempt.clone());
+        active.provider_thread_id = None;
+        let mut queued = active.clone();
+        queued.id = RunId("queued".into());
+        queued.ordinal = 3;
+        queued.status = RunStatus::Queued;
+        queued.active_attempt_id = None;
+        projection.runs.extend([active, queued]);
+        let mut message = projection.messages[0].clone();
+        message.id = MessageId("queued-message".into());
+        message.run_id = Some(RunId("queued".into()));
+        projection.messages.push(message);
+        let session = ProviderSessionId("session".into());
+        projection.thread.active_provider_thread_id = Some(ProviderThreadId("provider".into()));
+        projection.provider_threads = vec![ProviderThread {
+            id: ProviderThreadId("provider".into()),
+            app_thread_id: Some(projection.thread.id.clone()),
+            provider_session_id: Some(session.clone()),
+            status: "active".into(),
+            first_run_ordinal: Some(1),
+            native_thread_ref: None,
+        }];
+        projection.provider_sessions = vec![ProviderSession {
+            id: session,
+            status: "ready".into(),
+            capabilities: ProviderCapabilities { turns },
+        }];
+        projection.provider_turns = vec![ProviderTurn {
+            id: "turn".into(),
+            run_attempt_id: Some(attempt),
+            status: "running".into(),
+        }];
+        thread
+    }
+
+    fn steer_into(thread: &Thread) -> Option<RunId> {
+        let queued = thread.queued_messages();
+        assert_eq!(queued.len(), 1);
+        queued[0].steer_into.cloned()
+    }
+
+    fn restarts() -> TurnCapabilities {
+        TurnCapabilities {
+            supports_active_steering: false,
+            supports_interrupt: true,
+            supports_steering_by_interrupt_restart: true,
+        }
+    }
+
+    #[test]
+    fn a_queued_message_joins_a_running_turn_the_provider_can_steer() {
+        let active = Some(RunId("active".into()));
+        assert_eq!(steer_into(&running_with_queue(restarts())), active);
+        let cannot = TurnCapabilities {
+            supports_steering_by_interrupt_restart: false,
+            ..restarts()
+        };
+        assert_eq!(steer_into(&running_with_queue(cannot)), None);
+    }
+
+    #[test]
+    fn a_stopped_run_or_a_fresh_start_cannot_be_joined() {
+        let mut stopped = running_with_queue(restarts());
+        let projection = stopped.projection.as_mut().unwrap();
+        let mut request = projection.turn_items[0].clone();
+        request.id = TurnItemId("interrupt".into());
+        request.run_id = Some(RunId("active".into()));
+        request.content = TurnItemContent::RunInterruptRequest;
+        projection.turn_items.push(request);
+        assert_eq!(steer_into(&stopped), None);
+
+        let mut fresh = running_with_queue(restarts());
+        let projection = fresh.projection.as_mut().unwrap();
+        projection.runs.last_mut().unwrap().fresh_context = true;
+        assert_eq!(steer_into(&fresh), None);
+    }
+
+    #[test]
+    fn a_starting_run_takes_a_steer_before_its_session_attaches() {
+        let mut starting = running_with_queue(restarts());
+        let projection = starting.projection.as_mut().unwrap();
+        projection.provider_sessions.clear();
+        projection.provider_turns.clear();
+        let active = projection
+            .runs
+            .iter_mut()
+            .find(|run| run.id.0 == "active")
+            .unwrap();
+        active.status = RunStatus::Starting;
+        assert_eq!(steer_into(&starting), Some(RunId("active".into())));
+        // Running without a provider turn to join, it cannot.
+        let projection = starting.projection.as_mut().unwrap();
+        let active = projection
+            .runs
+            .iter_mut()
+            .find(|run| run.id.0 == "active")
+            .unwrap();
+        active.status = RunStatus::Running;
+        assert_eq!(steer_into(&starting), None);
     }
 
     #[test]

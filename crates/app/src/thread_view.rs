@@ -590,6 +590,21 @@ impl ThreadView {
         }
     }
 
+    fn steer_queued(&mut self, run: &RunId, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        let queued = self.thread.queued_messages();
+        let Some(message) = queued.iter().find(|message| message.run == run) else {
+            return;
+        };
+        if let Some(steer) = command::steer_queued(thread, message) {
+            self.command_error = None;
+            cx.emit(ThreadViewEvent::Dispatch(steer));
+            cx.notify();
+        }
+    }
+
     fn cancel_queued(&mut self, run: RunId, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;
@@ -945,6 +960,19 @@ impl ThreadView {
                                         .join(" "),
                                 )),
                         )
+                        .when(message.steer_into.is_some(), |this| {
+                            let run = run.clone();
+                            this.child(
+                                Button::new(SharedString::from(format!("steer-{}", run.as_str())))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Send now")
+                                    .tooltip("Send this message into the run under way")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.steer_queued(&run, cx)
+                                    })),
+                            )
+                        })
                         .child({
                             let run = run.clone();
                             Button::new(SharedString::from(format!("edit-{}", run.as_str())))
