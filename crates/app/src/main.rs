@@ -24,6 +24,7 @@ mod thread_view;
 mod user_notifications;
 mod window_state;
 mod workspace;
+mod xcode;
 
 use gpui_kit::*;
 use tern_client::Endpoint;

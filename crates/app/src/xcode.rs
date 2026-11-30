@@ -1,0 +1,163 @@
+//! Finds the Xcode tern reads simulator art from, and checks one the user
+//! chose. Each call may run a program or read the disk, so call them off the
+//! UI thread.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use gpui_kit::{App, Global, PathPromptOptions};
+use tern_client::xcode::{chrome_dirs, pick_developer_dir, xcode_app};
+
+use crate::prefs;
+
+/// The developer folder of the Xcode to use: the one the user chose, else
+/// `DEVELOPER_DIR`, else the one `xcode-select` chose.
+pub fn developer_dir(chosen: Option<&str>) -> Option<PathBuf> {
+    let environment = std::env::var("DEVELOPER_DIR").ok();
+    pick_developer_dir(chosen, environment.as_deref(), || {
+        let output = Command::new("xcode-select").arg("-p").output().ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8(output.stdout).ok())?
+    })
+}
+
+/// What a check of an Xcode found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XcodeCheck {
+    /// An Xcode, and how many device frames it installed.
+    Found {
+        app: PathBuf,
+        version: String,
+        frames: usize,
+    },
+    /// An Xcode that installed no device frames.
+    NoFrames { app: PathBuf },
+    /// A path that is not an Xcode app.
+    NotXcode(PathBuf),
+    /// No Xcode is chosen, and none is selected on this Mac.
+    Missing,
+}
+
+impl XcodeCheck {
+    /// Whether tern can use it.
+    pub fn is_xcode(&self) -> bool {
+        matches!(self, XcodeCheck::Found { .. } | XcodeCheck::NoFrames { .. })
+    }
+}
+
+/// Checks the Xcode with `developer_dir`.
+pub fn check(developer_dir: Option<&Path>) -> XcodeCheck {
+    let Some(developer_dir) = developer_dir else {
+        return XcodeCheck::Missing;
+    };
+    let app = xcode_app(developer_dir).filter(|_| developer_dir.join("usr/bin/simctl").is_file());
+    let Some(app) = app else {
+        return XcodeCheck::NotXcode(developer_dir.to_path_buf());
+    };
+    let frames = chrome_dirs(developer_dir)
+        .iter()
+        .map(|dir| {
+            std::fs::read_dir(dir)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|entry| {
+                            entry
+                                .path()
+                                .extension()
+                                .is_some_and(|extension| extension == "devicechrome")
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        })
+        .find(|count| *count > 0);
+    match frames {
+        Some(frames) => XcodeCheck::Found {
+            version: version(&app).unwrap_or_default(),
+            app,
+            frames,
+        },
+        None => XcodeCheck::NoFrames { app },
+    }
+}
+
+/// The version an Xcode app gives, such as `26.2`.
+fn version(app: &Path) -> Option<String> {
+    let plist = app.join("Contents/Info.plist");
+    let output = Command::new("plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(&plist)
+        .output()
+        .ok()?;
+    let version = String::from_utf8(output.stdout).ok()?;
+    let version = version.trim();
+    (output.status.success() && !version.is_empty()).then(|| version.to_owned())
+}
+
+/// What the last check of the Xcode setting found, or `None` while one runs.
+/// The settings page shows it.
+#[derive(Default)]
+pub struct XcodeStatus(pub Option<XcodeCheck>);
+
+impl Global for XcodeStatus {}
+
+/// Checks the Xcode the setting names, or finds one, and shows what it
+/// found.
+pub fn refresh(cx: &mut App) {
+    let chosen = prefs::get(cx).xcode_path;
+    show(chosen, false, cx);
+}
+
+/// Uses the Xcode at `path`, or finds one when `None`. A path that is not an
+/// Xcode app is not kept, and the settings say so.
+pub fn apply(path: Option<String>, cx: &mut App) {
+    show(path, true, cx);
+}
+
+/// Asks for an Xcode app in macOS's picker, and uses it.
+pub fn choose(cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        // An app is a folder macOS shows as a file.
+        files: true,
+        directories: true,
+        multiple: false,
+        prompt: Some(
+            crate::l10n::t(cx)
+                .choose_ellipsis
+                .trim_end_matches('…')
+                .into(),
+        ),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        if let Some(path) = paths.into_iter().next() {
+            cx.update(|cx| apply(Some(path.to_string_lossy().into_owned()), cx));
+        }
+    })
+    .detach();
+}
+
+fn show(path: Option<String>, keep: bool, cx: &mut App) {
+    cx.set_global(XcodeStatus(None));
+    let checked = cx.background_executor().spawn({
+        let path = path.clone();
+        async move { check(developer_dir(path.as_deref()).as_deref()) }
+    });
+    cx.spawn(async move |cx| {
+        let checked = checked.await;
+        cx.update(|cx| {
+            // Going back to automatic always holds, found or not.
+            let usable = path.is_none() || checked.is_xcode();
+            if keep && usable && prefs::get(cx).xcode_path != path {
+                prefs::set_xcode_path(path, cx);
+            }
+            cx.set_global(XcodeStatus(Some(checked)));
+        });
+    })
+    .detach();
+}

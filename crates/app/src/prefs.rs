@@ -45,6 +45,11 @@ pub struct Prefs {
     pub collapsed_groups: BTreeSet<String>,
     /// How wide the sidebar is, in whole pixels.
     pub sidebar_width: u16,
+    /// Whether the device panel draws the device's frame around its screen.
+    pub device_frame: bool,
+    /// The Xcode app the user chose to read simulator art from; `None` finds
+    /// it as `xcrun` does.
+    pub xcode_path: Option<String>,
 }
 
 impl Default for Prefs {
@@ -64,6 +69,8 @@ impl Default for Prefs {
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
             sidebar_width: width::DEFAULT as u16,
+            device_frame: true,
+            xcode_path: None,
         }
     }
 }
@@ -309,6 +316,13 @@ fn parse(text: &str) -> Prefs {
                 .and_then(serde_json::Value::as_f64)
                 .map(|width| width as f32),
         ) as u16,
+        device_frame: value
+            .get("deviceFrame")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        xcode_path: key("xcodePath")
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
     }
 }
 
@@ -367,6 +381,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
             "usageProvidersHidden",
             json!(prefs.usage_providers.hidden()),
         ),
+        ("deviceFrame", json!(prefs.device_frame)),
     ];
     for (name, value) in fields {
         object.insert(name.to_owned(), value);
@@ -379,6 +394,10 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
     match width::stored(f32::from(prefs.sidebar_width)) {
         Some(width) => object.insert("sidebarWidth".to_owned(), json!(width)),
         None => object.remove("sidebarWidth"),
+    };
+    match &prefs.xcode_path {
+        Some(path) => object.insert("xcodePath".to_owned(), json!(path)),
+        None => object.remove("xcodePath"),
     };
     serde_json::Value::Object(object).to_string()
 }
@@ -414,6 +433,18 @@ pub fn set_notifications(on: bool, cx: &mut App) {
 /// Shows or hides the status bar, and keeps it for the next launch.
 pub fn set_status_bar(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.status_bar = on);
+}
+
+/// Shows or hides the device's frame in the device panel, and keeps it for
+/// the next launch.
+pub fn set_device_frame(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.device_frame = on);
+}
+
+/// Sets the Xcode to read simulator art from, or `None` to find it as
+/// `xcrun` does, and keeps it for the next launch.
+pub fn set_xcode_path(path: Option<String>, cx: &mut App) {
+    update(cx, |prefs| prefs.xcode_path = path);
 }
 
 /// Shows or hides a provider's usage in the status bar, and keeps it for the
@@ -562,7 +593,8 @@ mod tests {
         let prefs = parse(
             r#"{"openFilesWith": "vim", "appearance": "sepia", "language": "fr",
                 "notifications": "yes", "chatWidth": "huge", "textSize": 40,
-                "panelWidth": 20, "statusBar": "no"}"#,
+                "panelWidth": 20, "statusBar": "no", "deviceFrame": 1,
+                "xcodePath": ""}"#,
         );
         assert_eq!(prefs, Prefs::default());
         assert_eq!(parse(r#"{"textSize": 15.5}"#).text_size, TextSize::DEFAULT);
@@ -582,6 +614,8 @@ mod tests {
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
+            device_frame: false,
+            xcode_path: Some("/Applications/Xcode-beta.app".into()),
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), &prefs);
@@ -591,5 +625,13 @@ mod tests {
         // A file that is not an object is replaced.
         assert_eq!(parse(&merged(Some("[]"), &prefs)), prefs);
         assert_eq!(parse(&merged(None, &prefs)), prefs);
+        // Going back to finding Xcode leaves no path behind.
+        let automatic = Prefs {
+            xcode_path: None,
+            ..prefs.clone()
+        };
+        let text = merged(Some(&text), &automatic);
+        assert!(!text.contains("xcodePath"));
+        assert_eq!(parse(&text), automatic);
     }
 }

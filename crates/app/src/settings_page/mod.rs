@@ -25,6 +25,7 @@ use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use crate::l10n::{Strings, t};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::workspace::{self, ServerSettingsShown};
+use crate::xcode::XcodeCheck;
 use search::Searchable;
 
 /// The page's key context, where Esc goes back to the app.
@@ -36,6 +37,7 @@ enum Section {
     Sidebar,
     Files,
     Notifications,
+    Devices,
     Ai,
     Shortcuts,
 }
@@ -56,17 +58,20 @@ enum Item {
     Row(RowItem),
     OpenFiles,
     Notifications,
+    DeviceFrame,
+    Xcode,
     Suggestions,
     /// The shortcut at this index of [`shortcuts`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 7] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
         Section::Notifications,
+        Section::Devices,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -77,6 +82,7 @@ impl Section {
             Section::Sidebar => t.section_sidebar,
             Section::Files => t.section_files,
             Section::Notifications => t.section_notifications,
+            Section::Devices => t.section_devices,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -88,6 +94,7 @@ impl Section {
             Section::Sidebar => t.section_sidebar_help,
             Section::Files => t.section_files_help,
             Section::Notifications => t.section_notifications_help,
+            Section::Devices => t.section_devices_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -115,6 +122,7 @@ impl Section {
             .collect(),
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
+            Section::Devices => vec![Item::DeviceFrame, Item::Xcode],
             Section::Ai => vec![Item::Suggestions],
             Section::Shortcuts => (0..shortcuts).map(Item::Shortcut).collect(),
         }
@@ -131,6 +139,7 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::Sidebar,
                 Section::Files,
                 Section::Notifications,
+                Section::Devices,
             ],
         ),
         (t.group_server, &[Section::Ai]),
@@ -200,6 +209,16 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_notifications,
             t.setting_notifications_help,
             t.setting_notifications_keywords,
+        ],
+        Item::DeviceFrame => [
+            t.setting_device_frame,
+            t.setting_device_frame_help,
+            t.setting_device_frame_keywords,
+        ],
+        Item::Xcode => [
+            t.setting_xcode,
+            t.setting_xcode_help,
+            t.setting_xcode_keywords,
         ],
         Item::Suggestions => [
             t.setting_suggestions,
@@ -280,9 +299,11 @@ pub enum SettingsEvent {
 pub struct SettingsPage {
     focus_handle: FocusHandle,
     search: Entity<InputState>,
+    /// The Xcode path the user types, empty for automatic.
+    xcode: Entity<InputState>,
     /// The section the user chose, shown while the search finds it.
     chosen: Section,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 5],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -297,18 +318,44 @@ impl SettingsPage {
         });
         // A setting changed from a menu shows here at once, in its language.
         let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            let placeholder = t(cx).settings_search;
+            let t = t(cx);
             this.search.update(cx, |search, cx| {
-                search.set_placeholder(placeholder, window, cx)
+                search.set_placeholder(t.settings_search, window, cx)
+            });
+            // An Xcode chosen in the picker or the device panel shows here,
+            // unless the user is typing one.
+            let path = prefs::get(cx).xcode_path.unwrap_or_default();
+            this.xcode.update(cx, |xcode, cx| {
+                xcode.set_placeholder(t.xcode_automatic, window, cx);
+                if !xcode.focus_handle(cx).is_focused(window) && xcode.value() != path {
+                    xcode.set_value(path, window, cx);
+                }
             });
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
+        let xcode = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(cx).xcode_automatic)
+                .default_value(prefs::get(cx).xcode_path.unwrap_or_default())
+        });
+        let editing = cx.subscribe(&xcode, |_, input, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } | InputEvent::Blur = event {
+                let typed = input.read(cx).value().trim().to_owned();
+                let path = (!typed.is_empty()).then_some(typed);
+                if path != prefs::get(cx).xcode_path {
+                    crate::xcode::apply(path, cx);
+                }
+            }
+        });
+        let checked = cx.observe_global::<crate::xcode::XcodeStatus>(|_, cx| cx.notify());
+        crate::xcode::refresh(cx);
         Self {
             focus_handle: cx.focus_handle(),
             search,
+            xcode,
             chosen: Section::Appearance,
-            _changes: [typing, prefs, server],
+            _changes: [typing, prefs, server, editing, checked],
         }
     }
 
@@ -545,6 +592,16 @@ impl SettingsPage {
                     crate::set_menus(cx);
                 })
                 .into_any_element(),
+            // The frame comes from Xcode, so it waits for one with frames.
+            Item::DeviceFrame => Switch::new("device-frame")
+                .checked(prefs.device_frame)
+                .disabled(!matches!(
+                    cx.try_global::<crate::xcode::XcodeStatus>(),
+                    Some(crate::xcode::XcodeStatus(Some(XcodeCheck::Found { .. })))
+                ))
+                .on_change(|on, _, cx| prefs::set_device_frame(*on, cx))
+                .into_any_element(),
+            Item::Xcode => return self.render_xcode(label, help, cx),
             Item::Notifications => Switch::new("notifications")
                 .checked(prefs.notifications)
                 .on_change(|on, _, cx| {
@@ -596,6 +653,82 @@ impl SettingsPage {
             }
         };
         row(label, Some(help), control, cx)
+    }
+
+    /// The Xcode path: a field to type it in, a picker, a way back to
+    /// automatic, and what tern found there.
+    fn render_xcode(&self, label: &'static str, help: &'static str, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let automatic = prefs::get(cx).xcode_path.is_none();
+        let status = cx
+            .try_global::<crate::xcode::XcodeStatus>()
+            .and_then(|status| status.0.clone());
+        let shown = |path: &std::path::Path| path.display().to_string();
+        let (status, failed) = match &status {
+            None => (t.xcode_checking.to_owned(), false),
+            Some(XcodeCheck::Found {
+                app,
+                version,
+                frames,
+            }) => ((t.xcode_found)(version, &shown(app), *frames), false),
+            Some(XcodeCheck::NoFrames { app }) => ((t.xcode_no_frames)(&shown(app)), true),
+            Some(XcodeCheck::NotXcode(path)) => ((t.xcode_not_xcode)(&shown(path)), true),
+            Some(XcodeCheck::Missing) => (t.xcode_missing.to_owned(), true),
+        };
+        v_flex()
+            .w_full()
+            .gap_2()
+            .py_3()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(div().text_sm().font_medium().child(label))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(help),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.xcode).small()),
+                    )
+                    .child(
+                        Button::new("choose-xcode")
+                            .small()
+                            .outline()
+                            .label(t.choose_ellipsis)
+                            .on_click(|_, _, cx| crate::xcode::choose(cx)),
+                    )
+                    .child(
+                        Button::new("automatic-xcode")
+                            .small()
+                            .ghost()
+                            .label(t.reset_to_automatic)
+                            .disabled(automatic)
+                            .on_click(|_, _, cx| crate::xcode::apply(None, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if failed {
+                        theme.danger
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .child(status),
+            )
+            .into_any_element()
     }
 }
 

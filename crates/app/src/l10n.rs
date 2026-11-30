@@ -426,6 +426,23 @@ pub struct Strings {
     pub rotate: &'static str,
     pub fold: &'static str,
     pub unfold: &'static str,
+    pub section_devices: &'static str,
+    pub section_devices_help: &'static str,
+    pub setting_device_frame: &'static str,
+    pub setting_device_frame_help: &'static str,
+    pub setting_device_frame_keywords: &'static str,
+    pub setting_xcode: &'static str,
+    pub setting_xcode_help: &'static str,
+    pub setting_xcode_keywords: &'static str,
+    pub xcode_automatic: &'static str,
+    pub choose_ellipsis: &'static str,
+    pub reset_to_automatic: &'static str,
+    pub xcode_checking: &'static str,
+    /// Xcode's version and app, and how many device frames it installed.
+    pub xcode_found: fn(&str, &str, usize) -> String,
+    pub xcode_no_frames: fn(&str) -> String,
+    pub xcode_not_xcode: fn(&str) -> String,
+    pub xcode_missing: &'static str,
 
     // Notifications.
     pub thread_completed: &'static str,
@@ -952,6 +969,33 @@ pub static EN: Strings = Strings {
     rotate: "Rotate",
     fold: "Fold",
     unfold: "Unfold",
+    section_devices: "Devices",
+    section_devices_help: "Simulators in the device panel",
+    setting_device_frame: "Device frame",
+    setting_device_frame_help: "Draw the device's bezel around the simulator's screen, from the device frames Xcode installs.",
+    setting_device_frame_keywords: "bezel chrome simulator",
+    setting_xcode: "Xcode",
+    setting_xcode_help: "The Xcode device frames come from. Automatic uses the one xcode-select chose.",
+    setting_xcode_keywords: "xcode-select developer dir path simulator frame",
+    xcode_automatic: "Automatic",
+    choose_ellipsis: "Choose…",
+    reset_to_automatic: "Reset to Automatic",
+    xcode_checking: "Looking for Xcode…",
+    xcode_found: |version, app, frames| {
+        let frames = if frames == 1 {
+            "1 device frame".to_owned()
+        } else {
+            format!("{frames} device frames")
+        };
+        format!("Xcode {version} at {app}, {frames}")
+    },
+    xcode_no_frames: |app| {
+        format!(
+            "{app} has installed no device frames. Open Xcode once to install its simulator components."
+        )
+    },
+    xcode_not_xcode: |path| format!("{path} is not an Xcode app."),
+    xcode_missing: "No Xcode found. Choose one to draw device frames.",
 
     thread_completed: "Thread completed",
     approval_needed: "Approval needed",
@@ -1559,6 +1603,26 @@ pub static KO: Strings = Strings {
     rotate: "회전",
     fold: "접기",
     unfold: "펼치기",
+    section_devices: "기기",
+    section_devices_help: "기기 패널의 시뮬레이터",
+    setting_device_frame: "기기 프레임",
+    setting_device_frame_help: "Xcode가 설치한 기기 프레임으로 시뮬레이터 화면 둘레에 기기 테두리를 그려요.",
+    setting_device_frame_keywords: "베젤 테두리 bezel chrome simulator",
+    setting_xcode: "Xcode",
+    setting_xcode_help: "기기 프레임을 읽어 올 Xcode예요. 자동이면 xcode-select가 고른 Xcode를 써요.",
+    setting_xcode_keywords: "xcode-select 개발자 경로 시뮬레이터 프레임",
+    xcode_automatic: "자동",
+    choose_ellipsis: "선택…",
+    reset_to_automatic: "자동으로 되돌리기",
+    xcode_checking: "Xcode를 찾는 중…",
+    xcode_found: |version, app, frames| format!("{app}의 Xcode {version}, 기기 프레임 {frames}개"),
+    xcode_no_frames: |app| {
+        format!(
+            "{app}이(가) 설치한 기기 프레임이 없어요. Xcode를 한 번 열어 시뮬레이터 구성 요소를 설치해 주세요."
+        )
+    },
+    xcode_not_xcode: |path| format!("{path}은(는) Xcode 앱이 아니에요."),
+    xcode_missing: "Xcode를 찾지 못했어요. 기기 프레임을 그리려면 Xcode를 선택해 주세요.",
 
     thread_completed: "스레드 완료",
     approval_needed: "승인 필요",
