@@ -8,16 +8,20 @@ impl Workspace {
     /// view shows, with its settings.
     pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = t(cx);
+        // Room for the traffic lights, which full screen hides, so the bar's
+        // controls then sit at the left edge as in other full-screen apps.
+        let inset = if window.is_fullscreen() { 12. } else { 80. };
         // The settings page has a column of its own below, and no thread.
         if self.settings.is_some() {
             return TitleBar::new()
+                .pl(px(inset))
                 .child(
                     h_flex()
                         .size_full()
                         .child(
                             h_flex()
                                 .flex_none()
-                                .w(px(280. - 80.))
+                                .w(px(280. - inset))
                                 .child(div().text_sm().font_semibold().child("tern")),
                         )
                         .child(
@@ -60,7 +64,7 @@ impl Workspace {
         let left = h_flex()
             .flex_none()
             .when(!self.sidebar_hidden, |this| {
-                this.w(px(self.sidebar_width(window, cx) - 80.))
+                this.w(px(self.sidebar_width(window, cx) - inset))
             })
             .gap_1()
             .pr_2()
@@ -82,6 +86,7 @@ impl Workspace {
             .child(div().text_sm().font_semibold().child("tern"))
             .child(div().flex_1());
         TitleBar::new()
+            .pl(px(inset))
             .child(
                 h_flex().size_full().child(left).child(
                     h_flex()
