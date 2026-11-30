@@ -104,13 +104,20 @@ pub fn unpin_thread(thread: ThreadId) -> Command {
     }
 }
 
-pub fn visit(thread: ThreadId, visited_at: String, opened: bool) -> Command {
+/// Records that the user saw `thread`. `search_query` is the palette query
+/// that picked it, when it opened from search.
+pub fn visit(
+    thread: ThreadId,
+    visited_at: String,
+    opened: bool,
+    search_query: Option<String>,
+) -> Command {
     Command::ThreadVisit {
         command_id: new_id(),
         thread_id: thread,
         visited_at,
         opened,
-        search_query: None,
+        search_query,
     }
 }
 

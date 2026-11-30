@@ -707,7 +707,7 @@ impl Workspace {
             Visit::Send { visited_at, opened } => {
                 self._pending_visit = None;
                 if let Some(backend) = self.backend() {
-                    backend.dispatch(command::visit(thread.id, visited_at, opened));
+                    backend.dispatch(command::visit(thread.id, visited_at, opened, None));
                 }
             }
             Visit::Wait(delay) => {

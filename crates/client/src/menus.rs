@@ -27,7 +27,7 @@ pub fn read_mark(thread: &ThreadShell) -> ReadMark {
 /// Records that the user saw `thread` as it is now, which is what opening it
 /// does, without opening it.
 pub fn mark_read(thread: &ThreadShell) -> Command {
-    command::visit(thread.id.clone(), thread.updated_at.clone(), false)
+    command::visit(thread.id.clone(), thread.updated_at.clone(), false, None)
 }
 
 /// The folder `thread` works in: its worktree, else its project's folder.
