@@ -6585,6 +6585,7 @@ name = "tern"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
+ "serde_json",
  "tern-client",
  "tern-protocol",
  "tokio",

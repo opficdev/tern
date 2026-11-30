@@ -4,16 +4,19 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread};
+use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
+use tern_protocol::project::ProjectMutation;
 use tern_protocol::shell::ThreadShell;
 
 use crate::backend::{Backend, ConnectionStatus, Event};
@@ -29,6 +32,8 @@ pub struct Workspace {
     /// A thread the server started for us that the shell has not listed yet.
     /// It opens once it is listed.
     launched: Option<ThreadId>,
+    /// Why the last change the server refused failed.
+    error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
@@ -69,6 +74,7 @@ impl Workspace {
             selected: None,
             draft: None,
             launched: None,
+            error: None,
             thread_view,
             backend,
             _follow_backend: follow_backend,
@@ -114,6 +120,8 @@ impl Workspace {
                 self.open_launched(cx);
             }
             Event::CommandFailed(reason) => {
+                self.error = Some(reason.clone().into());
+                cx.notify();
                 self.thread_view
                     .update(cx, |view, cx| view.command_failed(reason, cx));
                 return;
@@ -134,6 +142,37 @@ impl Workspace {
             backend.open_thread(thread);
         }
         cx.notify();
+    }
+
+    /// Asks for a folder on this Mac and adds it as a project.
+    ///
+    /// The server works in the folder, so this fits a server on this Mac.
+    /// Picking a folder on a remote server needs its file browser, which tern
+    /// does not have yet.
+    fn pick_project(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let added = paths
+                    .first()
+                    .and_then(|folder| project::add(folder))
+                    .zip(this.backend.as_ref());
+                if let Some((mutation, backend)) = added {
+                    backend.mutate_project(mutation);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Shows an empty thread in `project` that its first message starts.
@@ -225,7 +264,7 @@ impl Workspace {
                         act(id.clone(), title.clone(), workspace.clone(), window, cx)
                     })
                 };
-                menu.item(action("Rename…", rename_dialog))
+                menu.item(action("Rename…", rename_thread_dialog))
                     .item(action("Archive", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::archive_thread(id), cx)
                     }))
@@ -248,20 +287,63 @@ impl Workspace {
             .map(|project| {
                 let threads = self.shell.listed_threads(&project.id);
                 let id = project.id.clone();
+                let title = SharedString::from(project.title.clone());
                 let workspace = cx.weak_entity();
                 SidebarGroup::new(project.title.clone())
                     .suffix(move |_, _| {
-                        let (id, workspace) = (id.clone(), workspace.clone());
-                        Button::new(SharedString::from(format!("new-thread-{id}")))
-                            .ghost()
-                            .xsmall()
-                            .label("+")
-                            .tooltip("New thread")
-                            .on_click(move |_, _, cx| {
-                                let id = id.clone();
-                                // The workspace outlives its sidebar.
-                                let _ = workspace.update(cx, |this, cx| this.new_thread(id, cx));
-                            })
+                        let (new_id, new_workspace) = (id.clone(), workspace.clone());
+                        let (menu_id, menu_title, menu_workspace) =
+                            (id.clone(), title.clone(), workspace.clone());
+                        h_flex()
+                            .child(
+                                Button::new(SharedString::from(format!("project-menu-{id}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("⋯")
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let action = |label: &'static str,
+                                                      act: fn(
+                                            ProjectId,
+                                            SharedString,
+                                            WeakEntity<Workspace>,
+                                            &mut Window,
+                                            &mut App,
+                                        )| {
+                                            let (id, title, workspace) = (
+                                                menu_id.clone(),
+                                                menu_title.clone(),
+                                                menu_workspace.clone(),
+                                            );
+                                            PopupMenuItem::new(label).on_click(
+                                                move |_, window, cx| {
+                                                    act(
+                                                        id.clone(),
+                                                        title.clone(),
+                                                        workspace.clone(),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                },
+                                            )
+                                        };
+                                        menu.item(action("Rename…", rename_project_dialog))
+                                            .separator()
+                                            .item(action("Remove…", remove_project_dialog))
+                                    }),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("new-thread-{id}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("+")
+                                    .tooltip("New thread")
+                                    .on_click(move |_, _, cx| {
+                                        let id = new_id.clone();
+                                        // The workspace outlives its sidebar.
+                                        let _ = new_workspace
+                                            .update(cx, |this, cx| this.new_thread(id, cx));
+                                    }),
+                            )
                     })
                     .child(
                         SidebarMenu::new().children(
@@ -275,7 +357,22 @@ impl Workspace {
 
         Sidebar::new("threads")
             .collapsible(false)
-            .header(SidebarHeader::new().child(Label::new("tern")))
+            .header(
+                SidebarHeader::new().child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .child(Label::new("tern"))
+                        .child(
+                            Button::new("add-project")
+                                .ghost()
+                                .xsmall()
+                                .label("Add project")
+                                .disabled(self.backend.is_none())
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
+                        ),
+                ),
+            )
             .children(groups)
             .footer(
                 // A plain div wraps its text, so a long reason stays readable.
@@ -285,7 +382,14 @@ impl Workspace {
                         .min_w_0()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(self.status_text()),
+                        .child(self.status_text())
+                        .when_some(self.error.clone(), |this, error| {
+                            this.child(
+                                div()
+                                    .text_color(cx.theme().danger)
+                                    .child(format!("Could not do that: {error}")),
+                            )
+                        }),
                 ),
             )
     }
@@ -357,42 +461,38 @@ fn dispatch(workspace: &WeakEntity<Workspace>, command: Command, cx: &mut App) {
     });
 }
 
+/// Asks for a new title in a dialog, with `title` selected, and passes what
+/// the user saves to `save`.
 fn rename_dialog(
-    thread: ThreadId,
+    heading: &'static str,
     title: SharedString,
-    workspace: WeakEntity<Workspace>,
     window: &mut Window,
     cx: &mut App,
+    save: impl Fn(&str, &mut App) + 'static,
 ) {
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
     let focus = std::cell::Cell::new(true);
+    let save = std::rc::Rc::new(save);
     window.open_dialog(cx, move |dialog, window, cx| {
         if focus.replace(false) {
             input.focus_handle(cx).focus(window, cx);
             // Typing replaces the old title, as in other rename fields.
             input.update(cx, |input, cx| input.select_all(window, cx));
         }
-        let (input, thread, title, workspace) = (
-            input.clone(),
-            thread.clone(),
-            title.clone(),
-            workspace.clone(),
-        );
         let field = Input::new(&input);
-        let rename = move |window: &mut Window, cx: &mut App| {
+        let (input, save) = (input.clone(), save.clone());
+        let confirm = move |window: &mut Window, cx: &mut App| {
             let value = input.read(cx).value();
-            if let Some(command) = command::rename_thread(thread.clone(), &title, &value) {
-                dispatch(&workspace, command, cx);
-            }
+            save(&value, cx);
             window.close_dialog(cx);
         };
-        let save = rename.clone();
+        let on_button = confirm.clone();
         dialog
-            .title("Rename thread")
+            .title(heading)
             .child(field)
             // A plain dialog draws no buttons of its own, but Enter confirms it.
             .on_ok(move |_, window, cx| {
-                rename(window, cx);
+                confirm(window, cx);
                 false
             })
             .footer(
@@ -402,9 +502,72 @@ fn rename_dialog(
                         Button::new("rename")
                             .primary()
                             .label("Save")
-                            .on_click(move |_, window, cx| save(window, cx)),
+                            .on_click(move |_, window, cx| on_button(window, cx)),
                     ),
             )
+    });
+}
+
+fn rename_thread_dialog(
+    thread: ThreadId,
+    title: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = title.clone();
+    rename_dialog("Rename thread", title, window, cx, move |value, cx| {
+        if let Some(command) = command::rename_thread(thread.clone(), &current, value) {
+            dispatch(&workspace, command, cx);
+        }
+    });
+}
+
+fn rename_project_dialog(
+    id: ProjectId,
+    title: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let current = title.clone();
+    rename_dialog("Rename project", title, window, cx, move |value, cx| {
+        if let Some(mutation) = project::rename(id.clone(), &current, value) {
+            mutate(&workspace, mutation, cx);
+        }
+    });
+}
+
+fn remove_project_dialog(
+    id: ProjectId,
+    title: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (id, workspace) = (id.clone(), workspace.clone());
+        alert
+            .title("Remove project?")
+            .description(format!(
+                "“{title}” and its threads will be removed from the server. Its folder stays on disk."
+            ))
+            .ok_text("Remove")
+            .ok_variant(ButtonVariant::Danger)
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                mutate(&workspace, project::remove(id.clone()), cx);
+                true
+            })
+    });
+}
+
+/// Sends a project change through the workspace's backend.
+fn mutate(workspace: &WeakEntity<Workspace>, mutation: ProjectMutation, cx: &mut App) {
+    let _ = workspace.update(cx, |workspace, _| {
+        if let Some(backend) = &workspace.backend {
+            backend.mutate_project(mutation);
+        }
     });
 }
 

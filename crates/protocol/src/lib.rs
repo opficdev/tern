@@ -6,6 +6,7 @@
 
 pub mod command;
 pub mod ids;
+pub mod project;
 pub mod rpc;
 pub mod shell;
 pub mod thread;

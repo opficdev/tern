@@ -11,6 +11,7 @@ use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
 use tern_protocol::ids::ThreadId;
+use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
 use tern_protocol::thread::{SUBSCRIBE_THREAD, SubscribeThreadInput, ThreadStreamItem};
 use tokio::sync::mpsc;
@@ -47,6 +48,7 @@ enum Request {
     Open(Option<ThreadId>),
     Dispatch(Command),
     Launch(Box<LaunchThread>),
+    MutateProject(ProjectMutation),
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -92,6 +94,11 @@ impl Backend {
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
         let _ = self.requests.send(Request::Dispatch(command));
+    }
+
+    /// Changes a project. A failure arrives as [`Event::CommandFailed`].
+    pub fn mutate_project(&self, mutation: ProjectMutation) {
+        let _ = self.requests.send(Request::MutateProject(mutation));
     }
 
     /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
@@ -185,6 +192,18 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::MutateProject(mutation) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<serde_json::Value>(PROJECTS_MUTATE, mutation)
+                            .await;
+                        if let Err(error) = result {
+                            let _ = events.send(Event::CommandFailed(error.to_string()));
+                        }
+                    });
                 }
                 Request::Launch(launch) => {
                     let connection = connection.clone();
