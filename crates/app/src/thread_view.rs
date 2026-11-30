@@ -46,6 +46,8 @@ pub struct ThreadView {
     /// Approvals answered and not yet resolved. Their buttons stay disabled,
     /// so a second click does not send a second answer.
     responding: HashSet<RuntimeRequestId>,
+    /// Whether a stop went out and the run has not ended yet.
+    stopping: bool,
     /// The answers given so far to each pending request's questions, by
     /// question id.
     question_drafts: HashMap<RuntimeRequestId, HashMap<String, Draft>>,
@@ -93,6 +95,7 @@ impl ThreadView {
             composer,
             command_error: None,
             responding: HashSet::new(),
+            stopping: false,
             question_drafts: HashMap::new(),
             question_inputs: HashMap::new(),
             _composer_events: composer_events,
@@ -374,9 +377,23 @@ impl ThreadView {
             })
     }
 
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        if self.stopping {
+            return;
+        }
+        self.stopping = true;
+        self.command_error = None;
+        cx.emit(Dispatch(command::stop_thread(thread)));
+        cx.notify();
+    }
+
     /// Shows why the server refused the last command.
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
+        self.stopping = false;
         // The failed command may be an answer, so let the user answer again.
         self.responding.clear();
         cx.notify();
@@ -398,6 +415,7 @@ impl ThreadView {
         self.thread = Thread::default();
         self.closed = None;
         self.responding.clear();
+        self.stopping = false;
         self.question_drafts.clear();
         self.question_inputs.clear();
         self.set_rows(cx);
@@ -409,6 +427,9 @@ impl ThreadView {
             return;
         }
         self.thread.apply(item);
+        if !self.thread.is_working() {
+            self.stopping = false;
+        }
         // What was given for a request that no longer waits is of no more use.
         let pending: HashSet<RuntimeRequestId> = self
             .thread
@@ -694,7 +715,19 @@ impl Render for ThreadView {
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(Spinner::new())
-                        .child("Working…"),
+                        .child(div().flex_1().child(if self.stopping {
+                            "Stopping…"
+                        } else {
+                            "Working…"
+                        }))
+                        .child(
+                            Button::new("stop")
+                                .small()
+                                .outline()
+                                .label("Stop")
+                                .disabled(self.stopping)
+                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                        ),
                 )
             })
             .when_some(self.closed.clone(), |this, reason| {

@@ -33,6 +33,12 @@ pub enum Command {
         dispatch_mode: DispatchMode,
         delivery_intent: DeliveryIntent,
     },
+    /// Stops every run of a thread, and the tasks it delegated.
+    #[serde(rename = "thread.stop", rename_all = "camelCase")]
+    ThreadStop {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
     /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {

@@ -49,6 +49,17 @@ pub fn respond_to_approval(
     }
 }
 
+/// The command that stops what a thread is doing.
+///
+/// The web client sends this when it names no run, on a server that offers it,
+/// as every server at the baseline does.
+pub fn stop_thread(thread: ThreadId) -> Command {
+    Command::ThreadStop {
+        command_id: CommandId(Uuid::new_v4().to_string()),
+        thread_id: thread,
+    }
+}
+
 /// The command that answers questions, keyed by question id.
 pub fn answer_questions(
     thread: ThreadId,
