@@ -113,6 +113,11 @@ impl Workspace {
                     self.message_search = Some((query, matches));
                 }
             }
+            Event::Folders(folder, result) => {
+                if let Some(browser) = self.folder_browser.upgrade() {
+                    browser.update(cx, |browser, cx| browser.receive(folder, result, cx));
+                }
+            }
             Event::Archived(snapshot) => {
                 if self.archive.is_some() {
                     self.archive = Some(snapshot);

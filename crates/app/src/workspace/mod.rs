@@ -28,7 +28,7 @@ use tern_client::{
     Endpoint, Locale, Shell, ThreadActivity, archive, command, is_settled, matches_query,
     new_thread, pairing, pin_order, project,
 };
-use tern_client::{search, snooze};
+use tern_client::{folders, search, snooze};
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
@@ -56,12 +56,14 @@ use crate::{notifications, prefs, saved};
 mod connect;
 mod dialogs;
 mod events;
+mod folder_browser;
 mod settings;
 mod sidebar;
 mod threads;
 mod title_bar;
 
 use dialogs::*;
+use folder_browser::FolderBrowser;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
@@ -137,6 +139,10 @@ pub struct Workspace {
     _search_wait: Option<Task<()>>,
     /// The session token of the server followed, if any.
     token: Option<String>,
+    /// How "Add project" picks a folder on the server followed.
+    folder_picker: folders::Picker,
+    /// The open folder browser, which the server's listings go to.
+    folder_browser: WeakEntity<FolderBrowser>,
     _follow_backend: Option<Task<()>>,
     /// Redraws now and then, so a snooze that ends puts its thread back.
     _clock: Task<()>,
@@ -252,6 +258,8 @@ impl Workspace {
             moving_from: None,
             _search_wait: None,
             token: None,
+            folder_picker: folders::Picker::Finder,
+            folder_browser: WeakEntity::new_invalid(),
             _follow_backend: None,
             _clock: cx.spawn(async move |this, cx| {
                 loop {
@@ -304,6 +312,12 @@ impl Workspace {
     fn connect(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) {
         self.disconnect(cx);
         self.token = Some(endpoint.bearer_token.clone());
+        self.folder_picker = folders::picker(&endpoint.origin);
+        // A debug build can list a local server's folders as a remote one's.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("TERN_FOLDER_BROWSER").is_some() {
+            self.folder_picker = folders::Picker::Server;
+        }
         let (backend, mut events) = Backend::start(endpoint);
         self._follow_backend = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {

@@ -64,7 +64,7 @@ impl Workspace {
                         .xsmall()
                         .label(t.add_project)
                         .disabled(self.backend.is_none())
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_project(window, cx))),
                 )
             });
         TitleBar::new()

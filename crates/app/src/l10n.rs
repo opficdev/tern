@@ -103,6 +103,11 @@ pub struct Strings {
     pub new_thread_in: fn(&str) -> String,
     pub add_project: &'static str,
     pub add_project_prompt: &'static str,
+    /// The folder browser's button to the folder above.
+    pub folder_up: &'static str,
+    /// Shown in place of folders for a path the server cannot list.
+    pub folder_path_hint: &'static str,
+    pub no_folders: &'static str,
 
     // The connect form.
     pub connect_heading: &'static str,
@@ -295,6 +300,9 @@ pub static EN: Strings = Strings {
     new_thread_in: |project| format!("New thread in {project}"),
     add_project: "Add project",
     add_project_prompt: "Add",
+    folder_up: "Enclosing folder",
+    folder_path_hint: "Type a path that starts with / or ~/.",
+    no_folders: "No folders here.",
 
     connect_heading: "Connect to a server",
     connect_help: "Run `t3 pair` on the machine the server runs on, then paste the pairing link it prints. A server address and a code work too.",
@@ -498,6 +506,9 @@ pub static KO: Strings = Strings {
     new_thread_in: |project| format!("{project}에 새 스레드"),
     add_project: "프로젝트 추가",
     add_project_prompt: "추가",
+    folder_up: "상위 폴더",
+    folder_path_hint: "/ 또는 ~/로 시작하는 경로를 입력하세요.",
+    no_folders: "폴더가 없습니다.",
 
     connect_heading: "서버에 연결",
     connect_help: "서버가 실행 중인 컴퓨터에서 `t3 pair`를 실행하고, 출력된 페어링 링크를 붙여 넣으세요. 서버 주소와 코드로도 연결할 수 있어요.",

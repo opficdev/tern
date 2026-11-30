@@ -17,6 +17,7 @@ use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
 use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
+use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
@@ -100,6 +101,8 @@ pub enum Event {
     SearchResults(String, Vec<ThreadSearchMatch>),
     /// Output of a running command.
     CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
+    /// The server's folders at a path it was asked to list, or why it could not.
+    Folders(String, Result<BrowseResult, String>),
 }
 
 #[derive(Debug)]
@@ -121,11 +124,12 @@ enum Request {
         line: Option<u32>,
     },
     FollowOutput(ThreadId, TurnItemId),
+    Browse(String),
 }
 
-/// The UI's handle to the backend thread. Dropping it and the event receiver
-/// stops the thread.
-#[derive(Debug)]
+/// The UI's handle to the backend thread. Dropping the event receiver stops
+/// the thread.
+#[derive(Debug, Clone)]
 pub struct Backend {
     requests: mpsc::UnboundedSender<Request>,
 }
@@ -216,6 +220,11 @@ impl Backend {
     /// Fetches a turn item whole. It arrives as [`Event::TurnItem`].
     pub fn get_turn_item(&self, thread: ThreadId, item: TurnItemId) {
         let _ = self.requests.send(Request::GetTurnItem(thread, item));
+    }
+
+    /// Lists the server's folders at `path`. They arrive as [`Event::Folders`].
+    pub fn browse(&self, path: String) {
+        let _ = self.requests.send(Request::Browse(path));
     }
 
     /// Changes a project. A failure arrives as [`Event::CommandFailed`].
@@ -429,6 +438,20 @@ async fn session(
                             Err(error) => Event::CommandFailed(error.to_string()),
                         };
                         let _ = events.send(event);
+                    });
+                }
+                Request::Browse(path) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = BrowseInput {
+                            partial_path: path.clone(),
+                        };
+                        let result = connection
+                            .call::<BrowseResult>(FILESYSTEM_BROWSE, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::Folders(path, result));
                     });
                 }
                 Request::SearchThreads(query) => {

@@ -10,6 +10,7 @@ mod connection;
 pub mod device;
 pub mod drafts;
 pub mod file_links;
+pub mod folders;
 pub mod locale;
 pub mod models;
 pub mod modes;

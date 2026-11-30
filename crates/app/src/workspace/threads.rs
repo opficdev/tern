@@ -3,13 +3,14 @@
 use super::*;
 
 impl Workspace {
-    /// Asks for a folder on this Mac and adds it as a project.
-    ///
-    /// The server works in the folder, so this fits a server on this Mac.
-    /// Picking a folder on a remote server needs its file browser, which tern
-    /// does not have yet.
-    pub(super) fn pick_project(&mut self, cx: &mut Context<Self>) {
+    /// Asks for a folder and adds it as a project: in macOS's picker for a
+    /// server on this Mac, or from the server's own folders otherwise.
+    pub(super) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
+        if self.folder_picker == folders::Picker::Server {
+            folder_browser::open(self, window, cx);
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
