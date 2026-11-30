@@ -52,14 +52,13 @@ impl ThreadView {
                     DialogFooter::new()
                         .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
                         .when(files, |footer| {
-                            footer.child(choice(
-                                "rewind-files",
-                                t.rewind_conversation_and_files,
-                                true,
-                            ))
+                            footer.child(
+                                choice("rewind-files", t.rewind_conversation_and_files, true)
+                                    .outline(),
+                            )
                         })
                         .child(
-                            choice("rewind-conversation", t.rewind_conversation, false).primary(),
+                            choice("rewind-conversation", t.rewind_conversation, false).danger(),
                         ),
                 )
         });

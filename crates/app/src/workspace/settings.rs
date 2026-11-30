@@ -203,11 +203,8 @@ impl Workspace {
                     let _ = workspace
                         .update(cx, |this, cx| this.set_interaction_mode(target, next, cx));
                 });
-            if plan {
-                button.primary()
-            } else {
-                button.ghost()
-            }
+            // A toggle shows its state as selected, not as the main action.
+            button.ghost().selected(plan)
         });
         h_flex()
             .flex_none()
@@ -279,7 +276,7 @@ impl Workspace {
                         let (next, target) = (next.clone(), target.clone());
                         let _ = workspace.update(cx, |this, cx| this.set_model(target, next, cx));
                     });
-                if on { button.primary() } else { button.ghost() }.into_any_element()
+                button.ghost().selected(on).into_any_element()
             }
         }
     }
