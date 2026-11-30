@@ -1,0 +1,106 @@
+//! What the provider waits on the user for: approvals and questions.
+
+use super::*;
+
+impl Thread {
+    /// The approvals the provider waits on, oldest first.
+    ///
+    /// Ported from `derivePendingThreadRequests` in
+    /// `upstream/packages/client-runtime/src/state/threadRequests.ts`.
+    pub fn pending_approvals(&self) -> Vec<PendingApproval<'_>> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        projection
+            .runtime_requests
+            .iter()
+            .filter(|request| request.status == RuntimeRequestStatus::Pending)
+            // Questions take answers, not a decision, and the other two are
+            // handled without the user.
+            .filter(|request| {
+                !matches!(
+                    request.kind,
+                    RuntimeRequestKind::UserInput
+                        | RuntimeRequestKind::AuthRefresh
+                        | RuntimeRequestKind::DynamicToolCall
+                )
+            })
+            .map(|request| {
+                // The item says what the request is about. Without it the
+                // request still waits, so it is still offered.
+                let item =
+                    projection
+                        .turn_items
+                        .iter()
+                        .rev()
+                        .find_map(|item| match &item.content {
+                            TurnItemContent::ApprovalRequest {
+                                request_id,
+                                prompt,
+                                reason,
+                                options,
+                                ..
+                            } if request_id == &request.id => Some((prompt, reason, options)),
+                            _ => None,
+                        });
+                let (prompt, reason, options) = item.unwrap_or((&None, &None, &None));
+                let options = match options {
+                    // A decision this client does not know cannot be sent.
+                    Some(options) => options
+                        .iter()
+                        .filter(|option| option.decision != ApprovalDecision::Unknown)
+                        .cloned()
+                        .collect(),
+                    None => PendingApproval::default_options(),
+                };
+                PendingApproval {
+                    request_id: &request.id,
+                    kind: request.kind,
+                    prompt: prompt.as_deref().filter(|prompt| !prompt.is_empty()),
+                    reason: reason.as_deref().filter(|reason| !reason.is_empty()),
+                    options,
+                    can_respond: request.response_capability.kind == ResponseCapabilityKind::Live,
+                }
+            })
+            .collect()
+    }
+
+    /// The questions the provider waits on answers to, oldest first. A request
+    /// whose item has not arrived has no questions to show yet, so it is left
+    /// out.
+    ///
+    /// Ported from `derivePendingThreadRequests` in
+    /// `upstream/packages/client-runtime/src/state/threadRequests.ts`.
+    pub fn pending_questions(&self) -> Vec<PendingQuestions<'_>> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        projection
+            .runtime_requests
+            .iter()
+            .filter(|request| {
+                request.status == RuntimeRequestStatus::Pending
+                    && request.kind == RuntimeRequestKind::UserInput
+            })
+            .filter_map(|request| {
+                let questions = projection
+                    .turn_items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match &item.content {
+                        TurnItemContent::UserInputRequest {
+                            request_id,
+                            questions,
+                        } if request_id == &request.id => Some(questions),
+                        _ => None,
+                    })?;
+                Some(PendingQuestions {
+                    request_id: &request.id,
+                    questions,
+                    can_respond: request.response_capability.kind
+                        != ResponseCapabilityKind::NotResumable,
+                })
+            })
+            .collect()
+    }
+}

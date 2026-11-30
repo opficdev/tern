@@ -1,0 +1,747 @@
+use super::*;
+use tern_protocol::rpc::{ServerMessage, decode_frame};
+use tern_protocol::thread::ThreadEvent;
+use tern_protocol::thread::TurnItemStatus;
+use tern_protocol::thread::{ProviderCapabilities, ProviderThread, ProviderTurn, TurnCapabilities};
+
+/// The frames `tern-protocol` records from an upstream server: a thread
+/// that takes one message and answers with a turn that waits for an
+/// approval. It holds three snapshots: of the empty thread, of the thread
+/// while the approval waits, and of the thread after the turn.
+fn recorded_items() -> Vec<ThreadStreamItem> {
+    include_str!("../../../protocol/tests/fixtures/thread-stream.jsonl")
+        .lines()
+        .flat_map(|frame| decode_frame(frame).unwrap())
+        .flat_map(|message| match message {
+            ServerMessage::Chunk { values, .. } => values,
+            other => panic!("expected only chunks, got {other:?}"),
+        })
+        .map(|value| serde_json::from_value(value).unwrap())
+        .collect()
+}
+
+/// The thread after every recorded item.
+fn recorded_thread() -> Thread {
+    let mut thread = Thread::default();
+    for item in recorded_items() {
+        thread.apply(item);
+    }
+    thread
+}
+
+fn projection(thread: &Thread) -> &ThreadProjection {
+    thread.projection.as_ref().unwrap()
+}
+
+fn texts(thread: &Thread) -> Vec<(Author, &str)> {
+    thread
+        .messages()
+        .map(|message| {
+            (
+                message.author,
+                message.text.split('\n').next().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+fn event(thread: &Thread, sequence: u64, change: ThreadChange) -> ThreadStreamItem {
+    ThreadStreamItem::Event {
+        sequence,
+        event: ThreadEvent {
+            thread_id: projection(thread).thread.id.clone(),
+            change,
+        },
+    }
+}
+
+/// The user's message and the run it started.
+fn first_message(thread: &Thread) -> (TurnItem, Run) {
+    let item = projection(thread).turn_items[0].clone();
+    assert!(matches!(item.content, TurnItemContent::UserMessage { .. }));
+    let run = projection(thread).runs[0].clone();
+    assert_eq!(item.run_id.as_ref(), Some(&run.id));
+    (item, run)
+}
+
+#[test]
+fn following_the_events_reaches_the_servers_next_snapshot() {
+    let mut thread = Thread::default();
+    let mut compared = 0;
+    for item in recorded_items() {
+        if let (ThreadStreamItem::Snapshot { projection, .. }, Some(followed)) =
+            (&item, &thread.projection)
+        {
+            assert_eq!(followed, &**projection);
+            compared += 1;
+        }
+        thread.apply(item);
+    }
+    assert_eq!(compared, 2);
+    assert!(thread.synchronized);
+}
+
+/// The thread as the second recorded snapshot holds it: the provider
+/// waits for approval to change files.
+fn waiting_thread() -> Thread {
+    let mut thread = Thread::default();
+    let snapshot = recorded_items()
+        .into_iter()
+        .filter(|item| matches!(item, ThreadStreamItem::Snapshot { .. }))
+        .nth(1)
+        .unwrap();
+    thread.apply(snapshot);
+    thread
+}
+
+fn decisions(approval: &PendingApproval<'_>) -> Vec<ApprovalDecision> {
+    approval
+        .options
+        .iter()
+        .map(|option| option.decision)
+        .collect()
+}
+
+#[test]
+fn offers_the_approval_the_provider_waits_on() {
+    let thread = waiting_thread();
+    let approvals = thread.pending_approvals();
+    assert_eq!(approvals.len(), 1);
+    let approval = &approvals[0];
+    assert_eq!(approval.kind, RuntimeRequestKind::FileChange);
+    assert!(approval.can_respond);
+    assert_eq!(
+        decisions(approval),
+        [
+            ApprovalDecision::Cancel,
+            ApprovalDecision::Decline,
+            ApprovalDecision::AcceptForSession,
+            ApprovalDecision::Accept,
+        ],
+    );
+}
+
+#[test]
+fn an_answered_approval_is_no_longer_offered() {
+    let mut thread = waiting_thread();
+    let mut request = projection(&thread).runtime_requests[0].clone();
+    request.status = RuntimeRequestStatus::Resolved;
+    let sequence = thread.sequence + 1;
+    assert!(thread.apply(event(
+        &thread,
+        sequence,
+        ThreadChange::RuntimeRequest(request)
+    )));
+    assert!(thread.pending_approvals().is_empty());
+
+    // The recording ends with every request answered.
+    assert!(recorded_thread().pending_approvals().is_empty());
+}
+
+#[test]
+fn a_request_whose_provider_is_gone_cannot_be_answered() {
+    let mut thread = waiting_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    projection.runtime_requests[0].response_capability.kind = ResponseCapabilityKind::NotResumable;
+    assert!(!thread.pending_approvals()[0].can_respond);
+}
+
+#[test]
+fn offers_the_providers_own_choices_it_knows() {
+    let mut thread = waiting_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    let request_id = projection.runtime_requests[0].id.clone();
+    let item = projection
+        .turn_items
+        .iter_mut()
+        .find(|item| matches!(&item.content, TurnItemContent::ApprovalRequest { request_id: id, .. } if *id == request_id))
+        .unwrap();
+    let TurnItemContent::ApprovalRequest {
+        prompt, options, ..
+    } = &mut item.content
+    else {
+        unreachable!();
+    };
+    *prompt = Some("rm -rf build".into());
+    let option = |decision, label: &str| ApprovalOption {
+        decision,
+        label: label.into(),
+        warning: None,
+    };
+    *options = Some(vec![
+        option(ApprovalDecision::AcceptAlways, "Always"),
+        option(ApprovalDecision::Unknown, "Later"),
+        option(ApprovalDecision::Decline, "No"),
+    ]);
+
+    let approvals = thread.pending_approvals();
+    assert_eq!(approvals[0].prompt, Some("rm -rf build"));
+    assert_eq!(
+        decisions(&approvals[0]),
+        [ApprovalDecision::AcceptAlways, ApprovalDecision::Decline],
+    );
+}
+
+#[test]
+fn a_request_without_its_item_is_still_offered() {
+    let mut thread = waiting_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    projection
+        .turn_items
+        .retain(|item| !matches!(item.content, TurnItemContent::ApprovalRequest { .. }));
+    let approvals = thread.pending_approvals();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].prompt, None);
+    assert_eq!(approvals[0].options.len(), 4);
+}
+
+#[test]
+fn questions_and_requests_the_user_does_not_answer_are_not_approvals() {
+    for kind in [
+        RuntimeRequestKind::UserInput,
+        RuntimeRequestKind::AuthRefresh,
+        RuntimeRequestKind::DynamicToolCall,
+    ] {
+        let mut thread = waiting_thread();
+        thread.projection.as_mut().unwrap().runtime_requests[0].kind = kind;
+        assert!(thread.pending_approvals().is_empty(), "{kind:?}");
+    }
+}
+
+/// The recorded `question` scenario: one question, asked and answered.
+fn question_items() -> Vec<ThreadStreamItem> {
+    include_str!("../../../protocol/tests/fixtures/thread-question.jsonl")
+        .lines()
+        .flat_map(|frame| decode_frame(frame).unwrap())
+        .flat_map(|message| match message {
+            ServerMessage::Chunk { values, .. } => values,
+            other => panic!("expected only chunks, got {other:?}"),
+        })
+        .map(|value| serde_json::from_value(value).unwrap())
+        .collect()
+}
+
+#[test]
+fn offers_the_questions_the_provider_waits_on() {
+    let mut thread = Thread::default();
+    let mut asked = Vec::new();
+    for item in question_items() {
+        thread.apply(item);
+        asked.push(thread.pending_questions().len());
+    }
+    asked.dedup();
+    // None, then the question until it is answered, then none.
+    assert_eq!(asked, [0, 1, 0]);
+    // A question is not an approval.
+    assert!(thread.pending_approvals().is_empty());
+}
+
+#[test]
+fn reads_the_question_while_it_waits() {
+    let mut thread = Thread::default();
+    for item in question_items() {
+        thread.apply(item);
+        if let [pending] = thread.pending_questions().as_slice() {
+            assert!(pending.can_respond);
+            assert_eq!(pending.questions.len(), 1);
+            assert_eq!(pending.questions[0].options.len(), 2);
+            assert_eq!(pending.questions[0].allow_custom_answer, Some(false));
+            return;
+        }
+    }
+    panic!("the question never waited");
+}
+
+#[test]
+fn lists_messages_queued_behind_the_run() {
+    let mut thread = recorded_thread();
+    assert!(thread.queued_messages().is_empty());
+    let projection = thread.projection.as_mut().unwrap();
+    let mut message = |ordinal: u64, text: &str, status: RunStatus| {
+        let mut run = projection.runs[0].clone();
+        run.id = RunId(format!("run-{ordinal}"));
+        run.ordinal = ordinal;
+        run.status = status;
+        projection.runs.push(run);
+        let mut message = projection.messages[0].clone();
+        message.id = tern_protocol::ids::MessageId(format!("message-{ordinal}"));
+        message.run_id = Some(RunId(format!("run-{ordinal}")));
+        message.text = text.into();
+        projection.messages.push(message);
+    };
+    message(3, "third", RunStatus::Queued);
+    message(2, "second", RunStatus::Queued);
+    // A run that started took its message into the conversation.
+    message(4, "started", RunStatus::Running);
+    let texts: Vec<&str> = thread
+        .queued_messages()
+        .iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(texts, ["second", "third"]);
+}
+
+#[test]
+fn a_moved_message_goes_where_it_was_put() {
+    let mut thread = recorded_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    for (ordinal, position) in [(2, None), (3, Some(1))] {
+        let mut run = projection.runs[0].clone();
+        run.id = RunId(format!("run-{ordinal}"));
+        run.ordinal = ordinal;
+        run.status = RunStatus::Queued;
+        run.queue_position = position;
+        projection.runs.push(run);
+        let mut message = projection.messages[0].clone();
+        message.id = tern_protocol::ids::MessageId(format!("message-{ordinal}"));
+        message.run_id = Some(RunId(format!("run-{ordinal}")));
+        message.text = format!("sent {ordinal}");
+        projection.messages.push(message);
+    }
+    let texts: Vec<&str> = thread
+        .queued_messages()
+        .iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(texts, ["sent 3", "sent 2"]);
+}
+
+/// The recorded thread with a run under way in a provider session that
+/// steers as `turns` says, and one message queued behind it.
+fn running_with_queue(turns: TurnCapabilities) -> Thread {
+    use tern_protocol::ids::{MessageId, ProviderSessionId, ProviderThreadId};
+    let mut thread = recorded_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    let attempt = projection.attempts[0].id.clone();
+    let mut active = projection.runs[0].clone();
+    active.id = RunId("active".into());
+    active.ordinal = 2;
+    active.status = RunStatus::Running;
+    active.active_attempt_id = Some(attempt.clone());
+    active.provider_thread_id = None;
+    let mut queued = active.clone();
+    queued.id = RunId("queued".into());
+    queued.ordinal = 3;
+    queued.status = RunStatus::Queued;
+    queued.active_attempt_id = None;
+    projection.runs.extend([active, queued]);
+    let mut message = projection.messages[0].clone();
+    message.id = MessageId("queued-message".into());
+    message.run_id = Some(RunId("queued".into()));
+    projection.messages.push(message);
+    let session = ProviderSessionId("session".into());
+    projection.thread.active_provider_thread_id = Some(ProviderThreadId("provider".into()));
+    projection.provider_threads = vec![ProviderThread {
+        id: ProviderThreadId("provider".into()),
+        app_thread_id: Some(projection.thread.id.clone()),
+        provider_session_id: Some(session.clone()),
+        status: "active".into(),
+        first_run_ordinal: Some(1),
+        native_thread_ref: None,
+    }];
+    projection.provider_sessions = vec![ProviderSession {
+        id: session,
+        status: "ready".into(),
+        capabilities: ProviderCapabilities { turns },
+    }];
+    projection.provider_turns = vec![ProviderTurn {
+        id: "turn".into(),
+        run_attempt_id: Some(attempt),
+        status: "running".into(),
+    }];
+    thread
+}
+
+fn steer_into(thread: &Thread) -> Option<RunId> {
+    let queued = thread.queued_messages();
+    assert_eq!(queued.len(), 1);
+    queued[0].steer_into.cloned()
+}
+
+fn restarts() -> TurnCapabilities {
+    TurnCapabilities {
+        supports_active_steering: false,
+        supports_interrupt: true,
+        supports_steering_by_interrupt_restart: true,
+    }
+}
+
+#[test]
+fn a_queued_message_joins_a_running_turn_the_provider_can_steer() {
+    let active = Some(RunId("active".into()));
+    assert_eq!(steer_into(&running_with_queue(restarts())), active);
+    let cannot = TurnCapabilities {
+        supports_steering_by_interrupt_restart: false,
+        ..restarts()
+    };
+    assert_eq!(steer_into(&running_with_queue(cannot)), None);
+}
+
+#[test]
+fn a_stopped_run_or_a_fresh_start_cannot_be_joined() {
+    let mut stopped = running_with_queue(restarts());
+    let projection = stopped.projection.as_mut().unwrap();
+    let mut request = projection.turn_items[0].clone();
+    request.id = TurnItemId("interrupt".into());
+    request.run_id = Some(RunId("active".into()));
+    request.content = TurnItemContent::RunInterruptRequest;
+    projection.turn_items.push(request);
+    assert_eq!(steer_into(&stopped), None);
+
+    let mut fresh = running_with_queue(restarts());
+    let projection = fresh.projection.as_mut().unwrap();
+    projection.runs.last_mut().unwrap().fresh_context = true;
+    assert_eq!(steer_into(&fresh), None);
+}
+
+#[test]
+fn a_starting_run_takes_a_steer_before_its_session_attaches() {
+    let mut starting = running_with_queue(restarts());
+    let projection = starting.projection.as_mut().unwrap();
+    projection.provider_sessions.clear();
+    projection.provider_turns.clear();
+    let active = projection
+        .runs
+        .iter_mut()
+        .find(|run| run.id.0 == "active")
+        .unwrap();
+    active.status = RunStatus::Starting;
+    assert_eq!(steer_into(&starting), Some(RunId("active".into())));
+    // Running without a provider turn to join, it cannot.
+    let projection = starting.projection.as_mut().unwrap();
+    let active = projection
+        .runs
+        .iter_mut()
+        .find(|run| run.id.0 == "active")
+        .unwrap();
+    active.status = RunStatus::Running;
+    assert_eq!(steer_into(&starting), None);
+}
+
+#[test]
+fn suggests_the_next_prompt_only_after_the_latest_run_completed() {
+    let mut thread = recorded_thread();
+    let run = projection(&thread).runs[0].id.clone();
+    assert_eq!(projection(&thread).runs[0].status, RunStatus::Completed);
+    let suggestion = |run: &RunId, text: &str| PromptSuggestion {
+        run_id: run.clone(),
+        text: text.into(),
+    };
+    let current = suggestion(&run, "Add tests for clamp");
+    assert_eq!(
+        thread.suggested_prompt(Some(&current), None),
+        Some(&current)
+    );
+    // Put away for this run, it stays away.
+    assert_eq!(thread.suggested_prompt(Some(&current), Some(&run)), None);
+    assert_eq!(
+        thread.suggested_prompt(Some(&suggestion(&run, "  ")), None),
+        None
+    );
+    assert_eq!(thread.suggested_prompt(None, None), None);
+    // A suggestion for an older run is out of date.
+    let older = suggestion(&RunId("older".into()), "Old idea");
+    assert_eq!(thread.suggested_prompt(Some(&older), None), None);
+    // While a newer run works, there is nothing to suggest.
+    let projection = thread.projection.as_mut().unwrap();
+    let mut newer = projection.runs[0].clone();
+    newer.id = RunId("newer".into());
+    newer.ordinal += 1;
+    newer.status = RunStatus::Running;
+    projection.runs.push(newer);
+    assert_eq!(thread.suggested_prompt(Some(&current), None), None);
+}
+
+#[test]
+fn a_held_queue_waits_for_the_user() {
+    let mut thread = recorded_thread();
+    assert!(!thread.is_working());
+    let projection = thread.projection.as_mut().unwrap();
+    let mut run = projection.runs[0].clone();
+    run.id = RunId("queued".into());
+    run.status = RunStatus::Queued;
+    run.queue_held = true;
+    projection.runs.push(run);
+    assert!(thread.queue_held());
+    assert!(!thread.is_working());
+    thread
+        .projection
+        .as_mut()
+        .unwrap()
+        .runs
+        .last_mut()
+        .unwrap()
+        .queue_held = false;
+    assert!(!thread.queue_held());
+    assert!(thread.is_working());
+}
+
+#[test]
+fn works_while_the_run_is_live() {
+    let mut thread = Thread::default();
+    let mut working = Vec::new();
+    for item in recorded_items() {
+        thread.apply(item);
+        working.push(thread.is_working());
+    }
+    working.dedup();
+    // Idle before the message, live through the approval, idle after the turn.
+    assert_eq!(working, [false, true, false]);
+}
+
+#[test]
+fn lists_the_messages_in_order() {
+    let thread = recorded_thread();
+    assert_eq!(
+        texts(&thread),
+        [
+            (Author::User, "hi"),
+            (
+                Author::Assistant,
+                "The project has a single math module. I will add a `clamp` helper beside `sum`.",
+            ),
+            (Author::Assistant, "## Done"),
+        ],
+    );
+    assert!(thread.messages().all(|message| !message.streaming));
+}
+
+#[test]
+fn a_streamed_update_replaces_its_row() {
+    let mut thread = Thread::default();
+    let mut lengths = Vec::new();
+    for item in recorded_items() {
+        let changed = thread.apply(item);
+        let streaming: Vec<usize> = thread
+            .messages()
+            .filter(|message| message.streaming)
+            .map(|message| message.text.len())
+            .collect();
+        if changed && !streaming.is_empty() {
+            assert_eq!(streaming.len(), 1);
+            lengths.push(streaming[0]);
+        }
+    }
+    // The last answer streams in two parts before it completes.
+    lengths.dedup();
+    assert!(lengths.len() >= 2, "{lengths:?}");
+    assert_eq!(texts(&recorded_thread()).len(), 3);
+}
+
+#[test]
+fn ignores_an_event_the_snapshot_already_covers() {
+    let mut thread = recorded_thread();
+    let before = thread.clone();
+    let (mut item, _) = first_message(&thread);
+    item.status = TurnItemStatus::Failed;
+
+    let stale = event(
+        &thread,
+        thread.sequence,
+        ThreadChange::TurnItem(Box::new(item)),
+    );
+    assert!(!thread.apply(stale));
+    assert_eq!(thread, before);
+}
+
+#[test]
+fn ignores_an_event_of_another_thread() {
+    let mut thread = recorded_thread();
+    let before = projection(&thread).clone();
+    let (mut item, _) = first_message(&thread);
+    item.status = TurnItemStatus::Failed;
+    let sequence = thread.sequence + 1;
+
+    let foreign = ThreadStreamItem::Event {
+        sequence,
+        event: ThreadEvent {
+            thread_id: tern_protocol::ids::ThreadId("another".into()),
+            change: ThreadChange::TurnItem(Box::new(item)),
+        },
+    };
+    assert!(!thread.apply(foreign));
+    assert_eq!(projection(&thread), &before);
+    // The cursor still moves, so a resume does not replay the event.
+    assert_eq!(thread.sequence, sequence);
+}
+
+#[test]
+fn an_unknown_event_only_moves_the_cursor() {
+    let mut thread = recorded_thread();
+    let before = projection(&thread).clone();
+    let sequence = thread.sequence + 5;
+
+    assert!(!thread.apply(event(&thread, sequence, ThreadChange::Other)));
+    assert_eq!(projection(&thread), &before);
+    assert_eq!(thread.sequence, sequence);
+}
+
+#[test]
+fn a_new_item_lands_in_ordinal_order() {
+    let mut thread = recorded_thread();
+    let rows = projection(&thread).visible_turn_items.len();
+    let (mut item, _) = first_message(&thread);
+    // Between the second and the third recorded item.
+    item.id = TurnItemId("turn-item:late".into());
+    item.ordinal = projection(&thread).visible_turn_items[1].item.ordinal;
+
+    let sequence = thread.sequence + 1;
+    assert!(thread.apply(event(
+        &thread,
+        sequence,
+        ThreadChange::TurnItem(Box::new(item))
+    )));
+
+    let visible = &projection(&thread).visible_turn_items;
+    assert_eq!(visible.len(), rows + 1);
+    let ordinals: Vec<u64> = visible.iter().map(|row| row.item.ordinal).collect();
+    assert!(ordinals.is_sorted(), "{ordinals:?}");
+    assert!(
+        visible
+            .iter()
+            .enumerate()
+            .all(|(position, row)| row.position as usize == position)
+    );
+    assert_eq!(
+        visible
+            .iter()
+            .filter(|row| row.source_item_id.as_str() == "turn-item:late")
+            .count(),
+        1,
+    );
+}
+
+#[test]
+fn a_rolled_back_run_leaves_the_conversation() {
+    let mut thread = recorded_thread();
+    let items = projection(&thread).turn_items.len();
+    let (_, mut run) = first_message(&thread);
+    run.status = RunStatus::RolledBack;
+
+    let sequence = thread.sequence + 1;
+    assert!(thread.apply(event(&thread, sequence, ThreadChange::Run(run))));
+
+    assert!(projection(&thread).visible_turn_items.is_empty());
+    assert_eq!(thread.messages().count(), 0);
+    // The items stay, so a later change of the run can bring them back.
+    assert_eq!(projection(&thread).turn_items.len(), items);
+}
+
+#[test]
+fn queued_input_shows_once_its_run_starts() {
+    let mut thread = recorded_thread();
+    let rows = projection(&thread).visible_turn_items.len();
+    let (mut item, mut run) = first_message(&thread);
+    let TurnItemContent::UserMessage { input_intent, .. } = &mut item.content else {
+        unreachable!();
+    };
+    *input_intent = UserMessageInputIntent::QueuedTurn;
+    run.status = RunStatus::Queued;
+    run.started_at = None;
+    let mut sequence = thread.sequence;
+    let mut next = |thread: &mut Thread, change| {
+        sequence += 1;
+        let item = event(thread, sequence, change);
+        thread.apply(item)
+    };
+
+    // The run goes back to the queue: its input leaves the conversation.
+    assert!(next(
+        &mut thread,
+        ThreadChange::TurnItem(Box::new(item.clone()))
+    ));
+    assert!(next(&mut thread, ThreadChange::Run(run.clone())));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows - 1);
+    assert_eq!(texts(&thread)[0].0, Author::Assistant);
+
+    // An update to the hidden item does not bring it back.
+    assert!(next(
+        &mut thread,
+        ThreadChange::TurnItem(Box::new(item.clone()))
+    ));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows - 1);
+
+    // A run cancelled before it started never delivered its input.
+    run.status = RunStatus::Cancelled;
+    assert!(next(&mut thread, ThreadChange::Run(run.clone())));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows - 1);
+
+    run.status = RunStatus::Queued;
+    assert!(next(&mut thread, ThreadChange::Run(run.clone())));
+    run.status = RunStatus::Starting;
+    assert!(next(&mut thread, ThreadChange::Run(run)));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows);
+    assert_eq!(texts(&thread)[0], (Author::User, "hi"));
+    assert_eq!(projection(&thread).visible_turn_items[0].position, 0);
+}
+
+#[test]
+fn pending_queued_input_is_not_a_message_yet() {
+    let mut thread = recorded_thread();
+    let (mut item, _) = first_message(&thread);
+    let TurnItemContent::UserMessage { input_intent, .. } = &mut item.content else {
+        unreachable!();
+    };
+    *input_intent = UserMessageInputIntent::QueuedTurn;
+    item.status = TurnItemStatus::Pending;
+
+    let sequence = thread.sequence + 1;
+    assert!(thread.apply(event(
+        &thread,
+        sequence,
+        ThreadChange::TurnItem(Box::new(item))
+    )));
+    // The row is there, as on the server, but it is not shown as a message.
+    assert_eq!(
+        projection(&thread).visible_turn_items[0].item.status,
+        TurnItemStatus::Pending
+    );
+    assert_eq!(texts(&thread)[0].0, Author::Assistant);
+}
+
+#[test]
+fn a_superseded_interrupt_result_shows_only_with_its_request() {
+    let mut thread = recorded_thread();
+    let rows = projection(&thread).visible_turn_items.len();
+    let (message, _) = first_message(&thread);
+    let mut attempt = projection(&thread).attempts[0].clone();
+    attempt.status = RunAttemptStatus::Superseded;
+    let part = |id: &str, ordinal, content| TurnItem {
+        id: TurnItemId(id.into()),
+        node_id: Some(attempt.root_node_id.clone()),
+        ordinal,
+        content,
+        ..message.clone()
+    };
+    let result = part(
+        "turn-item:result",
+        9_000_002,
+        TurnItemContent::RunInterruptResult,
+    );
+    let request = part(
+        "turn-item:request",
+        9_000_001,
+        TurnItemContent::RunInterruptRequest,
+    );
+    let mut sequence = thread.sequence;
+    let mut next = |thread: &mut Thread, change| {
+        sequence += 1;
+        let item = event(thread, sequence, change);
+        thread.apply(item)
+    };
+
+    // The result of a plain steer: its attempt is superseded and nothing asked for it.
+    next(
+        &mut thread,
+        ThreadChange::TurnItem(Box::new(result.clone())),
+    );
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows + 1);
+    next(&mut thread, ThreadChange::RunAttempt(attempt));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows);
+
+    // A stop-then-steer leaves a request, and then both show.
+    next(&mut thread, ThreadChange::TurnItem(Box::new(request)));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows + 1);
+    next(&mut thread, ThreadChange::TurnItem(Box::new(result)));
+    assert_eq!(projection(&thread).visible_turn_items.len(), rows + 2);
+}
