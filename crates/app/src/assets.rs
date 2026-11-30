@@ -29,6 +29,7 @@ gpui_kit::assets::icon_assets!(
         GitPullRequestDraft,
         House,
         Image,
+        Keyboard,
         Laptop,
         ListTodo,
         MessageCircleQuestionMark,

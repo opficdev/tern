@@ -13,7 +13,6 @@ use std::any::TypeId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,6 +23,7 @@ use tern_client::sidebar::row_layout::{Item as RowItem, Line};
 use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 
 use crate::l10n::{Strings, t};
+use crate::look::{self, Lucide};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::workspace::{self, ServerSettingsShown};
 use crate::xcode::XcodeCheck;
@@ -97,6 +97,21 @@ impl Section {
             Section::LocalServer => t.section_local_server,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
+        }
+    }
+
+    /// The icon beside the section in the list, as Orca's.
+    fn icon(self) -> Lucide {
+        match self {
+            Section::Appearance => Lucide::Palette,
+            Section::Sidebar => Lucide::PanelLeft,
+            Section::Files => Lucide::Folder,
+            Section::Notifications => Lucide::Bell,
+            Section::Devices => Lucide::Smartphone,
+            Section::Integrations => Lucide::Container,
+            Section::LocalServer => Lucide::Server,
+            Section::Ai => Lucide::Sparkles,
+            Section::Shortcuts => Lucide::Keyboard,
         }
     }
 
@@ -683,6 +698,8 @@ impl SettingsPage {
     ) -> AnyElement {
         let t = t(cx);
         let theme = cx.theme();
+        // As Orca's settings list: a muted heading over each group, and a
+        // row per section with its icon, filled while it shows.
         let headings = groups(t).into_iter().filter_map(|(heading, sections)| {
             let listed: Vec<Section> = sections
                 .iter()
@@ -691,43 +708,49 @@ impl SettingsPage {
                 .collect();
             (!listed.is_empty()).then(|| {
                 v_flex()
-                    .gap_0p5()
+                    .gap_2()
                     .child(
                         div()
-                            .px_2()
-                            .pb_1()
-                            .text_xs()
+                            .px_3()
+                            .text_size(px(11.))
+                            .font_medium()
                             .text_color(theme.muted_foreground)
                             .child(heading),
                     )
-                    .children(listed.into_iter().map(|section| {
+                    .child(v_flex().gap_1().children(listed.into_iter().map(|section| {
                         let current = shown == Some(section);
-                        v_flex()
+                        h_flex()
                             .id(section.title(t))
-                            .px_2()
+                            .w_full()
+                            .gap_2()
+                            .px_3()
                             .py_1p5()
-                            .rounded_md()
+                            .rounded(px(look::RADIUS_LG))
+                            .border_1()
+                            .text_sm()
                             .cursor_pointer()
-                            .when(current, |this| {
-                                this.bg(theme.sidebar_accent)
-                                    .text_color(theme.sidebar_accent_foreground)
-                            })
-                            .when(!current, |this| {
-                                this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
+                            .map(|this| {
+                                if current {
+                                    this.bg(theme.sidebar_accent)
+                                        .border_color(theme.ring.opacity(0.25))
+                                        .font_medium()
+                                        .text_color(theme.sidebar_accent_foreground)
+                                } else {
+                                    this.border_color(transparent_black())
+                                        .text_color(theme.sidebar_foreground.opacity(0.6))
+                                        .hover(|this| {
+                                            this.bg(theme.sidebar_accent.opacity(0.6))
+                                                .text_color(theme.sidebar_foreground)
+                                        })
+                                }
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.chosen = section;
                                 cx.notify();
                             }))
-                            .child(div().text_sm().font_medium().child(section.title(t)))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(section.help(t)),
-                            )
-                    }))
+                            .child(Icon::new(section.icon()).size_4().flex_none())
+                            .child(div().min_w_0().truncate().child(section.title(t)))
+                    })))
             })
         });
         v_flex()
@@ -738,26 +761,52 @@ impl SettingsPage {
             .text_color(theme.sidebar_foreground)
             .border_r_1()
             .border_color(theme.sidebar_border)
-            .p_3()
-            .gap_3()
             .child(
-                h_flex().child(
-                    Button::new("back-to-app")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ArrowLeft)
-                        .label(t.back_to_app)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
-                ),
+                // As tall as the page's title row, so their borders meet.
+                h_flex()
+                    .flex_none()
+                    .h(px(HEADER_HEIGHT))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(theme.sidebar_border)
+                    .child(
+                        // A ghost button across the row, its label at the
+                        // start as Orca's.
+                        h_flex()
+                            .id("back-to-app")
+                            .w_full()
+                            .h(px(32.))
+                            .px_2()
+                            .gap_2()
+                            .rounded(theme.radius)
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .cursor_pointer()
+                            .hover(|this| {
+                                this.bg(look::hover_fill(cx)).text_color(theme.foreground)
+                            })
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))
+                            .child(Icon::new(IconName::ArrowLeft).size_4())
+                            .child(t.back_to_app),
+                    ),
             )
-            .child(Input::new(&self.search).small().cleanable(true))
+            .child(
+                div()
+                    .flex_none()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(theme.sidebar_border)
+                    .child(Input::new(&self.search).small().cleanable(true)),
+            )
             .child(
                 v_flex()
                     .id("settings-sections")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap_3()
+                    .px_3()
+                    .py_4()
+                    .gap_5()
                     .children(headings),
             )
             .into_any_element()
@@ -780,6 +829,7 @@ impl SettingsPage {
                     prefs::set_appearance(choice, cx);
                     crate::set_menus(cx);
                 },
+                cx,
             ),
             Item::Language => picker(
                 "language",
@@ -807,6 +857,7 @@ impl SettingsPage {
                 }),
                 prefs.chat_width,
                 prefs::set_chat_width,
+                cx,
             ),
             Item::TextSize => picker(
                 "text-size",
@@ -1081,7 +1132,7 @@ impl Render for SettingsPage {
         let sections = self.render_sections(&found, shown, cx);
         let theme = cx.theme();
 
-        let (title, content) = match shown {
+        let (title, help, content) = match shown {
             Some(section) => {
                 let items = found
                     .iter()
@@ -1090,6 +1141,7 @@ impl Render for SettingsPage {
                     .unwrap_or_default();
                 (
                     section.title(t),
+                    Some(section.help(t)),
                     v_flex()
                         .w_full()
                         .max_w(px(CONTENT_WIDTH))
@@ -1105,6 +1157,7 @@ impl Render for SettingsPage {
             }
             None => (
                 t.settings_title,
+                None,
                 div()
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
@@ -1134,18 +1187,23 @@ impl Render for SettingsPage {
                         // The title lines up with the centered column below.
                         h_flex()
                             .flex_none()
-                            .h(px(48.))
+                            .h(px(HEADER_HEIGHT))
                             .justify_center()
                             .border_b_1()
                             .border_color(theme.border)
                             .child(
-                                div()
+                                v_flex()
                                     .w_full()
                                     .max_w(px(CONTENT_WIDTH))
                                     .px_6()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .child(title),
+                                    .child(div().text_sm().font_semibold().child(title))
+                                    .children(help.map(|help| {
+                                        div()
+                                            .text_xs()
+                                            .truncate()
+                                            .text_color(theme.muted_foreground)
+                                            .child(help)
+                                    })),
                             ),
                     )
                     .child(
@@ -1238,6 +1296,17 @@ fn cli_path_setting(setting: CliPath, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The height of the page's title row and of the Back row beside it, as
+/// Orca's `h-12`.
+const HEADER_HEIGHT: f32 = 48.;
+
+/// The least height of a setting with what it does under its label, so
+/// rows keep one height whichever control they hold.
+const ROW_HEIGHT: f32 = 64.;
+
+/// The least height of a setting with a label alone, as a shortcut.
+const SHORT_ROW_HEIGHT: f32 = 44.;
+
 /// One setting: its label and what it does, with its control on the right.
 fn row(
     label: &'static str,
@@ -1246,10 +1315,17 @@ fn row(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    // As Orca's settings rows: the label and help on the left, the control
+    // against the right edge, a line under each.
     h_flex()
         .w_full()
+        .min_h(px(if help.is_some() {
+            ROW_HEIGHT
+        } else {
+            SHORT_ROW_HEIGHT
+        }))
         .gap_6()
-        .py_3()
+        .py_2()
         .border_b_1()
         .border_color(theme.border)
         .child(
@@ -1316,7 +1392,8 @@ fn line_picker(
     Button::new(id)
         .outline()
         .small()
-        .label(format!("{label} ▾"))
+        .label(label)
+        .dropdown_caret(true)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             options.iter().fold(menu, |menu, (line, label)| {
                 let line = *line;
@@ -1334,23 +1411,55 @@ fn line_picker(
         .into_any_element()
 }
 
-/// Radio buttons for `options`, with `current` chosen, that call `choose`
-/// with the one the user picks.
+/// A segmented control for `options`, as Orca's settings draw a choice of
+/// a few: the chosen one filled, the rest muted, calling `choose` with the
+/// one the user picks.
 fn choices<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     options: [(T, &'static str); N],
     current: T,
     choose: fn(T, &mut App),
+    cx: &App,
 ) -> AnyElement {
-    let selected = options.iter().position(|(value, _)| *value == current);
-    RadioGroup::horizontal(id)
-        .children(options.map(|(_, label)| Radio::new(label).label(label)))
-        .selected_index(selected)
-        .on_change(move |index, _, cx| {
-            if let Some((value, _)) = options.get(*index) {
-                choose(*value, cx);
-            }
-        })
+    let theme = cx.theme();
+    h_flex()
+        .p_0p5()
+        .gap_0p5()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background.opacity(0.5))
+        .children(
+            options
+                .into_iter()
+                .enumerate()
+                .map(|(index, (value, label))| {
+                    let chosen = value == current;
+                    div()
+                        .id((id, index))
+                        .px_2p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .text_xs()
+                        .cursor_pointer()
+                        .map(|this| {
+                            if chosen {
+                                this.bg(theme.accent)
+                                    .font_medium()
+                                    .text_color(theme.accent_foreground)
+                            } else {
+                                this.text_color(theme.muted_foreground)
+                                    .hover(|this| this.text_color(theme.foreground))
+                            }
+                        })
+                        .on_click(move |_, _, cx| {
+                            if !chosen {
+                                choose(value, cx);
+                            }
+                        })
+                        .child(label)
+                }),
+        )
         .into_any_element()
 }
 
@@ -1370,7 +1479,8 @@ fn picker<T: Copy + PartialEq + 'static>(
     Button::new(id)
         .outline()
         .small()
-        .label(format!("{label} ▾"))
+        .label(label)
+        .dropdown_caret(true)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             options.iter().fold(menu, |menu, (value, label)| {
                 let value = *value;
