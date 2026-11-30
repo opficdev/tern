@@ -34,6 +34,12 @@ cd tern
 cargo run -p tern
 ```
 
+아직 tern이 서버를 직접 띄우지 않아서, 실행 중인 서버 주소와 토큰을 환경 변수로 넘겨야 스레드 목록이 보여요.
+
+```sh
+TERN_SERVER=ws://127.0.0.1:3773 TERN_TOKEN=<토큰> cargo run -p tern
+```
+
 빌드에는 upstream 코드가 필요 없어요. 포팅할 때 참고하려면 `./scripts/fetch-upstream.sh`로 받아 주세요.
 
 ## upstream 기준점

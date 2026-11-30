@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 gpui-kit.workspace = true
+tern-client.workspace = true
+tern-protocol.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

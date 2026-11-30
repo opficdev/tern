@@ -7,4 +7,4 @@ mod connection;
 mod shell;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
-pub use shell::Shell;
+pub use shell::{Shell, ThreadActivity};

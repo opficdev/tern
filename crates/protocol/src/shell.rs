@@ -107,6 +107,7 @@ pub struct ThreadShell {
     pub id: ThreadId,
     pub project_id: ProjectId,
     pub title: String,
+    pub lineage: ThreadLineage,
     pub status: ShellThreadStatus,
     /// The oldest request waiting on the user, such as an approval.
     pub pending_runtime_request: Option<PendingRuntimeRequestSummary>,
@@ -115,6 +116,37 @@ pub struct ThreadShell {
     pub updated_at: String,
     pub archived_at: Option<String>,
     pub deleted_at: Option<String>,
+}
+
+/// How a thread relates to the thread it came from.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadLineage {
+    pub relationship_to_parent: Option<RelationshipToParent>,
+    #[serde(default)]
+    pub side_chat: Option<bool>,
+    #[serde(default)]
+    pub workflow_step: Option<bool>,
+}
+
+impl ThreadLineage {
+    /// Whether the thread belongs in thread lists. Subagents and side chats
+    /// live inside their parent's view, and a workflow run's agent steps inside
+    /// the run's.
+    pub fn is_listed(&self) -> bool {
+        self.relationship_to_parent != Some(RelationshipToParent::Subagent)
+            && self.side_chat != Some(true)
+            && self.workflow_step != Some(true)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationshipToParent {
+    Fork,
+    Subagent,
+    #[serde(other)]
+    Unknown,
 }
 
 /// `idle`, or the status of the thread's latest run.
@@ -136,6 +168,16 @@ pub enum ShellThreadStatus {
     Unknown,
 }
 
+impl ShellThreadStatus {
+    /// Whether a run is under way or about to be.
+    pub fn is_live(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Preparing | Self::Starting | Self::Running | Self::Waiting
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingRuntimeRequestSummary {
@@ -151,4 +193,33 @@ pub struct LatestVisibleMessageSummary {
     pub role: String,
     pub text: String,
     pub updated_at: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lineage(json: &str) -> ThreadLineage {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn only_top_level_threads_and_forks_are_listed() {
+        assert!(
+            lineage(r#"{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"a"}"#)
+                .is_listed()
+        );
+        assert!(
+            lineage(r#"{"parentThreadId":"a","relationshipToParent":"fork","rootThreadId":"a"}"#)
+                .is_listed()
+        );
+        assert!(
+            !lineage(
+                r#"{"parentThreadId":"a","relationshipToParent":"subagent","rootThreadId":"a"}"#
+            )
+            .is_listed()
+        );
+        assert!(!lineage(r#"{"parentThreadId":"a","relationshipToParent":"fork","rootThreadId":"a","sideChat":true}"#).is_listed());
+        assert!(!lineage(r#"{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"a","workflowStep":true}"#).is_listed());
+    }
 }

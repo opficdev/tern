@@ -1,18 +1,18 @@
-use gpui_kit::component::label::Label;
-use gpui_kit::component::*;
+mod backend;
+mod workspace;
+
 use gpui_kit::*;
+use tern_client::Endpoint;
 
-struct Workspace;
+use crate::workspace::Workspace;
 
-impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .child(Label::new("tern"))
-    }
+/// The server to connect to. Until tern starts and pairs with a server itself,
+/// it reads one from the environment.
+fn endpoint_from_env() -> Option<Endpoint> {
+    Some(Endpoint {
+        origin: std::env::var("TERN_SERVER").ok()?,
+        bearer_token: std::env::var("TERN_TOKEN").ok()?,
+    })
 }
 
 fn main() {
@@ -37,8 +37,11 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Workspace))
-                .expect("failed to open the main window");
+            let endpoint = endpoint_from_env();
+            gpui_kit::open_window(options, cx, |_, cx| {
+                cx.new(|cx| Workspace::new(endpoint, cx))
+            })
+            .expect("failed to open the main window");
             cx.activate(true);
         });
 }

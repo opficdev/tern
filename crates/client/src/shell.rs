@@ -3,7 +3,9 @@
 //! Ported from `upstream/packages/client-runtime/src/state/shellReducer.ts`.
 
 use tern_protocol::ids::{ProjectId, ThreadId};
-use tern_protocol::shell::{ProjectShell, ShellStreamItem, ThreadLocation, ThreadShell};
+use tern_protocol::shell::{
+    ProjectShell, ShellStreamItem, ShellThreadStatus, ThreadLocation, ThreadShell,
+};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shell {
@@ -82,12 +84,49 @@ impl Shell {
         true
     }
 
+    /// The threads to list under a project, most recently updated first.
+    pub fn listed_threads(&self, project: &ProjectId) -> Vec<&ThreadShell> {
+        let mut threads: Vec<&ThreadShell> = self
+            .threads
+            .iter()
+            .filter(|thread| &thread.project_id == project && thread.lineage.is_listed())
+            .collect();
+        // The timestamps are UTC in one fixed-width format, so text order is time order.
+        threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        threads
+    }
+
     fn remove_project(&mut self, id: &ProjectId) {
         self.projects.retain(|project| &project.id != id);
     }
 
     fn remove_thread(&mut self, id: &ThreadId) {
         self.threads.retain(|thread| &thread.id != id);
+    }
+}
+
+/// What a thread row shows about its thread at a glance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadActivity {
+    /// A request, such as an approval, waits on the user.
+    NeedsUser,
+    Working,
+    Failed,
+    Quiet,
+}
+
+impl From<&ThreadShell> for ThreadActivity {
+    fn from(thread: &ThreadShell) -> Self {
+        // A run that waits on the user is also live, and the wait matters more.
+        if thread.pending_runtime_request.is_some() {
+            Self::NeedsUser
+        } else if thread.status.is_live() {
+            Self::Working
+        } else if thread.status == ShellThreadStatus::Failed {
+            Self::Failed
+        } else {
+            Self::Quiet
+        }
     }
 }
 
@@ -171,6 +210,51 @@ mod tests {
         }
         assert!(shell.projects.is_empty());
         assert_eq!(shell.sequence, 9);
+    }
+
+    #[test]
+    fn lists_the_top_level_threads_of_a_project_newest_first() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let project = shell.projects[0].id.clone();
+        shell.threads[0].updated_at = "2026-11-30T01:00:00.000Z".into();
+        shell.threads[1].updated_at = "2026-11-30T02:00:00.000Z".into();
+
+        let listed = shell.listed_threads(&project);
+        assert_eq!(
+            listed
+                .iter()
+                .map(|thread| thread.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Second thread", "First thread"],
+        );
+
+        shell.threads[1].lineage.relationship_to_parent =
+            Some(tern_protocol::shell::RelationshipToParent::Subagent);
+        shell.threads[0].project_id = ProjectId("another".into());
+        assert!(shell.listed_threads(&project).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_request_outranks_a_live_run() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let thread = &mut shell.threads[0];
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
+
+        thread.status = ShellThreadStatus::Waiting;
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Working);
+
+        thread.pending_runtime_request = Some(tern_protocol::shell::PendingRuntimeRequestSummary {
+            id: tern_protocol::ids::RuntimeRequestId("request".into()),
+            kind: "command".into(),
+            created_at: "2026-11-30T01:00:00.000Z".into(),
+        });
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::NeedsUser);
+
+        thread.pending_runtime_request = None;
+        thread.status = ShellThreadStatus::Failed;
+        assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Failed);
     }
 
     #[test]
