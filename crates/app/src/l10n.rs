@@ -1464,7 +1464,7 @@ pub static KO: Strings = Strings {
     menu_find_thread: "스레드 찾기",
     undo_thread_action: "스레드 작업 실행 취소",
     menu_view: "보기",
-    toggle_sidebar: "사이드바 보기 전환",
+    toggle_sidebar: "사이드바 보기/숨기기",
     menu_appearance: "모양",
     appearance_system: "시스템 설정",
     appearance_light: "라이트",
@@ -1495,32 +1495,30 @@ pub static KO: Strings = Strings {
     add_project_prompt: "추가",
     folder_up: "상위 폴더",
     folder_path_hint: "/ 또는 ~/로 시작하는 경로를 입력하세요.",
-    no_folders: "폴더가 없습니다.",
+    no_folders: "폴더가 없어요.",
 
     connect_heading: "서버에 연결",
     add_server_heading: "서버 추가",
-    connect_help: "서버가 실행 중인 컴퓨터에서 `t3 pair`를 실행하고, 출력된 페어링 링크를 붙여 넣으세요. 서버 주소와 코드로도 연결할 수 있어요.",
+    connect_help: "서버가 실행 중인 컴퓨터에서 `t3 pair`를 실행한 뒤 출력된 페어링 링크를 붙여 넣으세요. 서버 주소와 코드로도 연결할 수 있어요.",
     server_placeholder: "서버 (예: 127.0.0.1:3773)",
     code_placeholder: "페어링 링크 또는 코드",
     connect: "연결",
     connecting: "연결 중…",
     connected_but_unsaved: |error| format!("연결했지만 저장하지 못했어요: {error}"),
-    session_rejected: "서버가 더 이상 이 세션을 받지 않아요. 다시 페어링하세요.",
+    session_rejected: "서버가 이 세션을 거부했어요. 다시 페어링하세요.",
     server_session_rejected: |name| {
         format!(
-            "“{name}” 서버가 더 이상 이 세션을 받지 않아 제거했어요. 다시 쓰려면 다시 페어링하세요."
+            "“{name}” 서버가 세션을 거부해서 목록에서 제거했어요. 다시 쓰려면 다시 페어링하세요."
         )
     },
     session_unreadable: |error| {
-        format!("키체인에서 저장된 세션을 읽지 못했어요: {error}. 다시 페어링하면 연결돼요.")
+        format!("키체인에서 저장된 세션을 읽지 못했어요: {error}. 다시 페어링해서 연결하세요.")
     },
     pairing_error: |error| match error {
         PairingError::NoServer => "서버 주소를 입력하세요".to_owned(),
         PairingError::NoCode => "페어링 코드나 링크를 입력하세요".to_owned(),
-        PairingError::BadServer(server) => format!("“{server}”은(는) 서버 주소가 아니에요"),
-        PairingError::Expired => {
-            "서버가 페어링 코드를 거부했어요: 틀렸거나, 이미 썼거나, 만료된 코드예요".to_owned()
-        }
+        PairingError::BadServer(server) => format!("“{server}”은(는) 올바른 서버 주소가 아니에요"),
+        PairingError::Expired => "페어링 코드가 틀렸거나 이미 쓰였거나 만료됐어요".to_owned(),
         PairingError::Refused(reason) => format!("서버가 페어링 코드를 거부했어요: {reason}"),
         PairingError::Unreachable(reason) => format!("서버에 연결할 수 없어요: {reason}"),
     },
@@ -1537,8 +1535,8 @@ pub static KO: Strings = Strings {
     status_setting_up: "준비 중",
     status_working: "작업 중",
     status_waiting: "대기 중",
-    status_approval: "승인",
-    status_input: "입력",
+    status_approval: "승인 대기",
+    status_input: "입력 대기",
     status_failed: "실패",
     status_done: "완료",
     elapsed: |elapsed| match elapsed {
@@ -1557,30 +1555,30 @@ pub static KO: Strings = Strings {
     grouping_global: |mode| format!("기본값 ({mode})"),
     section_sidebar: "사이드바",
     section_sidebar_help: "스레드 카드와 그룹, 정렬",
-    setting_working_shelf: "작업 중 선반",
-    setting_working_shelf_help: "작업 중인 스레드를 맨 위에 카드로 보여요. 확인할 일이 생기면 그룹으로 돌아가요.",
-    setting_working_shelf_keywords: "작업 실행 선반 카드 working",
+    setting_working_shelf: "작업 중인 스레드 맨 위에 표시",
+    setting_working_shelf_help: "작업 중인 스레드가 맨 위에 카드로 보여요. 확인할 일이 생기면 원래 그룹으로 돌아가요.",
+    setting_working_shelf_keywords: "작업 실행 맨 위 카드 working shelf",
     setting_grouping: "프로젝트 묶기",
     setting_grouping_help: "어떤 프로젝트를 한 그룹으로 묶을지 정해요. 프로젝트 메뉴에서 따로 정할 수도 있어요.",
     setting_grouping_keywords: "그룹 저장소 워크트리 폴더 group",
     grouping_repository: "저장소별",
     grouping_repository_path: "저장소 경로별",
-    grouping_separate: "따로",
+    grouping_separate: "묶지 않음",
     setting_project_order: "프로젝트 순서",
-    setting_project_order_help: "프로젝트 그룹을 늘어놓는 순서예요.",
+    setting_project_order_help: "프로젝트 그룹을 정렬하는 기준이에요.",
     setting_project_order_keywords: "정렬 프로젝트 그룹 sort",
     setting_thread_order: "스레드 순서",
-    setting_thread_order_help: "그룹 안의 스레드를 늘어놓는 순서예요.",
+    setting_thread_order_help: "그룹 안 스레드를 정렬하는 기준이에요.",
     setting_thread_order_keywords: "정렬 스레드 sort",
     order_last_message: "마지막 사용자 메시지",
     order_created: "만든 시각",
     row_item_title: "스레드 제목",
     row_item_project_icon: "프로젝트 아이콘",
     row_item_project_name: "프로젝트 이름",
-    row_item_environment: "머신",
+    row_item_environment: "컴퓨터",
     row_item_branch: "브랜치",
     row_item_pull_request: "풀 리퀘스트",
-    row_item_provider: "공급자",
+    row_item_provider: "AI 서비스",
     row_item_time: "시간과 상태",
     setting_row_item_help: "스레드 카드의 어느 줄에 보일지 정해요.",
     setting_row_item_keywords: "사이드바 스레드 행 카드 줄 레이아웃",
@@ -1592,13 +1590,13 @@ pub static KO: Strings = Strings {
     not_connected: "연결 안 됨",
     connected: "연결됨",
     loading_threads: "스레드 불러오는 중…",
-    disconnected_retrying: |reason| format!("연결이 끊겨 다시 시도하는 중이에요. {reason}"),
+    disconnected_retrying: |reason| format!("연결이 끊겨 다시 연결하는 중이에요. {reason}"),
     add_server: "서버 추가",
     remove_server: "서버 제거…",
     dismiss: "닫기",
     could_not_do_that: |error| format!("실행하지 못했어요: {error}"),
     could_not_open: |path, error| format!("{path}을(를) 열지 못했어요: {error}"),
-    title_kept: "제목을 유지했어요. 지금 제목이 이미 잘 맞아요.",
+    title_kept: "지금 제목이 잘 맞아서 그대로 뒀어요.",
     title_failed: |reason| match reason {
         Some(reason) => format!("제목을 다시 만들지 못했어요: {reason}"),
         None => "제목을 다시 만들지 못했어요.".to_owned(),
@@ -1613,8 +1611,8 @@ pub static KO: Strings = Strings {
         format!("스레드 {count}개를 {done}")
     },
     undo_with_shortcut: "⌘Z로 실행 취소",
-    no_model_to_start_with: "이 서버에는 아직 시작할 모델을 정한 스레드가 없어요",
-    no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알려 주지 않아서, 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
+    no_model_to_start_with: "이 서버에 모델이 정해진 스레드가 아직 없어서 새 스레드를 시작할 수 없어요",
+    no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알 수 없어서 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
     device: "기기",
     orientation_upside_down: "거꾸로",
     orientation_landscape_left: "가로 (왼쪽)",
@@ -1637,7 +1635,7 @@ pub static KO: Strings = Strings {
     remove_ellipsis: "제거…",
     copy_title: "제목",
     copy_thread_id: "스레드 ID",
-    copy_session_id: "Provider 세션 ID",
+    copy_session_id: "AI 서비스 세션 ID",
     copy_folder_path: "폴더 경로",
     copy_path: "경로 복사",
     mark_read: "읽음으로 표시",
@@ -1673,25 +1671,25 @@ pub static KO: Strings = Strings {
     remove_server_title: "서버를 제거할까요?",
     remove_server_body: |name| {
         format!(
-            "tern이 “{name}” 서버의 세션을 잊고 더 이상 연결하지 않아요. 프로젝트와 스레드는 서버에 그대로 남고, 다시 쓰려면 다시 페어링하면 돼요."
+            "“{name}” 서버의 세션을 지우고 더 이상 연결하지 않아요. 프로젝트와 스레드는 서버에 그대로 남아요. 다시 쓰려면 다시 페어링하세요."
         )
     },
     remove_project_body: |title| {
-        format!(
-            "“{title}” 프로젝트와 그 스레드가 서버에서 제거돼요. 폴더는 디스크에 그대로 남아요."
-        )
+        format!("“{title}” 프로젝트와 스레드가 서버에서 제거돼요. 폴더는 디스크에 그대로 남아요.")
     },
     remove: "제거",
     delete_thread_title: "스레드를 삭제할까요?",
-    delete_thread_body: |title| format!("“{title}” 스레드와 그 기록이 삭제돼요. 되돌릴 수 없어요."),
+    delete_thread_body: |title| {
+        format!("“{title}” 스레드와 대화 기록이 삭제돼요. 되돌릴 수 없어요.")
+    },
     delete: "삭제",
 
-    add_a_project: "프로젝트를 추가하면 그 안에서 스레드를 시작할 수 있어요.",
+    add_a_project: "프로젝트를 추가하면 스레드를 시작할 수 있어요.",
     no_threads_yet: "이 서버에는 아직 스레드가 없어요. 프로젝트 옆의 +를 눌러 시작하세요.",
     select_a_thread: "스레드를 선택하세요.",
 
     composer_placeholder: "무엇이든 물어보세요.",
-    start_thread_in: |project| format!("메시지를 보내 {project}에서 스레드를 시작하세요."),
+    start_thread_in: |project| format!("메시지를 보내면 {project}에서 새 스레드가 시작돼요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",
     no_messages_yet: "아직 메시지가 없어요.",
     loading_earlier: "이전 메시지를 불러오는 중…",
