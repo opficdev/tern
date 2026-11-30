@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use tern_client::docker::{self, ComposeAction, Container, ContainerAction, Project};
+use tern_client::docker::{self, ComposeAction, Container, ContainerAction, Project, Version};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -25,6 +25,8 @@ const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
 const COMPOSE_UP_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long stopping or taking down a compose project may take.
 const COMPOSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long checking a chosen CLI may take.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many lines of a log to show when it opens.
 const LOG_TAIL: &str = "1000";
 /// How often streamed log output goes to the UI.
@@ -595,4 +597,55 @@ pub fn locate(chosen: Option<&str>) -> Option<PathBuf> {
     docker::binary_candidates(chosen, path.as_deref(), home.as_deref())
         .into_iter()
         .find(|candidate| is_executable(candidate))
+}
+
+/// Why a chosen CLI cannot run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckError {
+    Missing,
+    NotExecutable,
+    /// What running it said.
+    Failed(String),
+}
+
+/// Checks the CLI at `path` with `docker version`, as the settings show it.
+/// Blocks for at most [`CHECK_TIMEOUT`], so it runs off the UI thread.
+pub fn check(path: &Path) -> Result<Version, CheckError> {
+    if !is_executable(path) {
+        return Err(if path.exists() {
+            CheckError::NotExecutable
+        } else {
+            CheckError::Missing
+        });
+    }
+    check_version(path).map_err(CheckError::Failed)
+}
+
+fn check_version(path: &Path) -> Result<Version, String> {
+    let mut child = std::process::Command::new(path)
+        .args(["version", "--format", "json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + CHECK_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("docker version timed out".to_owned());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    // It prints the client's version even when no engine answers.
+    docker::parse_version(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| error_text(&output.stderr, &output.stdout))
 }

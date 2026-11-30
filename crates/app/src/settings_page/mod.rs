@@ -18,6 +18,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_client::docker::{self, Version};
 use tern_client::file_links::OpenWith;
 use tern_client::sidebar::row_layout::{Item as RowItem, Line};
 use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
@@ -38,6 +39,7 @@ enum Section {
     Files,
     Notifications,
     Devices,
+    Integrations,
     Ai,
     Shortcuts,
 }
@@ -61,17 +63,19 @@ enum Item {
     DeviceFrame,
     Xcode,
     Suggestions,
+    DockerCli,
     /// The shortcut at this index of [`shortcuts`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 7] = [
+    const ALL: [Section; 8] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
         Section::Notifications,
         Section::Devices,
+        Section::Integrations,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -83,6 +87,7 @@ impl Section {
             Section::Files => t.section_files,
             Section::Notifications => t.section_notifications,
             Section::Devices => t.section_devices,
+            Section::Integrations => t.section_integrations,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -95,6 +100,7 @@ impl Section {
             Section::Files => t.section_files_help,
             Section::Notifications => t.section_notifications_help,
             Section::Devices => t.section_devices_help,
+            Section::Integrations => t.section_integrations_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -123,6 +129,7 @@ impl Section {
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
             Section::Devices => vec![Item::DeviceFrame, Item::Xcode],
+            Section::Integrations => vec![Item::DockerCli],
             Section::Ai => vec![Item::Suggestions],
             Section::Shortcuts => (0..shortcuts).map(Item::Shortcut).collect(),
         }
@@ -140,6 +147,7 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::Files,
                 Section::Notifications,
                 Section::Devices,
+                Section::Integrations,
             ],
         ),
         (t.group_server, &[Section::Ai]),
@@ -225,6 +233,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_suggestions_help,
             t.setting_suggestions_keywords,
         ],
+        Item::DockerCli => [
+            t.setting_docker_cli,
+            t.setting_docker_cli_help,
+            t.setting_docker_cli_keywords,
+        ],
         Item::Shortcut(_) => ["", "", ""],
     }
 }
@@ -296,6 +309,15 @@ pub enum SettingsEvent {
     Close,
 }
 
+/// What checking the Docker CLI found.
+enum DockerCheck {
+    Checking,
+    Found(String, Version),
+    Failed(String, crate::docker::CheckError),
+    /// Nothing chosen, and nothing found automatically.
+    NotFound,
+}
+
 pub struct SettingsPage {
     focus_handle: FocusHandle,
     search: Entity<InputState>,
@@ -303,7 +325,13 @@ pub struct SettingsPage {
     xcode: Entity<InputState>,
     /// The section the user chose, shown while the search finds it.
     chosen: Section,
-    _changes: [Subscription; 5],
+    /// The Docker CLI path, as typed.
+    docker_path: Entity<InputState>,
+    /// The setting the Docker CLI was last checked for.
+    docker_checked: Option<Option<String>>,
+    docker_check: DockerCheck,
+    _docker_check_task: Option<Task<()>>,
+    _changes: [Subscription; 6],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -331,6 +359,10 @@ impl SettingsPage {
                     xcode.set_value(path, window, cx);
                 }
             });
+            let automatic = t.docker_cli_automatic;
+            this.docker_path
+                .update(cx, |input, cx| input.set_placeholder(automatic, window, cx));
+            this.check_docker(window, cx);
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
@@ -350,13 +382,142 @@ impl SettingsPage {
         });
         let checked = cx.observe_global::<crate::xcode::XcodeStatus>(|_, cx| cx.notify());
         crate::xcode::refresh(cx);
-        Self {
+        let docker_path = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(cx).docker_cli_automatic)
+                .default_value(prefs::get(cx).docker_cli.unwrap_or_default())
+        });
+        // The typed path is kept once the user is done with it.
+        let docker_typing = cx.subscribe(&docker_path, |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let value = input.read(cx).value().to_string();
+                prefs::set_docker_cli(Some(value), cx);
+            }
+        });
+        let mut page = Self {
             focus_handle: cx.focus_handle(),
             search,
             xcode,
             chosen: Section::Appearance,
-            _changes: [typing, prefs, server, editing, checked],
+            docker_path,
+            docker_checked: None,
+            docker_check: DockerCheck::Checking,
+            _docker_check_task: None,
+            _changes: [typing, prefs, server, editing, checked, docker_typing],
+        };
+        page.check_docker(window, cx);
+        page
+    }
+
+    /// Checks the Docker CLI the setting names, or the one found
+    /// automatically, unless it was checked already. A path set elsewhere,
+    /// such as from the Docker tab, shows in the field.
+    fn check_docker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = prefs::get(cx).docker_cli;
+        if self.docker_checked.as_ref() == Some(&chosen) {
+            return;
         }
+        self.docker_checked = Some(chosen.clone());
+        let typed = self.docker_path.read(cx).value().to_string();
+        if typed.trim() != chosen.as_deref().unwrap_or_default() {
+            let value = chosen.clone().unwrap_or_default();
+            self.docker_path
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.docker_check = DockerCheck::Checking;
+        let check = cx.background_spawn(async move {
+            let path = match chosen {
+                Some(chosen) => {
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    docker::binary_candidates(Some(&chosen), None, home.as_deref())
+                        .into_iter()
+                        .next()
+                }
+                None => crate::docker::locate(None),
+            };
+            let Some(path) = path else {
+                return DockerCheck::NotFound;
+            };
+            let shown = path.to_string_lossy().into_owned();
+            match crate::docker::check(&path) {
+                Ok(version) => DockerCheck::Found(shown, version),
+                Err(error) => DockerCheck::Failed(shown, error),
+            }
+        });
+        self._docker_check_task = Some(cx.spawn(async move |this, cx| {
+            let result = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.docker_check = result;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_docker_cli(&self, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let chosen = prefs::get(cx).docker_cli.is_some();
+        let (status, color): (SharedString, Hsla) = match &self.docker_check {
+            DockerCheck::Checking => (t.docker_cli_checking.into(), theme.muted_foreground),
+            DockerCheck::Found(path, version) => (
+                (t.docker_cli_found)(&version.client, path, version.server.is_some()).into(),
+                theme.muted_foreground,
+            ),
+            DockerCheck::Failed(path, error) => {
+                let error = match error {
+                    crate::docker::CheckError::Missing => t.docker_cli_missing,
+                    crate::docker::CheckError::NotExecutable => t.docker_cli_not_executable,
+                    crate::docker::CheckError::Failed(error) => error.as_str(),
+                };
+                ((t.docker_cli_failed)(path, error).into(), theme.danger)
+            }
+            DockerCheck::NotFound => (t.docker_cli_none.into(), theme.warning),
+        };
+        v_flex()
+            .w_full()
+            .gap_2()
+            .py_3()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(div().text_sm().font_medium().child(t.setting_docker_cli))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(t.setting_docker_cli_help),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.docker_path).small()),
+                    )
+                    .child(
+                        Button::new("choose-docker-cli")
+                            .outline()
+                            .small()
+                            .label(t.choose_ellipsis)
+                            .on_click(|_, _, cx| crate::docker_panel::choose_cli(cx)),
+                    )
+                    .child(
+                        Button::new("reset-docker-cli")
+                            .ghost()
+                            .small()
+                            .label(t.reset_to_automatic)
+                            .disabled(!chosen)
+                            .on_click(|_, _, cx| prefs::set_docker_cli(None, cx)),
+                    ),
+            )
+            .child(div().text_xs().text_color(color).child(status))
+            .into_any_element()
     }
 
     /// Takes focus, so Esc reaches the page.
@@ -632,6 +793,7 @@ impl SettingsPage {
                     cx,
                 );
             }
+            Item::DockerCli => return self.render_docker_cli(cx),
             Item::Shortcut(index) => {
                 let Some(shortcut) = shortcuts.get(index) else {
                     return div().into_any_element();

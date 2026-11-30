@@ -657,6 +657,18 @@ pub struct Strings {
     pub docker_down_title: &'static str,
     pub docker_down_body: fn(&str) -> String,
     pub docker_take_down: &'static str,
+    pub section_integrations: &'static str,
+    pub section_integrations_help: &'static str,
+    pub setting_docker_cli: &'static str,
+    pub setting_docker_cli_help: &'static str,
+    pub setting_docker_cli_keywords: &'static str,
+    pub docker_cli_automatic: &'static str,
+    pub docker_cli_checking: &'static str,
+    pub docker_cli_found: fn(&str, &str, bool) -> String,
+    pub docker_cli_failed: fn(&str, &str) -> String,
+    pub docker_cli_none: &'static str,
+    pub docker_cli_missing: &'static str,
+    pub docker_cli_not_executable: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -1342,6 +1354,25 @@ pub static EN: Strings = Strings {
         )
     },
     docker_take_down: "Take Down",
+    section_integrations: "Integrations",
+    section_integrations_help: "Tools tern runs, such as Docker",
+    setting_docker_cli: "Docker CLI path",
+    setting_docker_cli_help: "The docker command the Docker tab runs. Leave it empty to look on PATH and where Docker Desktop, Homebrew, OrbStack and Rancher Desktop install it.",
+    setting_docker_cli_keywords: "docker cli path binary compose container",
+    docker_cli_automatic: "Automatic",
+    docker_cli_checking: "Checking…",
+    docker_cli_found: |version, path, running| {
+        let engine = if running {
+            ""
+        } else {
+            " Docker is not running."
+        };
+        format!("Docker {version} at {path}.{engine}")
+    },
+    docker_cli_failed: |path, error| format!("Cannot run {path}: {error}"),
+    docker_cli_none: "No docker command found. Install Docker Desktop, or choose where docker is.",
+    docker_cli_missing: "there is no file there",
+    docker_cli_not_executable: "it is not a program",
 };
 
 pub static KO: Strings = Strings {
@@ -2016,6 +2047,25 @@ pub static KO: Strings = Strings {
         format!("{name}의 컨테이너와 네트워크를 멈추고 삭제할까요? 볼륨과 이미지는 남겨 둬요.")
     },
     docker_take_down: "내리기",
+    section_integrations: "연동",
+    section_integrations_help: "Docker처럼 tern이 실행하는 도구",
+    setting_docker_cli: "Docker CLI 경로",
+    setting_docker_cli_help: "Docker 탭이 실행하는 docker 명령이에요. 비워 두면 PATH와 Docker Desktop, Homebrew, OrbStack, Rancher Desktop이 설치하는 위치에서 찾아요.",
+    setting_docker_cli_keywords: "도커 docker cli 경로 compose 컨테이너",
+    docker_cli_automatic: "자동",
+    docker_cli_checking: "확인하는 중…",
+    docker_cli_found: |version, path, running| {
+        let engine = if running {
+            ""
+        } else {
+            " Docker는 실행 중이 아니에요."
+        };
+        format!("{path}에서 Docker {version}을 찾았어요.{engine}")
+    },
+    docker_cli_failed: |path, error| format!("{path}을(를) 실행할 수 없어요: {error}"),
+    docker_cli_none: "docker 명령을 찾지 못했어요. Docker Desktop을 설치하거나 docker가 있는 위치를 골라 주세요.",
+    docker_cli_missing: "그 위치에 파일이 없어요",
+    docker_cli_not_executable: "실행할 수 있는 프로그램이 아니에요",
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.
