@@ -5,6 +5,7 @@
 
 pub mod command;
 mod connection;
+pub mod new_thread;
 pub mod questions;
 mod shell;
 mod thread;

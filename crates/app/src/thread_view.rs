@@ -78,6 +78,8 @@ fn share(old: Option<&SharedString>, text: &str) -> SharedString {
 pub struct ThreadView {
     /// The thread on screen. Stream items of any other thread are stale.
     open: Option<ThreadId>,
+    /// With no thread open, the project a new thread would start in.
+    draft: Option<SharedString>,
     thread: Thread,
     /// Why the thread's stream ended, if it did.
     closed: Option<SharedString>,
@@ -106,10 +108,15 @@ struct QuestionInput {
     _changes: Subscription,
 }
 
-/// A command for the backend to send.
-pub struct Dispatch(pub Command);
+/// What the view asks of the workspace.
+pub enum ThreadViewEvent {
+    /// A command for the backend to send.
+    Dispatch(Command),
+    /// The first message of a new thread.
+    StartThread(String),
+}
 
-impl EventEmitter<Dispatch> for ThreadView {}
+impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl ThreadView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -133,6 +140,7 @@ impl ThreadView {
             );
         Self {
             open: None,
+            draft: None,
             thread: Thread::default(),
             closed: None,
             rows: Rc::from([]),
@@ -151,17 +159,29 @@ impl ThreadView {
     /// Sends what the composer holds and empties it. The message shows once
     /// the server echoes it back, which is a moment later.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread) = self.open.clone() else {
-            return;
-        };
         let text = self.composer.read(cx).value();
-        let Some(command) = command::send_message(thread, &text) else {
-            return;
+        let event = match &self.open {
+            Some(thread) => match command::send_message(thread.clone(), &text) {
+                Some(command) => ThreadViewEvent::Dispatch(command),
+                None => return,
+            },
+            None if self.draft.is_some() && !text.trim().is_empty() => {
+                ThreadViewEvent::StartThread(text.to_string())
+            }
+            None => return,
         };
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
         self.command_error = None;
-        cx.emit(Dispatch(command));
+        cx.emit(event);
+        cx.notify();
+    }
+
+    /// Shows an empty conversation whose first message starts a thread in
+    /// `project`.
+    pub fn start_draft(&mut self, project: SharedString, cx: &mut Context<Self>) {
+        self.open(None, cx);
+        self.draft = Some(project);
         cx.notify();
     }
 
@@ -178,7 +198,7 @@ impl ThreadView {
             return;
         }
         self.command_error = None;
-        cx.emit(Dispatch(command::respond_to_approval(
+        cx.emit(ThreadViewEvent::Dispatch(command::respond_to_approval(
             thread, request, decision,
         )));
         cx.notify();
@@ -256,7 +276,7 @@ impl ThreadView {
             return;
         }
         self.command_error = None;
-        cx.emit(Dispatch(command::answer_questions(
+        cx.emit(ThreadViewEvent::Dispatch(command::answer_questions(
             thread, request, answers,
         )));
         cx.notify();
@@ -432,7 +452,7 @@ impl ThreadView {
         }
         self.stopping = true;
         self.command_error = None;
-        cx.emit(Dispatch(command::stop_thread(thread)));
+        cx.emit(ThreadViewEvent::Dispatch(command::stop_thread(thread)));
         cx.notify();
     }
 
@@ -451,6 +471,7 @@ impl ThreadView {
             return;
         }
         self.open = thread;
+        self.draft = None;
         self.command_error = None;
         self.reset(cx);
     }
@@ -666,7 +687,7 @@ impl ThreadView {
                         Button::new("send")
                             .primary()
                             .label("Send")
-                            .disabled(empty || self.open.is_none())
+                            .disabled(empty || (self.open.is_none() && self.draft.is_none()))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
             )
@@ -922,7 +943,17 @@ fn render_step(
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_questions(window, cx);
-        let body = if self.thread.projection.is_none() {
+        let body = if let (None, Some(project)) = (&self.open, &self.draft) {
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(
+                    Label::new(format!("Send a message to start a thread in {project}."))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .into_any_element()
+        } else if self.thread.projection.is_none() {
             // The stream's first item is the snapshot, so this lasts a moment.
             match &self.closed {
                 Some(_) => self.render_placeholder("This thread could not be loaded.", cx),

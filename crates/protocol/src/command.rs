@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
+use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
+use crate::shell::ModelSelection;
 use crate::thread::ApprovalDecision;
 
 /// Takes a [`Command`] and returns a [`DispatchResult`].
@@ -90,6 +91,50 @@ pub enum DeliveryIntent {
     /// Steer the run, or queue the message after it, whichever the provider
     /// supports at that moment.
     Auto,
+}
+
+/// Creates a thread and sends its first message. Takes a [`LaunchThread`] and
+/// returns a [`LaunchResult`].
+pub const LAUNCH_THREAD: &str = "orchestration.launchThread";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchThread {
+    pub command_id: CommandId,
+    pub creation_source: CreationSource,
+    pub thread_id: ThreadId,
+    pub project_id: ProjectId,
+    pub title: String,
+    /// Let the server name the thread from the first message, in place of `title`.
+    pub generate_title: bool,
+    pub model_selection: ModelSelection,
+    pub runtime_mode: String,
+    pub interaction_mode: String,
+    pub workspace_strategy: WorkspaceStrategy,
+    pub initial_message: InitialMessage,
+}
+
+/// Where the thread works.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WorkspaceStrategy {
+    /// In the project's own folder.
+    Root,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitialMessage {
+    pub message_id: MessageId,
+    pub text: String,
+    /// Always empty: tern does not attach files yet.
+    pub attachments: Vec<()>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchResult {
+    pub thread_id: ThreadId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

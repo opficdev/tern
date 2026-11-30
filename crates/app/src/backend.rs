@@ -7,7 +7,9 @@
 use std::time::Duration;
 
 use tern_client::{Connection, Endpoint, RpcError, Subscription};
-use tern_protocol::command::{Command, DISPATCH_COMMAND, DispatchResult};
+use tern_protocol::command::{
+    Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
+};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
 use tern_protocol::thread::{SUBSCRIBE_THREAD, SubscribeThreadInput, ThreadStreamItem};
@@ -35,6 +37,8 @@ pub enum Event {
     ThreadClosed(ThreadId, String),
     /// The server refused a command, with the reason.
     CommandFailed(String),
+    /// The server started this thread.
+    Launched(ThreadId),
 }
 
 #[derive(Debug)]
@@ -42,6 +46,7 @@ enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
     Dispatch(Command),
+    Launch(Box<LaunchThread>),
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -87,6 +92,12 @@ impl Backend {
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
         let _ = self.requests.send(Request::Dispatch(command));
+    }
+
+    /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
+    /// as [`Event::CommandFailed`].
+    pub fn launch(&self, launch: LaunchThread) {
+        let _ = self.requests.send(Request::Launch(Box::new(launch)));
     }
 }
 
@@ -174,6 +185,20 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::Launch(launch) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let event = match connection
+                            .call::<LaunchResult>(LAUNCH_THREAD, launch)
+                            .await
+                        {
+                            Ok(result) => Event::Launched(result.thread_id),
+                            Err(error) => Event::CommandFailed(error.to_string()),
+                        };
+                        let _ = events.send(event);
+                    });
                 }
                 Request::Dispatch(command) => {
                     // Run beside the streams, so a slow command holds up no update.

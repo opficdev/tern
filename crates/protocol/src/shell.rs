@@ -5,6 +5,7 @@
 //! serde ignores the rest, so a newer server that adds fields still decodes.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ids::{MessageId, ProjectId, RuntimeRequestId, ThreadId};
 
@@ -96,6 +97,9 @@ pub struct ProjectShell {
     pub workspace_root: String,
     #[serde(default)]
     pub archived_at: Option<String>,
+    /// The model a new thread of this project starts with, if the project names one.
+    #[serde(default)]
+    pub default_model_selection: Option<ModelSelection>,
     /// ISO 8601, like every timestamp in this module.
     pub created_at: String,
     pub updated_at: String,
@@ -107,6 +111,11 @@ pub struct ThreadShell {
     pub id: ThreadId,
     pub project_id: ProjectId,
     pub title: String,
+    pub model_selection: ModelSelection,
+    /// Such as `full-access` or `approval-required`.
+    pub runtime_mode: String,
+    /// Such as `default` or `plan`.
+    pub interaction_mode: String,
     pub lineage: ThreadLineage,
     pub status: ShellThreadStatus,
     /// The oldest request waiting on the user, such as an approval.
@@ -117,6 +126,13 @@ pub struct ThreadShell {
     pub archived_at: Option<String>,
     pub deleted_at: Option<String>,
 }
+
+/// A provider instance and a model, with the provider's options for it.
+/// tern passes it on without reading inside, so it is kept as the server
+/// sent it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ModelSelection(pub Value);
 
 /// How a thread relates to the thread it came from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

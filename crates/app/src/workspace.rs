@@ -1,5 +1,6 @@
 //! The main window: the thread list beside the selected thread.
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
@@ -7,18 +8,23 @@ use gpui_kit::component::sidebar::{
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::*;
-use tern_client::{Endpoint, Shell, ThreadActivity};
-use tern_protocol::ids::ThreadId;
+use tern_client::{Endpoint, Shell, ThreadActivity, new_thread};
+use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::shell::ThreadShell;
 
 use crate::backend::{Backend, ConnectionStatus, Event};
-use crate::thread_view::{Dispatch, ThreadView};
+use crate::thread_view::{ThreadView, ThreadViewEvent};
 
 pub struct Workspace {
     shell: Shell,
     /// `None` when no server is configured.
     status: Option<ConnectionStatus>,
     selected: Option<ThreadId>,
+    /// With no thread selected, the project a new thread would start in.
+    draft: Option<ProjectId>,
+    /// A thread the server started for us that the shell has not listed yet.
+    /// It opens once it is listed.
+    launched: Option<ThreadId>,
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
@@ -45,15 +51,20 @@ impl Workspace {
             })
             .unzip();
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
-        let thread_view_events = cx.subscribe(&thread_view, |this, _, Dispatch(command), _| {
-            if let Some(backend) = &this.backend {
-                backend.dispatch(command.clone());
+        let thread_view_events = cx.subscribe(&thread_view, |this, _, event, cx| match event {
+            ThreadViewEvent::Dispatch(command) => {
+                if let Some(backend) = &this.backend {
+                    backend.dispatch(command.clone());
+                }
             }
+            ThreadViewEvent::StartThread(text) => this.start_thread(text, cx),
         });
         Self {
             shell: Shell::default(),
             status,
             selected: None,
+            draft: None,
+            launched: None,
             thread_view,
             backend,
             _follow_backend: follow_backend,
@@ -72,6 +83,7 @@ impl Workspace {
             }
             Event::Shell(item) => {
                 self.shell.apply(item);
+                self.open_launched(cx);
                 if let Some(selected) = &self.selected
                     && !self
                         .shell
@@ -93,6 +105,10 @@ impl Workspace {
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
             }
+            Event::Launched(thread) => {
+                self.launched = Some(thread);
+                self.open_launched(cx);
+            }
             Event::CommandFailed(reason) => {
                 self.thread_view
                     .update(cx, |view, cx| view.command_failed(reason, cx));
@@ -103,9 +119,10 @@ impl Workspace {
     }
 
     fn select(&mut self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
-        if self.selected == thread {
+        if self.selected == thread && self.draft.is_none() {
             return;
         }
+        self.draft = None;
         self.selected = thread.clone();
         self.thread_view
             .update(cx, |view, cx| view.open(thread.clone(), cx));
@@ -113,6 +130,50 @@ impl Workspace {
             backend.open_thread(thread);
         }
         cx.notify();
+    }
+
+    /// Shows an empty thread in `project` that its first message starts.
+    fn new_thread(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let Some(title) = self
+            .shell
+            .projects
+            .iter()
+            .find(|candidate| candidate.id == project)
+            .map(|project| project.title.clone())
+        else {
+            return;
+        };
+        self.select(None, cx);
+        self.draft = Some(project);
+        self.thread_view
+            .update(cx, |view, cx| view.start_draft(title.into(), cx));
+        cx.notify();
+    }
+
+    fn start_thread(&mut self, text: &str, cx: &mut Context<Self>) {
+        let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
+            return;
+        };
+        match new_thread::launch(&self.shell, project, text) {
+            Some(launch) => backend.launch(launch),
+            None => self.thread_view.update(cx, |view, cx| {
+                view.command_failed(
+                    "no thread on this server names a model to start with yet".into(),
+                    cx,
+                )
+            }),
+        }
+    }
+
+    /// Opens the thread the server started, once the shell lists it.
+    fn open_launched(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = &self.launched else {
+            return;
+        };
+        if self.shell.threads.iter().any(|row| &row.id == thread) {
+            let thread = self.launched.take();
+            self.select(thread, cx);
+        }
     }
 
     fn selected_thread(&self) -> Option<&ThreadShell> {
@@ -155,13 +216,29 @@ impl Workspace {
             .iter()
             .map(|project| {
                 let threads = self.shell.listed_threads(&project.id);
-                SidebarGroup::new(project.title.clone()).child(
-                    SidebarMenu::new().children(
-                        threads
-                            .into_iter()
-                            .map(|thread| self.thread_item(thread, cx)),
-                    ),
-                )
+                let id = project.id.clone();
+                let workspace = cx.weak_entity();
+                SidebarGroup::new(project.title.clone())
+                    .suffix(move |_, _| {
+                        let (id, workspace) = (id.clone(), workspace.clone());
+                        Button::new(SharedString::from(format!("new-thread-{id}")))
+                            .ghost()
+                            .xsmall()
+                            .label("+")
+                            .tooltip("New thread")
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                // The workspace outlives its sidebar.
+                                let _ = workspace.update(cx, |this, cx| this.new_thread(id, cx));
+                            })
+                    })
+                    .child(
+                        SidebarMenu::new().children(
+                            threads
+                                .into_iter()
+                                .map(|thread| self.thread_item(thread, cx)),
+                        ),
+                    )
             })
             .collect();
 
@@ -184,6 +261,24 @@ impl Workspace {
 
     fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let main = v_flex().flex_1().min_w_0().h_full();
+        if let Some(project) = self.draft.as_ref().and_then(|draft| {
+            self.shell
+                .projects
+                .iter()
+                .find(|project| &project.id == draft)
+        }) {
+            return main
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .h_12()
+                        .px_4()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(Label::new(format!("New thread in {}", project.title)).truncate()),
+                )
+                .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
+        }
         if let Some(thread) = self.selected_thread() {
             return main
                 .child(
