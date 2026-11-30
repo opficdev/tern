@@ -60,11 +60,77 @@ impl Workspace {
                     backend.watch_device(None);
                 }
             }
+            PanelTab::Tool(ToolTab::Changes) => self.changes = None,
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => {}
         }
         self.panel_tabs.close(tab);
         cx.notify();
+    }
+
+    /// Shows the Changes tab, or hides it when it shows, as Cmd-D does in
+    /// upstream's diff panel.
+    pub(super) fn toggle_changes(&mut self, cx: &mut Context<Self>) {
+        let tab = PanelTab::Tool(ToolTab::Changes);
+        if self.panel_tabs.is_active(&tab) {
+            self.close_panel_tab(&tab, cx);
+        } else {
+            self.open_changes(None, cx);
+        }
+    }
+
+    /// Shows the Changes tab, at `scope` when one is given.
+    pub(super) fn open_changes(&mut self, scope: Option<Scope>, cx: &mut Context<Self>) {
+        if self.changes.is_none() {
+            let panel = cx.new(|_| ChangesPanel::new());
+            let events = cx.subscribe(&panel, |this, _, event, cx| this.changes_event(event, cx));
+            self.changes = Some((panel, events));
+        }
+        self.panel_tabs.open(
+            PanelTab::Tool(ToolTab::Changes),
+            &prefs::get(cx).panel_tools,
+        );
+        self.sync_changes(cx);
+        if let (Some(scope), Some((panel, _))) = (scope, &self.changes) {
+            panel.update(cx, |panel, cx| panel.show(scope, cx));
+        }
+        cx.notify();
+    }
+
+    /// Tells the Changes tab, if open, which thread shows and its turns.
+    pub(super) fn sync_changes(&mut self, cx: &mut Context<Self>) {
+        let Some((panel, _)) = &self.changes else {
+            return;
+        };
+        let turns = self.thread_view.read(cx).turn_changes();
+        let thread = self.selected.clone();
+        panel.update(cx, |panel, cx| panel.set_turns(thread, turns, cx));
+    }
+
+    fn changes_event(&mut self, event: &ChangesEvent, cx: &mut Context<Self>) {
+        let folder = self.thread_folder();
+        match event {
+            ChangesEvent::Load(thread, range) => {
+                if let Some(backend) = self.backend() {
+                    backend.turn_diff(thread.clone(), *range);
+                }
+            }
+            ChangesEvent::OpenFile(path) => {
+                if let (Some(backend), Some(folder)) = (self.backend(), folder) {
+                    backend.read_file(folder, path.clone(), None);
+                }
+            }
+            ChangesEvent::CopyPath(path) => {
+                let path = match folder {
+                    Some(folder) => std::path::Path::new(&folder)
+                        .join(path)
+                        .to_string_lossy()
+                        .into_owned(),
+                    None => path.clone(),
+                };
+                menus::copy_text(&path, cx);
+            }
+        }
     }
 
     /// Lets go of the files open in the panel.
@@ -113,6 +179,7 @@ impl Workspace {
             }
             // The device draws itself, so its frames redraw it alone.
             PanelTab::Tool(ToolTab::Device) => self.device.as_ref()?.1.clone().into_any_element(),
+            PanelTab::Tool(ToolTab::Changes) => self.changes.as_ref()?.0.clone().into_any_element(),
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => return None,
         };
@@ -173,6 +240,7 @@ impl Workspace {
                     .get(path)
                     .map_or_else(|| path.clone().into(), FilePanel::name),
             ),
+            PanelTab::Tool(ToolTab::Changes) => (IconName::FileText.into(), t(cx).changes.into()),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {
                 (IconName::LayoutDashboard.into(), SharedString::default())

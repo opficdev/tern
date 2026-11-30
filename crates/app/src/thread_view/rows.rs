@@ -9,14 +9,31 @@ impl ThreadView {
     /// Rebuilds the rows from the thread and tells the list which ones changed.
     pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
-        let rows: Rc<[Row]> = self
+        let summaries = self
             .thread
-            .timeline_with(&self.fetched, self.locale)
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| row(self.rows.get(index), entry, &rewinds, self.locale))
-            .map(|row| with_live_output(row, &self.live_output))
-            .collect();
+            .projection
+            .as_ref()
+            .map(|projection| {
+                let turns = changes::turns(&projection.checkpoints);
+                changes::after_items(&projection.visible_turn_items, &turns)
+            })
+            .unwrap_or_default();
+        let mut rows: Vec<Row> = Vec::new();
+        for entry in self.thread.timeline_with(&self.fetched, self.locale) {
+            let summary = entry_ids(&entry).find_map(|id| summaries.get(id)).cloned();
+            let built = row(self.rows.get(rows.len()), entry, &rewinds, self.locale);
+            rows.push(with_live_output(built, &self.live_output));
+            if let Some(turn) = summary {
+                rows.push(Row::Changes {
+                    id: format!("changes-{}", turn.run_id).into(),
+                    turn_count: turn.turn_count,
+                    files: turn.files,
+                    additions: turn.additions,
+                    deletions: turn.deletions,
+                });
+            }
+        }
+        let rows: Rc<[Row]> = rows.into();
 
         let unchanged = self
             .rows
@@ -234,6 +251,15 @@ impl ThreadView {
             .label(label)
             .on_click(cx.listener(|this, _, _, cx| this.load_older(cx)))
             .into_any_element()
+    }
+}
+
+/// The turn items an entry draws.
+fn entry_ids<'a>(entry: &'a Entry<'_>) -> Box<dyn Iterator<Item = &'a TurnItemId> + 'a> {
+    match entry {
+        Entry::Message(message) => Box::new(std::iter::once(message.id)),
+        Entry::Plan { id, .. } => Box::new(std::iter::once(*id)),
+        Entry::Work(work) => Box::new(work.iter().map(|work| work.id)),
     }
 }
 
@@ -530,6 +556,45 @@ pub(super) fn render_row(
             )
             .child(TextView::markdown(id.clone(), markdown.clone()).selectable(true))
             .into_any_element(),
+        Row::Changes {
+            id,
+            turn_count,
+            files,
+            additions,
+            deletions,
+        } => {
+            let (view, turn_count) = (view.clone(), *turn_count);
+            let theme = cx.theme();
+            h_flex()
+                .child(
+                    h_flex()
+                        .id(id.clone())
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.accent))
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(t(cx).show_changes_tooltip)
+                                .build(window, cx)
+                        })
+                        .child(Icon::new(IconName::FileText).xsmall())
+                        .child((t(cx).files_changed)(*files))
+                        .child(crate::changes_panel::counts(*additions, *deletions, cx))
+                        .on_click(move |_, _, cx| {
+                            // The view outlives its list, so the update only fails while it closes.
+                            let _ = view.update(cx, |_, cx| {
+                                cx.emit(ThreadViewEvent::ShowChanges(turn_count))
+                            });
+                        }),
+                )
+                .into_any_element()
+        }
         Row::Work(steps) => v_flex()
             .gap_1()
             .children(

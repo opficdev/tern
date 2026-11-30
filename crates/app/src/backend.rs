@@ -17,6 +17,7 @@ use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
 use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
+use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
@@ -122,6 +123,13 @@ pub enum Event {
     CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
     /// The server's folders at a path it was asked to list, or why it could not.
     Folders(String, Result<BrowseResult, String>),
+    /// What a thread's runs changed between two turn counts, or why it did
+    /// not load.
+    TurnDiff {
+        thread: ThreadId,
+        range: (u64, u64),
+        result: Result<TurnDiff, String>,
+    },
     /// The page of a thread's conversation before a cursor, or why it did not
     /// load.
     OlderPage {
@@ -154,6 +162,7 @@ enum Request {
     FollowOutput(ThreadId, TurnItemId),
     Browse(String),
     LoadOlder(ThreadId, String),
+    TurnDiff(ThreadId, (u64, u64)),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -290,6 +299,12 @@ impl Backend {
     /// arrives as [`Event::OlderPage`].
     pub fn load_older(&self, thread: ThreadId, cursor: String) {
         let _ = self.requests.send(Request::LoadOlder(thread, cursor));
+    }
+
+    /// Fetches what a thread's runs changed between two turn counts. It
+    /// arrives as [`Event::TurnDiff`].
+    pub fn turn_diff(&self, thread: ThreadId, range: (u64, u64)) {
+        let _ = self.requests.send(Request::TurnDiff(thread, range));
     }
 
     /// Changes a project. A failure arrives as [`Event::CommandFailed`].
@@ -505,6 +520,22 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::FileRead { path, line, result });
+                    });
+                }
+                Request::TurnDiff(thread, range) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = GetTurnDiffInput {
+                            thread_id: thread.clone(),
+                            from_turn_count: range.0,
+                            to_turn_count: range.1,
+                        };
+                        let result = connection
+                            .call::<TurnDiff>(GET_TURN_DIFF, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::TurnDiff { thread, range, result });
                     });
                 }
                 Request::RefreshLimits => {

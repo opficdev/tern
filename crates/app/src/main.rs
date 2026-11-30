@@ -1,4 +1,5 @@
 mod backend;
+mod changes_panel;
 mod device_panel;
 #[cfg(target_os = "macos")]
 mod device_stream;
@@ -47,6 +48,8 @@ gpui_kit::actions!(
         NextThread,
         /// Hides or shows the sidebar.
         ToggleSidebar,
+        /// Shows what the thread's runs changed beside it, or hides it.
+        ToggleChanges,
         /// Pins the thread on screen, or unpins it.
         TogglePin,
         /// Asks the server for a title that fits the thread on screen.
@@ -186,6 +189,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         ]),
         Menu::new(t.menu_view).items([
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
+            MenuItem::action(t.changes, ToggleChanges),
             MenuItem::Action {
                 name: t.show_status_bar.into(),
                 action: Box::new(ToggleStatusBar),
@@ -322,6 +326,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-[", PreviousThread, None),
                 KeyBinding::new("cmd-shift-]", NextThread, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
+                KeyBinding::new("cmd-d", ToggleChanges, None),
                 KeyBinding::new("cmd-shift-p", TogglePin, None),
                 KeyBinding::new("cmd-shift-s", ToggleSettle, None),
                 KeyBinding::new("cmd-1", JumpToThread1, None),

@@ -16,6 +16,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::attachments;
+use tern_client::changes::{self, TurnChanges};
 use tern_client::drafts::{self, Drafts};
 use tern_client::questions::{self, Draft};
 use tern_client::relocate;
@@ -68,6 +69,14 @@ enum Row {
     },
     /// Steps the agent took between two messages.
     Work(Rc<[Step]>),
+    /// What a turn changed in the files, after its last row.
+    Changes {
+        id: SharedString,
+        turn_count: u64,
+        files: u64,
+        additions: u64,
+        deletions: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -101,7 +110,7 @@ impl Row {
     /// Identifies the row across updates, as the id of its first item.
     fn id(&self) -> &SharedString {
         match self {
-            Self::Message { id, .. } | Self::Plan { id, .. } => id,
+            Self::Message { id, .. } | Self::Plan { id, .. } | Self::Changes { id, .. } => id,
             Self::Work(steps) => &steps[0].id,
         }
     }
@@ -255,6 +264,9 @@ pub enum ThreadViewEvent {
     Fork(ThreadId, RunId),
     /// The page of a thread's conversation before a cursor, to fetch.
     LoadOlder(ThreadId, String),
+    /// The changes of a turn, by its turn count, to show beside the
+    /// conversation.
+    ShowChanges(u64),
 }
 
 /// What opening a step asks of the server.
@@ -361,6 +373,15 @@ impl ThreadView {
         self.draft = Some(project);
         self.move_draft(cx);
         cx.notify();
+    }
+
+    /// What the open thread's turns changed, latest first.
+    pub fn turn_changes(&self) -> Vec<TurnChanges> {
+        self.thread
+            .projection
+            .as_ref()
+            .map(|projection| changes::turns(&projection.checkpoints))
+            .unwrap_or_default()
     }
 
     /// The provider's own id of the open thread's conversation, once known.

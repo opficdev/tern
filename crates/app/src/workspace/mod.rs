@@ -15,6 +15,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
+use tern_client::changes::Scope;
 use tern_client::file_links::{self, OpenWith};
 use tern_client::menus::LinkItem;
 use tern_client::models::{self, ModelChoice, OptionValue};
@@ -44,6 +45,7 @@ use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
+use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
@@ -52,8 +54,8 @@ use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     AddServer, FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4,
     JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread,
-    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleModePicker, ToggleModelPicker,
-    TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
+    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleChanges, ToggleModePicker,
+    ToggleModelPicker, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
 };
 use crate::{notifications, prefs, saved};
 
@@ -172,6 +174,8 @@ pub struct Workspace {
     panel_tabs: tern_client::panel::Tabs,
     /// The files open in the panel, by the path the server read them at.
     files: std::collections::HashMap<String, FilePanel>,
+    /// What the thread's runs changed, while its tab is open.
+    changes: Option<(Entity<ChangesPanel>, Subscription)>,
     /// The panel's width while its edge is dragged, until the drag ends.
     dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
@@ -196,6 +200,8 @@ pub struct Workspace {
     pairing: bool,
     pair_error: Option<SharedString>,
     _thread_view_events: Subscription,
+    /// Keeps the Changes tab on the thread's turns as they end.
+    _thread_view_changes: Subscription,
     /// The language drawn last, to see when the setting changes it.
     locale: Locale,
     _language_changes: Subscription,
@@ -255,7 +261,11 @@ impl Workspace {
                     backend.get_turn_item(thread.clone(), item.clone());
                 }
             }
+            ThreadViewEvent::ShowChanges(turn_count) => {
+                this.open_changes(Some(Scope::Turn(*turn_count)), cx)
+            }
         });
+        let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));
         let window_activation = cx.observe_window_activation(window, |this, window, _| {
             this.window_active = window.is_window_active();
             if this.window_active {
@@ -303,6 +313,7 @@ impl Workspace {
             message_search: None,
             panel_tabs: Default::default(),
             files: Default::default(),
+            changes: None,
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
@@ -321,6 +332,7 @@ impl Workspace {
                 }
             }),
             _thread_view_events: thread_view_events,
+            _thread_view_changes: thread_view_changes,
             locale,
             _language_changes: language_changes,
             window_active: window.is_window_active(),
@@ -840,6 +852,7 @@ impl Render for Workspace {
                 this.sidebar_hidden = !this.sidebar_hidden;
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
             .on_action(cx.listener(|this, _: &RegenerateTitle, _, cx| {
                 if let Some(thread) = this.selected.clone() {

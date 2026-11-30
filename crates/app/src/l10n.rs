@@ -395,6 +395,20 @@ pub struct Strings {
     pub reset_no_credit: &'static str,
     pub reset_already_used: &'static str,
     pub reset_answered: &'static str,
+    /// The Changes tab, and the View menu item that shows or hides it.
+    pub changes: &'static str,
+    pub whole_thread: &'static str,
+    pub turn_number: fn(u64) -> String,
+    pub latest_turn: fn(u64) -> String,
+    pub files_changed: fn(u64) -> String,
+    pub no_changes_yet: &'static str,
+    pub nothing_changed: &'static str,
+    pub loading_changes: &'static str,
+    pub could_not_load_changes: fn(&str) -> String,
+    pub diff_cut_short: &'static str,
+    pub binary_file: &'static str,
+    pub renamed_from: fn(&str) -> String,
+    pub show_changes_tooltip: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -755,6 +769,22 @@ pub static EN: Strings = Strings {
     reset_no_credit: "No reset credit was left.",
     reset_already_used: "That credit was already used.",
     reset_answered: "The server answered the reset.",
+    changes: "Changes",
+    whole_thread: "Whole thread",
+    turn_number: |turn| format!("Turn {turn}"),
+    latest_turn: |turn| format!("Turn {turn}, latest"),
+    files_changed: |count| match count {
+        1 => "1 file changed".to_owned(),
+        count => format!("{count} files changed"),
+    },
+    no_changes_yet: "No changes yet. They show here once a turn ends.",
+    nothing_changed: "Nothing changed here.",
+    loading_changes: "Loading changes…",
+    could_not_load_changes: |error| format!("Could not load the changes: {error}"),
+    diff_cut_short: "The server cut this diff short, so later files are missing.",
+    binary_file: "Binary file, not shown.",
+    renamed_from: |path| format!("renamed from {path}"),
+    show_changes_tooltip: "Show these changes",
 };
 
 pub static KO: Strings = Strings {
@@ -1118,6 +1148,19 @@ pub static KO: Strings = Strings {
     reset_no_credit: "남은 재설정 크레딧이 없어요.",
     reset_already_used: "이미 사용한 크레딧이에요.",
     reset_answered: "서버가 재설정 요청에 답했어요.",
+    changes: "변경 사항",
+    whole_thread: "스레드 전체",
+    turn_number: |turn| format!("{turn}번째 턴"),
+    latest_turn: |turn| format!("{turn}번째 턴, 최근"),
+    files_changed: |count| format!("파일 {count}개 변경"),
+    no_changes_yet: "아직 변경 사항이 없어요. 턴이 끝나면 여기에 보여요.",
+    nothing_changed: "바뀐 내용이 없어요.",
+    loading_changes: "변경 사항 불러오는 중…",
+    could_not_load_changes: |error| format!("변경 사항을 불러오지 못했어요: {error}"),
+    diff_cut_short: "서버가 diff를 일부만 보내서 뒤쪽 파일이 빠져 있어요.",
+    binary_file: "바이너리 파일이라 보여 주지 않아요.",
+    renamed_from: |path| format!("{path}에서 이름 바뀜"),
+    show_changes_tooltip: "이 변경 사항 보기",
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.

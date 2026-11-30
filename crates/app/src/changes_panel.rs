@@ -1,0 +1,516 @@
+//! What the thread's runs changed, in a tab of the panel beside the
+//! conversation: the whole thread's changes or one turn's, a file at a time.
+//!
+//! Ported from `DiffPanel` in `upstream/apps/web/src/components`, with its
+//! turn scopes and a unified view. The patch is indexed off the UI thread,
+//! a file's lines are read when it shows, and only the lines in view draw.
+
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tern_client::changes::{Scope, TurnChanges};
+use tern_client::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
+use tern_protocol::diff::TurnDiff;
+use tern_protocol::ids::ThreadId;
+
+use crate::l10n::t;
+
+/// How tall a changed file's row is, and the most rows the list shows
+/// before it scrolls.
+const FILE_ROW_HEIGHT: f32 = 24.;
+const FILE_ROWS: usize = 8;
+
+/// What the panel asks of the workspace.
+pub enum ChangesEvent {
+    /// The changes of a thread between two turn counts, to fetch.
+    Load(ThreadId, (u64, u64)),
+    /// A changed file to open in its own tab, by its path from the thread's
+    /// folder.
+    OpenFile(String),
+    /// A changed file whose path to copy.
+    CopyPath(String),
+}
+
+impl EventEmitter<ChangesEvent> for ChangesPanel {}
+
+enum Load {
+    /// The thread has no turn to diff yet.
+    Nothing,
+    Loading,
+    Loaded(Rc<Patch>),
+    Failed(SharedString),
+}
+
+pub struct ChangesPanel {
+    thread: Option<ThreadId>,
+    /// The thread's turns, latest first.
+    turns: Vec<TurnChanges>,
+    /// The scope the user picked. A turn that is gone shows the latest.
+    chosen: Scope,
+    /// The range of turn counts shown or on its way.
+    range: Option<(u64, u64)>,
+    load: Load,
+    /// The file that shows, and its lines.
+    selected: usize,
+    lines: Rc<[Line]>,
+    /// The longest line, which sets how wide the lines scroll.
+    widest: Option<usize>,
+    /// Digits in the largest line number.
+    digits: usize,
+    scroll: UniformListScrollHandle,
+    files_scroll: UniformListScrollHandle,
+    _indexing: Option<Task<()>>,
+}
+
+impl ChangesPanel {
+    pub fn new() -> Self {
+        Self {
+            thread: None,
+            turns: Vec::new(),
+            chosen: Scope::Thread,
+            range: None,
+            load: Load::Nothing,
+            selected: 0,
+            lines: Rc::from([]),
+            widest: None,
+            digits: 1,
+            scroll: UniformListScrollHandle::new(),
+            files_scroll: UniformListScrollHandle::new(),
+            _indexing: None,
+        }
+    }
+
+    /// Follows the thread on screen and its turns. Another thread starts
+    /// from its whole changes.
+    pub fn set_turns(
+        &mut self,
+        thread: Option<ThreadId>,
+        turns: Vec<TurnChanges>,
+        cx: &mut Context<Self>,
+    ) {
+        if thread != self.thread {
+            self.thread = thread;
+            self.chosen = Scope::Thread;
+            self.range = None;
+            self.load = Load::Nothing;
+            self.turns.clear();
+            cx.notify();
+        }
+        if turns != self.turns {
+            self.turns = turns;
+            self.refresh(cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows the changes `scope` holds.
+    pub fn show(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        self.chosen = scope;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Fetches the changes the scope holds now, unless they are the ones
+    /// shown or on their way.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let range = self.chosen.range(&self.turns);
+        if range == self.range {
+            return;
+        }
+        self.range = range;
+        self._indexing = None;
+        self.select_none();
+        match (&self.thread, range) {
+            (Some(thread), Some((from, to))) => {
+                self.load = Load::Loading;
+                cx.emit(ChangesEvent::Load(thread.clone(), (from, to)));
+            }
+            _ => self.load = Load::Nothing,
+        }
+    }
+
+    /// Takes in the changes the server sent, if they are still the ones
+    /// asked for.
+    pub fn receive(
+        &mut self,
+        thread: &ThreadId,
+        range: (u64, u64),
+        result: Result<TurnDiff, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thread.as_ref() != Some(thread) || self.range != Some(range) {
+            return;
+        }
+        let diff = match result {
+            Ok(diff) => diff,
+            Err(error) => {
+                self.load = Load::Failed(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        let patch = cx.background_spawn(async move { Patch::from_turn_diff(&diff) });
+        self._indexing = Some(cx.spawn(async move |this, cx| {
+            let patch = patch.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.range == Some(range) {
+                    this.load = Load::Loaded(Rc::new(patch));
+                    this.select(0, cx);
+                }
+            });
+        }));
+    }
+
+    fn patch(&self) -> Option<&Rc<Patch>> {
+        match &self.load {
+            Load::Loaded(patch) => Some(patch),
+            _ => None,
+        }
+    }
+
+    fn select_none(&mut self) {
+        self.selected = 0;
+        self.lines = Rc::from([]);
+        self.widest = None;
+        self.digits = 1;
+    }
+
+    /// Shows the file at `index`, reading its lines.
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(patch) = self.patch().cloned() else {
+            return;
+        };
+        self.selected = index;
+        self.lines = patch.lines(index).into();
+        self.widest = (0..self.lines.len()).max_by_key(|line| self.lines[*line].len());
+        let largest = self
+            .lines
+            .iter()
+            .filter_map(|line| line.old.max(line.new))
+            .max()
+            .unwrap_or(1);
+        self.digits = largest.to_string().len();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    /// What the scope picker says for `scope`.
+    fn scope_label(&self, scope: Scope, cx: &App) -> String {
+        let t = t(cx);
+        match scope {
+            Scope::Thread => t.whole_thread.to_owned(),
+            Scope::Turn(count) if self.turns.first().map(|turn| turn.turn_count) == Some(count) => {
+                (t.latest_turn)(count)
+            }
+            Scope::Turn(count) => (t.turn_number)(count),
+        }
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let shown = self.chosen.resolve(&self.turns);
+        let mut scopes = vec![Scope::Thread];
+        scopes.extend(self.turns.iter().map(|turn| Scope::Turn(turn.turn_count)));
+        let choices: Vec<(Scope, String)> = scopes
+            .into_iter()
+            .map(|scope| (scope, self.scope_label(scope, cx)))
+            .collect();
+        let panel = cx.weak_entity();
+        let picker = Button::new("changes-scope")
+            .ghost()
+            .xsmall()
+            .label(self.scope_label(shown, cx))
+            .dropdown_caret(true)
+            .disabled(self.turns.is_empty())
+            .dropdown_menu(move |menu, _, _| {
+                choices.iter().fold(menu, |menu, (scope, label)| {
+                    let (scope, panel) = (*scope, panel.clone());
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(scope == shown)
+                            .on_click(move |_, _, cx| {
+                                // The workspace drops the panel only with its tab.
+                                let _ = panel.update(cx, |panel, cx| panel.show(scope, cx));
+                            }),
+                    )
+                })
+            });
+        let totals = self
+            .patch()
+            .filter(|patch| !patch.files().is_empty())
+            .map(|patch| {
+                h_flex()
+                    .gap_2()
+                    .child((t(cx).files_changed)(patch.files().len() as u64))
+                    .child(counts(patch.additions(), patch.deletions(), cx))
+            });
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(picker)
+            .child(div().flex_1())
+            .children(totals)
+    }
+
+    fn render_files(&self, patch: &Rc<Patch>, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = patch.files().len();
+        let (patch, selected, panel) = (patch.clone(), self.selected, cx.weak_entity());
+        let list = uniform_list("changed-files", count, move |range, _, cx| {
+            range
+                .map(|index| file_row(index, &patch.files()[index], index == selected, &panel, cx))
+                .collect()
+        })
+        .track_scroll(&self.files_scroll)
+        .size_full();
+        div()
+            .flex_none()
+            .h(px(FILE_ROW_HEIGHT * count.min(FILE_ROWS) as f32))
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(list)
+    }
+
+    fn render_diff(&self, patch: &Rc<Patch>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let Some(file) = patch.files().get(self.selected) else {
+            return Empty.into_any_element();
+        };
+        let mut title = file.path.clone();
+        if let Some(old) = &file.old_path {
+            title = format!("{title}, {}", (t(cx).renamed_from)(old));
+        }
+        let header = div()
+            .flex_none()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .truncate()
+            .text_color(theme.muted_foreground)
+            .child(title);
+        let body = if file.binary || self.lines.is_empty() {
+            div()
+                .p_3()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(if file.binary {
+                    t(cx).binary_file
+                } else {
+                    t(cx).nothing_changed
+                })
+                .into_any_element()
+        } else {
+            let (patch, lines, digits) = (patch.clone(), self.lines.clone(), self.digits);
+            uniform_list("diff-lines", lines.len(), move |range, _, cx| {
+                range
+                    .map(|index| line_row(&patch, &lines[index], digits, cx))
+                    .collect()
+            })
+            .track_scroll(&self.scroll)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .with_width_from_item(self.widest)
+            .size_full()
+            .into_any_element()
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(header)
+            .child(div().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+
+    fn render_note(&self, text: impl Into<SharedString>, color: Hsla) -> AnyElement {
+        div()
+            .p_3()
+            .text_sm()
+            .text_color(color)
+            .child(text.into())
+            .into_any_element()
+    }
+}
+
+impl Render for ChangesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let t = t(cx);
+        let body = match &self.load {
+            Load::Nothing => self.render_note(t.no_changes_yet, theme.muted_foreground),
+            Load::Loading => h_flex()
+                .p_3()
+                .gap_2()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(Spinner::new().small())
+                .child(t.loading_changes)
+                .into_any_element(),
+            Load::Failed(error) => {
+                self.render_note((t.could_not_load_changes)(error), theme.danger)
+            }
+            Load::Loaded(patch) if patch.files().is_empty() => {
+                self.render_note(t.nothing_changed, theme.muted_foreground)
+            }
+            Load::Loaded(patch) => {
+                let patch = patch.clone();
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(patch.is_truncated(), |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .px_3()
+                                .py_1()
+                                .text_xs()
+                                .text_color(theme.warning)
+                                .child(t.diff_cut_short),
+                        )
+                    })
+                    .child(self.render_files(&patch, cx))
+                    .child(self.render_diff(&patch, cx))
+                    .into_any_element()
+            }
+        };
+        v_flex()
+            .size_full()
+            .child(self.render_header(cx))
+            .child(v_flex().flex_1().min_h_0().child(body))
+    }
+}
+
+/// Lines added and removed, in the theme's colors for each.
+pub fn counts(additions: u64, deletions: u64, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    h_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_color(theme.success)
+                .child(format!("+{additions}")),
+        )
+        .child(
+            div()
+                .text_color(theme.danger)
+                .child(format!("−{deletions}")),
+        )
+}
+
+fn file_row(
+    index: usize,
+    file: &FileDiff,
+    selected: bool,
+    panel: &WeakEntity<ChangesPanel>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let (letter, color) = match file.status {
+        FileStatus::Added => ("A", theme.success),
+        FileStatus::Deleted => ("D", theme.danger),
+        FileStatus::Renamed => ("R", theme.info),
+        FileStatus::Modified => ("M", theme.warning),
+    };
+    let (folder, name) = match file.path.rsplit_once('/') {
+        Some((folder, name)) => (Some(folder.to_owned()), name.to_owned()),
+        None => (None, file.path.clone()),
+    };
+    let (click, menu_panel) = (panel.clone(), panel.clone());
+    let (path, exists) = (file.path.clone(), file.status != FileStatus::Deleted);
+    h_flex()
+        .id(("changed-file", index))
+        .h(px(FILE_ROW_HEIGHT))
+        .px_2()
+        .gap_2()
+        .text_xs()
+        .cursor_pointer()
+        .when(selected, |this| this.bg(theme.accent))
+        .hover(|style| style.bg(theme.accent))
+        .child(div().flex_none().w(px(10.)).text_color(color).child(letter))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .overflow_hidden()
+                .child(div().flex_none().child(name))
+                .children(folder.map(|folder| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(folder)
+                })),
+        )
+        .child(counts(file.additions, file.deletions, cx))
+        .on_click(move |_, _, cx| {
+            let _ = click.update(cx, |panel, cx| panel.select(index, cx));
+        })
+        .context_menu(move |menu, _, cx| {
+            let t = t(cx);
+            let emit = |event: fn(String) -> ChangesEvent| {
+                let (panel, path) = (menu_panel.clone(), path.clone());
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    let _ = panel.update(cx, |_, cx| cx.emit(event(path.clone())));
+                }
+            };
+            menu.item(
+                PopupMenuItem::new(t.link_open_in_tern)
+                    .disabled(!exists)
+                    .on_click(emit(ChangesEvent::OpenFile)),
+            )
+            .item(PopupMenuItem::new(t.copy_path).on_click(emit(ChangesEvent::CopyPath)))
+        })
+        .into_any_element()
+}
+
+/// One line of a file's diff: its numbers before and after, and its text on
+/// the color of what happened to it.
+fn line_row(patch: &Patch, line: &Line, digits: usize, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (sign, background, color) = match line.kind {
+        LineKind::Added => ("+", Some(theme.success.opacity(0.14)), theme.foreground),
+        LineKind::Removed => ("-", Some(theme.danger.opacity(0.14)), theme.foreground),
+        LineKind::Hunk => ("", Some(theme.muted), theme.muted_foreground),
+        LineKind::NoNewline => ("", None, theme.muted_foreground),
+        LineKind::Context => (" ", None, theme.foreground),
+    };
+    let text = patch.text(line);
+    // A tab draws as nothing, so it takes the width git shows it with.
+    let text: SharedString = if text.contains('\t') {
+        text.replace('\t', "    ").into()
+    } else {
+        text.to_owned().into()
+    };
+    let width = px(digits as f32 * 7. + 12.);
+    let number = |number: Option<u32>| {
+        div()
+            .flex_none()
+            .w(width)
+            .pr_2()
+            .text_right()
+            .text_color(theme.muted_foreground)
+            .children(number.map(|number| number.to_string()))
+    };
+    h_flex()
+        .w_full()
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .whitespace_nowrap()
+        .when_some(background, |this, background| this.bg(background))
+        .child(number(line.old))
+        .child(number(line.new))
+        .child(div().flex_none().w(px(12.)).text_color(color).child(sign))
+        .child(div().pr_3().text_color(color).child(text))
+        .into_any_element()
+}

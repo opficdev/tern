@@ -189,6 +189,16 @@ impl Workspace {
                 });
                 return;
             }
+            Event::TurnDiff {
+                thread,
+                range,
+                result,
+            } => {
+                if let Some((panel, _)) = &self.changes {
+                    panel.update(cx, |panel, cx| panel.receive(&thread, range, result, cx));
+                }
+                return;
+            }
             Event::OlderPage {
                 thread,
                 cursor,
