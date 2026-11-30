@@ -154,7 +154,7 @@ impl Workspace {
         backend.dispatch(if thread.pinned_at.is_some() {
             command::unpin_thread(id)
         } else {
-            command::pin_thread(id)
+            command::pin_thread(id, pin_order::top_key(&self.shell))
         });
     }
 

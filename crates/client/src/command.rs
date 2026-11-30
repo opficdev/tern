@@ -73,10 +73,11 @@ pub fn archive_thread(thread: ThreadId) -> Command {
     }
 }
 
-pub fn pin_thread(thread: ThreadId) -> Command {
+pub fn pin_thread(thread: ThreadId, order_key: Option<String>) -> Command {
     Command::ThreadPin {
         command_id: new_id(),
         thread_id: thread,
+        order_key,
     }
 }
 

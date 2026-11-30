@@ -54,6 +54,10 @@ pub enum Command {
     ThreadPin {
         command_id: CommandId,
         thread_id: ThreadId,
+        /// Where the thread goes in the pinned list; without one it goes
+        /// below every pinned thread that has one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        order_key: Option<String>,
     },
     #[serde(rename = "thread.pin.reorder", rename_all = "camelCase")]
     ThreadPinReorder {

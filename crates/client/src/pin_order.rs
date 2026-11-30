@@ -166,6 +166,22 @@ pub fn move_pinned(
         .collect()
 }
 
+/// The key that puts a newly pinned thread at the top of the pinned list,
+/// before the smallest key a pinned thread has. `None` when that key is
+/// corrupt; the thread is then pinned without one.
+///
+/// Ported from `topOfPinnedRunOrderKey` in
+/// `upstream/packages/shared/src/pinOrderKey.ts`.
+pub fn top_key(shell: &Shell) -> Option<String> {
+    let first = shell
+        .threads
+        .iter()
+        .filter(|row| row.pinned_at.is_some())
+        .filter_map(|row| row.pin_order_key.as_deref())
+        .min();
+    key_between(None, first)
+}
+
 /// The keys to send to move pinned `thread` one place up or down the
 /// sidebar's pinned list; empty when it is not there or cannot move.
 pub fn move_in(
@@ -297,6 +313,19 @@ mod tests {
         let moves = move_pinned(&pinned, &[&taken], 1, true);
         assert_ne!(moves[0].1, taken);
         assert_eq!(after(&threads, &moves), ["b", "a"]);
+    }
+
+    #[test]
+    fn a_new_pin_goes_above_every_keyed_pin() {
+        let mut shell = Shell::default();
+        let mut pinned = thread("a", Some("d"));
+        pinned.pinned_at = Some("2026-11-30T01:00:00.000Z".into());
+        let unpinned = thread("b", Some("b"));
+        shell.threads = vec![pinned, unpinned];
+        let key = top_key(&shell).unwrap();
+        assert!(key.as_str() < "d");
+        shell.threads.clear();
+        assert!(top_key(&shell).is_some());
     }
 
     #[test]

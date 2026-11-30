@@ -202,7 +202,10 @@ impl Workspace {
                     })
                 } else {
                     action("Pin", |id, _, workspace, _, cx| {
-                        dispatch(&workspace, command::pin_thread(id), cx)
+                        let key = workspace
+                            .upgrade()
+                            .and_then(|this| pin_order::top_key(&this.read(cx).shell));
+                        dispatch(&workspace, command::pin_thread(id, key), cx)
                     })
                 };
                 let settle = if settled {
