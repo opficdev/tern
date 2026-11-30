@@ -347,7 +347,7 @@ fn bar_item(
     };
     let windows = match &item.state {
         LimitsState::Windows(windows) => windows,
-        LimitsState::SignedOut | LimitsState::NeedsAccess => {
+        LimitsState::NeedsAccess => {
             return vec![div().opacity(0.5).child(icon).into_any_element()];
         }
         LimitsState::Unavailable(_) | LimitsState::Empty => {
@@ -556,7 +556,6 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
             .gap(px(6.))
             .children(windows.iter().map(|window| window_row(window, locale, cx)))
             .into_any_element(),
-        LimitsState::SignedOut => note(t.usage_sign_in.into()).into_any_element(),
         LimitsState::NeedsAccess => {
             let workspace = workspace.clone();
             let driver = item.driver.unwrap_or(instance).to_owned();
@@ -599,7 +598,6 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
     let credits = item
         .limits
         .and_then(|limits| limits.reset_credits.as_ref())
-        .filter(|_| !matches!(item.state, LimitsState::SignedOut))
         .map(|credits| credit_rows(credits, workspace, instance, close.clone(), locale, cx));
     let external = item
         .limits

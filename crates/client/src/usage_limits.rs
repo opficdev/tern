@@ -33,22 +33,9 @@ pub struct ProviderLimits<'a> {
     pub limits: Option<&'a UsageLimits>,
 }
 
-impl ProviderLimits<'_> {
-    /// Whether the provider is ready to report limits: signed in, with the
-    /// server allowed to read them.
-    pub fn is_set_up(&self) -> bool {
-        !matches!(
-            self.state,
-            LimitsState::SignedOut | LimitsState::NeedsAccess
-        )
-    }
-}
-
 /// What a provider's item says.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LimitsState<'a> {
-    /// The provider is not signed in, so it has no limits to read.
-    SignedOut,
     /// The server may not read the provider's sign-in yet.
     NeedsAccess,
     /// The limits could not be read, with the provider's reason if it gave one.

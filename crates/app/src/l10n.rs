@@ -373,7 +373,6 @@ pub struct Strings {
     pub usage_of: fn(&str) -> String,
     /// A provider's entry in the menu that chooses which show in the status bar.
     pub usage_menu_item: fn(&str) -> String,
-    pub usage_sign_in: &'static str,
     pub usage_needs_access: &'static str,
     pub usage_unavailable: &'static str,
     pub usage_not_checked: &'static str,
@@ -787,7 +786,6 @@ pub static EN: Strings = Strings {
 
     usage_of: |name| format!("{name} usage"),
     usage_menu_item: |name| format!("{name} Usage"),
-    usage_sign_in: "Sign in to see usage.",
     usage_needs_access: "Allow usage access to show this provider's limits.",
     usage_unavailable: "Could not read limits.",
     usage_not_checked: "Not checked",
@@ -1243,7 +1241,6 @@ pub static KO: Strings = Strings {
 
     usage_of: |name| format!("{name} 사용량"),
     usage_menu_item: |name| format!("{name} 사용량"),
-    usage_sign_in: "사용량을 보려면 로그인하세요.",
     usage_needs_access: "이 프로바이더의 한도를 보려면 사용량 접근을 허용하세요.",
     usage_unavailable: "한도를 읽지 못했어요.",
     usage_not_checked: "확인 안 됨",
