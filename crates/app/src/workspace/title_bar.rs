@@ -6,7 +6,7 @@ impl Workspace {
     /// The window's top bar, in place of the system title bar: the app and
     /// its sidebar controls beside the traffic lights, then what the main
     /// view shows, with its settings.
-    pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = t(cx);
         // The settings page has a column of its own below, and no thread.
         if self.settings.is_some() {
@@ -59,7 +59,9 @@ impl Workspace {
         // lights the title bar leaves room for.
         let left = h_flex()
             .flex_none()
-            .when(!self.sidebar_hidden, |this| this.w(px(255. - 80.)))
+            .when(!self.sidebar_hidden, |this| {
+                this.w(px(self.sidebar_width(window, cx) - 80.))
+            })
             .gap_1()
             .pr_2()
             .child(
@@ -78,17 +80,7 @@ impl Workspace {
                     })),
             )
             .child(div().text_sm().font_semibold().child("tern"))
-            .child(div().flex_1())
-            .when(!self.sidebar_hidden, |this| {
-                this.child(
-                    Button::new("add-project")
-                        .ghost()
-                        .xsmall()
-                        .label(t.add_project)
-                        .disabled(self.backend().is_none())
-                        .on_click(cx.listener(|this, _, window, cx| this.pick_project(window, cx))),
-                )
-            });
+            .child(div().flex_1());
         TitleBar::new()
             .child(
                 h_flex().size_full().child(left).child(

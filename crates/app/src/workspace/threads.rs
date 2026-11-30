@@ -39,15 +39,7 @@ impl Workspace {
 
     /// Opens the thread `step` places from the selected one in the sidebar.
     pub(super) fn step_thread(&mut self, step: isize, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value();
-        let shown = self.shelves_shown(&query);
-        if let Some(thread) = self.shell().step_thread(
-            self.selected.as_ref(),
-            step,
-            &query,
-            shown,
-            Timestamp::now(),
-        ) {
+        if let Some(thread) = self.listing(cx).step(self.selected.as_ref(), step) {
             self.select(Some(thread), cx);
         }
     }
@@ -105,13 +97,7 @@ impl Workspace {
 
     /// Opens the thread at `index` of the sidebar's list.
     pub(super) fn jump_to_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value();
-        let shown = self.shelves_shown(&query);
-        let thread = self
-            .shell()
-            .sidebar_order(&query, shown, Timestamp::now())
-            .get(index)
-            .map(|thread| thread.id.clone());
+        let thread = self.listing(cx).threads().nth(index).cloned();
         if thread.is_some() {
             self.select(thread, cx);
         }
@@ -148,13 +134,17 @@ impl Workspace {
             self.send(command::settle_thread(thread.clone()), cx);
         }
         if let Some(open) = self.selected.clone().filter(|open| threads.contains(open)) {
+            let prefs = prefs::get(cx);
             let query = self.search.read(cx).value();
-            let shown = self.shelves_shown(&query);
+            let view = tern_client::sidebar::View {
+                settings: &prefs.sidebar,
+                query: &query,
+                shelves: self.shelves_shown(&query),
+                collapsed: &prefs.collapsed_groups,
+                now: Timestamp::now(),
+            };
             let project = self.selected_thread().map(|row| row.project_id.clone());
-            match self
-                .shell()
-                .after_settling_with(&open, &threads, &query, shown, Timestamp::now())
-            {
+            match self.shell().after_settling_in(&open, &threads, &view) {
                 Some(next) => self.select(Some(next), cx),
                 None => {
                     if let Some(project) = project {

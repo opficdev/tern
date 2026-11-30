@@ -8,9 +8,6 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::sidebar::{
-    Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
-};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
@@ -31,8 +28,7 @@ use tern_client::title::{self, Outcome};
 use tern_client::undo::{self, Undos};
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Locale, Shell, ThreadActivity, archive, command, is_settled, matches_query,
-    new_thread, pairing, pin_order, project,
+    Endpoint, Locale, Shell, archive, command, is_settled, new_thread, pairing, pin_order, project,
 };
 use tern_client::{folders, search, snooze};
 use tern_protocol::attachments::Attachment;
@@ -82,7 +78,7 @@ mod title_bar;
 
 use dialogs::*;
 use folder_browser::FolderBrowser;
-use menus::{FileAction, Section};
+use menus::FileAction;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
@@ -183,6 +179,10 @@ pub struct Workspace {
     focus_before_settings: Option<FocusHandle>,
     /// Which shelves below the projects the user opened.
     shelves: Shelves,
+    /// The sidebar's list and the rows it shows.
+    sidebar: sidebar::SidebarList,
+    /// Counts the servers' news that can change the sidebar's rows.
+    sidebar_epoch: u64,
     /// The tabs of the panel beside the conversation.
     panel_tabs: tern_client::panel::Tabs,
     /// The files open in the panel, by the path the server read them at.
@@ -339,6 +339,8 @@ impl Workspace {
             settings: None,
             focus_before_settings: None,
             shelves: Shelves::default(),
+            sidebar: sidebar::SidebarList::default(),
+            sidebar_epoch: 0,
             message_search: None,
             panel_tabs: Default::default(),
             files: Default::default(),
@@ -354,11 +356,27 @@ impl Workspace {
             file_picker: WeakEntity::new_invalid(),
             visit_query: None,
             _clock: cx.spawn(async move |this, cx| {
+                let mut ticks = 0u32;
                 loop {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_secs(30))
+                        .timer(std::time::Duration::from_secs(1))
                         .await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    ticks = ticks.wrapping_add(1);
+                    // Each second while a thread works, for its time on the
+                    // sidebar; else each half minute, for the times ago.
+                    let ticked = this.update(cx, |this, cx| {
+                        let working = this.servers.iter().any(|(_, server)| {
+                            server
+                                .shell
+                                .threads
+                                .iter()
+                                .any(|thread| thread.status.is_live())
+                        });
+                        if working || ticks.is_multiple_of(30) {
+                            cx.notify();
+                        }
+                    });
+                    if ticked.is_err() {
                         break;
                     }
                 }
@@ -489,6 +507,7 @@ impl Workspace {
                 }
             }
         });
+        self.sidebar_epoch += 1;
         // A server it replaces stops as its backend and events drop.
         self.servers.insert(
             key.clone(),
@@ -595,6 +614,7 @@ impl Workspace {
         }
         // Dropping the backend and its events stops its thread.
         self.servers.remove(key);
+        self.sidebar_epoch += 1;
         if active {
             if let Some(next) = self.servers.active_key() {
                 saved::set_active(next.origin());
@@ -864,8 +884,10 @@ impl Render for Workspace {
             Some(_) => None,
             None => self.render_right_panel(window, cx),
         };
-        let title_bar = self.render_title_bar(cx);
+        let title_bar = self.render_title_bar(window, cx);
         let status_bar = self.render_status_bar(window, cx);
+        let sidebar = (self.settings.is_none() && !self.sidebar_hidden)
+            .then(|| self.render_sidebar(window, cx));
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -969,9 +991,7 @@ impl Render for Workspace {
                     h_flex()
                         .flex_1()
                         .min_h_0()
-                        .when(!self.sidebar_hidden, |this| {
-                            this.child(self.render_sidebar(cx))
-                        })
+                        .children(sidebar)
                         .map(|this| match &self.archive {
                             Some(archive) => this.child(self.render_archive_page(archive, cx)),
                             None => this.child(self.render_main(cx)).children(right_panel),

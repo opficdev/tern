@@ -409,18 +409,24 @@ impl CommandPalette {
                 .find(|project| &project.id == id)
                 .map(|project| project.title.as_str())
         };
-        let everything = Shelves {
-            snoozed: true,
-            settled: true,
-        };
-        let threads = shell.sidebar_order("", everything, now);
-        let sidebar_query = workspace.search.read(cx).value();
-        let jumps: Vec<&ThreadId> = shell
-            .sidebar_order(&sidebar_query, workspace.shelves_shown(&sidebar_query), now)
-            .into_iter()
-            .take(9)
-            .map(|thread| &thread.id)
+        // Every thread, in the sidebar's order with every shelf and group open.
+        let prefs = prefs::get(cx);
+        let everything = shell.sidebar(&tern_client::sidebar::View {
+            settings: &prefs.sidebar,
+            query: "",
+            shelves: Shelves {
+                snoozed: true,
+                settled: true,
+            },
+            collapsed: &Default::default(),
+            now,
+        });
+        let threads: Vec<&ThreadShell> = everything
+            .threads()
+            .filter_map(|id| shell.threads.iter().find(|thread| &thread.id == id))
             .collect();
+        let listing = workspace.listing(cx);
+        let jumps: Vec<&ThreadId> = listing.threads().take(9).collect();
         let sections = palette::search(
             &self.query,
             commands

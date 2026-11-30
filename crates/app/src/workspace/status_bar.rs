@@ -202,7 +202,7 @@ impl Workspace {
     }
 
     /// Asks the active server to read every provider's limits again.
-    fn refresh_limits(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_limits(&mut self, cx: &mut Context<Self>) {
         if let Some(backend) = self.backend() {
             backend.refresh_limits();
             self.limits_refreshing = true;
@@ -302,7 +302,7 @@ impl RenderOnce for UsageItem {
 
 /// A provider's mark: the logo upstream's web app shows for it, else a
 /// neutral glyph.
-fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
+pub(super) fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
     let theme = cx.theme();
     let (svg, color): (&[u8], Hsla) = match driver {
         Some("codex") => (

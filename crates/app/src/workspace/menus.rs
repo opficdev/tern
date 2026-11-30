@@ -2,12 +2,8 @@
 //! thread row copies and reveals, the menu of several picked threads, and
 //! the menu of a project's header.
 
-use std::rc::Rc;
-
-use gpui_kit::component::Collapsible;
-use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::sidebar::SidebarItem;
 use tern_client::menus::{self, LinkItem, ReadMark};
+use tern_client::sidebar::settings::Grouping;
 
 use super::*;
 
@@ -65,13 +61,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if modifiers.platform || modifiers.shift {
-            let query = self.search.read(cx).value();
-            let order: Vec<ThreadId> = self
-                .shell()
-                .sidebar_order(&query, self.shelves_shown(&query), Timestamp::now())
-                .into_iter()
-                .map(|row| row.id.clone())
-                .collect();
+            let order: Vec<ThreadId> = self.listing(cx).threads().cloned().collect();
             // The open thread counts only while the sidebar lists it.
             let open = self.selected.as_ref().filter(|open| order.contains(open));
             if modifiers.platform {
@@ -288,7 +278,12 @@ pub(super) struct ProjectTarget {
 }
 
 /// The menu of a project's header, on right-click and behind its ⋯ button.
-pub(super) fn project_menu(menu: PopupMenu, project: &ProjectTarget, cx: &App) -> PopupMenu {
+pub(super) fn project_menu(
+    menu: PopupMenu,
+    project: &ProjectTarget,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
     let t = t(cx);
     let action =
         |label: &'static str,
@@ -310,132 +305,47 @@ pub(super) fn project_menu(menu: PopupMenu, project: &ProjectTarget, cx: &App) -
         PopupMenuItem::new(t.reveal_in_finder)
             .on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(folder.as_ref())))
     });
+    let grouping = {
+        let folder = project.folder.clone();
+        PopupMenu::build(window, cx, move |menu, _, cx| {
+            let t = super::t(cx);
+            let sidebar = prefs::get(cx).sidebar;
+            let set = sidebar
+                .grouping_overrides
+                .get(&tern_client::sidebar::groups::folder_key(&folder))
+                .copied();
+            let choice = |label: String, mode: Option<Grouping>| {
+                let folder = folder.clone();
+                PopupMenuItem::new(label)
+                    .checked(set == mode)
+                    .on_click(move |_, _, cx| {
+                        prefs::update_sidebar(cx, |sidebar| sidebar.set_grouping_for(&folder, mode))
+                    })
+            };
+            let global =
+                (t.grouping_global)(crate::settings_page::grouping_label(sidebar.grouping, t));
+            Grouping::ALL.into_iter().fold(
+                menu.item(choice(global, None)).separator(),
+                |menu, mode| {
+                    menu.item(choice(
+                        crate::settings_page::grouping_label(mode, t).to_owned(),
+                        Some(mode),
+                    ))
+                },
+            )
+        })
+    };
     menu.item(action(t.new_thread, |id, _, workspace, _, cx| {
         // The workspace outlives its menus.
         let _ = workspace.update(cx, |this, cx| this.new_thread(id, cx));
     }))
     .item(action(t.rename, rename_project_dialog))
+    .item(PopupMenuItem::submenu(t.grouping, grouping))
     .separator()
     .item(PopupMenuItem::new(t.copy_path).on_click(move |_, _, cx| copy_text(&folder, cx)))
     .when_some(reveal, |menu, reveal| menu.item(reveal))
     .separator()
     .item(action(t.remove_ellipsis, remove_project_dialog))
-}
-
-type Suffix = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-
-/// A group of the sidebar. A project's group draws its own header, which
-/// opens the project's menu on right-click: `SidebarGroup` takes only a
-/// label there.
-#[derive(Clone)]
-pub(super) enum Section {
-    Group(SidebarGroup<SidebarMenu>),
-    Project(Box<ProjectSection>),
-}
-
-#[derive(Clone)]
-pub(super) struct ProjectSection {
-    project: ProjectTarget,
-    suffix: Suffix,
-    threads: SidebarMenu,
-    collapsed: bool,
-}
-
-impl Section {
-    pub(super) fn project(
-        project: ProjectTarget,
-        suffix: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-        threads: SidebarMenu,
-    ) -> Self {
-        Self::Project(Box::new(ProjectSection {
-            project,
-            suffix: Rc::new(suffix),
-            threads,
-            collapsed: false,
-        }))
-    }
-}
-
-impl Collapsible for Section {
-    fn is_collapsed(&self) -> bool {
-        match self {
-            Self::Group(group) => group.is_collapsed(),
-            Self::Project(section) => section.collapsed,
-        }
-    }
-
-    fn collapsed(self, collapsed: bool) -> Self {
-        match self {
-            Self::Group(group) => Self::Group(group.collapsed(collapsed)),
-            Self::Project(mut section) => {
-                section.collapsed = collapsed;
-                Self::Project(section)
-            }
-        }
-    }
-}
-
-impl SidebarItem for Section {
-    fn render(
-        self,
-        id: impl Into<ElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement {
-        let id = id.into();
-        match self {
-            Self::Group(group) => group.render(id, window, cx).into_any_element(),
-            Self::Project(section) => {
-                let ProjectSection {
-                    project,
-                    suffix,
-                    threads,
-                    collapsed,
-                } = *section;
-                // Drawn as `SidebarGroup` draws its header.
-                let header = h_flex()
-                    .id(SharedString::from(format!("project-header-{}", project.id)))
-                    .flex_shrink_0()
-                    .px_2()
-                    .rounded(cx.theme().radius)
-                    .text_xs()
-                    .text_color(cx.theme().sidebar_foreground.opacity(0.7))
-                    .h_8()
-                    .gap_2()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(project.title.clone()),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .child(suffix(window, cx)),
-                    )
-                    .context_menu(move |menu, _, cx| project_menu(menu, &project, cx));
-                v_flex()
-                    .relative()
-                    .when(!collapsed, |this| this.child(header))
-                    .child(
-                        div()
-                            .gap_2()
-                            .flex_col()
-                            .child(threads.collapsed(collapsed).render(
-                                format!("{id}-0"),
-                                window,
-                                cx,
-                            )),
-                    )
-                    .into_any_element()
-            }
-        }
-    }
 }
 
 /// What an item of the file panel's menu does.

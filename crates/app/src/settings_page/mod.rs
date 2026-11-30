@@ -19,6 +19,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::file_links::OpenWith;
+use tern_client::sidebar::row_layout::{Item as RowItem, Line};
+use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 
 use crate::l10n::{Strings, t};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
@@ -31,6 +33,7 @@ pub const CONTEXT: &str = "Settings";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     Appearance,
+    Sidebar,
     Files,
     Notifications,
     Ai,
@@ -45,6 +48,12 @@ enum Item {
     ChatWidth,
     TextSize,
     StatusBar,
+    WorkingShelf,
+    Grouping,
+    ProjectOrder,
+    ThreadOrder,
+    /// Which line of a thread card shows this item.
+    Row(RowItem),
     OpenFiles,
     Notifications,
     Suggestions,
@@ -53,8 +62,9 @@ enum Item {
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
+    const ALL: [Section; 6] = [
         Section::Appearance,
+        Section::Sidebar,
         Section::Files,
         Section::Notifications,
         Section::Ai,
@@ -64,6 +74,7 @@ impl Section {
     fn title(self, t: &Strings) -> &'static str {
         match self {
             Section::Appearance => t.section_appearance,
+            Section::Sidebar => t.section_sidebar,
             Section::Files => t.section_files,
             Section::Notifications => t.section_notifications,
             Section::Ai => t.section_ai,
@@ -74,6 +85,7 @@ impl Section {
     fn help(self, t: &Strings) -> &'static str {
         match self {
             Section::Appearance => t.section_appearance_help,
+            Section::Sidebar => t.section_sidebar_help,
             Section::Files => t.section_files_help,
             Section::Notifications => t.section_notifications_help,
             Section::Ai => t.section_ai_help,
@@ -92,6 +104,15 @@ impl Section {
                     Item::StatusBar,
                 ]
             }
+            Section::Sidebar => [
+                Item::WorkingShelf,
+                Item::Grouping,
+                Item::ProjectOrder,
+                Item::ThreadOrder,
+            ]
+            .into_iter()
+            .chain(RowItem::PLACEABLE.map(Item::Row))
+            .collect(),
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
             Section::Ai => vec![Item::Suggestions],
@@ -105,7 +126,12 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
     [
         (
             t.group_general,
-            &[Section::Appearance, Section::Files, Section::Notifications],
+            &[
+                Section::Appearance,
+                Section::Sidebar,
+                Section::Files,
+                Section::Notifications,
+            ],
         ),
         (t.group_server, &[Section::Ai]),
         (t.group_help, &[Section::Shortcuts]),
@@ -139,6 +165,31 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_status_bar,
             t.setting_status_bar_help,
             t.setting_status_bar_keywords,
+        ],
+        Item::WorkingShelf => [
+            t.setting_working_shelf,
+            t.setting_working_shelf_help,
+            t.setting_working_shelf_keywords,
+        ],
+        Item::Grouping => [
+            t.setting_grouping,
+            t.setting_grouping_help,
+            t.setting_grouping_keywords,
+        ],
+        Item::ProjectOrder => [
+            t.setting_project_order,
+            t.setting_project_order_help,
+            t.setting_project_order_keywords,
+        ],
+        Item::ThreadOrder => [
+            t.setting_thread_order,
+            t.setting_thread_order_help,
+            t.setting_thread_order_keywords,
+        ],
+        Item::Row(item) => [
+            row_item_label(item, t),
+            t.setting_row_item_help,
+            t.setting_row_item_keywords,
         ],
         Item::OpenFiles => [
             t.setting_open_files,
@@ -419,6 +470,60 @@ impl SettingsPage {
                 prefs.text_size,
                 prefs::set_text_size,
             ),
+            Item::WorkingShelf => Switch::new("working-shelf")
+                .checked(prefs.sidebar.working_shelf)
+                .on_change(|on, _, cx| {
+                    let on = *on;
+                    prefs::update_sidebar(cx, |sidebar| sidebar.working_shelf = on)
+                })
+                .into_any_element(),
+            Item::Grouping => picker(
+                "grouping",
+                Grouping::ALL
+                    .map(|mode| (mode, grouping_label(mode, t).into()))
+                    .to_vec(),
+                prefs.sidebar.grouping,
+                |mode, cx| prefs::update_sidebar(cx, |sidebar| sidebar.grouping = mode),
+            ),
+            Item::ProjectOrder => picker(
+                "project-order",
+                ProjectSort::ALL
+                    .map(|sort| {
+                        let label = match sort {
+                            ProjectSort::UpdatedAt => t.order_last_message,
+                            ProjectSort::CreatedAt => t.order_created,
+                        };
+                        (sort, label.into())
+                    })
+                    .to_vec(),
+                prefs.sidebar.project_sort,
+                |sort, cx| prefs::update_sidebar(cx, |sidebar| sidebar.project_sort = sort),
+            ),
+            Item::ThreadOrder => picker(
+                "thread-order",
+                ThreadSort::ALL
+                    .map(|sort| {
+                        let label = match sort {
+                            ThreadSort::UpdatedAt => t.order_last_message,
+                            ThreadSort::CreatedAt => t.order_created,
+                        };
+                        (sort, label.into())
+                    })
+                    .to_vec(),
+                prefs.sidebar.thread_sort,
+                |sort, cx| prefs::update_sidebar(cx, |sidebar| sidebar.thread_sort = sort),
+            ),
+            Item::Row(item) => {
+                let lines = Line::ALL
+                    .into_iter()
+                    // Every card needs its title.
+                    .filter(|line| !(item == RowItem::Title && *line == Line::Hidden))
+                    .map(|line| (line, line_label(line, t).into()))
+                    .collect();
+                let current = prefs.sidebar.row_layout.line_of(item);
+                let id = SharedString::from(format!("row-item-{item:?}"));
+                line_picker(id, lines, current, item)
+            }
             Item::OpenFiles => picker(
                 "open-files",
                 vec![
@@ -624,6 +729,71 @@ fn row(
                 })),
         )
         .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+/// What settings call a row layout's item.
+fn row_item_label(item: RowItem, t: &Strings) -> &'static str {
+    match item {
+        RowItem::Title => t.row_item_title,
+        RowItem::ProjectIcon => t.row_item_project_icon,
+        RowItem::ProjectName => t.row_item_project_name,
+        RowItem::Environment => t.row_item_environment,
+        RowItem::Branch => t.row_item_branch,
+        RowItem::PullRequest => t.row_item_pull_request,
+        RowItem::Agents => t.row_item_provider,
+        RowItem::Time => t.row_item_time,
+        RowItem::Spacer => "",
+    }
+}
+
+fn line_label(line: Line, t: &Strings) -> &'static str {
+    match line {
+        Line::Top => t.row_line_top,
+        Line::Middle => t.row_line_middle,
+        Line::Bottom => t.row_line_bottom,
+        Line::Hidden => t.row_line_hidden,
+    }
+}
+
+pub fn grouping_label(mode: Grouping, t: &Strings) -> &'static str {
+    match mode {
+        Grouping::Repository => t.grouping_repository,
+        Grouping::RepositoryPath => t.grouping_repository_path,
+        Grouping::Separate => t.grouping_separate,
+    }
+}
+
+/// A dropdown of the lines a row layout's `item` can go on.
+fn line_picker(
+    id: SharedString,
+    options: Vec<(Line, SharedString)>,
+    current: Line,
+    item: RowItem,
+) -> AnyElement {
+    let label = options
+        .iter()
+        .find(|(value, _)| *value == current)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_default();
+    Button::new(id)
+        .outline()
+        .small()
+        .label(format!("{label} ▾"))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            options.iter().fold(menu, |menu, (line, label)| {
+                let line = *line;
+                menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(line == current)
+                        .on_click(move |_, _, cx| {
+                            prefs::update_sidebar(cx, |sidebar| {
+                                sidebar.row_layout.move_item(item, line)
+                            })
+                        }),
+                )
+            })
+        })
         .into_any_element()
 }
 
