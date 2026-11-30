@@ -14,6 +14,23 @@ use crate::ids::{MessageId, NodeId, RunAttemptId, RunId, RuntimeRequestId, Threa
 /// Streams [`ThreadStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
 
+/// Takes a [`GetTurnItemInput`] and returns a [`GetTurnItemResult`]: one turn
+/// item whole, with the bodies the stream leaves out.
+pub const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetTurnItemInput {
+    pub thread_id: ThreadId,
+    pub item_id: TurnItemId,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GetTurnItemResult {
+    /// `None` when the item is gone.
+    pub item: Option<TurnItem>,
+}
+
 /// The `accept*` flags of the upstream input are left out on purpose. Each one
 /// opts in to a smaller encoding the client then has to undo, and without them
 /// the server sends plain ids and whole bodies.
@@ -445,12 +462,22 @@ pub enum TurnItemContent {
         input: String,
         #[serde(default)]
         exit_code: Option<i64>,
+        /// What it printed. The stream leaves it out and sets `output_omitted`,
+        /// and [`GET_TURN_ITEM`] fetches it.
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        output_omitted: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
     FileChange {
         file_name: String,
         #[serde(default)]
         changes: Option<Vec<FileChangeDetail>>,
+        /// The change as a unified diff. The stream leaves it out, and
+        /// [`GET_TURN_ITEM`] fetches it.
+        #[serde(default)]
+        diff_str: Option<String>,
     },
     FileSearch {
         #[serde(default)]

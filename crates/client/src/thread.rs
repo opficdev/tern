@@ -3,6 +3,8 @@
 //! Ported from `upstream/packages/client-runtime/src/state/orchestrationV2Projection.ts`
 //! and the visibility rules in `upstream/packages/shared/src/orchestrationV2Timeline.ts`.
 
+use std::collections::HashMap;
+
 use tern_protocol::ids::{RunId, RuntimeRequestId, TurnItemId};
 
 use crate::timeline::{self, Entry};
@@ -230,9 +232,19 @@ impl Thread {
 
     /// The conversation in display order.
     pub fn timeline(&self) -> Vec<Entry<'_>> {
+        static NONE: std::sync::LazyLock<HashMap<TurnItemId, TurnItem>> =
+            std::sync::LazyLock::new(HashMap::new);
+        self.timeline_with(&NONE)
+    }
+
+    /// The conversation in display order, with the details of `fetched` items.
+    pub fn timeline_with<'a>(
+        &'a self,
+        fetched: &'a HashMap<TurnItemId, TurnItem>,
+    ) -> Vec<Entry<'a>> {
         self.projection
             .as_ref()
-            .map(|projection| timeline::entries(&projection.visible_turn_items))
+            .map(|projection| timeline::entries(&projection.visible_turn_items, fetched))
             .unwrap_or_default()
     }
 

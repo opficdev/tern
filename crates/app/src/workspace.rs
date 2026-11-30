@@ -74,6 +74,11 @@ impl Workspace {
                 }
             }
             ThreadViewEvent::StartThread(text) => this.start_thread(text, cx),
+            ThreadViewEvent::FetchItem(thread, item) => {
+                if let Some(backend) = &this.backend {
+                    backend.get_turn_item(thread.clone(), item.clone());
+                }
+            }
         });
         Self {
             shell: Shell::default(),
@@ -125,6 +130,11 @@ impl Workspace {
                 return;
             }
             Event::Config(config) => self.models = models::choices(&config),
+            Event::TurnItem(thread, item) => {
+                self.thread_view
+                    .update(cx, |view, cx| view.fetched(&thread, *item, cx));
+                return;
+            }
             Event::Launched(thread) => {
                 self.launched = Some(thread);
                 self.open_launched(cx);

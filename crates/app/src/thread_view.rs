@@ -18,9 +18,9 @@ use tern_client::questions::{self, Draft};
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::command::Command;
-use tern_protocol::ids::{RuntimeRequestId, ThreadId};
+use tern_protocol::ids::{RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
-    ApprovalDecision, RuntimeRequestKind, ThreadStreamItem, UserInputQuestion,
+    ApprovalDecision, RuntimeRequestKind, ThreadStreamItem, TurnItem, UserInputQuestion,
 };
 
 /// One entry of the conversation as the list draws it. Texts are shared
@@ -47,6 +47,8 @@ struct Step {
     id: SharedString,
     label: SharedString,
     detail: Option<StepDetail>,
+    /// Whether the server holds more to show, fetched when the step opens.
+    fetch: bool,
     status: WorkStatus,
     tone: Tone,
 }
@@ -55,6 +57,11 @@ struct Step {
 enum StepDetail {
     Text(SharedString),
     Code(SharedString),
+    Command {
+        input: SharedString,
+        output: Option<SharedString>,
+    },
+    Diff(SharedString),
 }
 
 impl Row {
@@ -86,6 +93,9 @@ pub struct ThreadView {
     rows: Rc<[Row]>,
     /// The steps opened to show their detail.
     expanded: Rc<HashSet<SharedString>>,
+    /// Turn items fetched whole, and those asked for.
+    fetched: HashMap<TurnItemId, TurnItem>,
+    requested: HashSet<TurnItemId>,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
@@ -114,6 +124,8 @@ pub enum ThreadViewEvent {
     Dispatch(Command),
     /// The first message of a new thread.
     StartThread(String),
+    /// A turn item to fetch whole, for what the stream left out.
+    FetchItem(ThreadId, TurnItemId),
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
@@ -145,6 +157,8 @@ impl ThreadView {
             closed: None,
             rows: Rc::from([]),
             expanded: Rc::default(),
+            fetched: HashMap::new(),
+            requested: HashSet::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
@@ -486,6 +500,8 @@ impl ThreadView {
         self.question_drafts.clear();
         self.question_inputs.clear();
         self.expanded = Rc::default();
+        self.fetched.clear();
+        self.requested.clear();
         self.set_rows(cx);
         cx.notify();
     }
@@ -531,7 +547,7 @@ impl ThreadView {
     fn set_rows(&mut self, cx: &mut Context<Self>) {
         let rows: Rc<[Row]> = self
             .thread
-            .timeline()
+            .timeline_with(&self.fetched)
             .into_iter()
             .enumerate()
             .map(|(index, entry)| row(self.rows.get(index), entry))
@@ -702,11 +718,29 @@ impl ThreadView {
             .into_any_element()
     }
 
-    /// Opens or closes a step's detail. Its row changes height.
-    fn toggle_step(&mut self, step: SharedString, row: usize, cx: &mut Context<Self>) {
+    /// Keeps an item fetched whole and shows what it adds.
+    pub fn fetched(&mut self, thread: &ThreadId, item: TurnItem, cx: &mut Context<Self>) {
+        if self.open.as_ref() != Some(thread) {
+            return;
+        }
+        self.fetched.insert(item.id.clone(), item);
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    /// Opens or closes a step's detail, fetching what the stream left out the
+    /// first time. Its row changes height.
+    fn toggle_step(&mut self, step: SharedString, fetch: bool, row: usize, cx: &mut Context<Self>) {
         let expanded = Rc::make_mut(&mut self.expanded);
         if !expanded.remove(&step) {
-            expanded.insert(step);
+            expanded.insert(step.clone());
+            let item = TurnItemId(step.to_string());
+            if fetch
+                && let Some(thread) = self.open.clone()
+                && self.requested.insert(item.clone())
+            {
+                cx.emit(ThreadViewEvent::FetchItem(thread, item));
+            }
         }
         self.scroller.update(cx, |scroller, cx| {
             scroller.remeasure_items(row..row + 1, cx)
@@ -778,8 +812,17 @@ fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
 fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
     let old = old.filter(|old| old.id.as_ref() == work.id.as_str());
     let old_detail = old.and_then(|old| match &old.detail {
-        Some(StepDetail::Text(text) | StepDetail::Code(text)) => Some(text),
+        Some(
+            StepDetail::Text(text)
+            | StepDetail::Code(text)
+            | StepDetail::Diff(text)
+            | StepDetail::Command { input: text, .. },
+        ) => Some(text),
         None => None,
+    });
+    let old_output = old.and_then(|old| match &old.detail {
+        Some(StepDetail::Command { output, .. }) => output.as_ref(),
+        _ => None,
     });
     Step {
         id: share(old.map(|old| &old.id), work.id.as_str()),
@@ -787,7 +830,13 @@ fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
         detail: work.detail.map(|detail| match detail {
             Detail::Text(text) => StepDetail::Text(share(old_detail, text)),
             Detail::Code(text) => StepDetail::Code(share(old_detail, text)),
+            Detail::Diff(text) => StepDetail::Diff(share(old_detail, text)),
+            Detail::Command { input, output } => StepDetail::Command {
+                input: share(old_detail, input),
+                output: output.map(|output| share(old_output, output)),
+            },
         }),
+        fetch: work.fetch,
         status: work.status,
         tone: work.tone,
     }
@@ -894,8 +943,8 @@ fn render_step(
                 .when(step.tone == Tone::Thinking, |this| this.italic())
                 .child(step.label.clone()),
         )
-        .when(step.detail.is_some(), |this| {
-            let (view, id) = (view.clone(), step.id.clone());
+        .when(step.detail.is_some() || step.fetch, |this| {
+            let (view, id, fetch) = (view.clone(), step.id.clone(), step.fetch);
             this.cursor_pointer()
                 .hover(|style| style.text_color(theme.foreground))
                 .child(
@@ -908,9 +957,10 @@ fn render_step(
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     // The view outlives its list, so the update only fails while it closes.
-                    let _ = view.update(cx, |view, cx| view.toggle_step(id, row, cx));
+                    let _ = view.update(cx, |view, cx| view.toggle_step(id, fetch, row, cx));
                 })
         });
+    let mono = theme.mono_font_family.clone();
     let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
         let body = div()
             .ml_6()
@@ -922,8 +972,47 @@ fn render_step(
             .whitespace_normal();
         match detail {
             StepDetail::Code(text) => body
-                .font_family(theme.mono_font_family.clone())
+                .font_family(mono.clone())
                 .child(text.clone())
+                .into_any_element(),
+            StepDetail::Command { input, output } => body
+                .font_family(mono.clone())
+                .child(div().child(format!("$ {input}")))
+                .when_some(output.clone(), |this, output| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child(output),
+                    )
+                })
+                .when(output.is_none() && step.fetch, |this| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child("Loading output…"),
+                    )
+                })
+                .into_any_element(),
+            StepDetail::Diff(text) => body
+                .font_family(mono.clone())
+                .children(text.lines().map(|line| {
+                    let color = if line.starts_with("+++") || line.starts_with("---") {
+                        theme.muted_foreground
+                    } else if line.starts_with('+') {
+                        theme.success
+                    } else if line.starts_with('-') {
+                        theme.danger
+                    } else if line.starts_with("@@") {
+                        theme.info
+                    } else {
+                        theme.foreground
+                    };
+                    div()
+                        .text_color(color)
+                        .child(SharedString::from(line.to_owned()))
+                }))
                 .into_any_element(),
             StepDetail::Text(text) => body
                 .text_color(theme.muted_foreground)
@@ -937,7 +1026,19 @@ fn render_step(
                 .into_any_element(),
         }
     });
-    v_flex().gap_1().child(line).children(detail)
+    // A diff the stream left out has nothing to show until it arrives.
+    let loading = (expanded && step.fetch && step.detail.is_none()).then(|| {
+        div()
+            .ml_6()
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child("Loading…")
+    });
+    v_flex()
+        .gap_1()
+        .child(line)
+        .children(detail)
+        .children(loading)
 }
 
 impl Render for ThreadView {

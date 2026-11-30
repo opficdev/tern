@@ -10,11 +10,14 @@ use tern_client::{Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
-use tern_protocol::ids::ThreadId;
+use tern_protocol::ids::{ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::server::{GET_CONFIG, ServerConfig};
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
-use tern_protocol::thread::{SUBSCRIBE_THREAD, SubscribeThreadInput, ThreadStreamItem};
+use tern_protocol::thread::{
+    GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult, SUBSCRIBE_THREAD, SubscribeThreadInput,
+    ThreadStreamItem, TurnItem,
+};
 use tokio::sync::mpsc;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -43,6 +46,8 @@ pub enum Event {
     Launched(ThreadId),
     /// What the server can run, read once per connection.
     Config(ServerConfig),
+    /// A turn item fetched whole, with the bodies the stream leaves out.
+    TurnItem(ThreadId, Box<TurnItem>),
 }
 
 #[derive(Debug)]
@@ -52,6 +57,7 @@ enum Request {
     Dispatch(Command),
     Launch(Box<LaunchThread>),
     MutateProject(ProjectMutation),
+    GetTurnItem(ThreadId, TurnItemId),
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -97,6 +103,11 @@ impl Backend {
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
         let _ = self.requests.send(Request::Dispatch(command));
+    }
+
+    /// Fetches a turn item whole. It arrives as [`Event::TurnItem`].
+    pub fn get_turn_item(&self, thread: ThreadId, item: TurnItemId) {
+        let _ = self.requests.send(Request::GetTurnItem(thread, item));
     }
 
     /// Changes a project. A failure arrives as [`Event::CommandFailed`].
@@ -210,6 +221,26 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::GetTurnItem(thread, item) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = GetTurnItemInput {
+                            thread_id: thread.clone(),
+                            item_id: item,
+                        };
+                        match connection.call::<GetTurnItemResult>(GET_TURN_ITEM, input).await {
+                            Ok(GetTurnItemResult { item: Some(item) }) => {
+                                let _ = events.send(Event::TurnItem(thread, Box::new(item)));
+                            }
+                            // The item is gone, and so is its row.
+                            Ok(GetTurnItemResult { item: None }) => {}
+                            Err(error) => {
+                                let _ = events.send(Event::CommandFailed(error.to_string()));
+                            }
+                        }
+                    });
                 }
                 Request::MutateProject(mutation) => {
                     let connection = connection.clone();
