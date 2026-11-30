@@ -132,6 +132,15 @@ impl Shell {
     }
 }
 
+/// Whether a thread titled `title` matches what the user typed: every word of
+/// `query` appears in the title, ignoring case. A blank query matches all.
+pub fn matches_query(title: &str, query: &str) -> bool {
+    let title = title.to_lowercase();
+    query
+        .split_whitespace()
+        .all(|word| title.contains(&word.to_lowercase()))
+}
+
 /// What a thread row shows about its thread at a glance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadActivity {
@@ -324,6 +333,15 @@ mod tests {
             .map(|thread| thread.title.as_str())
             .collect();
         assert_eq!(titles, ["Second thread", "Third thread", "First thread"]);
+    }
+
+    #[test]
+    fn a_query_matches_every_word_in_any_case() {
+        assert!(matches_query("Fix the Build", ""));
+        assert!(matches_query("Fix the Build", "build"));
+        assert!(matches_query("Fix the Build", "  BUILD fix "));
+        assert!(!matches_query("Fix the Build", "build test"));
+        assert!(matches_query("빌드 고치기", "빌드"));
     }
 
     #[test]

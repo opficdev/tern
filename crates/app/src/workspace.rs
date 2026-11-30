@@ -2,7 +2,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -16,7 +16,9 @@ use gpui_kit::*;
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::visits::{Visit, VisitTracker};
-use tern_client::{Endpoint, Shell, ThreadActivity, archive, command, new_thread, project};
+use tern_client::{
+    Endpoint, Shell, ThreadActivity, archive, command, matches_query, new_thread, project,
+};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::project::ProjectMutation;
@@ -48,6 +50,9 @@ pub struct Workspace {
     visits: VisitTracker,
     /// A visit held back by the throttle.
     _pending_visit: Option<Task<()>>,
+    /// Filters the thread list by title.
+    search: Entity<InputState>,
+    _search_changes: Subscription,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
@@ -76,6 +81,12 @@ impl Workspace {
             })
             .unzip();
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
+        let search_changes = cx.subscribe(&search, |_, _, event, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
         let thread_view_events = cx.subscribe(&thread_view, |this, _, event, cx| match event {
             ThreadViewEvent::Dispatch(command) => {
                 if let Some(backend) = &this.backend {
@@ -101,6 +112,8 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            search,
+            _search_changes: search_changes,
             visits: VisitTracker::default(),
             _pending_visit: None,
             archive: None,
@@ -707,22 +720,33 @@ impl Workspace {
             .collapsible(false)
             .header(
                 SidebarHeader::new().child(
-                    h_flex()
+                    v_flex()
                         .w_full()
-                        .justify_between()
-                        .child(Label::new(if self.archive.is_some() {
-                            "Archived"
-                        } else {
-                            "tern"
-                        }))
+                        .gap_2()
                         .child(
-                            Button::new("add-project")
-                                .ghost()
-                                .xsmall()
-                                .label("Add project")
-                                .disabled(self.backend.is_none())
-                                .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
-                        ),
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .child(Label::new(if self.archive.is_some() {
+                                    "Archived"
+                                } else {
+                                    "tern"
+                                }))
+                                .child(
+                                    Button::new("add-project")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Add project")
+                                        .disabled(self.backend.is_none())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.pick_project(cx)),
+                                        ),
+                                ),
+                        )
+                        // The archive is short and has no search.
+                        .when(self.archive.is_none(), |this| {
+                            this.child(Input::new(&self.search).small().cleanable(true))
+                        }),
                 ),
             )
             .children(groups)
@@ -780,7 +804,13 @@ impl Workspace {
     }
 
     fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
-        let pinned = self.shell.pinned_threads();
+        let query = self.search.read(cx).value();
+        let pinned: Vec<_> = self
+            .shell
+            .pinned_threads()
+            .into_iter()
+            .filter(|thread| matches_query(&thread.title, &query))
+            .collect();
         let pinned = (!pinned.is_empty()).then(|| {
             SidebarGroup::new("Pinned").child(
                 SidebarMenu::new().children(
@@ -794,15 +824,25 @@ impl Workspace {
     }
 
     fn project_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+        let query = self.search.read(cx).value();
         self.shell
             .projects
             .iter()
-            .map(|project| {
-                let threads = self.shell.listed_threads(&project.id);
+            .filter_map(|project| {
+                let threads: Vec<_> = self
+                    .shell
+                    .listed_threads(&project.id)
+                    .into_iter()
+                    .filter(|thread| matches_query(&thread.title, &query))
+                    .collect();
+                // While searching, a project with no match is noise.
+                if threads.is_empty() && !query.trim().is_empty() {
+                    return None;
+                }
                 let id = project.id.clone();
                 let title = SharedString::from(project.title.clone());
                 let workspace = cx.weak_entity();
-                SidebarGroup::new(project.title.clone())
+                let group = SidebarGroup::new(project.title.clone())
                     .suffix(move |_, _| {
                         let (new_id, new_workspace) = (id.clone(), workspace.clone());
                         let (menu_id, menu_title, menu_workspace) =
@@ -864,7 +904,8 @@ impl Workspace {
                                 .into_iter()
                                 .map(|thread| self.thread_item(thread, cx)),
                         ),
-                    )
+                    );
+                Some(group)
             })
             .collect()
     }
