@@ -169,12 +169,6 @@ impl Workspace {
                 }
                 return;
             }
-            Event::DeviceShapes(device, shapes) => {
-                if let Some(panel) = self.device_panel(&device) {
-                    panel.update(cx, |panel, cx| panel.set_shapes(shapes, cx));
-                }
-                return;
-            }
             Event::DeviceStatus(device, status) => {
                 if let Some(panel) = self.device_panel(&device) {
                     panel.update(cx, |panel, cx| panel.set_status(status, cx));

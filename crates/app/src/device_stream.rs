@@ -5,7 +5,6 @@
 //! turns on is shown, so a fold switches the picture at once.
 
 use std::io::Read;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc as sync_mpsc};
 use std::time::Duration;
@@ -13,8 +12,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tern_client::Endpoint;
 use tern_client::device::{
-    AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, ScreenShape, Turns,
-    device_type_bundle, hub_urls, read_helper_message, screen_shapes,
+    AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, Turns, hub_urls,
+    read_helper_message,
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -76,15 +75,6 @@ impl DeviceStream {
             );
             std::thread::spawn(move || videos(urls, token, shared, plans, events, device));
         }
-        {
-            let (events, device) = (events.clone(), device.clone());
-            std::thread::spawn(move || {
-                let shapes = local_screen_shapes(&device);
-                if !shapes.is_empty() {
-                    let _ = events.send(Event::DeviceShapes(device, shapes));
-                }
-            });
-        }
         let (input, inputs) = mpsc::unbounded_channel();
         let helper = tokio::spawn(helper(
             urls,
@@ -106,32 +96,6 @@ impl DeviceStream {
     pub fn send(&self, message: Vec<u8>) {
         let _ = self.input.send(message);
     }
-}
-
-/// The shapes of the screens of simulator `udid`, from its device profile on
-/// this Mac. A device on another machine has none here.
-fn local_screen_shapes(udid: &str) -> Vec<ScreenShape> {
-    let json = |program: &str, args: &[&str]| -> Option<serde_json::Value> {
-        let output = Command::new(program).args(args).output().ok()?;
-        output
-            .status
-            .success()
-            .then(|| serde_json::from_slice(&output.stdout).ok())?
-    };
-    let Some(simctl) = json("xcrun", &["simctl", "list", "-j", "devices", "devicetypes"]) else {
-        return Vec::new();
-    };
-    let Some(bundle) = device_type_bundle(&simctl, udid) else {
-        return Vec::new();
-    };
-    let plist = |name: &str| {
-        let path = format!("{bundle}/Contents/Resources/{name}.plist");
-        json("plutil", &["-convert", "json", "-o", "-", &path])
-    };
-    let profile = plist("profile").unwrap_or_default();
-    plist("capabilities")
-        .map(|capabilities| screen_shapes(&capabilities, &profile))
-        .unwrap_or_default()
 }
 
 /// Runs a reader for each stream the hub has for the device, and replaces

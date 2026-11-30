@@ -429,7 +429,7 @@ impl Workspace {
                 .find(|row| row.id == device)
                 .map(|row| row.name.clone())
                 .unwrap_or_else(|| t(cx).device.into());
-            let panel = cx.new(|_| DevicePanel::new(name));
+            let panel = cx.new(|cx| DevicePanel::new(name, device.clone(), cx));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
                 if let Some(backend) = this.backend() {
                     backend.device_input(message.clone());

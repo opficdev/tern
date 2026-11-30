@@ -29,12 +29,16 @@ futures-util.workspace = true
 tokio-tungstenite.workspace = true
 objc2-core-foundation = "0.3"
 objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync", "objc2-core-video"] }
+# The device's frame is drawn from Xcode's PDFs with CoreGraphics into an
+# image GPUI draws.
+image = { version = "0.25", default-features = false }
 objc2-core-video = "0.3"
 objc2-video-toolbox = { version = "0.3", features = ["VTDecompressionSession", "VTDecompressionProperties", "VTPixelRotationSession", "VTPixelRotationProperties", "VTSession", "VTErrors", "objc2-core-media", "objc2-core-video"] }
 # The session token lives in the login Keychain.
 security-framework = "3"
 # The debug "Mac app" tab captures another app's window with ScreenCaptureKit
 # and posts input to that app alone through CoreGraphics.
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGRemoteOperation", "CGWindow", "libc", "objc2"] }
+# The device panel draws the device's frame with it too.
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventTypes", "CGImage", "CGPDFDocument", "CGPDFPage", "CGRemoteOperation", "CGWindow", "libc", "objc2"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 dispatch2 = "0.3"

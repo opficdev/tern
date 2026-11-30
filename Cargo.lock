@@ -6662,6 +6662,7 @@ dependencies = [
  "dispatch2",
  "futures-util",
  "gpui-kit",
+ "image",
  "jiff",
  "objc2 0.6.5",
  "objc2-core-foundation",
