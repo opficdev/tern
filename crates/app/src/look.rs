@@ -102,6 +102,17 @@ pub fn apply_theme(cx: &mut App) {
     });
 }
 
+/// The fill of a hovered or open row: `accent`, at half strength in dark
+/// as Orca's `dark:hover:bg-accent/50`.
+pub fn hover_fill(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        theme.accent.opacity(0.5)
+    } else {
+        theme.accent
+    }
+}
+
 /// Buttons, inputs and rows, `rounded-md`.
 pub const RADIUS_MD: f32 = 8.;
 /// Code blocks and popovers, `rounded-lg`.

@@ -175,7 +175,7 @@ impl ThreadView {
                 let selected = questions::is_selected(question, draft, &value);
                 option_index += 1;
                 let (request, question) = (request.clone(), question.id.clone());
-                let hover = theme.accent;
+                let hover = look::hover_fill(cx);
                 h_flex()
                     .id(("question-option", index * 1024 + option_index))
                     .gap_2()

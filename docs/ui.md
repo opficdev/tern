@@ -109,7 +109,7 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### States
 
-- **Hover:** a ghost control fills with `accent` and its text turns `foreground`. Rows do the same.
+- **Hover:** a ghost control fills with `accent` and its text turns `foreground`. Rows do the same with `look::hover_fill`, which is `accent` at half strength in dark.
 - **Pressed or open:** the same `accent` fill stays.
 - **Focused:** gpui-component's focus ring in `ring`. Keep a few pixels of room around a control so the ring is not clipped.
 - **Disabled:** 50% opacity, no hover.

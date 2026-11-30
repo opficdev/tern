@@ -609,7 +609,7 @@ pub(super) fn render_row(
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
-                        .hover(|style| style.bg(theme.accent).text_color(theme.foreground))
+                        .hover(|style| style.bg(look::hover_fill(cx)).text_color(theme.foreground))
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(t(cx).show_changes_tooltip)
                                 .build(window, cx)
@@ -710,7 +710,7 @@ pub(super) fn render_step(
                 Need::Nothing
             };
             let (view, id) = (view.clone(), step.id.clone());
-            let (accent, foreground) = (theme.accent, theme.foreground);
+            let (accent, foreground) = (look::hover_fill(cx), theme.foreground);
             this.cursor_pointer()
                 .when(expanded, |this| this.bg(accent))
                 .hover(move |style| style.bg(accent))
