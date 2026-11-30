@@ -46,6 +46,7 @@ pub mod servers;
 pub mod shell;
 pub mod sidebar;
 pub mod snooze;
+pub mod stash;
 pub mod terminal;
 mod thread;
 pub mod timeline;
