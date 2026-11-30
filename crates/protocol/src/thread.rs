@@ -282,6 +282,29 @@ pub struct Checkpoint {
     #[serde(default)]
     pub app_run_ordinal: Option<u64>,
     pub status: CheckpointStatus,
+    /// The files the run changed. Only a prefix when `files_total` is set.
+    #[serde(default)]
+    pub files: Vec<CheckpointFile>,
+    /// The totals over every changed file, sent when `files` is cut short.
+    #[serde(default)]
+    pub files_total: Option<CheckpointFileTotals>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointFile {
+    /// As Git prints it, relative to the scope's folder.
+    pub path: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointFileTotals {
+    pub count: u64,
+    pub additions: u64,
+    pub deletions: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -7,6 +7,7 @@
 pub mod attachments;
 pub mod command;
 pub mod device;
+pub mod diff;
 pub mod filesystem;
 pub mod ids;
 pub mod project;
