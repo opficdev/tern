@@ -58,3 +58,79 @@ tern looks like the Orca app. Its values come from Orca's renderer bundle (`clie
   - A toggle is `ghost` with `selected` while on, not `primary`.
 - **Colors:** only theme colors, never a literal color in `crates/app`. Status comes from `success`, `warning` and `danger`. The few colors that are not theme colors, such as a provider's brand mark, live in `crates/app/src/theme.rs`. CI runs `scripts/check-colors.sh`, which fails on a color literal anywhere else.
 - **Text:** `foreground` for primary text, `muted_foreground` for secondary text.
+
+### Shared controls
+
+`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, and the radii below.
+
+### Type
+
+| Use | Orca | tern |
+| --- | --- | --- |
+| Body, messages | 13px chat, 14px UI, `leading-relaxed` | `text_sm` |
+| Small, meta, timestamps | `text-xs` 12px, muted | `text_xs`, `muted_foreground` |
+| Labels, buttons | `text-xs` or `text-sm`, `font-medium` | `text_xs`, `font_medium` |
+| Titles | `text-sm` `font-semibold`; Markdown h1 1.29em, h2 1.14em, h3 1.07em | `text_sm`, `font_semibold` |
+| Code | 12px mono, inline code 12/13em | `text_xs`, `mono_font_family` |
+
+The text size setting sets the rem, so every size above follows it.
+
+### Spacing
+
+4px steps (`gap_1` is 4px). Rows use `gap_2 px_2 py_1p5`; cards `px_3p5 py_3`; the user's bubble `px_3p5 py_2p5`; the composer card `p_1p5`. The conversation column is 46rem, or 72rem wide (#67).
+
+### Corners
+
+| Radius | Orca | tern |
+| --- | --- | --- |
+| 8px | `rounded-md`: buttons, inputs, rows | `theme.radius`, `look::RADIUS_MD` |
+| 10px | `rounded-lg`: code blocks, popovers | `theme.radius_lg`, `look::RADIUS_LG` |
+| 14px | `rounded-xl`: the user's bubble, the composer, cards | `look::RADIUS_XL` |
+| full | send button, pills, badges | `rounded_full` |
+
+### Surfaces
+
+Code and command output sit on the page mixed with 2% (light) or 3.5% (dark) of the text color, `rows::code_surface`.
+
+### Icons
+
+Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and buttons are 14px (`size_3p5`), small status marks 12px (`size_3`), standalone icons 16px (`size_4`). A Lucide icon tern draws that gpui-component does not already draw goes in `crates/app/src/assets.rs`.
+
+### Controls
+
+| Control | Orca | tern |
+| --- | --- | --- |
+| Icon button | `icon-xs` 24px, ghost | `look::icon_button` (`Button::small`) |
+| Icon button in a row | 20px to 24px | `look::row_icon_button` (`Button::xsmall`) |
+| Text button | `xs` 24px, `toolbar` 28px | `Button::small` 24px, `Button::medium` 32px |
+| Input | 36px, `rounded-md`, `border-input` | `Input` |
+| Tool row | at least 26px | `min_h(px(26.))` |
+| Title bar | 36px | `TitleBar` |
+
+### States
+
+- **Hover:** a ghost control fills with `accent` and its text turns `foreground`. Rows do the same.
+- **Pressed or open:** the same `accent` fill stays.
+- **Focused:** gpui-component's focus ring in `ring`. Keep a few pixels of room around a control so the ring is not clipped.
+- **Disabled:** 50% opacity, no hover.
+- **Shown on hover:** a message's actions (copy, fork, rewind) and its time, and a step's chevron, keep their room and only appear while the pointer is on the row, so the row does not change height.
+
+### Conversation
+
+- **User message:** right-aligned bubble, at most 80% of the column, `muted` fill, `border`, `RADIUS_XL`. Actions under it on hover.
+- **Assistant message:** plain Markdown, no bubble. Copy, fork and the time under it on hover; an unfinished answer shows a `warning` pill that stays.
+- **Step row:** status icon (spinner, `success` check, `danger` circle-x, `warning` ban), the label in muted text, a chevron on hover. Opening it shows the detail on the code surface with a `border` and `RADIUS_LG`.
+- **Code block:** the code surface, `RADIUS_LG`, the language and a copy button in its corner.
+- **Approval or question:** a card above the composer (`popover`, `border`, `RADIUS_XL`, `shadow_xs`), headed by an icon in `warning` or `info`.
+- **Empty state:** `look::empty_state`, an icon on a `muted` tile, one line, an optional hint.
+
+### Composer
+
+One card holds everything, as every chat app does it:
+
+- **Card:** across the column, `RADIUS_XL`, a step lighter than the page (`popover` in dark, `background` in light), `border`, `p_1p5`. Nothing sits outside it.
+- **Text:** at the top, several lines with room around them; the placeholder names only what tern supports. It grows with the text up to a limit, then scrolls.
+- **Controls row,** along the bottom inside the card:
+  - **left:** attach (paperclip)
+  - **right, in order:** the context ring, the model control (the provider's icon, the model, its effort in muted text, one control that opens the model and effort menu), then a round 32px send button with an up arrow. Send is a muted fill while there is nothing to send and `primary` once there is; while a run goes and the field is empty it turns into stop.
+- **Above the card:** queued messages and the prompt suggestion.
