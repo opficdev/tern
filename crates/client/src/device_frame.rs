@@ -1,0 +1,519 @@
+//! A simulator's frame around its screen, as Simulator.app draws it from the
+//! DeviceKit chrome Xcode installs: where the screen sits in it, where its
+//! buttons go, how it turns with the screen, and where a touch on it lands on
+//! the screen.
+//!
+//! A chrome's `chrome.json` gives the bezel's width on each side of the
+//! screen and the buttons on its edges, in points. The screen is the size its
+//! device profile gives, in points, so the bezel keeps its width whatever the
+//! screen's size.
+
+use serde_json::Value;
+
+/// A rectangle, from its top left.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn right(&self) -> f32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.y + self.height
+    }
+
+    fn union(self, other: Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect::new(
+            x,
+            y,
+            self.right().max(other.right()) - x,
+            self.bottom().max(other.bottom()) - y,
+        )
+    }
+
+    fn moved(self, dx: f32, dy: f32) -> Rect {
+        Rect::new(self.x + dx, self.y + dy, self.width, self.height)
+    }
+
+    pub fn scaled(self, scale: f32) -> Rect {
+        Rect::new(
+            self.x * scale,
+            self.y * scale,
+            self.width * scale,
+            self.height * scale,
+        )
+    }
+
+    /// This rectangle in a `width` by `height` box, once the box is turned
+    /// `degrees` clockwise: 0, 90, -90 or 180.
+    fn turned(self, degrees: i32, width: f32, height: f32) -> Rect {
+        match degrees {
+            90 => Rect::new(height - self.bottom(), self.x, self.height, self.width),
+            -90 => Rect::new(self.y, width - self.right(), self.height, self.width),
+            180 => Rect::new(
+                width - self.right(),
+                height - self.bottom(),
+                self.width,
+                self.height,
+            ),
+            _ => self,
+        }
+    }
+}
+
+/// How wide a bezel is on each side of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Insets {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// The edge of the device a button is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// Where along its edge a button is measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// From the edge's top or left end.
+    Leading,
+    Center,
+    /// From its bottom or right end.
+    Trailing,
+}
+
+/// A button on the device's edge, as its chrome places it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChromeButton {
+    /// The name of its image in the chrome bundle.
+    pub image: String,
+    pub edge: Edge,
+    pub align: Align,
+    /// How far along the edge it is from where `align` measures.
+    pub along: f32,
+    /// How far its inner side is inside the device's edge. The rest of it
+    /// sticks out.
+    pub inset: f32,
+    /// Drawn over the bezel, like a Home button, rather than under it.
+    pub on_top: bool,
+}
+
+/// What a chrome draws the device's body from, by image name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChromeArt {
+    /// One picture of the whole device, cut into nine so its corners keep
+    /// their size as the edges stretch.
+    Composite(String),
+    /// Corners and edges as separate pictures, clockwise from the top left
+    /// corner: corners keep their size and edges stretch.
+    Pieces([String; 8]),
+}
+
+/// A device's frame from its DeviceKit chrome.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chrome {
+    pub identifier: String,
+    pub art: ChromeArt,
+    pub bezel: Insets,
+    /// How round the outside of the body's corners is.
+    pub corner_radius: f32,
+    pub buttons: Vec<ChromeButton>,
+}
+
+/// Reads a chrome bundle's `chrome.json`.
+pub fn chrome(json: &Value) -> Option<Chrome> {
+    let images = &json["images"];
+    let name = |key: &str| images[key].as_str().map(str::to_owned);
+    let number = |value: &Value| value.as_f64().map(|value| value as f32);
+    let art = match name("composite") {
+        Some(composite) => ChromeArt::Composite(composite),
+        None => ChromeArt::Pieces([
+            name("topLeft")?,
+            name("top")?,
+            name("topRight")?,
+            name("right")?,
+            name("bottomRight")?,
+            name("bottom")?,
+            name("bottomLeft")?,
+            name("left")?,
+        ]),
+    };
+    let sizing = &images["sizing"];
+    let bezel = Insets {
+        left: number(&sizing["leftWidth"])?,
+        top: number(&sizing["topHeight"])?,
+        right: number(&sizing["rightWidth"])?,
+        bottom: number(&sizing["bottomHeight"])?,
+    };
+    let buttons = json["inputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|input| input["type"].as_str() == Some("button"))
+        .filter_map(|input| {
+            let edge = match input["anchor"].as_str()? {
+                "top" => Edge::Top,
+                "right" => Edge::Right,
+                "bottom" => Edge::Bottom,
+                "left" => Edge::Left,
+                _ => return None,
+            };
+            let align = match input["align"].as_str()? {
+                "leading" => Align::Leading,
+                "center" => Align::Center,
+                "trailing" => Align::Trailing,
+                _ => return None,
+            };
+            let offsets = &input["offsets"]["normal"];
+            let (x, y) = (number(&offsets["x"])?, number(&offsets["y"])?);
+            // An offset is where the button's inner side is from its edge,
+            // outward on the right and bottom.
+            let (along, inset) = match edge {
+                Edge::Top => (x, y),
+                Edge::Bottom => (x, -y),
+                Edge::Left => (y, x),
+                Edge::Right => (y, -x),
+            };
+            Some(ChromeButton {
+                image: input["image"].as_str()?.to_owned(),
+                edge,
+                align,
+                along,
+                inset,
+                on_top: input["onTop"].as_bool() == Some(true),
+            })
+        })
+        .collect();
+    Some(Chrome {
+        identifier: json["identifier"].as_str()?.to_owned(),
+        art,
+        bezel,
+        corner_radius: number(&json["paths"]["simpleOutsideBorder"]["cornerRadiusX"]).unwrap_or(0.),
+        buttons,
+    })
+}
+
+/// A frame laid out around a screen as built, before it turns. Its
+/// rectangles share one unit, the screen's points when the chrome's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameLayout {
+    /// The size of everything drawn, buttons included.
+    pub width: f32,
+    pub height: f32,
+    /// The device's body, which its art fills.
+    pub body: Rect,
+    pub screen: Rect,
+    /// Where each button goes, in the order given; `None` for one that
+    /// cannot go on its edge.
+    pub buttons: Vec<Option<Rect>>,
+}
+
+impl FrameLayout {
+    /// The screen alone, with no frame.
+    pub fn bare(width: f32, height: f32) -> Self {
+        let screen = Rect::new(0., 0., width, height);
+        Self {
+            width,
+            height,
+            body: screen,
+            screen,
+            buttons: Vec::new(),
+        }
+    }
+
+    /// A `width` by `height` screen in a body `bezel` wider each way, with
+    /// `buttons` and the size of each one's image.
+    pub fn framed(
+        bezel: Insets,
+        width: f32,
+        height: f32,
+        buttons: &[(&ChromeButton, f32, f32)],
+    ) -> Self {
+        let body = Rect::new(
+            0.,
+            0.,
+            bezel.left + width + bezel.right,
+            bezel.top + height + bezel.bottom,
+        );
+        let screen = Rect::new(bezel.left, bezel.top, width, height);
+        let buttons: Vec<Option<Rect>> = buttons
+            .iter()
+            .map(|(button, width, height)| button_rect(body, button, *width, *height))
+            .collect();
+        let bounds = buttons
+            .iter()
+            .flatten()
+            .fold(body, |all, &one| all.union(one));
+        let (dx, dy) = (-bounds.x, -bounds.y);
+        Self {
+            width: bounds.width,
+            height: bounds.height,
+            body: body.moved(dx, dy),
+            screen: screen.moved(dx, dy),
+            buttons: buttons
+                .into_iter()
+                .map(|button| button.map(|rect| rect.moved(dx, dy)))
+                .collect(),
+        }
+    }
+
+    /// The layout turned `degrees` clockwise with the screen: 0, 90, -90 or
+    /// 180.
+    pub fn turned(&self, degrees: i32) -> Self {
+        let turn = |rect: Rect| rect.turned(degrees, self.width, self.height);
+        let (width, height) = match degrees {
+            90 | -90 => (self.height, self.width),
+            _ => (self.width, self.height),
+        };
+        Self {
+            width,
+            height,
+            body: turn(self.body),
+            screen: turn(self.screen),
+            buttons: self.buttons.iter().map(|button| button.map(turn)).collect(),
+        }
+    }
+
+    /// Its width over its height.
+    pub fn aspect(&self) -> f32 {
+        if self.height > 0. {
+            self.width / self.height
+        } else {
+            0.
+        }
+    }
+
+    /// Where a point on the frame, from 0 to 1 across it each way, is on the
+    /// screen, from 0 to 1 across it each way. Off the screen, the numbers
+    /// fall outside that range.
+    pub fn screen_point(&self, x: f32, y: f32) -> (f32, f32) {
+        if self.screen.width <= 0. || self.screen.height <= 0. {
+            return (-1., -1.);
+        }
+        (
+            (x * self.width - self.screen.x) / self.screen.width,
+            (y * self.height - self.screen.y) / self.screen.height,
+        )
+    }
+
+    /// The point on the screen a touch at `(x, y)` on the frame lands on,
+    /// or `None` when it lands on the bezel or a button.
+    pub fn touch(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let (x, y) = self.screen_point(x, y);
+        ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
+    }
+}
+
+/// Where `button`, with a `width` by `height` image, goes on `body`, or
+/// `None` when the image does not run along its edge.
+fn button_rect(body: Rect, button: &ChromeButton, width: f32, height: f32) -> Option<Rect> {
+    let lengthwise = match button.edge {
+        Edge::Top | Edge::Bottom => width >= height,
+        Edge::Left | Edge::Right => height >= width,
+    };
+    if !lengthwise || width <= 0. || height <= 0. {
+        return None;
+    }
+    let along = |length: f32, extent: f32| match button.align {
+        Align::Leading => button.along,
+        Align::Center => (length - extent) / 2. + button.along,
+        Align::Trailing => length + button.along - extent,
+    };
+    Some(match button.edge {
+        Edge::Top => Rect::new(
+            body.x + along(body.width, width),
+            body.y + button.inset - height,
+            width,
+            height,
+        ),
+        Edge::Bottom => Rect::new(
+            body.x + along(body.width, width),
+            body.bottom() - button.inset,
+            width,
+            height,
+        ),
+        Edge::Left => Rect::new(
+            body.x + button.inset - width,
+            body.y + along(body.height, height),
+            width,
+            height,
+        ),
+        Edge::Right => Rect::new(
+            body.right() - button.inset,
+            body.y + along(body.height, height),
+            width,
+            height,
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The iPhone 17 Pro's chrome, cut to what tern reads.
+    fn phone() -> Value {
+        json!({
+            "identifier": "com.apple.dt.devicekit.chrome.phone11",
+            "images": {
+                "topLeft": "Phone TL", "top": "Phone Top", "topRight": "Phone TR",
+                "right": "Phone Right", "bottomRight": "Phone BR", "bottom": "Phone Base",
+                "bottomLeft": "Phone BL", "left": "Phone Left", "composite": "PhoneComposite",
+                "sizing": { "leftWidth": 18, "rightWidth": 18, "topHeight": 18, "bottomHeight": 18 }
+            },
+            "paths": { "simpleOutsideBorder": { "cornerRadiusX": 80, "cornerRadiusY": 80 } },
+            "inputs": [
+                { "name": "volume-up", "type": "button", "image": "Vol BTN", "onTop": false,
+                  "anchor": "left", "align": "leading",
+                  "offsets": { "normal": { "x": 8, "y": 221 }, "rollover": { "x": 3, "y": 221 } } },
+                { "name": "power", "type": "button", "image": "X_Power BTN", "onTop": false,
+                  "anchor": "right", "align": "leading",
+                  "offsets": { "normal": { "x": -8, "y": 262 } } }
+            ]
+        })
+    }
+
+    #[test]
+    fn reads_a_chrome() {
+        let chrome = chrome(&phone()).unwrap();
+        assert_eq!(chrome.art, ChromeArt::Composite("PhoneComposite".into()));
+        assert_eq!(chrome.bezel.left, 18.);
+        assert_eq!(chrome.corner_radius, 80.);
+        // Offsets point out of the device on the right and bottom.
+        assert_eq!(
+            (chrome.buttons[0].edge, chrome.buttons[0].along),
+            (Edge::Left, 221.)
+        );
+        assert_eq!(chrome.buttons[0].inset, 8.);
+        assert_eq!(chrome.buttons[1].inset, 8.);
+        // An older chrome has no composite, only pieces.
+        let mut old = phone();
+        old["images"].as_object_mut().unwrap().remove("composite");
+        let ChromeArt::Pieces(pieces) = super::chrome(&old).unwrap().art else {
+            panic!("pieces");
+        };
+        assert_eq!(pieces[0], "Phone TL");
+        assert_eq!(pieces[7], "Phone Left");
+        assert_eq!(super::chrome(&json!({})), None);
+    }
+
+    #[test]
+    fn the_screen_sits_inside_the_bezel_and_buttons_stick_out() {
+        let chrome = chrome(&phone()).unwrap();
+        let buttons: Vec<_> = vec![
+            (&chrome.buttons[0], 16., 64.),
+            (&chrome.buttons[1], 16., 101.),
+        ];
+        let layout = FrameLayout::framed(chrome.bezel, 402., 874., &buttons);
+        // Each button sticks out 8 points past its edge.
+        assert_eq!((layout.width, layout.height), (438. + 16., 910.));
+        assert_eq!(layout.body, Rect::new(8., 0., 438., 910.));
+        assert_eq!(layout.screen, Rect::new(26., 18., 402., 874.));
+        assert_eq!(layout.buttons[0], Some(Rect::new(0., 221., 16., 64.)));
+        assert_eq!(layout.buttons[1], Some(Rect::new(438., 262., 16., 101.)));
+    }
+
+    #[test]
+    fn a_button_lies_along_its_edge() {
+        let button = |edge, align, along| ChromeButton {
+            image: "B".into(),
+            edge,
+            align,
+            along,
+            inset: 8.,
+            on_top: false,
+        };
+        let bezel = Insets::default();
+        let top = button(Edge::Top, Align::Trailing, -90.);
+        let home = ChromeButton {
+            inset: 90.,
+            ..button(Edge::Bottom, Align::Center, 0.)
+        };
+        let sideways = button(Edge::Left, Align::Leading, 100.);
+        let layout = FrameLayout::framed(
+            bezel,
+            1000.,
+            800.,
+            &[(&top, 111., 16.), (&home, 66., 66.), (&sideways, 63., 16.)],
+        );
+        // Measured from the right end, its inner side 8 inside the top.
+        assert_eq!(layout.buttons[0], Some(Rect::new(799., 0., 111., 16.)));
+        assert_eq!(layout.screen.y, 8.);
+        // Centered, 90 up from the bottom.
+        assert_eq!(layout.buttons[1], Some(Rect::new(467., 718., 66., 66.)));
+        // A button drawn across its edge is left out.
+        assert_eq!(layout.buttons[2], None);
+    }
+
+    #[test]
+    fn the_frame_turns_with_the_screen() {
+        let bezel = Insets {
+            left: 26.,
+            top: 14.,
+            right: 22.,
+            bottom: 14.,
+        };
+        let layout = FrameLayout::framed(bezel, 466., 678., &[]);
+        assert_eq!(layout.turned(0), layout);
+        // A quarter clockwise: the left side goes to the top.
+        let right = layout.turned(90);
+        assert_eq!((right.width, right.height), (706., 514.));
+        assert_eq!(right.screen, Rect::new(14., 26., 678., 466.));
+        // A quarter the other way: the left side goes to the bottom.
+        let left = layout.turned(-90);
+        assert_eq!(left.screen, Rect::new(14., 22., 678., 466.));
+        let upside_down = layout.turned(180);
+        assert_eq!(upside_down.screen, Rect::new(22., 14., 466., 678.));
+        assert_eq!(layout.turned(90).turned(90), upside_down);
+    }
+
+    #[test]
+    fn touches_land_on_the_screen_only() {
+        let bezel = Insets {
+            left: 14.,
+            top: 28.,
+            right: 14.,
+            bottom: 28.,
+        };
+        let layout = FrameLayout::framed(bezel, 100., 200., &[]);
+        assert_eq!((layout.width, layout.height), (128., 256.));
+        assert_eq!(layout.touch(0.5, 0.5), Some((0.5, 0.5)));
+        // The screen's top left corner.
+        assert_eq!(layout.touch(14. / 128., 28. / 256.), Some((0., 0.)));
+        // The bezel takes no touch.
+        assert_eq!(layout.touch(0.05, 0.5), None);
+        assert_eq!(layout.touch(0.5, 0.01), None);
+        // A drag that left the screen still says where it went.
+        let (x, _) = layout.screen_point(0., 0.5);
+        assert!(x < 0.);
+        // Turned, the screen moves inside the frame.
+        let turned = layout.turned(90);
+        assert_eq!(turned.touch(28. / 256., 14. / 128.), Some((0., 0.)));
+        // With no frame, the whole picture is the screen.
+        assert_eq!(FrameLayout::bare(100., 200.).touch(0., 1.), Some((0., 1.)));
+    }
+}

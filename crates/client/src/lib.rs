@@ -11,6 +11,7 @@ pub mod command;
 mod connection;
 pub mod context;
 pub mod device;
+pub mod device_frame;
 pub mod diff;
 pub mod drafts;
 pub mod file_links;
@@ -48,6 +49,7 @@ pub mod title;
 pub mod undo;
 pub mod usage_limits;
 pub mod visits;
+pub mod xcode;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use locale::Locale;

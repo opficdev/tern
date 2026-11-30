@@ -124,9 +124,13 @@ fn local_screen_shapes(udid: &str) -> Vec<ScreenShape> {
     let Some(bundle) = device_type_bundle(&simctl, udid) else {
         return Vec::new();
     };
-    let capabilities = format!("{bundle}/Contents/Resources/capabilities.plist");
-    json("plutil", &["-convert", "json", "-o", "-", &capabilities])
-        .map(|capabilities| screen_shapes(&capabilities))
+    let plist = |name: &str| {
+        let path = format!("{bundle}/Contents/Resources/{name}.plist");
+        json("plutil", &["-convert", "json", "-o", "-", &path])
+    };
+    let profile = plist("profile").unwrap_or_default();
+    plist("capabilities")
+        .map(|capabilities| screen_shapes(&capabilities, &profile))
         .unwrap_or_default()
 }
 

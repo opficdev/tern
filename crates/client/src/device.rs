@@ -413,6 +413,14 @@ pub struct ScreenShape {
     /// Its corner radii in pixels, clockwise from the top left. A foldable's
     /// cover screen is barely rounded on the side of the fold.
     pub radii: [f32; 4],
+    /// Pixels per point.
+    pub scale: f32,
+    /// The DeviceKit chrome its frame is drawn from, such as
+    /// `com.apple.dt.devicekit.chrome.phone11`.
+    pub chrome: Option<String>,
+    /// The name of the PDF in the device type's resources that is the
+    /// screen's exact outline.
+    pub mask: Option<String>,
 }
 
 impl ScreenShape {
@@ -429,6 +437,11 @@ impl ScreenShape {
         corners.rotate_right(turns);
         corners.map(|radius| radius / upright_width)
     }
+
+    /// Its size in points, the unit its chrome is measured in.
+    pub fn points(&self) -> (f32, f32) {
+        (self.width / self.scale, self.height / self.scale)
+    }
 }
 
 /// The shape of the screen whose frames are `width` by `height` pixels, the
@@ -440,8 +453,18 @@ pub fn shape_for(shapes: &[ScreenShape], width: f32, height: f32) -> Option<&Scr
 }
 
 /// The shapes of the touch screens in a device type's `capabilities.plist`,
-/// read as JSON.
-pub fn screen_shapes(capabilities: &serde_json::Value) -> Vec<ScreenShape> {
+/// read as JSON. A screen that does not name its chrome or outline takes the
+/// ones its `profile.plist` names for the device.
+pub fn screen_shapes(
+    capabilities: &serde_json::Value,
+    profile: &serde_json::Value,
+) -> Vec<ScreenShape> {
+    let named = |value: &serde_json::Value, fallback: &serde_json::Value| {
+        value
+            .as_str()
+            .or_else(|| fallback.as_str())
+            .map(str::to_owned)
+    };
     let Some(displays) = capabilities["capabilities"]["displays"].as_array() else {
         return Vec::new();
     };
@@ -461,6 +484,12 @@ pub fn screen_shapes(capabilities: &serde_json::Value) -> Vec<ScreenShape> {
                     radius("cornerRadiusLR"),
                     radius("cornerRadiusLL"),
                 ],
+                scale,
+                chrome: named(&display["chromeIdentifier"], &profile["chromeIdentifier"]),
+                mask: named(
+                    &display["framebufferMaskIdentifier"],
+                    &profile["framebufferMask"],
+                ),
             })
         })
         .collect()
@@ -892,12 +921,18 @@ mod tests {
         // and a touchless TV out that has no shape.
         let capabilities = json!({ "capabilities": { "displays": [
             { "width": 1398, "height": 2034, "scale": 3, "hasDigitizer": true,
-              "cornerRadiusUL": 8, "cornerRadiusUR": 59, "cornerRadiusLR": 59, "cornerRadiusLL": 8 },
+              "cornerRadiusUL": 8, "cornerRadiusUR": 59, "cornerRadiusLR": 59, "cornerRadiusLL": 8,
+              "chromeIdentifier": "com.apple.dt.devicekit.chrome.phone15",
+              "framebufferMaskIdentifier": "1C89" },
             { "width": 720, "height": 480, "scale": 1, "hasDigitizer": false },
             { "width": 2007, "height": 2853, "scale": 3, "hasDigitizer": true,
               "cornerRadiusUL": 55, "cornerRadiusUR": 55, "cornerRadiusLR": 55, "cornerRadiusLL": 55 },
         ] } });
-        let shapes = screen_shapes(&capabilities);
+        let profile = json!({
+            "chromeIdentifier": "com.apple.dt.devicekit.chrome.phone15",
+            "framebufferMask": "1C89",
+        });
+        let shapes = screen_shapes(&capabilities, &profile);
         assert_eq!(shapes.len(), 2);
         // The encoder rounds the inner screen up to an even size.
         let inner = shape_for(&shapes, 2008., 2854.).unwrap();
@@ -915,6 +950,35 @@ mod tests {
         assert_eq!(turned[1], 24. / 2034.);
         assert_eq!(turned[2], 177. / 2034.);
         assert_eq!(cover.corners(-90)[0], 177. / 2034.);
+    }
+
+    #[test]
+    fn each_screen_has_its_own_chrome() {
+        let capabilities = json!({ "capabilities": { "displays": [
+            { "width": 1398, "height": 2034, "scale": 3, "hasDigitizer": true,
+              "chromeIdentifier": "com.apple.dt.devicekit.chrome.phone15",
+              "framebufferMaskIdentifier": "COVER" },
+            { "width": 2007, "height": 2853, "scale": 3, "hasDigitizer": true,
+              "chromeIdentifier": "com.apple.dt.devicekit.chrome.phone14" },
+        ] } });
+        let profile = json!({
+            "chromeIdentifier": "com.apple.dt.devicekit.chrome.phone15",
+            "framebufferMask": "PROFILE",
+        });
+        let shapes = screen_shapes(&capabilities, &profile);
+        assert_eq!(shapes[0].mask.as_deref(), Some("COVER"));
+        assert_eq!(
+            shapes[1].chrome.as_deref(),
+            Some("com.apple.dt.devicekit.chrome.phone14")
+        );
+        // A screen that names no outline takes the device's.
+        assert_eq!(shapes[1].mask.as_deref(), Some("PROFILE"));
+        assert_eq!(shapes[1].points(), (669., 951.));
+        assert!(
+            screen_shapes(&capabilities, &serde_json::Value::Null)[1]
+                .mask
+                .is_none()
+        );
     }
 
     #[test]
