@@ -946,7 +946,7 @@ pub static EN: Strings = Strings {
     no_threads_yet: "This server has no threads yet. Press + beside a project to start one.",
     select_a_thread: "Select a thread.",
 
-    composer_placeholder: "Ask anything.",
+    composer_placeholder: "Ask anything. @ to mention a file, / to run a command.",
     model_command: "Switch the model for this thread",
     provider_command: "Run the provider's command",
     no_matching_commands: "No matching commands.",
@@ -1696,7 +1696,7 @@ pub static KO: Strings = Strings {
     no_threads_yet: "이 서버에는 아직 스레드가 없어요. 프로젝트 옆의 +를 눌러 시작하세요.",
     select_a_thread: "스레드를 선택하세요.",
 
-    composer_placeholder: "무엇이든 물어보세요.",
+    composer_placeholder: "무엇이든 물어보세요. @로 파일 참조, /로 명령 실행",
     model_command: "이 스레드의 모델 바꾸기",
     provider_command: "에이전트 명령 실행",
     no_matching_commands: "일치하는 명령이 없어요.",
