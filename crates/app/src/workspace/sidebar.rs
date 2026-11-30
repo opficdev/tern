@@ -514,7 +514,8 @@ impl Workspace {
                             Button::new("add-server")
                                 .ghost()
                                 .xsmall()
-                                .label(t.add_server)
+                                .icon(IconName::Plus)
+                                .tooltip(t.add_server)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.add_server(window, cx)),
                                 ),
@@ -523,7 +524,8 @@ impl Workspace {
                             Button::new("remove-server")
                                 .ghost()
                                 .xsmall()
-                                .label(t.remove_server)
+                                .icon(Icon::empty().path("icons/server-off.svg"))
+                                .tooltip(t.remove_server)
                                 .on_click(move |_, window, cx| {
                                     remove_server_dialog(
                                         key.clone(),
