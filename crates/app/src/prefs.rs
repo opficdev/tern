@@ -12,7 +12,7 @@ use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
 use tern_client::panel::{ToolLayout, ToolTab};
-use tern_client::sidebar::SidebarSettings;
+use tern_client::sidebar::{SidebarSettings, width};
 use tern_client::usage_limits::ProviderChoices;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub struct Prefs {
     pub sidebar: SidebarSettings,
     /// The keys of the sidebar's project groups the user folded.
     pub collapsed_groups: BTreeSet<String>,
+    /// How wide the sidebar is, in whole pixels.
+    pub sidebar_width: u16,
 }
 
 impl Default for Prefs {
@@ -61,6 +63,7 @@ impl Default for Prefs {
             usage_providers: ProviderChoices::default(),
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
+            sidebar_width: width::DEFAULT as u16,
         }
     }
 }
@@ -300,6 +303,12 @@ fn parse(text: &str) -> Prefs {
         collapsed_groups: strings(value.get("sidebarCollapsedGroups"))
             .map(str::to_owned)
             .collect(),
+        sidebar_width: width::restored(
+            value
+                .get("sidebarWidth")
+                .and_then(serde_json::Value::as_f64)
+                .map(|width| width as f32),
+        ) as u16,
     }
 }
 
@@ -367,6 +376,10 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         "sidebarCollapsedGroups".to_owned(),
         json!(prefs.collapsed_groups),
     );
+    match width::stored(f32::from(prefs.sidebar_width)) {
+        Some(width) => object.insert("sidebarWidth".to_owned(), json!(width)),
+        None => object.remove("sidebarWidth"),
+    };
     serde_json::Value::Object(object).to_string()
 }
 
@@ -422,6 +435,14 @@ pub fn toggle_group(key: &str, cx: &mut App) {
             prefs.collapsed_groups.insert(key.to_owned());
         }
     });
+}
+
+/// Sets how wide the sidebar is, and keeps it for the next launch.
+pub fn set_sidebar_width(pixels: f32, cx: &mut App) {
+    let pixels = pixels.round().clamp(0., f32::from(u16::MAX)) as u16;
+    if get(cx).sidebar_width != pixels {
+        update(cx, |prefs| prefs.sidebar_width = pixels);
+    }
 }
 
 /// Sets how wide the conversation grows, and keeps it for the next launch.
@@ -560,6 +581,7 @@ mod tests {
             status_bar: false,
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
+            sidebar_width: 320,
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), &prefs);

@@ -76,6 +76,10 @@ impl Default for SidebarList {
     }
 }
 
+/// Dragged to resize the sidebar.
+#[derive(Clone)]
+pub(super) struct SidebarResize;
+
 /// The badge colors upstream picks from, in its order, as Tailwind's 600
 /// shade for light and 400 for dark.
 const BADGE_COLORS: [(u32, u32); badge::COLORS] = [
@@ -159,9 +163,28 @@ fn card_height(lines: usize) -> Pixels {
 }
 
 impl Workspace {
-    /// The width the sidebar has.
-    pub(super) fn sidebar_width(&self, _: &Window, _: &App) -> f32 {
-        width::DEFAULT
+    /// The width the sidebar has now, as dragged or as set.
+    pub(super) fn sidebar_width(&self, window: &Window, cx: &App) -> f32 {
+        let window = f32::from(window.viewport_size().width);
+        let set = self
+            .dragged_sidebar_width
+            .unwrap_or_else(|| f32::from(prefs::get(cx).sidebar_width));
+        width::clamp(set, window)
+    }
+
+    /// Follows the sidebar's edge as it is dragged.
+    pub(super) fn drag_sidebar_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let window = f32::from(window.viewport_size().width);
+        self.dragged_sidebar_width = Some(width::clamp(f32::from(x), window));
+        cx.notify();
+    }
+
+    /// Keeps the width a drag on the sidebar's edge left.
+    pub(super) fn end_sidebar_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.drag_sidebar_edge(window.mouse_position().x, window, cx);
+        if let Some(width) = self.dragged_sidebar_width.take() {
+            prefs::set_sidebar_width(width, cx);
+        }
     }
 
     /// A line under the search when the list below it would be empty.
@@ -365,6 +388,7 @@ impl Workspace {
         let t = t(cx);
         let theme = cx.theme();
         let width = self.sidebar_width(window, cx);
+        let dragging = self.dragged_sidebar_width.is_some();
         let list = list(
             self.sidebar.state.clone(),
             cx.processor(|this, index: usize, window, cx| this.render_row(index, window, cx)),
@@ -426,6 +450,19 @@ impl Workspace {
             .child(header)
             .child(div().flex_1().min_h_0().px_1().child(list))
             .child(self.render_sidebar_footer(cx))
+            .child(
+                right_panel::resize_edge("sidebar-edge", dragging, cx)
+                    .right(px(-3.))
+                    .on_drag(SidebarResize, |_, _, _, cx| {
+                        cx.new(|_| right_panel::NoDragImage)
+                    })
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.dragged_sidebar_width = None;
+                            prefs::set_sidebar_width(width::DEFAULT, cx);
+                        }
+                    })),
+            )
     }
 
     /// The footer: news and errors, the servers, the settled threads, and a

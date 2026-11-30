@@ -11,7 +11,7 @@ pub(super) struct PanelResize;
 
 /// What shows under the pointer while the panel's edge is dragged: nothing,
 /// as the edge itself moves.
-struct NoDragImage;
+pub(super) struct NoDragImage;
 
 impl Render for NoDragImage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -222,15 +222,16 @@ impl Workspace {
                 .child(div().flex_1().min_h_0().child(content))
                 .child(
                     // The panel's left edge, dragged to resize it.
-                    div()
-                        .id("panel-edge")
-                        .absolute()
-                        .top_0()
+                    resize_edge("panel-edge", self.dragged_panel_width.is_some(), cx)
                         .left(px(-3.))
-                        .w(px(6.))
-                        .h_full()
-                        .cursor_col_resize()
-                        .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| NoDragImage)),
+                        .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| NoDragImage))
+                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                            if event.click_count() == 2 {
+                                this.dragged_panel_width = None;
+                                prefs::set_panel_width(prefs::PanelWidth::DEFAULT, cx);
+                                cx.notify();
+                            }
+                        })),
                 )
                 .into_any_element(),
         )
@@ -278,3 +279,27 @@ impl Workspace {
 
 /// The narrowest the conversation gets as the panel widens.
 const MIN_MAIN_WIDTH: f32 = 360.;
+
+/// An edge to drag to resize what it borders: a few pixels wide, showing
+/// the resize cursor, with a thin line while the pointer is on it or it is
+/// dragged. A double-click on it goes back to the default width.
+pub(super) fn resize_edge(id: &'static str, dragging: bool, cx: &App) -> Stateful<Div> {
+    let line = cx.theme().primary.opacity(0.6);
+    div()
+        .id(id)
+        .group(id)
+        .absolute()
+        .top_0()
+        .w(px(6.))
+        .h_full()
+        .flex()
+        .justify_center()
+        .cursor_col_resize()
+        .child(
+            div()
+                .w(px(2.))
+                .h_full()
+                .when(dragging, |this| this.bg(line))
+                .group_hover(id, |this| this.bg(line)),
+        )
+}

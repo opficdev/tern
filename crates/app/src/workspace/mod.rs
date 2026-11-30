@@ -183,6 +183,8 @@ pub struct Workspace {
     sidebar: sidebar::SidebarList,
     /// Counts the servers' news that can change the sidebar's rows.
     sidebar_epoch: u64,
+    /// The sidebar's width while its edge is dragged, until the drag ends.
+    dragged_sidebar_width: Option<f32>,
     /// The tabs of the panel beside the conversation.
     panel_tabs: tern_client::panel::Tabs,
     /// The files open in the panel, by the path the server read them at.
@@ -341,6 +343,7 @@ impl Workspace {
             shelves: Shelves::default(),
             sidebar: sidebar::SidebarList::default(),
             sidebar_epoch: 0,
+            dragged_sidebar_width: None,
             message_search: None,
             panel_tabs: Default::default(),
             files: Default::default(),
@@ -1005,7 +1008,15 @@ impl Render for Workspace {
                             cx.listener(|this, _: &right_panel::PanelResize, window, cx| {
                                 this.end_panel_drag(window, cx)
                             }),
-                        ),
+                        )
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<sidebar::SidebarResize>, window, cx| {
+                                this.drag_sidebar_edge(event.event.position.x, window, cx)
+                            },
+                        ))
+                        .on_drop(cx.listener(|this, _: &sidebar::SidebarResize, window, cx| {
+                            this.end_sidebar_drag(window, cx)
+                        })),
                 ),
             })
             // Under the workspace only: the settings page has none, as in Orca.
