@@ -8,7 +8,6 @@ use std::rc::Rc;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,6 +18,7 @@ use tern_client::device::{
 };
 use tern_client::device_frame::FrameLayout;
 
+use crate::look::{self, Lucide};
 use crate::prefs::{self, Prefs};
 
 /// The width the picture takes before the panel has been measured.
@@ -470,70 +470,52 @@ impl Render for DevicePanel {
         let theme = cx.theme();
         v_flex()
             .size_full()
+            // The tab names the device. Its row holds what the tab does not
+            // say: how the device is turned or why it is not showing, and its
+            // controls.
             .child(
-                h_flex()
-                    .flex_none()
-                    .h_10()
-                    .px_3()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(theme.border)
+                look::panel_header(cx)
                     .child(
-                        v_flex()
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().truncate().child(self.name.clone()))
-                            .when(!detail.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .truncate()
-                                        .text_color(theme.muted_foreground)
-                                        .child(detail),
-                                )
-                            }),
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(detail),
                     )
                     .when_some(fold, |this, fold| {
+                        let (icon, tooltip) = match fold {
+                            Fold::Closed => (Lucide::UnfoldHorizontal, t.unfold),
+                            Fold::Open => (Lucide::FoldHorizontal, t.fold),
+                        };
                         this.child(
-                            Button::new("device-fold")
-                                .ghost()
-                                .xsmall()
-                                .label(match fold {
-                                    Fold::Closed => t.unfold,
-                                    Fold::Open => t.fold,
-                                })
+                            look::icon_button("device-fold", icon, tooltip)
                                 .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
                         )
                     })
                     .child(
-                        Button::new("device-home")
-                            .ghost()
-                            .xsmall()
-                            .label(t.home)
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
-                            ),
+                        look::icon_button("device-home", Lucide::House, t.home).on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
+                        ),
                     )
                     .child(
-                        Button::new("device-turn")
-                            .ghost()
-                            .xsmall()
-                            .label(t.rotate)
+                        look::icon_button("device-turn", Lucide::RotateCw, t.rotate)
                             .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
                     )
                     .child(
-                        Button::new("device-frame")
-                            .ghost()
-                            .xsmall()
-                            .label(t.device_frame)
-                            .selected(framed)
-                            .disabled(!available)
-                            .tooltip(if available {
+                        look::icon_button(
+                            "device-frame",
+                            Lucide::Smartphone,
+                            if available {
                                 t.show_device_frame
                             } else {
                                 t.device_frame_missing
-                            })
-                            .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
+                            },
+                        )
+                        .selected(framed)
+                        .disabled(!available)
+                        .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
                     ),
             )
             .child(
