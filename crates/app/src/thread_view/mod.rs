@@ -19,7 +19,7 @@ use tern_client::attachments;
 use tern_client::drafts::{self, Drafts};
 use tern_client::questions::{self, Draft};
 use tern_client::relocate;
-use tern_client::terminal::CommandOutput;
+use tern_client::terminal::{CommandOutput, Pen};
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::timestamps;
 use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
@@ -87,7 +87,7 @@ enum StepDetail {
     Code(SharedString),
     Command {
         input: SharedString,
-        output: Option<SharedString>,
+        output: Option<CommandText>,
     },
     Diff(SharedString),
     Tool {
@@ -103,6 +103,36 @@ impl Row {
         match self {
             Self::Message { id, .. } | Self::Plan { id, .. } => id,
             Self::Work(steps) => &steps[0].id,
+        }
+    }
+}
+
+/// A command's output, styled once when it arrives.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct CommandText {
+    /// The output as the server keeps it, for a finished command. Empty for
+    /// streamed output.
+    source: SharedString,
+    text: SharedString,
+    /// Byte lengths of `text` and their styles.
+    spans: Rc<[(usize, Pen)]>,
+}
+
+impl CommandText {
+    fn new(source: SharedString, output: &CommandOutput) -> Self {
+        let styled = output.styled();
+        Self {
+            source,
+            text: styled.text.into(),
+            spans: styled.spans.into(),
+        }
+    }
+
+    /// A finished command's output, reusing `old` when it came from the same text.
+    fn finished(old: Option<&Self>, source: &str) -> Self {
+        match old {
+            Some(old) if old.source.as_ref() == source => old.clone(),
+            _ => Self::new(source.to_owned().into(), &CommandOutput::finished(source)),
         }
     }
 }
@@ -130,7 +160,7 @@ pub struct ThreadView {
     fetched: HashMap<TurnItemId, TurnItem>,
     requested: HashSet<TurnItemId>,
     /// The output of running commands opened to show it, as it streams.
-    live_output: HashMap<TurnItemId, CommandOutput>,
+    live_output: HashMap<TurnItemId, (CommandOutput, CommandText)>,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.

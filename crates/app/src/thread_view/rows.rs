@@ -1,6 +1,7 @@
 //! The conversation as rows: messages, plans, and steps of work.
 
 use gpui_kit::component::menu::ContextMenuExt as _;
+use tern_client::terminal::span_style;
 
 use super::*;
 
@@ -106,7 +107,9 @@ impl ThreadView {
         if self.open.as_ref() != Some(thread) {
             return;
         }
-        self.live_output.entry(item).or_default().apply(frame);
+        let (output, text) = self.live_output.entry(item).or_default();
+        output.apply(frame);
+        *text = CommandText::new(SharedString::default(), output);
         self.set_rows(cx);
         cx.notify();
     }
@@ -236,11 +239,17 @@ impl ThreadView {
 
 /// `row` with the streamed output of its running commands. A finished command
 /// shows what the server keeps instead, once fetched.
-pub(super) fn with_live_output(row: Row, live: &HashMap<TurnItemId, CommandOutput>) -> Row {
+pub(super) fn with_live_output(
+    row: Row,
+    live: &HashMap<TurnItemId, (CommandOutput, CommandText)>,
+) -> Row {
     let Row::Work(steps) = &row else {
         return row;
     };
-    let streamed = |step: &Step| live.get(&TurnItemId(step.id.to_string()));
+    let streamed = |step: &Step| {
+        live.get(&TurnItemId(step.id.to_string()))
+            .map(|(_, text)| text)
+    };
     if !steps.iter().any(|step| {
         matches!(step.detail, Some(StepDetail::Command { output: None, .. }))
             && streamed(step).is_some()
@@ -260,7 +269,7 @@ pub(super) fn with_live_output(row: Row, live: &HashMap<TurnItemId, CommandOutpu
                 ) if !output.text.is_empty() => Step {
                     detail: Some(StepDetail::Command {
                         input: input.clone(),
-                        output: Some(output.text.trim_end().to_owned().into()),
+                        output: Some(output.clone()),
                     }),
                     ..step.clone()
                 },
@@ -359,7 +368,9 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
             Detail::Diff(text) => StepDetail::Diff(share(old_detail, text)),
             Detail::Command { input, output } => StepDetail::Command {
                 input: share(old_detail, input),
-                output: output.map(|output| share(old_output, output)),
+                output: debug_output()
+                    .or(output)
+                    .map(|output| CommandText::finished(old_output, output)),
             },
             Detail::Tool { input, output } => StepDetail::Tool {
                 input: input.map(SharedString::from),
@@ -600,7 +611,7 @@ pub(super) fn render_step(
         Some(StepDetail::Command { input, output }) => {
             let (input, output) = (input.clone(), output.clone());
             line.context_menu(move |menu, _, cx| {
-                menus::command_menu(menu, &input, output.as_ref(), cx)
+                menus::command_menu(menu, &input, output.as_ref().map(|output| &output.text), cx)
             })
             .into_any_element()
         }
@@ -624,12 +635,12 @@ pub(super) fn render_step(
             StepDetail::Command { input, output } => body
                 .font_family(mono.clone())
                 .child(div().child(format!("$ {input}")))
-                .when_some(output.clone(), |this, output| {
+                .when_some(output.as_ref(), |this, output| {
                     this.child(
                         div()
                             .mt_2()
                             .text_color(theme.muted_foreground)
-                            .child(output),
+                            .child(styled_output(output, cx)),
                     )
                 })
                 .when(output.is_none() && step.fetch, |this| {
@@ -709,4 +720,72 @@ pub(super) fn render_step(
         .child(line)
         .children(detail)
         .children(loading)
+}
+
+/// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
+/// output that every finished command shows in place of its own, to check how
+/// output is drawn.
+#[cfg(debug_assertions)]
+fn debug_output() -> Option<&'static str> {
+    static OUTPUT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    OUTPUT
+        .get_or_init(|| {
+            let path = std::env::var_os("TERN_DEBUG_COMMAND_OUTPUT")?;
+            std::fs::read_to_string(path).ok()
+        })
+        .as_deref()
+}
+
+#[cfg(not(debug_assertions))]
+fn debug_output() -> Option<&'static str> {
+    None
+}
+
+/// A command's output in its colors and styles, on the step's background.
+fn styled_output(output: &CommandText, cx: &App) -> StyledText {
+    let theme = cx.theme();
+    let rgb = |color: Hsla| {
+        let color = color.to_rgb();
+        [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
+    };
+    let hsla = |[r, g, b]: [u8; 3]| -> Hsla {
+        Rgba {
+            r: f32::from(r) / 255.0,
+            g: f32::from(g) / 255.0,
+            b: f32::from(b) / 255.0,
+            a: 1.0,
+        }
+        .into()
+    };
+    let (dark, background) = (theme.is_dark(), rgb(theme.secondary));
+    let mut start = 0;
+    let mut highlights = Vec::new();
+    for (len, pen) in output.spans.iter() {
+        let range = start..start + len;
+        start += len;
+        if pen.is_plain() {
+            continue;
+        }
+        let style = span_style(*pen, dark, background);
+        highlights.push((
+            range,
+            HighlightStyle {
+                color: style.fg.map(hsla),
+                background_color: style.bg.map(hsla),
+                font_weight: style.bold.then_some(FontWeight::SEMIBOLD),
+                font_style: style.italic.then_some(FontStyle::Italic),
+                underline: style.underline.then(|| UnderlineStyle {
+                    thickness: px(1.),
+                    ..UnderlineStyle::default()
+                }),
+                strikethrough: style.strike.then(|| StrikethroughStyle {
+                    thickness: px(1.),
+                    ..StrikethroughStyle::default()
+                }),
+                // Dim text is drawn at 65% opacity, as upstream does.
+                fade_out: style.dim.then_some(0.35),
+            },
+        ));
+    }
+    StyledText::new(output.text.clone()).with_highlights(highlights)
 }
