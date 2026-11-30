@@ -9,3 +9,12 @@ T3 Code shows some screens as overlays and others beside the sidebar, with no ru
 - **Dialog:** a short task or a confirmation, such as renaming, deleting, adding a project or picking a folder. It is centered with a dimmed backdrop, and Esc or Cancel closes it.
 - **Palette:** a quick picker, such as commands, files or threads. It opens near the top center, filters as you type, and Esc closes it.
 - **Popover or menu:** a small choice anchored to the control that opened it, such as a model, a mode, a snooze or a context menu.
+
+## Placing dialogs and palettes
+
+Dialogs and palettes are placed against the whole window, not the main area beside the sidebar, as T3 Code places them (`upstream/apps/web/src/components/ui/dialog.tsx`, `command.tsx` and `dialog-styles.ts`).
+
+- **Backdrop:** covers the window and fades in over 200ms. Clicking it closes the dialog or palette.
+- **Dialog:** centered both ways, at most 32rem wide.
+- **Palette:** centered across the window. Its top sits at about a quarter of the window height, never closer than 10% of the height or just under the title bar. It is at most 36rem wide and 420px tall, and its list scrolls inside.
+- **Look and motion:** both have rounded corners (1rem), a border and the popover background. They enter from opacity 0 at 98% scale over 200ms, ease-in-out. They never slide in from an edge.
