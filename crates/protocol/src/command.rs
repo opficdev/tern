@@ -4,6 +4,8 @@
 //! `upstream/packages/contracts/src/orchestrationV2.ts`. Only the commands and
 //! fields tern sends are here.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
@@ -31,14 +33,27 @@ pub enum Command {
         dispatch_mode: DispatchMode,
         delivery_intent: DeliveryIntent,
     },
-    /// Answers an approval the provider waits on.
+    /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {
         command_id: CommandId,
         thread_id: ThreadId,
         request_id: RuntimeRequestId,
-        decision: ApprovalDecision,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        decision: Option<ApprovalDecision>,
+        /// Keyed by question id. A skipped optional question has no entry.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answers: Option<BTreeMap<String, UserInputAnswer>>,
     },
+}
+
+/// The answer to one question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum UserInputAnswer {
+    One(String),
+    /// For a question that takes several choices. Empty means "none of these".
+    Many(Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

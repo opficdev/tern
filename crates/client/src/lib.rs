@@ -5,9 +5,10 @@
 
 pub mod command;
 mod connection;
+pub mod questions;
 mod shell;
 mod thread;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use shell::{Shell, ThreadActivity};
-pub use thread::{Author, Message, PendingApproval, Thread};
+pub use thread::{Author, Message, PendingApproval, PendingQuestions, Thread};

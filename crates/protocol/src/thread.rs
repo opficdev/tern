@@ -268,6 +268,36 @@ pub enum ApprovalDecision {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInputQuestion {
+    pub id: String,
+    /// A short label for the question.
+    pub header: String,
+    pub question: String,
+    pub options: Vec<UserInputOption>,
+    #[serde(default)]
+    pub multi_select: Option<bool>,
+    /// Whether the user may type an answer of their own. `None` means yes.
+    #[serde(default)]
+    pub allow_custom_answer: Option<bool>,
+    /// A suggested answer to start from.
+    #[serde(default)]
+    pub initial_answer: Option<String>,
+    /// `None` means the provider did not say.
+    #[serde(default)]
+    pub required: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UserInputOption {
+    pub label: String,
+    pub description: String,
+    /// What to send for this option. Without it, the label is sent.
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
 /// A row of the conversation.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -353,6 +383,13 @@ pub enum TurnItemContent {
         /// The choices to offer instead of the usual ones.
         #[serde(default)]
         options: Option<Vec<ApprovalOption>>,
+    },
+    /// The provider asks the user questions. The answers go to the
+    /// [`RuntimeRequest`] with the same id.
+    #[serde(rename_all = "camelCase")]
+    UserInputRequest {
+        request_id: RuntimeRequestId,
+        questions: Vec<UserInputQuestion>,
     },
     RunInterruptRequest,
     RunInterruptResult,

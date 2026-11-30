@@ -8,7 +8,7 @@ use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, ProjectedTurnItem, ResponseCapabilityKind, Run, RunAttempt,
     RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus, ThreadChange,
     ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent, TurnItemStatus,
-    TurnItemVisibility, UserMessageInputIntent,
+    TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -73,6 +73,15 @@ impl PendingApproval<'_> {
         })
         .collect()
     }
+}
+
+/// Questions the provider waits on answers to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingQuestions<'a> {
+    pub request_id: &'a RuntimeRequestId,
+    pub questions: &'a [UserInputQuestion],
+    /// Whether answers can still reach the provider.
+    pub can_respond: bool,
 }
 
 impl Thread {
@@ -174,6 +183,45 @@ impl Thread {
                     options,
                     can_respond: request.response_capability.kind == ResponseCapabilityKind::Live,
                 }
+            })
+            .collect()
+    }
+
+    /// The questions the provider waits on answers to, oldest first. A request
+    /// whose item has not arrived has no questions to show yet, so it is left
+    /// out.
+    ///
+    /// Ported from `derivePendingThreadRequests` in
+    /// `upstream/packages/client-runtime/src/state/threadRequests.ts`.
+    pub fn pending_questions(&self) -> Vec<PendingQuestions<'_>> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        projection
+            .runtime_requests
+            .iter()
+            .filter(|request| {
+                request.status == RuntimeRequestStatus::Pending
+                    && request.kind == RuntimeRequestKind::UserInput
+            })
+            .filter_map(|request| {
+                let questions = projection
+                    .turn_items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match &item.content {
+                        TurnItemContent::UserInputRequest {
+                            request_id,
+                            questions,
+                        } if request_id == &request.id => Some(questions),
+                        _ => None,
+                    })?;
+                Some(PendingQuestions {
+                    request_id: &request.id,
+                    questions,
+                    can_respond: request.response_capability.kind
+                        != ResponseCapabilityKind::NotResumable,
+                })
             })
             .collect()
     }
@@ -632,6 +680,50 @@ mod tests {
             thread.projection.as_mut().unwrap().runtime_requests[0].kind = kind;
             assert!(thread.pending_approvals().is_empty(), "{kind:?}");
         }
+    }
+
+    /// The recorded `question` scenario: one question, asked and answered.
+    fn question_items() -> Vec<ThreadStreamItem> {
+        include_str!("../../protocol/tests/fixtures/thread-question.jsonl")
+            .lines()
+            .flat_map(|frame| decode_frame(frame).unwrap())
+            .flat_map(|message| match message {
+                ServerMessage::Chunk { values, .. } => values,
+                other => panic!("expected only chunks, got {other:?}"),
+            })
+            .map(|value| serde_json::from_value(value).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn offers_the_questions_the_provider_waits_on() {
+        let mut thread = Thread::default();
+        let mut asked = Vec::new();
+        for item in question_items() {
+            thread.apply(item);
+            asked.push(thread.pending_questions().len());
+        }
+        asked.dedup();
+        // None, then the question until it is answered, then none.
+        assert_eq!(asked, [0, 1, 0]);
+        // A question is not an approval.
+        assert!(thread.pending_approvals().is_empty());
+    }
+
+    #[test]
+    fn reads_the_question_while_it_waits() {
+        let mut thread = Thread::default();
+        for item in question_items() {
+            thread.apply(item);
+            if let [pending] = thread.pending_questions().as_slice() {
+                assert!(pending.can_respond);
+                assert_eq!(pending.questions.len(), 1);
+                assert_eq!(pending.questions[0].options.len(), 2);
+                assert_eq!(pending.questions[0].allow_custom_answer, Some(false));
+                return;
+            }
+        }
+        panic!("the question never waited");
     }
 
     #[test]

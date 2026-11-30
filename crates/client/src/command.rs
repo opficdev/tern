@@ -3,7 +3,11 @@
 //! Ported from `dispatchThreadMessage` in
 //! `upstream/packages/client-runtime/src/operations/commands.ts`.
 
-use tern_protocol::command::{Command, CreatedBy, CreationSource, DeliveryIntent, DispatchMode};
+use std::collections::BTreeMap;
+
+use tern_protocol::command::{
+    Command, CreatedBy, CreationSource, DeliveryIntent, DispatchMode, UserInputAnswer,
+};
 use tern_protocol::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
 use tern_protocol::thread::ApprovalDecision;
 use uuid::Uuid;
@@ -40,7 +44,23 @@ pub fn respond_to_approval(
         command_id: CommandId(Uuid::new_v4().to_string()),
         thread_id: thread,
         request_id: request,
-        decision,
+        decision: Some(decision),
+        answers: None,
+    }
+}
+
+/// The command that answers questions, keyed by question id.
+pub fn answer_questions(
+    thread: ThreadId,
+    request: RuntimeRequestId,
+    answers: BTreeMap<String, UserInputAnswer>,
+) -> Command {
+    Command::RuntimeRequestRespond {
+        command_id: CommandId(Uuid::new_v4().to_string()),
+        thread_id: thread,
+        request_id: request,
+        decision: None,
+        answers: Some(answers),
     }
 }
 

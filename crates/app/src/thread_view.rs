@@ -1,11 +1,11 @@
 //! The conversation of the open thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
@@ -14,10 +14,13 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::{Author, PendingApproval, Thread, command};
+use tern_client::questions::{self, Draft};
+use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RuntimeRequestId, ThreadId};
-use tern_protocol::thread::{ApprovalDecision, RuntimeRequestKind, ThreadStreamItem};
+use tern_protocol::thread::{
+    ApprovalDecision, RuntimeRequestKind, ThreadStreamItem, UserInputQuestion,
+};
 
 /// One message as the list draws it. The texts are shared strings, so a frame
 /// that draws them copies no text.
@@ -43,7 +46,17 @@ pub struct ThreadView {
     /// Approvals answered and not yet resolved. Their buttons stay disabled,
     /// so a second click does not send a second answer.
     responding: HashSet<RuntimeRequestId>,
+    /// The answers given so far to each pending request's questions, by
+    /// question id.
+    question_drafts: HashMap<RuntimeRequestId, HashMap<String, Draft>>,
+    /// The text field of each question that takes typed answers.
+    question_inputs: HashMap<(RuntimeRequestId, String), QuestionInput>,
     _composer_events: Subscription,
+}
+
+struct QuestionInput {
+    state: Entity<InputState>,
+    _changes: Subscription,
 }
 
 /// A command for the backend to send.
@@ -80,6 +93,8 @@ impl ThreadView {
             composer,
             command_error: None,
             responding: HashSet::new(),
+            question_drafts: HashMap::new(),
+            question_inputs: HashMap::new(),
             _composer_events: composer_events,
         }
     }
@@ -120,6 +135,245 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// The pending question with this id, with the request it belongs to.
+    fn pending_question(
+        &self,
+        request: &RuntimeRequestId,
+        question: &str,
+    ) -> Option<UserInputQuestion> {
+        self.thread
+            .pending_questions()
+            .into_iter()
+            .find(|pending| pending.request_id == request)?
+            .questions
+            .iter()
+            .find(|candidate| candidate.id == question)
+            .cloned()
+    }
+
+    fn toggle_option(
+        &mut self,
+        request: RuntimeRequestId,
+        question: String,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(found) = self.pending_question(&request, &question) else {
+            return;
+        };
+        let drafts = self.question_drafts.entry(request.clone()).or_default();
+        let draft = questions::toggle(&found, drafts.get(&question), &value);
+        drafts.insert(question.clone(), draft);
+        cx.notify();
+    }
+
+    fn set_typed_answer(
+        &mut self,
+        request: RuntimeRequestId,
+        question: String,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(found) = self.pending_question(&request, &question) else {
+            return;
+        };
+        let drafts = self.question_drafts.entry(request).or_default();
+        let draft = questions::set_custom(&found, drafts.get(&question), text);
+        drafts.insert(question, draft);
+        cx.notify();
+    }
+
+    fn answer(&mut self, request: RuntimeRequestId, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        let answers = {
+            let Some(pending) = self
+                .thread
+                .pending_questions()
+                .into_iter()
+                .find(|pending| pending.request_id == &request)
+            else {
+                return;
+            };
+            let empty = HashMap::new();
+            let drafts = self.question_drafts.get(&request).unwrap_or(&empty);
+            questions::answers(pending.questions, drafts)
+        };
+        let Some(answers) = answers else {
+            return;
+        };
+        if !self.responding.insert(request.clone()) {
+            return;
+        }
+        self.command_error = None;
+        cx.emit(Dispatch(command::answer_questions(
+            thread, request, answers,
+        )));
+        cx.notify();
+    }
+
+    /// Gives each pending question its starting draft, and a text field when it
+    /// takes typed answers. Fields need the window, so this runs as the view
+    /// renders.
+    fn prepare_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting: Vec<(RuntimeRequestId, UserInputQuestion)> = self
+            .thread
+            .pending_questions()
+            .into_iter()
+            .flat_map(|pending| {
+                pending
+                    .questions
+                    .iter()
+                    .map(|question| (pending.request_id.clone(), question.clone()))
+            })
+            .collect();
+        for (request, question) in waiting {
+            let draft = self
+                .question_drafts
+                .entry(request.clone())
+                .or_default()
+                .entry(question.id.clone())
+                .or_insert_with(|| questions::initial_draft(&question))
+                .clone();
+            let key = (request.clone(), question.id.clone());
+            if question.allow_custom_answer == Some(false)
+                || self.question_inputs.contains_key(&key)
+            {
+                continue;
+            }
+            let state = cx.new(|cx| {
+                let mut state = InputState::new(window, cx).placeholder("Or type your own answer");
+                if let Some(text) = &draft.custom {
+                    state.set_value(text.clone(), window, cx);
+                }
+                state
+            });
+            let changes = cx.subscribe(&state, move |this, state, event, cx| {
+                if let InputEvent::Change = event {
+                    let text = state.read(cx).value();
+                    this.set_typed_answer(request.clone(), question.id.clone(), &text, cx);
+                }
+            });
+            self.question_inputs.insert(
+                key,
+                QuestionInput {
+                    state,
+                    _changes: changes,
+                },
+            );
+        }
+    }
+
+    /// Ported from `ComposerPendingUserInputPanel` in `upstream/apps/web`.
+    fn render_questions(
+        &self,
+        index: usize,
+        pending: PendingQuestions<'_>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let request = pending.request_id.clone();
+        let empty = HashMap::new();
+        let drafts = self.question_drafts.get(&request).unwrap_or(&empty);
+        let ready = questions::answers(pending.questions, drafts).is_some();
+        let responding = self.responding.contains(&request);
+        let mut option_index = 0;
+
+        let questions = pending.questions.iter().map(|question| {
+            let draft = drafts.get(&question.id);
+            let options = question.options.iter().map(|option| {
+                let value = questions::option_value(option).to_owned();
+                let selected = questions::is_selected(question, draft, &value);
+                option_index += 1;
+                let (request, question) = (request.clone(), question.id.clone());
+                h_flex()
+                    .id(("question-option", index * 1024 + option_index))
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if selected {
+                        theme.primary
+                    } else {
+                        theme.border
+                    })
+                    .bg(if selected {
+                        theme.accent
+                    } else {
+                        theme.background
+                    })
+                    .cursor_pointer()
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(div().text_sm().child(option.label.clone()))
+                            .when(option.description.trim() != option.label.trim(), |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(option.description.clone()),
+                                )
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_option(request.clone(), question.clone(), value.clone(), cx)
+                    }))
+            });
+            let input = self
+                .question_inputs
+                .get(&(request.clone(), question.id.clone()))
+                .map(|input| Input::new(&input.state));
+            let hint = match question.multi_select {
+                Some(true) => format!("{} · Choose any", question.header),
+                _ => question.header.clone(),
+            };
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(hint),
+                )
+                .child(div().text_sm().child(question.question.clone()))
+                .child(v_flex().gap_1().children(options.collect::<Vec<_>>()))
+                .children(input)
+        });
+
+        v_flex()
+            .gap_3()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.warning)
+            .bg(theme.secondary)
+            .children(questions.collect::<Vec<_>>())
+            .child(if pending.can_respond {
+                h_flex()
+                    .justify_end()
+                    .child(
+                        Button::new(("answer", index))
+                            .small()
+                            .primary()
+                            .label("Submit answers")
+                            .disabled(!ready || responding)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.answer(request.clone(), cx)),
+                            ),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child("Provider process is gone. Interrupt or restart the run to respond.")
+                    .into_any_element()
+            })
+    }
+
     /// Shows why the server refused the last command.
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
@@ -144,6 +398,8 @@ impl ThreadView {
         self.thread = Thread::default();
         self.closed = None;
         self.responding.clear();
+        self.question_drafts.clear();
+        self.question_inputs.clear();
         self.set_rows(cx);
         cx.notify();
     }
@@ -153,13 +409,24 @@ impl ThreadView {
             return;
         }
         self.thread.apply(item);
-        let pending: HashSet<&RuntimeRequestId> = self
+        // What was given for a request that no longer waits is of no more use.
+        let pending: HashSet<RuntimeRequestId> = self
             .thread
             .pending_approvals()
             .into_iter()
-            .map(|approval| approval.request_id)
+            .map(|approval| approval.request_id.clone())
+            .chain(
+                self.thread
+                    .pending_questions()
+                    .into_iter()
+                    .map(|pending| pending.request_id.clone()),
+            )
             .collect();
         self.responding.retain(|request| pending.contains(request));
+        self.question_drafts
+            .retain(|request, _| pending.contains(request));
+        self.question_inputs
+            .retain(|(request, _), _| pending.contains(request));
         self.set_rows(cx);
         cx.notify();
     }
@@ -318,6 +585,14 @@ impl ThreadView {
                     .map(|(index, approval)| self.render_approval(index, approval, cx))
                     .collect::<Vec<_>>(),
             )
+            .children(
+                self.thread
+                    .pending_questions()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, pending)| self.render_questions(index, pending, cx))
+                    .collect::<Vec<_>>(),
+            )
             .when_some(self.command_error.clone(), |this, reason| {
                 this.child(
                     div()
@@ -391,7 +666,8 @@ fn render_row(row: &Row) -> impl IntoElement + use<> {
 }
 
 impl Render for ThreadView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_questions(window, cx);
         let body = if self.thread.projection.is_none() {
             // The stream's first item is the snapshot, so this lasts a moment.
             match &self.closed {
