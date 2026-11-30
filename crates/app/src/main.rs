@@ -11,6 +11,7 @@ mod l10n;
 mod mutes;
 mod notifications;
 mod prefs;
+mod pull_request_panel;
 mod saved;
 mod settings_page;
 mod thread_view;
@@ -51,6 +52,12 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Shows what the thread's runs changed beside it, or hides it.
         ToggleChanges,
+        /// Shows the thread's pull request beside it, or hides it.
+        TogglePullRequest,
+        /// Copies the number of the thread's pull request.
+        CopyPullRequestNumber,
+        /// Checks a pull request out and opens a new thread on it.
+        OpenPullRequestInNewThread,
         /// Pins the thread on screen, or unpins it.
         TogglePin,
         /// Asks the server for a title that fits the thread on screen.
@@ -197,6 +204,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         Menu::new(t.menu_view).items([
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
             MenuItem::action(t.changes, ToggleChanges),
+            MenuItem::action(t.pull_request, TogglePullRequest),
             MenuItem::Action {
                 name: t.show_status_bar.into(),
                 action: Box::new(ToggleStatusBar),
@@ -274,6 +282,9 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.choose_workspace, ToggleWorkspacePicker),
             MenuItem::action(t.choose_branch, ToggleBranchPicker),
             MenuItem::action(t.use_previous_worktree, UsePreviousWorktree),
+            MenuItem::separator(),
+            MenuItem::action(t.checkout_pull_request, OpenPullRequestInNewThread),
+            MenuItem::action(t.copy_pull_request_number, CopyPullRequestNumber),
             MenuItem::separator(),
             MenuItem::Action {
                 name: t.suggest_next_prompt.into(),
@@ -358,6 +369,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-x", ToggleWorkspacePicker, None),
                 KeyBinding::new("cmd-shift-g", ToggleBranchPicker, None),
                 KeyBinding::new("cmd-shift-l", UsePreviousWorktree, None),
+                KeyBinding::new("cmd-shift-k", CopyPullRequestNumber, None),
             ]);
             cx.set_global(prefs::load());
             cx.set_global(mutes::load());

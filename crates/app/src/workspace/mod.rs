@@ -54,11 +54,12 @@ use crate::l10n::{self, t};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
-    AddServer, FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4,
-    JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread,
-    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleBranchPicker, ToggleChanges,
-    ToggleModePicker, ToggleModelPicker, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions,
-    ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
+    AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
+    JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
+    NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread, RegenerateTitle,
+    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleModePicker, ToggleModelPicker, TogglePin,
+    TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSuggestions, ToggleWorkspacePicker,
+    UndoThreadAction, UsePreviousWorktree,
 };
 use crate::{notifications, prefs, saved};
 
@@ -69,6 +70,7 @@ mod events;
 mod folder_browser;
 mod git;
 mod menus;
+mod pull_requests;
 mod right_panel;
 mod settings;
 mod sidebar;
@@ -182,6 +184,11 @@ pub struct Workspace {
     files: std::collections::HashMap<String, FilePanel>,
     /// What the thread's runs changed, while its tab is open.
     changes: Option<(Entity<ChangesPanel>, Subscription)>,
+    /// The thread's pull request, while its tab is open.
+    pull_request: Option<(
+        Entity<crate::pull_request_panel::PullRequestPanel>,
+        Subscription,
+    )>,
     /// The panel's width while its edge is dragged, until the drag ends.
     dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
@@ -322,6 +329,7 @@ impl Workspace {
             panel_tabs: Default::default(),
             files: Default::default(),
             changes: None,
+            pull_request: None,
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
@@ -616,6 +624,7 @@ impl Workspace {
         self.track_visit(cx);
         self.follow_device(cx);
         self.sync_rewind(cx);
+        self.sync_pull_request(cx);
         cx.notify();
     }
 
@@ -867,6 +876,17 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
+            .on_action(cx.listener(|this, _: &TogglePullRequest, window, cx| {
+                this.toggle_pull_request(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CopyPullRequestNumber, _, cx| {
+                this.copy_pull_request_number(cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &OpenPullRequestInNewThread, window, cx| {
+                    this.open_checkout_dialog(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
             .on_action(cx.listener(|this, _: &RegenerateTitle, _, cx| {
                 if let Some(thread) = this.selected.clone() {

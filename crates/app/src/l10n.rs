@@ -428,6 +428,45 @@ pub struct Strings {
     pub checked_out_in_worktree: &'static str,
     pub no_base_branch: &'static str,
     pub could_not_switch_branch: fn(&str) -> String,
+    /// The Pull Request tab, and the View menu item that shows or hides it.
+    pub pull_request: &'static str,
+    pub pull_request_open: &'static str,
+    pub pull_request_draft: &'static str,
+    pub pull_request_closed: &'static str,
+    pub pull_request_merged: &'static str,
+    pub no_pull_request: &'static str,
+    pub no_pull_request_body: &'static str,
+    pub pull_request_not_read: &'static str,
+    pub checks: &'static str,
+    pub checks_passing: &'static str,
+    pub checks_failing: &'static str,
+    pub checks_pending: &'static str,
+    /// Passed, failed, pending and skipped checks, leaving out the kinds
+    /// there are none of.
+    pub check_counts: fn(usize, usize, usize, usize) -> String,
+    pub no_checks: &'static str,
+    pub loading_checks: &'static str,
+    pub could_not_load_checks: fn(&str) -> String,
+    pub refresh_checks: &'static str,
+    pub required_check: &'static str,
+    pub review_approved: &'static str,
+    pub review_changes_requested: &'static str,
+    pub review_required: &'static str,
+    pub open_pull_request_in_browser: &'static str,
+    pub copy_pull_request_number: &'static str,
+    pub show_pull_request_tooltip: fn(u64) -> String,
+    /// The Thread menu item and the button that open the checkout dialog.
+    pub checkout_pull_request: &'static str,
+    pub checkout_pull_request_title: &'static str,
+    pub checkout_pull_request_body: &'static str,
+    pub checkout_pull_request_placeholder: &'static str,
+    pub checkout_pull_request_invalid: &'static str,
+    pub looking_up_pull_request: &'static str,
+    pub could_not_find_pull_request: fn(&str) -> String,
+    pub check_out_here: &'static str,
+    pub check_out_in_new_worktree: &'static str,
+    pub could_not_check_out_pull_request: fn(&str) -> String,
+    pub not_on_pull_request_head: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -823,6 +862,55 @@ pub static EN: Strings = Strings {
     checked_out_in_worktree: "in a worktree",
     no_base_branch: "choose a branch for the new worktree to start from",
     could_not_switch_branch: |reason| format!("Could not switch branches: {reason}"),
+    pull_request: "Pull Request",
+    pull_request_open: "Open",
+    pull_request_draft: "Draft",
+    pull_request_closed: "Closed",
+    pull_request_merged: "Merged",
+    no_pull_request: "No pull request",
+    no_pull_request_body: "This thread has no linked pull request.",
+    pull_request_not_read: "Not read from the host yet.",
+    checks: "Checks",
+    checks_passing: "All checks have passed",
+    checks_failing: "Some checks were not successful",
+    checks_pending: "Some checks haven't completed yet",
+    check_counts: |passed, failed, pending, skipped| {
+        [
+            (failed, "failed"),
+            (pending, "pending"),
+            (passed, "passed"),
+            (skipped, "skipped"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, kind)| format!("{count} {kind}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+    },
+    no_checks: "No checks reported.",
+    loading_checks: "Loading checks…",
+    could_not_load_checks: |error| format!("Could not load the checks: {error}"),
+    refresh_checks: "Refresh checks",
+    required_check: "Required",
+    review_approved: "Approved",
+    review_changes_requested: "Changes requested",
+    review_required: "Awaiting review",
+    open_pull_request_in_browser: "Open in Browser",
+    copy_pull_request_number: "Copy Pull Request Number",
+    show_pull_request_tooltip: |number| format!("Show pull request #{number}"),
+    checkout_pull_request: "Open Pull Request in New Thread…",
+    checkout_pull_request_title: "Check out a pull request",
+    checkout_pull_request_body: "Look up a pull request, then start a thread on its branch in the project's folder or in a new worktree.",
+    checkout_pull_request_placeholder: "PR URL, checkout command, #42 or owner/repo#42",
+    checkout_pull_request_invalid: "Use a pull request URL, a checkout command, 123, #123 or owner/repo#123.",
+    looking_up_pull_request: "Looking it up…",
+    could_not_find_pull_request: |error| format!("Could not find the pull request: {error}"),
+    check_out_here: "Check Out Here",
+    check_out_in_new_worktree: "New Worktree",
+    could_not_check_out_pull_request: |error| {
+        format!("Could not check out the pull request: {error}")
+    },
+    not_on_pull_request_head: "Local work kept the worktree off the pull request's latest commit.",
 };
 
 pub static KO: Strings = Strings {
@@ -1218,6 +1306,55 @@ pub static KO: Strings = Strings {
     checked_out_in_worktree: "워크트리에서 사용 중",
     no_base_branch: "새 워크트리가 시작할 브랜치를 고르세요",
     could_not_switch_branch: |reason| format!("브랜치를 바꾸지 못했어요: {reason}"),
+    pull_request: "풀 리퀘스트",
+    pull_request_open: "열림",
+    pull_request_draft: "초안",
+    pull_request_closed: "닫힘",
+    pull_request_merged: "병합됨",
+    no_pull_request: "풀 리퀘스트 없음",
+    no_pull_request_body: "이 스레드에 연결된 풀 리퀘스트가 없어요.",
+    pull_request_not_read: "아직 호스트에서 읽어 오지 않았어요.",
+    checks: "검사",
+    checks_passing: "모든 검사를 통과했어요",
+    checks_failing: "통과하지 못한 검사가 있어요",
+    checks_pending: "아직 끝나지 않은 검사가 있어요",
+    check_counts: |passed, failed, pending, skipped| {
+        [
+            (failed, "실패"),
+            (pending, "진행 중"),
+            (passed, "통과"),
+            (skipped, "건너뜀"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, kind)| format!("{kind} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+    },
+    no_checks: "보고된 검사가 없어요.",
+    loading_checks: "검사 불러오는 중…",
+    could_not_load_checks: |error| format!("검사를 불러오지 못했어요: {error}"),
+    refresh_checks: "검사 새로 고침",
+    required_check: "필수",
+    review_approved: "승인됨",
+    review_changes_requested: "변경 요청됨",
+    review_required: "리뷰 대기 중",
+    open_pull_request_in_browser: "브라우저에서 열기",
+    copy_pull_request_number: "풀 리퀘스트 번호 복사",
+    show_pull_request_tooltip: |number| format!("풀 리퀘스트 #{number} 보기"),
+    checkout_pull_request: "새 스레드에서 풀 리퀘스트 열기…",
+    checkout_pull_request_title: "풀 리퀘스트 체크아웃",
+    checkout_pull_request_body: "풀 리퀘스트를 찾은 뒤, 프로젝트 폴더나 새 워크트리에서 그 브랜치로 스레드를 시작해요.",
+    checkout_pull_request_placeholder: "PR URL, 체크아웃 명령, #42 또는 owner/repo#42",
+    checkout_pull_request_invalid: "풀 리퀘스트 URL, 체크아웃 명령, 123, #123 또는 owner/repo#123 형식으로 입력하세요.",
+    looking_up_pull_request: "찾는 중…",
+    could_not_find_pull_request: |error| format!("풀 리퀘스트를 찾지 못했어요: {error}"),
+    check_out_here: "여기에 체크아웃",
+    check_out_in_new_worktree: "새 워크트리",
+    could_not_check_out_pull_request: |error| {
+        format!("풀 리퀘스트를 체크아웃하지 못했어요: {error}")
+    },
+    not_on_pull_request_head: "로컬 작업 때문에 워크트리가 풀 리퀘스트의 최신 커밋에 있지 않아요.",
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.

@@ -22,6 +22,11 @@ use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
+use tern_protocol::pull_request::{
+    GIT_PREPARE_PULL_REQUEST_THREAD, GIT_RESOLVE_PULL_REQUEST, PULL_REQUESTS_CHECKS,
+    PreparePullRequestThreadInput, PreparePullRequestThreadResult, PullRequestChecks,
+    PullRequestRef, PullRequestRefInput, ResolvePullRequestResult, ResolvedPullRequest,
+};
 use tern_protocol::search::{
     SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
 };
@@ -48,7 +53,7 @@ use tern_protocol::vcs::{
     CreateRefInput, CreateRefResult, LIST_REFS_MAX_LIMIT, ListRefsInput, ListRefsResult,
     SwitchRefInput, SwitchRefResult, VCS_CREATE_REF, VCS_LIST_REFS, VCS_SWITCH_REF,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a page of older history may take, as upstream allows.
@@ -146,6 +151,9 @@ pub enum Event {
         cursor: String,
         result: Result<ThreadHistoryPage, String>,
     },
+    /// A pull request's checks, `None` when the host reports none, or why
+    /// they did not load.
+    PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
 }
 
 #[derive(Debug)]
@@ -181,6 +189,15 @@ enum Request {
     },
     LoadOlder(ThreadId, String),
     TurnDiff(ThreadId, (u64, u64)),
+    PullRequestChecks(PullRequestRef),
+    ResolvePullRequestRef(
+        PullRequestRefInput,
+        oneshot::Sender<Result<ResolvedPullRequest, String>>,
+    ),
+    PreparePullRequestThread(
+        PreparePullRequestThreadInput,
+        oneshot::Sender<Result<PreparePullRequestThreadResult, String>>,
+    ),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -341,6 +358,36 @@ impl Backend {
     /// arrives as [`Event::TurnDiff`].
     pub fn turn_diff(&self, thread: ThreadId, range: (u64, u64)) {
         let _ = self.requests.send(Request::TurnDiff(thread, range));
+    }
+
+    /// Fetches a pull request's checks. They arrive as
+    /// [`Event::PullRequestChecks`].
+    pub fn pull_request_checks(&self, reference: PullRequestRef) {
+        let _ = self.requests.send(Request::PullRequestChecks(reference));
+    }
+
+    /// Looks up the pull request a typed reference names.
+    pub fn resolve_pull_request(
+        &self,
+        input: PullRequestRefInput,
+    ) -> oneshot::Receiver<Result<ResolvedPullRequest, String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self
+            .requests
+            .send(Request::ResolvePullRequestRef(input, reply));
+        answer
+    }
+
+    /// Checks a pull request's branch out for a new thread.
+    pub fn prepare_pull_request_thread(
+        &self,
+        input: PreparePullRequestThreadInput,
+    ) -> oneshot::Receiver<Result<PreparePullRequestThreadResult, String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self
+            .requests
+            .send(Request::PreparePullRequestThread(input, reply));
+        answer
     }
 
     /// Changes a project. A failure arrives as [`Event::CommandFailed`].
@@ -623,6 +670,44 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::Folders(path, result));
+                    });
+                }
+                Request::PullRequestChecks(reference) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<Option<PullRequestChecks>>(
+                                PULL_REQUESTS_CHECKS,
+                                reference.clone(),
+                            )
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::PullRequestChecks(reference, result));
+                    });
+                }
+                Request::ResolvePullRequestRef(input, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<ResolvePullRequestResult>(GIT_RESOLVE_PULL_REQUEST, input)
+                            .await
+                            .map(|result| result.pull_request)
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
+                    });
+                }
+                Request::PreparePullRequestThread(input, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<PreparePullRequestThreadResult>(
+                                GIT_PREPARE_PULL_REQUEST_THREAD,
+                                input,
+                            )
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
                     });
                 }
                 Request::ListRefs(cwd) => {

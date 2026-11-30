@@ -102,7 +102,18 @@ impl Workspace {
                         .when(!self.sidebar_hidden, |this| {
                             this.border_l_1().border_color(theme.border)
                         })
-                        .child(div().min_w_0().truncate().text_sm().children(title))
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap_2()
+                                .child(div().min_w_0().truncate().text_sm().children(title))
+                                .children(
+                                    self.draft
+                                        .is_none()
+                                        .then(|| self.render_pull_request_mark(cx))
+                                        .flatten(),
+                                ),
+                        )
                         .children(settings),
                 ),
             )

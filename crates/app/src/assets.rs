@@ -6,7 +6,21 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
-    [FolderGit, FolderGit2, GitBranch, GitBranchPlus]
+    [
+        CircleDot,
+        CircleSlash,
+        FolderGit,
+        FolderGit2,
+        GitBranch,
+        GitBranchPlus,
+        GitMerge,
+        GitPullRequest,
+        GitPullRequestClosed,
+        GitPullRequestDraft,
+        UserCheck,
+        UserRound,
+        UserRoundX,
+    ]
 );
 
 /// The icons GPUI Kit's components draw, and the few more tern draws.

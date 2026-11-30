@@ -59,6 +59,7 @@ impl Workspace {
                     self.open_launched(cx);
                     self.settle_regenerations();
                     self.track_visit(cx);
+                    self.sync_pull_request(cx);
                     if let Some(selected) = &self.selected
                         && !self
                             .shell()
@@ -196,6 +197,12 @@ impl Workspace {
             } => {
                 if let Some((panel, _)) = &self.changes {
                     panel.update(cx, |panel, cx| panel.receive(&thread, range, result, cx));
+                }
+                return;
+            }
+            Event::PullRequestChecks(reference, result) => {
+                if let Some((panel, _)) = &self.pull_request {
+                    panel.update(cx, |panel, cx| panel.receive(&reference, result, cx));
                 }
                 return;
             }

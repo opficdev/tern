@@ -61,6 +61,7 @@ impl Workspace {
                 }
             }
             PanelTab::Tool(ToolTab::Changes) => self.changes = None,
+            PanelTab::Tool(ToolTab::PullRequest) => self.pull_request = None,
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => {}
         }
@@ -180,6 +181,9 @@ impl Workspace {
             // The device draws itself, so its frames redraw it alone.
             PanelTab::Tool(ToolTab::Device) => self.device.as_ref()?.1.clone().into_any_element(),
             PanelTab::Tool(ToolTab::Changes) => self.changes.as_ref()?.0.clone().into_any_element(),
+            PanelTab::Tool(ToolTab::PullRequest) => {
+                self.pull_request.as_ref()?.0.clone().into_any_element()
+            }
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => return None,
         };
@@ -241,6 +245,10 @@ impl Workspace {
                     .map_or_else(|| path.clone().into(), FilePanel::name),
             ),
             PanelTab::Tool(ToolTab::Changes) => (IconName::FileText.into(), t(cx).changes.into()),
+            PanelTab::Tool(ToolTab::PullRequest) => (
+                Icon::empty().path("icons/git-pull-request.svg"),
+                t(cx).pull_request.into(),
+            ),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {
                 (IconName::LayoutDashboard.into(), SharedString::default())
