@@ -1,0 +1,154 @@
+//! The shell: the projects and thread rows a client lists before it opens a thread.
+//!
+//! Ported from `OrchestrationV2Shell*` in `upstream/packages/contracts/src/orchestrationV2.ts`
+//! and `orchestrationProject.ts`. The structs keep only the fields tern reads.
+//! serde ignores the rest, so a newer server that adds fields still decodes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{MessageId, ProjectId, RuntimeRequestId, ThreadId};
+
+/// Streams [`ShellStreamItem`]s: a snapshot first, then one item per change.
+pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeShellInput {
+    /// Resume after this sequence instead of starting from a fresh snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_sequence: Option<u64>,
+    /// Ask for a [`ShellStreamItem::Synchronized`] once the client has caught up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_completion_marker: Option<bool>,
+}
+
+/// Rows arrive whole: an update replaces the row with the same id.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind")]
+pub enum ShellStreamItem {
+    #[serde(rename = "snapshot", rename_all = "camelCase")]
+    Snapshot {
+        snapshot: ShellSnapshot,
+        /// Absent on a full snapshot, which replaces everything the client holds.
+        /// Present on a refresh that only re-resolves the repository identity of
+        /// the listed workspace roots: its `threads` are empty and must not
+        /// replace the client's rows.
+        #[serde(default)]
+        resolved_repository_identity_roots: Option<Vec<String>>,
+    },
+    /// The client now holds everything up to the moment it subscribed.
+    #[serde(rename = "synchronized")]
+    Synchronized,
+    #[serde(rename = "snapshot-required")]
+    SnapshotRequired,
+    #[serde(rename = "project.updated")]
+    ProjectUpdated {
+        sequence: u64,
+        project: ProjectShell,
+    },
+    #[serde(rename = "project.removed", rename_all = "camelCase")]
+    ProjectRemoved {
+        sequence: u64,
+        project_id: ProjectId,
+    },
+    #[serde(rename = "thread.updated")]
+    ThreadUpdated {
+        sequence: u64,
+        location: ThreadLocation,
+        /// Boxed because a thread row is far larger than the other items.
+        thread: Box<ThreadShell>,
+    },
+    #[serde(rename = "thread.removed", rename_all = "camelCase")]
+    ThreadRemoved {
+        sequence: u64,
+        location: ThreadLocation,
+        thread_id: ThreadId,
+    },
+    /// An item kind this client does not know. Newer servers may add some.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadLocation {
+    Active,
+    Archive,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSnapshot {
+    pub schema_version: u32,
+    /// Pass as `after_sequence` to resume from this snapshot.
+    pub snapshot_sequence: u64,
+    pub projects: Vec<ProjectShell>,
+    pub threads: Vec<ThreadShell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectShell {
+    pub id: ProjectId,
+    pub title: String,
+    pub workspace_root: String,
+    #[serde(default)]
+    pub archived_at: Option<String>,
+    /// ISO 8601, like every timestamp in this module.
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadShell {
+    pub id: ThreadId,
+    pub project_id: ProjectId,
+    pub title: String,
+    pub status: ShellThreadStatus,
+    /// The oldest request waiting on the user, such as an approval.
+    pub pending_runtime_request: Option<PendingRuntimeRequestSummary>,
+    pub latest_visible_message: Option<LatestVisibleMessageSummary>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+/// `idle`, or the status of the thread's latest run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellThreadStatus {
+    Idle,
+    Preparing,
+    Queued,
+    Starting,
+    Running,
+    Waiting,
+    Completed,
+    Interrupted,
+    Failed,
+    Cancelled,
+    RolledBack,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRuntimeRequestSummary {
+    pub id: RuntimeRequestId,
+    pub kind: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestVisibleMessageSummary {
+    pub id: MessageId,
+    pub role: String,
+    pub text: String,
+    pub updated_at: String,
+}

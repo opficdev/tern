@@ -17,6 +17,7 @@
 ```text
 crates/
 	app/        GPUI 데스크톱 앱 (바이너리 이름: tern)
+	client/     서버 연결과 그 위의 상태 (upstream packages/client-runtime 포팅)
 	protocol/   클라이언트와 서버가 공유하는 와이어 타입 (upstream packages/contracts 포팅)
 	server/     upstream apps/server의 Rust 포팅
 UPSTREAM_REF   포팅 기준점인 opficdev/t3code 커밋 SHA

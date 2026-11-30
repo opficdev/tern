@@ -1,0 +1,437 @@
+//! One WebSocket to the server, carrying any number of RPC calls and streams.
+
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tern_protocol::ORCHESTRATION_PROTOCOL_VERSION;
+use tern_protocol::rpc::{Cause, ClientMessage, Exit, RequestId, ServerMessage, decode_frame};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+// The same cadence as upstream's client: ping every 5 seconds, and give up on
+// a server that has sent nothing for 15.
+const PING_INTERVAL: Duration = Duration::from_secs(5);
+const PING_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Where a server listens and how to authenticate to it.
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    /// The server's WebSocket origin, such as `ws://127.0.0.1:3773`.
+    pub origin: String,
+    pub bearer_token: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error("the bearer token is not a valid header value")]
+    InvalidToken,
+    /// The server answered the upgrade with an HTTP error: 401 for a bad token,
+    /// 426 for an orchestration protocol it does not speak.
+    #[error("the server refused the connection with HTTP {status}: {body}")]
+    Refused { status: u16, body: String },
+    #[error(transparent)]
+    WebSocket(WsError),
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum RpcError {
+    /// An error the RPC declares, as the server encoded it.
+    #[error("the server rejected the request: {0}")]
+    Failed(Value),
+    /// An unexpected server failure. An unknown method or a payload the server
+    /// cannot decode also ends this way.
+    #[error("the server failed while handling the request: {0}")]
+    Defect(Value),
+    #[error("the request was interrupted")]
+    Interrupted,
+    #[error("the connection closed: {0}")]
+    Closed(String),
+    #[error("the server's response did not have the expected shape: {0}")]
+    Decode(String),
+    #[error("the request payload could not be encoded: {0}")]
+    Encode(String),
+}
+
+/// A handle to an open connection. Clones share the same socket, which closes
+/// when the last handle and subscription are dropped.
+#[derive(Debug, Clone)]
+pub struct Connection {
+    commands: mpsc::UnboundedSender<Command>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl Connection {
+    /// Opens the socket and starts the task that drives it. Call from within a
+    /// Tokio runtime.
+    pub async fn connect(endpoint: &Endpoint) -> Result<Self, ConnectError> {
+        let url = format!(
+            "{}/ws?orchestrationProtocol={ORCHESTRATION_PROTOCOL_VERSION}",
+            endpoint.origin.trim_end_matches('/'),
+        );
+        let mut request = url.into_client_request().map_err(ConnectError::WebSocket)?;
+        let authorization = HeaderValue::from_str(&format!("Bearer {}", endpoint.bearer_token))
+            .map_err(|_| ConnectError::InvalidToken)?;
+        request.headers_mut().insert(AUTHORIZATION, authorization);
+
+        // A shell snapshot is one message and grows with the thread count, so the
+        // library's default size limits do not fit.
+        let config = WebSocketConfig::default()
+            .max_message_size(None)
+            .max_frame_size(None);
+        let (socket, _) =
+            tokio_tungstenite::connect_async_with_config(request, Some(config), false)
+                .await
+                .map_err(|error| match error {
+                    WsError::Http(response) => ConnectError::Refused {
+                        status: response.status().as_u16(),
+                        body: response
+                            .body()
+                            .as_deref()
+                            .map(|body| String::from_utf8_lossy(body).into_owned())
+                            .unwrap_or_default(),
+                    },
+                    other => ConnectError::WebSocket(other),
+                })?;
+        Ok(Self::from_socket(socket))
+    }
+
+    /// Drives an already-open socket. Call from within a Tokio runtime.
+    pub fn from_socket<S>(socket: WebSocketStream<S>) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let (commands, receiver) = mpsc::unbounded_channel();
+        tokio::spawn(run(socket, receiver));
+        Self {
+            commands,
+            next_id: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    /// Calls a method that returns one value.
+    pub async fn call<T: DeserializeOwned>(
+        &self,
+        tag: &str,
+        payload: impl Serialize,
+    ) -> Result<T, RpcError> {
+        let payload = encode(payload)?;
+        let (reply, response) = oneshot::channel();
+        let id = self.next_id();
+        self.send(Command::Call {
+            id,
+            tag: tag.to_owned(),
+            payload,
+            reply,
+        })?;
+        let value = response
+            .await
+            .map_err(|_| closed("the connection task stopped"))??;
+        decode(value)
+    }
+
+    /// Calls a method that returns a stream. Dropping the subscription
+    /// interrupts the stream on the server.
+    pub fn subscribe<T: DeserializeOwned>(
+        &self,
+        tag: &str,
+        payload: impl Serialize,
+    ) -> Result<Subscription<T>, RpcError> {
+        let payload = encode(payload)?;
+        let (items, receiver) = mpsc::unbounded_channel();
+        let id = self.next_id();
+        self.send(Command::Subscribe {
+            id,
+            tag: tag.to_owned(),
+            payload,
+            items,
+        })?;
+        Ok(Subscription {
+            id,
+            items: receiver,
+            commands: self.commands.clone(),
+            finished: false,
+            item: PhantomData,
+        })
+    }
+
+    fn next_id(&self) -> RequestId {
+        RequestId(self.next_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn send(&self, command: Command) -> Result<(), RpcError> {
+        self.commands
+            .send(command)
+            .map_err(|_| closed("the connection task stopped"))
+    }
+}
+
+/// The items of one streaming call.
+#[derive(Debug)]
+pub struct Subscription<T> {
+    id: RequestId,
+    items: mpsc::UnboundedReceiver<Result<Value, RpcError>>,
+    commands: mpsc::UnboundedSender<Command>,
+    finished: bool,
+    item: PhantomData<fn() -> T>,
+}
+
+impl<T: DeserializeOwned> Subscription<T> {
+    /// The next item, or `None` once the stream has ended. After an error the
+    /// stream is over.
+    pub async fn next(&mut self) -> Option<Result<T, RpcError>> {
+        if self.finished {
+            return None;
+        }
+        match self.items.recv().await {
+            Some(Ok(value)) => Some(decode(value)),
+            Some(Err(error)) => {
+                self.finished = true;
+                Some(Err(error))
+            }
+            None => {
+                self.finished = true;
+                None
+            }
+        }
+    }
+}
+
+impl<T> Drop for Subscription<T> {
+    fn drop(&mut self) {
+        if !self.finished {
+            // The task may be gone already, and then there is nothing to cancel.
+            let _ = self.commands.send(Command::Cancel { id: self.id });
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Command {
+    Call {
+        id: RequestId,
+        tag: String,
+        payload: Value,
+        reply: oneshot::Sender<Result<Value, RpcError>>,
+    },
+    Subscribe {
+        id: RequestId,
+        tag: String,
+        payload: Value,
+        items: mpsc::UnboundedSender<Result<Value, RpcError>>,
+    },
+    Cancel {
+        id: RequestId,
+    },
+}
+
+enum Pending {
+    Call(oneshot::Sender<Result<Value, RpcError>>),
+    Stream(mpsc::UnboundedSender<Result<Value, RpcError>>),
+}
+
+impl Pending {
+    fn fail(self, error: RpcError) {
+        // A receiver that is gone no longer wants the outcome.
+        match self {
+            Self::Call(reply) => drop(reply.send(Err(error))),
+            Self::Stream(items) => drop(items.send(Err(error))),
+        }
+    }
+}
+
+/// Owns the socket until it closes or every handle is dropped, then fails
+/// whatever is still in flight.
+async fn run<S>(socket: WebSocketStream<S>, mut commands: mpsc::UnboundedReceiver<Command>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sink, mut stream) = socket.split();
+    let mut pending = HashMap::new();
+    let mut ping = tokio::time::interval(PING_INTERVAL);
+    let mut last_heard = Instant::now();
+
+    let reason = loop {
+        let outgoing = tokio::select! {
+            command = commands.recv() => match command {
+                Some(command) => start(command, &mut pending).into_iter().collect(),
+                None => {
+                    // No handle is left to read a reply, so say goodbye and stop.
+                    let _ = sink.send(Message::Close(None)).await;
+                    break "every handle was dropped".to_owned();
+                }
+            },
+            frame = stream.next() => match frame {
+                Some(Ok(Message::Text(text))) => {
+                    last_heard = Instant::now();
+                    match decode_frame(text.as_str()) {
+                        Ok(messages) => {
+                            messages.into_iter().flat_map(|message| receive(message, &mut pending)).collect()
+                        }
+                        Err(error) => break format!("the server sent a frame tern cannot read: {error}"),
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None => break "the server closed the socket".to_owned(),
+                // The library answers WebSocket pings itself. Any frame shows the server is alive.
+                Some(Ok(_)) => {
+                    last_heard = Instant::now();
+                    Vec::new()
+                }
+                Some(Err(error)) => break error.to_string(),
+            },
+            _ = ping.tick() => {
+                if last_heard.elapsed() > PING_TIMEOUT {
+                    break format!("the server sent nothing for {} seconds", PING_TIMEOUT.as_secs());
+                }
+                vec![ClientMessage::Ping]
+            }
+        };
+
+        if let Err(error) = send_all(&mut sink, outgoing).await {
+            break error.to_string();
+        }
+    };
+
+    for (_, request) in pending.drain() {
+        request.fail(closed(&reason));
+    }
+}
+
+async fn send_all<S>(sink: &mut S, messages: Vec<ClientMessage>) -> Result<(), WsError>
+where
+    S: SinkExt<Message, Error = WsError> + Unpin,
+{
+    for message in messages {
+        let text = serde_json::to_string(&message).expect("client messages always encode");
+        sink.feed(Message::text(text)).await?;
+    }
+    sink.flush().await
+}
+
+/// Registers a command and returns the message that puts it on the wire, if
+/// it needs one.
+fn start(command: Command, pending: &mut HashMap<RequestId, Pending>) -> Option<ClientMessage> {
+    let (id, tag, payload, request) = match command {
+        Command::Call {
+            id,
+            tag,
+            payload,
+            reply,
+        } => (id, tag, payload, Pending::Call(reply)),
+        Command::Subscribe {
+            id,
+            tag,
+            payload,
+            items,
+        } => (id, tag, payload, Pending::Stream(items)),
+        Command::Cancel { id } => {
+            // A stream the server already ended has nothing left to interrupt.
+            return pending
+                .remove(&id)
+                .map(|_| ClientMessage::Interrupt { request_id: id });
+        }
+    };
+    pending.insert(id, request);
+    Some(ClientMessage::Request {
+        id,
+        tag,
+        payload,
+        headers: Vec::new(),
+    })
+}
+
+/// Routes one server message to the request it belongs to and returns what to
+/// send back.
+fn receive(
+    message: ServerMessage,
+    pending: &mut HashMap<RequestId, Pending>,
+) -> Vec<ClientMessage> {
+    match message {
+        ServerMessage::Chunk { request_id, values } => {
+            let Some(Pending::Stream(items)) = pending.get(&request_id) else {
+                // A cancelled stream can still have chunks on the way.
+                return Vec::new();
+            };
+            if values
+                .into_iter()
+                .all(|value| items.send(Ok(value)).is_ok())
+            {
+                vec![ClientMessage::Ack { request_id }]
+            } else {
+                // The subscription was dropped without its cancel reaching us yet.
+                pending.remove(&request_id);
+                vec![ClientMessage::Interrupt { request_id }]
+            }
+        }
+        ServerMessage::Exit { request_id, exit } => {
+            match (pending.remove(&request_id), outcome(exit)) {
+                (Some(Pending::Call(reply)), result) => drop(reply.send(result)),
+                // Dropping the sender ends the stream.
+                (Some(Pending::Stream(_)), Ok(_)) | (None, _) => {}
+                (Some(request @ Pending::Stream(_)), Err(error)) => request.fail(error),
+            }
+            Vec::new()
+        }
+        ServerMessage::Defect { defect } => {
+            for (_, request) in pending.drain() {
+                request.fail(RpcError::Defect(defect.clone()));
+            }
+            Vec::new()
+        }
+        ServerMessage::ClientProtocolError { error, request_ids } => {
+            let ids = request_ids.unwrap_or_else(|| pending.keys().copied().collect());
+            for id in ids {
+                if let Some(request) = pending.remove(&id) {
+                    request.fail(RpcError::Defect(error.clone()));
+                }
+            }
+            Vec::new()
+        }
+        ServerMessage::Pong | ServerMessage::Unknown => Vec::new(),
+    }
+}
+
+fn outcome(exit: Exit) -> Result<Value, RpcError> {
+    match exit {
+        Exit::Success { value } => Ok(value),
+        // A declared error says more than a defect or an interrupt beside it.
+        Exit::Failure { cause } => Err(cause
+            .into_iter()
+            .map(|cause| match cause {
+                Cause::Fail { error } => RpcError::Failed(error),
+                Cause::Die { defect } => RpcError::Defect(defect),
+                Cause::Interrupt | Cause::Unknown => RpcError::Interrupted,
+            })
+            .min_by_key(|error| match error {
+                RpcError::Failed(_) => 0,
+                RpcError::Defect(_) => 1,
+                _ => 2,
+            })
+            .unwrap_or(RpcError::Interrupted)),
+    }
+}
+
+fn encode(payload: impl Serialize) -> Result<Value, RpcError> {
+    serde_json::to_value(payload).map_err(|error| RpcError::Encode(error.to_string()))
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RpcError> {
+    serde_json::from_value(value).map_err(|error| RpcError::Decode(error.to_string()))
+}
+
+fn closed(reason: &str) -> RpcError {
+    RpcError::Closed(reason.to_owned())
+}

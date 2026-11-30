@@ -5,6 +5,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 ## Layout
 
 - `crates/app`: the GPUI app (binary `tern`). UI comes from `gpui-kit`, which bundles a Zed GPUI snapshot and `gpui-component`.
+- `crates/client`: the connection to a server and the state kept from it, ported from `upstream/packages/client-runtime`. It has no GPUI dependency, so its tests run without a window.
 - `crates/protocol`: wire types shared by client and server, ported from `upstream/packages/contracts`.
 - `crates/server`: the Rust port of `upstream/apps/server`.
 - `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
@@ -16,6 +17,9 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - Until a server feature is ported, the client talks to the upstream Node server. Replace server features one at a time without breaking the client.
 - Port a type or feature only when tern needs it. Do not mirror whole upstream packages up front.
 - Never run an upstream server against `~/.t3/userdata`. It is the developer's live T3 Code database. Use a separate base dir for test data.
+- To run the upstream server for a test, install once in `upstream/` with Node 26.13.1 and pnpm 12.14.0 (`pnpm install --frozen-lockfile`), then run `node apps/server/src/bin.ts serve --base-dir <scratch dir> --host 127.0.0.1 --port <port>`. Get a bearer token with `node apps/server/src/bin.ts auth session issue --base-dir <same dir> --token-only`.
+- `TERN_SERVER=ws://127.0.0.1:<port> TERN_TOKEN=<token> cargo run -p tern-client --example shell` prints that server's projects and threads.
+- Files under `crates/protocol/tests/fixtures` are frames recorded from a real upstream server. Record new ones instead of writing JSON by hand, and replace local paths before committing.
 - Bump the baseline in its own commit: `./scripts/fetch-upstream.sh --bump`, then `chore(upstream): bump to <sha>`.
 
 ## Commands

@@ -3,3 +3,11 @@
 //! Ported from `upstream/packages/contracts`. A type lands here only when the
 //! client or server needs it, so the crate grows with the port instead of
 //! mirroring the whole TypeScript package up front.
+
+pub mod ids;
+pub mod rpc;
+pub mod shell;
+
+/// The orchestration protocol this client speaks. The server refuses a
+/// WebSocket upgrade that does not name it in `orchestrationProtocol`.
+pub const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;

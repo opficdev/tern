@@ -1,0 +1,304 @@
+//! Drives a `Connection` against an in-process WebSocket server that plays
+//! the server's side of the RPC envelope.
+
+#![expect(
+    clippy::result_large_err,
+    reason = "tungstenite's handshake callback fixes the error type"
+)]
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tern_client::{ConnectError, Connection, Endpoint, RpcError};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+
+/// What the client asked for when it opened the socket.
+#[derive(Debug)]
+struct Upgrade {
+    path_and_query: String,
+    authorization: Option<String>,
+}
+
+struct Server {
+    socket: WebSocketStream<TcpStream>,
+    upgrade: Upgrade,
+}
+
+impl Server {
+    /// The next RPC message from the client, skipping its heartbeat.
+    async fn receive(&mut self) -> Value {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), self.socket.next())
+                .await
+                .expect("the client sends a message in time")
+                .expect("the client keeps the socket open")
+                .expect("the frame is readable");
+            if let Message::Text(text) = frame {
+                let message: Value = serde_json::from_str(text.as_str()).unwrap();
+                if message["_tag"] != "Ping" {
+                    return message;
+                }
+            }
+        }
+    }
+
+    async fn send(&mut self, message: Value) {
+        self.socket
+            .send(Message::text(message.to_string()))
+            .await
+            .unwrap();
+    }
+}
+
+/// Starts a server and connects a client to it.
+async fn connected() -> (Connection, Server) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Endpoint {
+        origin: format!("ws://{}", listener.local_addr().unwrap()),
+        bearer_token: "secret".into(),
+    };
+    let accept = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (seen, upgrade) = oneshot::channel();
+        let socket =
+            tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+                let _ = seen.send(Upgrade {
+                    path_and_query: request.uri().path_and_query().unwrap().to_string(),
+                    authorization: request
+                        .headers()
+                        .get("authorization")
+                        .map(|value| value.to_str().unwrap().to_owned()),
+                });
+                Ok(response)
+            })
+            .await
+            .unwrap();
+        Server {
+            socket,
+            upgrade: upgrade.await.unwrap(),
+        }
+    });
+    let connection = Connection::connect(&endpoint).await.unwrap();
+    (connection, accept.await.unwrap())
+}
+
+#[tokio::test]
+async fn the_upgrade_names_the_protocol_and_carries_the_token() {
+    let (_connection, server) = connected().await;
+    assert_eq!(server.upgrade.path_and_query, "/ws?orchestrationProtocol=2");
+    assert_eq!(
+        server.upgrade.authorization.as_deref(),
+        Some("Bearer secret")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_upgrade_reports_the_status_and_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Endpoint {
+        origin: format!("ws://{}", listener.local_addr().unwrap()),
+        bearer_token: "wrong".into(),
+    };
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let refuse = |_: &Request, _: Response| -> Result<Response, ErrorResponse> {
+            let mut response = ErrorResponse::new(Some(r#"{"code":"auth_invalid"}"#.into()));
+            *response.status_mut() = StatusCode::UNAUTHORIZED;
+            Err(response)
+        };
+        let _ = tokio_tungstenite::accept_hdr_async(stream, refuse).await;
+    });
+
+    match Connection::connect(&endpoint).await {
+        Err(ConnectError::Refused { status: 401, body }) => {
+            assert_eq!(body, r#"{"code":"auth_invalid"}"#)
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_call_resolves_with_the_value_of_its_exit() {
+    let (connection, mut server) = connected().await;
+    let call = tokio::spawn(async move {
+        connection
+            .call::<Value>(
+                "orchestration.dispatchCommand",
+                json!({ "type": "thread.stop" }),
+            )
+            .await
+    });
+
+    let request = server.receive().await;
+    assert_eq!(
+        request,
+        json!({
+            "_tag": "Request",
+            "id": 1,
+            "tag": "orchestration.dispatchCommand",
+            "payload": { "type": "thread.stop" },
+            "headers": [],
+        }),
+    );
+    server
+		.send(json!({ "_tag": "Exit", "requestId": 1, "exit": { "_tag": "Success", "value": { "sequence": 7 } } }))
+		.await;
+
+    assert_eq!(call.await.unwrap(), Ok(json!({ "sequence": 7 })));
+}
+
+#[tokio::test]
+async fn a_failed_exit_becomes_the_declared_error() {
+    let (connection, mut server) = connected().await;
+    let call = tokio::spawn(async move { connection.call::<Value>("anything", json!({})).await });
+
+    let id = server.receive().await["id"].clone();
+    let error = json!({ "_tag": "EnvironmentAuthorizationError", "requiredScope": "orchestration:operate" });
+    server
+		.send(json!({
+			"_tag": "Exit",
+			"requestId": id,
+			"exit": { "_tag": "Failure", "cause": [{ "_tag": "Interrupt", "fiberId": null }, { "_tag": "Fail", "error": error }] },
+		}))
+		.await;
+
+    assert_eq!(call.await.unwrap(), Err(RpcError::Failed(error)));
+}
+
+#[tokio::test]
+async fn a_stream_acks_each_chunk_and_ends_with_its_exit() {
+    let (connection, mut server) = connected().await;
+    let mut stream = connection
+        .subscribe::<Value>("orchestration.subscribeShell", json!({}))
+        .unwrap();
+    let id = server.receive().await["id"].clone();
+
+    // One frame may carry several messages, and one chunk several items.
+    server
+        .send(json!([
+            { "_tag": "Chunk", "requestId": id, "values": [{ "n": 1 }, { "n": 2 }] },
+            { "_tag": "Chunk", "requestId": id, "values": [{ "n": 3 }] },
+        ]))
+        .await;
+    for n in 1..=3 {
+        assert_eq!(stream.next().await, Some(Ok(json!({ "n": n }))));
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            server.receive().await,
+            json!({ "_tag": "Ack", "requestId": id })
+        );
+    }
+
+    server
+		.send(json!({ "_tag": "Exit", "requestId": id, "exit": { "_tag": "Success", "value": null } }))
+		.await;
+    assert_eq!(stream.next().await, None);
+    assert_eq!(stream.next().await, None);
+}
+
+#[tokio::test]
+async fn dropping_a_subscription_interrupts_the_stream() {
+    let (connection, mut server) = connected().await;
+    let stream = connection
+        .subscribe::<Value>("orchestration.subscribeShell", json!({}))
+        .unwrap();
+    let id = server.receive().await["id"].clone();
+
+    drop(stream);
+    assert_eq!(
+        server.receive().await,
+        json!({ "_tag": "Interrupt", "requestId": id })
+    );
+
+    // A chunk already on its way is neither delivered nor acked.
+    server
+        .send(json!({ "_tag": "Chunk", "requestId": id, "values": [{ "late": true }] }))
+        .await;
+    let call = tokio::spawn(async move { connection.call::<Value>("next", json!({})).await });
+    assert_eq!(server.receive().await["tag"], "next");
+    drop(call);
+}
+
+#[tokio::test]
+async fn requests_in_flight_fail_when_the_socket_closes() {
+    let (connection, mut server) = connected().await;
+    let mut stream = connection
+        .subscribe::<Value>("orchestration.subscribeShell", json!({}))
+        .unwrap();
+    let pending_call = {
+        let connection = connection.clone();
+        tokio::spawn(async move { connection.call::<Value>("slow", json!({})).await })
+    };
+    server.receive().await;
+    server.receive().await;
+
+    drop(server);
+
+    assert!(matches!(
+        stream.next().await,
+        Some(Err(RpcError::Closed(_)))
+    ));
+    assert_eq!(stream.next().await, None);
+    assert!(matches!(
+        pending_call.await.unwrap(),
+        Err(RpcError::Closed(_))
+    ));
+    // The connection stays closed for later requests.
+    assert!(matches!(
+        connection.call::<Value>("after", json!({})).await,
+        Err(RpcError::Closed(_))
+    ));
+}
+
+#[tokio::test]
+async fn an_item_of_the_wrong_shape_is_an_error_but_not_the_end() {
+    let (connection, mut server) = connected().await;
+    let mut stream = connection.subscribe::<u32>("numbers", json!({})).unwrap();
+    let id = server.receive().await["id"].clone();
+
+    server
+        .send(json!({ "_tag": "Chunk", "requestId": id, "values": ["one", 2] }))
+        .await;
+
+    assert!(matches!(
+        stream.next().await,
+        Some(Err(RpcError::Decode(_)))
+    ));
+    assert_eq!(stream.next().await, Some(Ok(2)));
+}
+
+#[tokio::test]
+async fn dropping_a_stream_the_server_ended_sends_nothing() {
+    let (connection, mut server) = connected().await;
+    let stream = connection
+        .subscribe::<Value>("orchestration.subscribeShell", json!({}))
+        .unwrap();
+    let id = server.receive().await["id"].clone();
+    server
+        .send(json!({ "_tag": "Exit", "requestId": id, "exit": { "_tag": "Success", "value": null } }))
+        .await;
+
+    // The exit and the next request travel in order, so the request arriving
+    // shows the client has handled the exit before the drop.
+    let ready = {
+        let connection = connection.clone();
+        tokio::spawn(async move { connection.call::<Value>("ready", json!({})).await })
+    };
+    let ready_id = server.receive().await["id"].clone();
+    server
+        .send(json!({ "_tag": "Exit", "requestId": ready_id, "exit": { "_tag": "Success", "value": null } }))
+        .await;
+    ready.await.unwrap().unwrap();
+
+    drop(stream);
+    let call = tokio::spawn(async move { connection.call::<Value>("next", json!({})).await });
+    assert_eq!(server.receive().await["tag"], "next");
+    drop(call);
+}
