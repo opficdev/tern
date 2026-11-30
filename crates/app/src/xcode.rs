@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui_kit::{App, Global, PathPromptOptions};
-use tern_client::xcode::{chrome_bundle_name, chrome_dirs, pick_developer_dir, xcode_app};
+use tern_client::xcode::{chrome_dirs, pick_developer_dir, xcode_app};
 
 use crate::prefs;
 
@@ -97,10 +97,11 @@ fn version(app: &Path) -> Option<String> {
     (output.status.success() && !version.is_empty()).then(|| version.to_owned())
 }
 
+#[cfg(target_os = "macos")]
 /// The resources folder of the chrome bundle `identifier` that the Xcode
 /// with `developer_dir` installed.
 pub fn chrome_resources(developer_dir: &Path, identifier: &str) -> Option<PathBuf> {
-    let bundle = chrome_bundle_name(identifier)?;
+    let bundle = tern_client::xcode::chrome_bundle_name(identifier)?;
     chrome_dirs(developer_dir)
         .into_iter()
         .map(|dir| dir.join(&bundle).join("Contents/Resources"))
