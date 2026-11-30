@@ -15,6 +15,9 @@ use tern_protocol::command::{
 };
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
+use tern_protocol::search::{
+    SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
+};
 use tern_protocol::server::{GET_CONFIG, ServerConfig};
 use tern_protocol::shell::{
     ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
@@ -60,6 +63,9 @@ pub enum Event {
     TurnItem(ThreadId, Box<TurnItem>),
     /// The archived threads.
     Archived(ArchivedShellSnapshot),
+    /// What the server found for a message search, with the query it ran.
+    /// A search that failed finds nothing.
+    SearchResults(String, Vec<ThreadSearchMatch>),
     /// Output of a running command.
     CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
 }
@@ -73,6 +79,7 @@ enum Request {
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
+    SearchThreads(String),
     FollowOutput(ThreadId, TurnItemId),
 }
 
@@ -135,6 +142,12 @@ impl Backend {
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
     pub fn get_archived(&self) {
         let _ = self.requests.send(Request::GetArchived);
+    }
+
+    /// Searches the threads' messages for `query`. The matches arrive as
+    /// [`Event::SearchResults`].
+    pub fn search_threads(&self, query: String) {
+        let _ = self.requests.send(Request::SearchThreads(query));
     }
 
     /// Fetches a turn item whole. It arrives as [`Event::TurnItem`].
@@ -293,6 +306,21 @@ async fn session(
                             Err(error) => Event::CommandFailed(error.to_string()),
                         };
                         let _ = events.send(event);
+                    });
+                }
+                Request::SearchThreads(query) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = SearchThreadsInput {
+                            query: query.clone(),
+                        };
+                        let matches = connection
+                            .call::<SearchThreadsResult>(SEARCH_THREADS, input)
+                            .await
+                            .map(|result| result.matches)
+                            .unwrap_or_default();
+                        let _ = events.send(Event::SearchResults(query, matches));
                     });
                 }
                 Request::GetTurnItem(thread, item) => {

@@ -9,6 +9,7 @@ pub mod command;
 pub mod ids;
 pub mod project;
 pub mod rpc;
+pub mod search;
 pub mod server;
 pub mod shell;
 pub mod thread;

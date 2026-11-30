@@ -17,16 +17,17 @@ use jiff::Timestamp;
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::shell::Shelves;
-use tern_client::snooze;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
     pairing, project,
 };
+use tern_client::{search, snooze};
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
+use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
@@ -73,6 +74,10 @@ pub struct Workspace {
     sidebar_hidden: bool,
     /// Which shelves below the projects the user opened.
     shelves: Shelves,
+    /// What the server found in messages, and the query it ran.
+    message_search: Option<(String, Vec<ThreadSearchMatch>)>,
+    /// Waits for typing to pause before searching messages.
+    _search_wait: Option<Task<()>>,
     /// The session token of the server followed, if any.
     token: Option<String>,
     _follow_backend: Option<Task<()>>,
@@ -96,8 +101,9 @@ impl Workspace {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
-        let search_changes = cx.subscribe(&search, |_, _, event, cx| {
+        let search_changes = cx.subscribe(&search, |this, _, event, cx| {
             if let InputEvent::Change = event {
+                this.search_messages(cx);
                 cx.notify();
             }
         });
@@ -151,6 +157,8 @@ impl Workspace {
             backend: None,
             sidebar_hidden: false,
             shelves: Shelves::default(),
+            message_search: None,
+            _search_wait: None,
             token: None,
             _follow_backend: None,
             _clock: cx.spawn(async move |this, cx| {
@@ -332,6 +340,13 @@ impl Workspace {
                 return;
             }
             Event::Config(config) => self.models = models::choices(&config),
+            Event::SearchResults(query, matches) => {
+                // A slower answer for an older query is out of date.
+                let current = search::server_query(&self.search.read(cx).value());
+                if current.as_ref() == Some(&query) {
+                    self.message_search = Some((query, matches));
+                }
+            }
             Event::Archived(snapshot) => {
                 if self.archive.is_some() {
                     self.archive = Some(snapshot);
@@ -655,7 +670,8 @@ impl Workspace {
             && self
                 .shell
                 .sidebar_order(&query, every, Timestamp::now())
-                .is_empty())
+                .is_empty()
+            && self.found_in_messages(&query).is_empty())
         .then_some("No thread matches.")
     }
 
@@ -914,6 +930,46 @@ impl Workspace {
     /// Which shelves below the projects the sidebar lists: those the user
     /// opened, or every one while searching, since their threads stay
     /// searchable.
+    /// Asks the server for the threads whose messages match the search, once
+    /// typing pauses.
+    fn search_messages(&mut self, cx: &mut Context<Self>) {
+        let Some(query) = search::server_query(&self.search.read(cx).value()) else {
+            self.message_search = None;
+            self._search_wait = None;
+            return;
+        };
+        if self
+            .message_search
+            .as_ref()
+            .is_some_and(|(searched, _)| *searched == query)
+        {
+            return;
+        }
+        self._search_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(search::DEBOUNCE_MS))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                if let Some(backend) = &this.backend {
+                    backend.search_threads(query);
+                }
+            });
+        }));
+    }
+
+    /// The threads to list for their messages under the current search.
+    fn found_in_messages(&self, query: &str) -> Vec<&ThreadShell> {
+        match (&self.message_search, search::server_query(query)) {
+            (Some((searched, matches)), Some(current)) if *searched == current => {
+                search::message_matches(&self.shell, query, matches)
+                    .into_iter()
+                    .map(|(thread, _)| thread)
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn shelves_shown(&self, query: &str) -> Shelves {
         if query.trim().is_empty() {
             self.shelves
@@ -1185,11 +1241,19 @@ impl Workspace {
             |shelves| &mut shelves.settled,
             cx,
         );
+        let found = self.found_in_messages(&query);
+        let found = (!found.is_empty()).then(|| {
+            SidebarGroup::new("In messages").child(
+                SidebarMenu::new()
+                    .children(found.into_iter().map(|thread| self.thread_item(thread, cx))),
+            )
+        });
         pinned
             .into_iter()
             .chain(self.project_groups(cx))
             .chain(snoozed)
             .chain(settled)
+            .chain(found)
             .collect()
     }
 
