@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
+use crate::pull_request::ThreadPullRequestLink;
 
 /// Streams [`ShellStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
@@ -147,6 +148,10 @@ pub struct ThreadShell {
     /// project's folder.
     #[serde(default)]
     pub worktree_path: Option<String>,
+    /// The pull requests linked to the thread. Absent on a server that does
+    /// not link any.
+    #[serde(default)]
+    pub pull_requests: Vec<ThreadPullRequestLink>,
     /// Whether the thread was settled or kept active by hand or by a rule,
     /// rather than left to the default.
     #[serde(default)]

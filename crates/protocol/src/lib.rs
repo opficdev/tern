@@ -11,6 +11,7 @@ pub mod diff;
 pub mod filesystem;
 pub mod ids;
 pub mod project;
+pub mod pull_request;
 pub mod rpc;
 pub mod search;
 pub mod server;
