@@ -17,7 +17,8 @@ use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Shell, ThreadActivity, archive, command, matches_query, new_thread, pairing, project,
+    Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
+    pairing, project,
 };
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
@@ -67,6 +68,8 @@ pub struct Workspace {
     backend: Option<Backend>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
+    /// Whether the sidebar lists the settled threads.
+    show_settled: bool,
     /// The session token of the server followed, if any.
     token: Option<String>,
     _follow_backend: Option<Task<()>>,
@@ -142,6 +145,7 @@ impl Workspace {
             thread_view,
             backend: None,
             sidebar_hidden: false,
+            show_settled: false,
             token: None,
             _follow_backend: None,
             _thread_view_events: thread_view_events,
@@ -628,7 +632,8 @@ impl Workspace {
         }
         let query = self.search.read(cx).value();
         let searching = !query.trim().is_empty();
-        (searching && self.shell.sidebar_order(&query).is_empty()).then_some("No thread matches.")
+        (searching && self.shell.sidebar_order(&query, true).is_empty())
+            .then_some("No thread matches.")
     }
 
     /// Switches the sidebar between the thread list and the archive.
@@ -746,7 +751,11 @@ impl Workspace {
     /// Opens the thread `step` places from the selected one in the sidebar.
     fn step_thread(&mut self, step: isize, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
-        if let Some(thread) = self.shell.step_thread(self.selected.as_ref(), step, &query) {
+        let settled = self.settled_shown(&query);
+        if let Some(thread) = self
+            .shell
+            .step_thread(self.selected.as_ref(), step, &query, settled)
+        {
             self.select(Some(thread), cx);
         }
     }
@@ -876,6 +885,12 @@ impl Workspace {
         }
     }
 
+    /// Whether the sidebar lists the settled threads: when the user opened
+    /// them, or while searching, since settled threads stay searchable.
+    fn settled_shown(&self, query: &str) -> bool {
+        self.show_settled || !query.trim().is_empty()
+    }
+
     fn thread_item(&self, thread: &ThreadShell, cx: &mut Context<Self>) -> SidebarMenuItem {
         let id = thread.id.clone();
         let (menu_id, title, workspace) = (
@@ -884,6 +899,7 @@ impl Workspace {
             cx.weak_entity(),
         );
         let pinned = thread.pinned_at.is_some();
+        let settled = is_settled(thread);
         let item = SidebarMenuItem::new(thread.title.clone())
             .active(self.selected.as_ref() == Some(&thread.id))
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
@@ -911,7 +927,17 @@ impl Workspace {
                         dispatch(&workspace, command::pin_thread(id), cx)
                     })
                 };
-                menu.item(pin)
+                let settle = if settled {
+                    action("Unsettle", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::unsettle_thread(id), cx)
+                    })
+                } else {
+                    action("Settle", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::settle_thread(id), cx)
+                    })
+                };
+                menu.when(!settled, |menu| menu.item(pin))
+                    .item(settle)
                     .item(action("Mark as unread", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::mark_unread(id), cx)
                     }))
@@ -1063,7 +1089,61 @@ impl Workspace {
                 ),
             )
         });
-        pinned.into_iter().chain(self.project_groups(cx)).collect()
+        let settled = self.settled_group(&query, cx);
+        pinned
+            .into_iter()
+            .chain(self.project_groups(cx))
+            .chain(settled)
+            .collect()
+    }
+
+    /// The settled threads, below the projects. They stay out of the way
+    /// until the user opens them, or a search matches them.
+    fn settled_group(
+        &self,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<SidebarGroup<SidebarMenu>> {
+        let threads: Vec<_> = self
+            .shell
+            .settled_threads()
+            .into_iter()
+            .filter(|thread| matches_query(&thread.title, query))
+            .collect();
+        if threads.is_empty() {
+            return None;
+        }
+        let searching = !query.trim().is_empty();
+        let shown = self.settled_shown(query);
+        let count = threads.len();
+        let workspace = cx.weak_entity();
+        let mut group = SidebarGroup::new(format!("Settled ({count})"));
+        // While searching, matches always show, so there is nothing to toggle.
+        if !searching {
+            group = group.suffix(move |_, _| {
+                let workspace = workspace.clone();
+                Button::new("toggle-settled")
+                    .ghost()
+                    .xsmall()
+                    .label(if shown { "Hide" } else { "Show" })
+                    .on_click(move |_, _, cx| {
+                        // The workspace outlives its sidebar.
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.show_settled = !this.show_settled;
+                            cx.notify();
+                        });
+                    })
+            });
+        }
+        let items: Vec<_> = if shown {
+            threads
+                .into_iter()
+                .map(|thread| self.thread_item(thread, cx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some(group.child(SidebarMenu::new().children(items)))
     }
 
     fn project_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {

@@ -127,6 +127,19 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Marks a thread done for now. A new message makes it active again.
+    #[serde(rename = "thread.settle", rename_all = "camelCase")]
+    ThreadSettle {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
+    /// Brings a settled thread back.
+    #[serde(rename = "thread.unsettle", rename_all = "camelCase")]
+    ThreadUnsettle {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        reason: UnsettleReason,
+    },
     /// Lets a queue held after a stop go on.
     #[serde(rename = "queue.resume", rename_all = "camelCase")]
     QueueResume {
@@ -161,6 +174,13 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         answers: Option<BTreeMap<String, UserInputAnswer>>,
     },
+}
+
+/// Who brought a thread back from Settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnsettleReason {
+    User,
 }
 
 /// Where a fork takes the conversation up to.

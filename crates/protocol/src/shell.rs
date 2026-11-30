@@ -140,6 +140,13 @@ pub struct ThreadShell {
     /// Orders pinned threads that were arranged by hand.
     #[serde(default)]
     pub pin_order_key: Option<String>,
+    /// Whether the thread was settled or kept active by hand or by a rule,
+    /// rather than left to the default.
+    #[serde(default)]
+    pub settled_override: Option<SettledOverride>,
+    /// When it was settled, if it is.
+    #[serde(default)]
+    pub settled_at: Option<String>,
     /// When the latest run ended, if it has.
     #[serde(default)]
     pub latest_run_completed_at: Option<String>,
@@ -155,6 +162,17 @@ pub struct ThreadShell {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ModelSelection(pub Value);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettledOverride {
+    /// Done for now: listed under Settled until a new message wakes it.
+    Settled,
+    /// Brought back from Settled.
+    Active,
+    #[serde(other)]
+    Unknown,
+}
 
 /// How a thread relates to the thread it came from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

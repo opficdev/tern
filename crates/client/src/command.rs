@@ -103,6 +103,21 @@ pub fn mark_unread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn settle_thread(thread: ThreadId) -> Command {
+    Command::ThreadSettle {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
+pub fn unsettle_thread(thread: ThreadId) -> Command {
+    Command::ThreadUnsettle {
+        command_id: new_id(),
+        thread_id: thread,
+        reason: tern_protocol::command::UnsettleReason::User,
+    }
+}
+
 pub fn unarchive_thread(thread: ThreadId) -> Command {
     Command::ThreadUnarchive {
         command_id: new_id(),

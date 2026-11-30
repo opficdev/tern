@@ -4,8 +4,13 @@
 
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::shell::{
-    ProjectShell, ShellStreamItem, ShellThreadStatus, ThreadLocation, ThreadShell,
+    ProjectShell, SettledOverride, ShellStreamItem, ShellThreadStatus, ThreadLocation, ThreadShell,
 };
+
+/// Whether the thread is done for now, which lists it under Settled.
+pub fn is_settled(thread: &ThreadShell) -> bool {
+    thread.settled_override == Some(SettledOverride::Settled)
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shell {
@@ -94,6 +99,7 @@ impl Shell {
                 &thread.project_id == project
                     && thread.lineage.is_listed()
                     && thread.pinned_at.is_none()
+                    && !is_settled(thread)
             })
             .collect();
         // The timestamps are UTC in one fixed-width format, so text order is time order.
@@ -110,7 +116,9 @@ impl Shell {
         let (mut keyed, mut keyless): (Vec<&ThreadShell>, Vec<&ThreadShell>) = self
             .threads
             .iter()
-            .filter(|thread| thread.lineage.is_listed() && thread.pinned_at.is_some())
+            .filter(|thread| {
+                thread.lineage.is_listed() && thread.pinned_at.is_some() && !is_settled(thread)
+            })
             .partition(|thread| thread.pin_order_key.is_some());
         keyed.sort_by(|a, b| (&a.pin_order_key, &a.id).cmp(&(&b.pin_order_key, &b.id)));
         // The timestamps are UTC in one fixed-width format, so text order is time order.
@@ -123,15 +131,40 @@ impl Shell {
         keyed
     }
 
+    /// The settled threads of every project, most recently settled first.
+    /// A settled thread leaves Pinned and its project for them, as upstream's
+    /// `resolveSidebarThreadSection` places it.
+    pub fn settled_threads(&self) -> Vec<&ThreadShell> {
+        let mut threads: Vec<&ThreadShell> = self
+            .threads
+            .iter()
+            .filter(|thread| thread.lineage.is_listed() && is_settled(thread))
+            .collect();
+        // The timestamps are UTC in one fixed-width format, so text order is time order.
+        threads.sort_by(|a, b| {
+            b.settled_at
+                .cmp(&a.settled_at)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+        });
+        threads
+    }
+
     /// The threads in the order the sidebar lists them: pinned, then each
-    /// project's, keeping those whose title matches `query`.
-    pub fn sidebar_order(&self, query: &str) -> Vec<&ThreadShell> {
+    /// project's, then, when `settled` is shown, the settled ones, keeping
+    /// those whose title matches `query`.
+    pub fn sidebar_order(&self, query: &str, settled: bool) -> Vec<&ThreadShell> {
         self.pinned_threads()
             .into_iter()
             .chain(
                 self.projects
                     .iter()
                     .flat_map(|project| self.listed_threads(&project.id)),
+            )
+            .chain(
+                settled
+                    .then(|| self.settled_threads())
+                    .into_iter()
+                    .flatten(),
             )
             .filter(|thread| matches_query(&thread.title, query))
             .collect()
@@ -144,8 +177,9 @@ impl Shell {
         current: Option<&ThreadId>,
         step: isize,
         query: &str,
+        settled: bool,
     ) -> Option<ThreadId> {
-        let order = self.sidebar_order(query);
+        let order = self.sidebar_order(query, settled);
         let last = order.len().checked_sub(1)?;
         let index = match current.and_then(|id| order.iter().position(|thread| &thread.id == id)) {
             Some(index) => index.saturating_add_signed(step).min(last),
@@ -385,22 +419,62 @@ mod tests {
         let (first, second) = (shell.threads[0].id.clone(), shell.threads[1].id.clone());
 
         // The newest is listed first.
-        assert_eq!(shell.step_thread(None, 1, ""), Some(second.clone()));
-        assert_eq!(shell.step_thread(None, -1, ""), Some(first.clone()));
-        assert_eq!(shell.step_thread(Some(&second), 1, ""), Some(first.clone()));
-        // It stops at the ends.
-        assert_eq!(shell.step_thread(Some(&first), 1, ""), Some(first.clone()));
+        assert_eq!(shell.step_thread(None, 1, "", false), Some(second.clone()));
+        assert_eq!(shell.step_thread(None, -1, "", false), Some(first.clone()));
         assert_eq!(
-            shell.step_thread(Some(&second), -1, ""),
+            shell.step_thread(Some(&second), 1, "", false),
+            Some(first.clone())
+        );
+        // It stops at the ends.
+        assert_eq!(
+            shell.step_thread(Some(&first), 1, "", false),
+            Some(first.clone())
+        );
+        assert_eq!(
+            shell.step_thread(Some(&second), -1, "", false),
             Some(second.clone())
         );
 
         // A pinned thread comes first.
         shell.threads[0].pinned_at = Some("2026-11-30T03:00:00.000Z".into());
-        assert_eq!(shell.step_thread(None, 1, ""), Some(first.clone()));
+        assert_eq!(shell.step_thread(None, 1, "", false), Some(first.clone()));
         // A search narrows the order.
-        assert_eq!(shell.step_thread(None, 1, "second"), Some(second));
-        assert_eq!(shell.step_thread(None, 1, "nothing"), None);
+        assert_eq!(shell.step_thread(None, 1, "second", false), Some(second));
+        assert_eq!(shell.step_thread(None, 1, "nothing", false), None);
+    }
+
+    #[test]
+    fn a_settled_thread_leaves_pinned_and_its_project_for_settled() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let project = shell.projects[0].id.clone();
+        let (first, second) = (shell.threads[0].id.clone(), shell.threads[1].id.clone());
+        shell.threads[0].pinned_at = Some("2026-11-30T01:00:00.000Z".into());
+        for thread in &mut shell.threads {
+            thread.settled_override = Some(SettledOverride::Settled);
+        }
+        shell.threads[0].settled_at = Some("2026-11-30T01:00:00.000Z".into());
+        shell.threads[1].settled_at = Some("2026-11-30T02:00:00.000Z".into());
+        assert!(shell.pinned_threads().is_empty());
+        assert!(shell.listed_threads(&project).is_empty());
+        let ids = |threads: Vec<&ThreadShell>| {
+            threads
+                .into_iter()
+                .map(|thread| thread.id.clone())
+                .collect::<Vec<_>>()
+        };
+        // The most recently settled comes first.
+        assert_eq!(
+            ids(shell.settled_threads()),
+            [second.clone(), first.clone()]
+        );
+        // Hidden, they are left out of the order; shown, they come last.
+        assert!(shell.sidebar_order("", false).is_empty());
+        assert_eq!(ids(shell.sidebar_order("", true)), [second, first.clone()]);
+
+        // Brought back, a thread returns to where it was.
+        shell.threads[0].settled_override = Some(SettledOverride::Active);
+        assert_eq!(ids(shell.pinned_threads()), [first]);
     }
 
     #[test]
