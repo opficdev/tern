@@ -40,6 +40,14 @@ pub fn save(endpoint: &Endpoint) -> std::io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
+/// Forgets the saved server if it holds `token`, so a refused token from
+/// `TERN_TOKEN` leaves a saved one alone.
+pub fn forget_token(token: &str) {
+    if load().is_some_and(|saved| saved.bearer_token == token) {
+        forget();
+    }
+}
+
 pub fn forget() {
     if let Some(path) = path() {
         // Nothing saved is as good as forgotten.

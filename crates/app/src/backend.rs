@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use tern_client::{Connection, Endpoint, RpcError, Subscription};
+use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::attachments::{
     ImageUpload, PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments,
 };
@@ -35,6 +35,9 @@ pub enum ConnectionStatus {
     Connected,
     /// The connection is down, with the reason. The backend keeps retrying.
     Disconnected(String),
+    /// The server refused the session token. Retrying would not help, so the
+    /// backend stops.
+    Unauthorized,
 }
 
 #[derive(Debug)]
@@ -163,7 +166,14 @@ async fn run(
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
-        let reason = session(endpoint, events, requests, &mut open).await;
+        let reason = match Connection::connect(endpoint).await {
+            Ok(connection) => session(connection, events, requests, &mut open).await,
+            Err(ConnectError::Refused { status: 401, .. }) => {
+                let _ = events.send(Event::Status(ConnectionStatus::Unauthorized));
+                return;
+            }
+            Err(error) => error.to_string(),
+        };
         let _ = events.send(Event::Status(ConnectionStatus::Disconnected(reason)));
         tokio::time::sleep(RETRY_DELAY).await;
     }
@@ -172,15 +182,11 @@ async fn run(
 /// Follows the shell and the open thread over one connection and returns why
 /// it ended.
 async fn session(
-    endpoint: &Endpoint,
+    connection: Connection,
     events: &mpsc::UnboundedSender<Event>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     open: &mut Option<ThreadId>,
 ) -> String {
-    let connection = match Connection::connect(endpoint).await {
-        Ok(connection) => connection,
-        Err(error) => return error.to_string(),
-    };
     // Each session starts from full snapshots, which replace what the UI
     // holds, so nothing has to be resumed after a reconnect.
     let input = SubscribeShellInput {

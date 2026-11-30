@@ -65,6 +65,8 @@ pub struct Workspace {
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
+    /// The session token of the server followed, if any.
+    token: Option<String>,
     _follow_backend: Option<Task<()>>,
     /// The connect form, shown while no server is connected.
     pair_server: Entity<InputState>,
@@ -136,6 +138,7 @@ impl Workspace {
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
             backend: None,
+            token: None,
             _follow_backend: None,
             _thread_view_events: thread_view_events,
         };
@@ -148,6 +151,7 @@ impl Workspace {
     /// Starts following `endpoint`'s server, in place of any other.
     fn connect(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) {
         self.disconnect(cx);
+        self.token = Some(endpoint.bearer_token.clone());
         let (backend, mut events) = Backend::start(endpoint);
         self._follow_backend = Some(cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -167,6 +171,7 @@ impl Workspace {
     fn disconnect(&mut self, cx: &mut Context<Self>) {
         // Dropping the backend and its events stops its thread.
         self.backend = None;
+        self.token = None;
         self._follow_backend = None;
         self.status = None;
         self.shell = Shell::default();
@@ -255,6 +260,15 @@ impl Workspace {
 
     fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
+            Event::Status(ConnectionStatus::Unauthorized) => {
+                // The token will not work again: show the form to pair anew.
+                if let Some(token) = self.token.take() {
+                    saved::forget_token(&token);
+                }
+                self.disconnect(cx);
+                self.pair_error =
+                    Some("The server no longer accepts this session. Pair again.".into());
+            }
             Event::Status(status) => {
                 // The next connection sends the open thread again from a snapshot.
                 if status == ConnectionStatus::Connecting {
@@ -823,6 +837,7 @@ impl Workspace {
             Some(ConnectionStatus::Disconnected(reason)) => {
                 format!("Disconnected, retrying. {reason}").into()
             }
+            Some(ConnectionStatus::Unauthorized) => "Not connected".into(),
         }
     }
 
