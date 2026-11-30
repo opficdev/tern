@@ -1,5 +1,6 @@
 //! The screen of the device a thread has open, in a tab of the panel beside
-//! the conversation: it turns with the device's screen and takes touches.
+//! the conversation: it turns with the device's screen, follows a foldable as
+//! it folds, and takes touches.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -9,11 +10,14 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::device::{
-    Orientation, ScreenConfig, TouchPhase, home_message, orientation_message, touch_message,
+    Fold, Orientation, ScreenConfig, TouchPhase, fit, hinge_message, home_message,
+    orientation_message, touch_message,
 };
 
-/// The width the picture takes in the panel.
+/// The width the picture takes before the panel has been measured.
 const PICTURE_WIDTH: f32 = 320.;
+/// The space kept around the picture.
+const PICTURE_MARGIN: f32 = 16.;
 
 /// Asks the workspace to send a helper message to the device.
 pub struct DeviceInput(pub Vec<u8>);
@@ -26,6 +30,8 @@ pub struct DevicePanel {
     status: Option<SharedString>,
     #[cfg(target_os = "macos")]
     frame: Option<crate::device_video::Frame>,
+    /// The space the picture can take, as last laid out.
+    area: Rc<Cell<gpui_kit::Size<Pixels>>>,
     /// Where the picture was last drawn, to place touches in it.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     touching: bool,
@@ -39,6 +45,7 @@ impl DevicePanel {
             status: None,
             #[cfg(target_os = "macos")]
             frame: None,
+            area: Rc::default(),
             bounds: Rc::default(),
             touching: false,
         }
@@ -50,6 +57,16 @@ impl DevicePanel {
     }
 
     pub fn set_screen(&mut self, screen: ScreenConfig, cx: &mut Context<Self>) {
+        // A fold shows the other screen: the last picture of this one would
+        // be stale there.
+        #[cfg(target_os = "macos")]
+        if self
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.feed != screen.feed())
+        {
+            self.frame = None;
+        }
         self.screen = Some(screen);
         cx.notify();
     }
@@ -61,9 +78,34 @@ impl DevicePanel {
 
     #[cfg(target_os = "macos")]
     pub fn set_frame(&mut self, frame: crate::device_video::Frame, cx: &mut Context<Self>) {
+        // A frame sent before a fold is from the screen that went dark.
+        if self
+            .screen
+            .as_ref()
+            .is_some_and(|screen| screen.feed() != frame.feed)
+        {
+            return;
+        }
         self.frame = Some(frame);
         self.status = None;
         cx.notify();
+    }
+
+    /// The width over the height of the picture, and how far it is turned
+    /// from the frames the hub sends: by the picture on screen when there is
+    /// one, else by the hub's report.
+    fn picture_shape(&self) -> (f32, i32) {
+        #[cfg(target_os = "macos")]
+        if let Some(frame) = &self.frame {
+            let (width, height) = frame.size();
+            if height > 0. {
+                return (width / height, frame.degrees);
+            }
+        }
+        match &self.screen {
+            Some(screen) => (screen.aspect(), screen.rotation()),
+            None => (9. / 19.5, 0),
+        }
     }
 
     /// Sends a touch at `position`, in window coordinates, when it falls on
@@ -80,14 +122,15 @@ impl DevicePanel {
         let y = (position.y - bounds.origin.y) / bounds.size.height;
         let inside = (0. ..=1.).contains(&x) && (0. ..=1.).contains(&y);
         match phase {
-            TouchPhase::Begin if !inside => return,
+            TouchPhase::Begin if !inside || !screen.takes_touches() => return,
             TouchPhase::Begin => self.touching = true,
             TouchPhase::Move if !self.touching => return,
             TouchPhase::End if !self.touching => return,
             TouchPhase::End => self.touching = false,
             TouchPhase::Move => {}
         }
-        cx.emit(DeviceInput(touch_message(screen.rotation(), phase, x, y)));
+        let (_, degrees) = self.picture_shape();
+        cx.emit(DeviceInput(touch_message(degrees, phase, x, y)));
     }
 
     /// Turns the device a quarter from the way its screen is drawn, which
@@ -101,28 +144,36 @@ impl DevicePanel {
         cx.emit(DeviceInput(orientation_message(current.turned())));
     }
 
+    /// Opens a closed foldable, or closes an open one.
+    fn fold(&mut self, cx: &mut Context<Self>) {
+        if let Some(fold) = self.screen.as_ref().and_then(ScreenConfig::fold) {
+            cx.emit(DeviceInput(hinge_message(fold.toggled_angle())));
+        }
+    }
+
     fn picture(&self, cx: &mut Context<Self>) -> AnyElement {
-        let aspect = self
-            .screen
-            .as_ref()
-            .map(ScreenConfig::aspect)
-            .unwrap_or(9. / 19.5);
-        let (width, height) = (px(PICTURE_WIDTH), px(PICTURE_WIDTH / aspect));
+        let (aspect, _) = self.picture_shape();
+        let area = self.area.get();
+        let (width, height) = if area.width > px(0.) && area.height > px(0.) {
+            fit(
+                aspect,
+                f32::from(area.width) - 2. * PICTURE_MARGIN,
+                f32::from(area.height) - 2. * PICTURE_MARGIN,
+            )
+        } else {
+            (PICTURE_WIDTH, PICTURE_WIDTH / aspect)
+        };
         let bounds = self.bounds.clone();
         let theme = cx.theme();
+        let placeholder = theme.muted;
         let frame = div()
             .id("device-picture")
             .relative()
-            .w(width)
-            .h(height)
+            .w(px(width))
+            .h(px(height))
             .rounded_md()
             .overflow_hidden()
-            .bg(theme.muted)
-            .child(
-                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
+            .bg(placeholder)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -140,9 +191,21 @@ impl DevicePanel {
             );
         #[cfg(target_os = "macos")]
         let frame = frame.when_some(self.frame.clone(), |this, picture| {
-            this.child(surface(picture.0).size_full().object_fit(ObjectFit::Fill))
+            this.child(
+                surface(picture.buffer)
+                    .size_full()
+                    .object_fit(ObjectFit::Fill),
+            )
         });
-        frame.into_any_element()
+        frame
+            .child(
+                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .into_any_element()
     }
 }
 
@@ -150,11 +213,14 @@ impl Render for DevicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (theme, t) = (cx.theme(), crate::l10n::t(cx));
         let shown = self.screen.as_ref().map(ScreenConfig::shown);
+        let fold = self.screen.as_ref().and_then(ScreenConfig::fold);
         let detail = match (&self.status, shown) {
             (Some(status), _) => status.clone(),
             (None, Some(Orientation::Portrait)) | (None, None) => SharedString::default(),
             (None, Some(orientation)) => orientation.key().replace('_', " ").into(),
         };
+        let area = self.area.clone();
+        let panel = cx.entity_id();
         v_flex()
             .size_full()
             .child(
@@ -180,6 +246,18 @@ impl Render for DevicePanel {
                                 )
                             }),
                     )
+                    .when_some(fold, |this, fold| {
+                        this.child(
+                            Button::new("device-fold")
+                                .ghost()
+                                .xsmall()
+                                .label(match fold {
+                                    Fold::Closed => t.unfold,
+                                    Fold::Open => t.fold,
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
+                        )
+                    })
                     .child(
                         Button::new("device-home")
                             .ghost()
@@ -199,11 +277,28 @@ impl Render for DevicePanel {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .p_4()
                     .flex()
+                    .items_center()
                     .justify_center()
+                    // Measures the space so the picture fits it; a new size
+                    // lays out the panel again, and nothing else.
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                if area.replace(bounds.size) != bounds.size {
+                                    cx.notify(panel);
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .child(self.picture(cx)),
             )
     }

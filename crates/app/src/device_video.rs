@@ -31,20 +31,36 @@ use objc2_video_toolbox::{
     VTDecompressionSession, VTPixelRotationSession, VTSession, VTSessionSetProperty,
     kVTPixelRotationPropertyKey_Rotation, kVTRotation_180, kVTRotation_CCW90, kVTRotation_CW90,
 };
-use tern_client::device::{DecoderConfig, decoder_config};
+use tern_client::device::{DecoderConfig, Feed, decoder_config};
 
-/// A decoded frame. CoreVideo buffers are reference counted and safe to hand
-/// between threads.
+/// A decoded frame, with the stream it came from and how far it was turned.
+/// CoreVideo buffers are reference counted and safe to hand between threads.
 #[derive(Clone)]
-pub struct Frame(pub CFRetained<CVPixelBuffer>);
+pub struct Frame {
+    pub buffer: CFRetained<CVPixelBuffer>,
+    pub feed: Feed,
+    /// Degrees clockwise the picture was turned from the frame the hub sent.
+    pub degrees: i32,
+}
+
+impl Frame {
+    /// Its width and height in pixels, as it is drawn.
+    pub fn size(&self) -> (f32, f32) {
+        (
+            CVPixelBufferGetWidth(&self.buffer) as f32,
+            CVPixelBufferGetHeight(&self.buffer) as f32,
+        )
+    }
+}
 
 impl std::fmt::Debug for Frame {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (width, height) = (
-            CVPixelBufferGetWidth(&self.0),
-            CVPixelBufferGetHeight(&self.0),
-        );
-        write!(f, "Frame({width}x{height})")
+        let (width, height) = self.size();
+        write!(
+            f,
+            "Frame({width}x{height}, {:?}, {}°)",
+            self.feed, self.degrees
+        )
     }
 }
 
@@ -55,9 +71,9 @@ unsafe impl Send for Frame {}
 pub struct Decoder {
     session: CFRetained<VTDecompressionSession>,
     format: CFRetained<CMFormatDescription>,
-    /// Where the output callback leaves the latest frame. Boxed so its
+    /// Where the output callback leaves the latest picture. Boxed so its
     /// address stays put for the callback.
-    output: Box<Mutex<Option<Frame>>>,
+    output: Box<Mutex<Option<CFRetained<CVPixelBuffer>>>>,
 }
 
 // SAFETY: a decompression session may be used from one thread at a time,
@@ -70,10 +86,11 @@ impl Decoder {
     pub fn new(avcc: &[u8]) -> Option<Self> {
         let config = decoder_config(avcc)?;
         let format = format_description(&config)?;
-        let output: Box<Mutex<Option<Frame>>> = Box::new(Mutex::new(None));
+        let output: Box<Mutex<Option<CFRetained<CVPixelBuffer>>>> = Box::new(Mutex::new(None));
         let callback = VTDecompressionOutputCallbackRecord {
             decompressionOutputCallback: Some(on_output),
-            decompressionOutputRefCon: (&*output as *const Mutex<Option<Frame>>) as *mut c_void,
+            decompressionOutputRefCon: (&*output as *const Mutex<Option<CFRetained<CVPixelBuffer>>>)
+                as *mut c_void,
         };
         let attributes = surface_attributes();
         let mut session: *mut VTDecompressionSession = ptr::null_mut();
@@ -101,8 +118,9 @@ impl Decoder {
         })
     }
 
-    /// Decodes one AVCC frame, and returns the picture when it makes one.
-    pub fn decode(&mut self, frame: &[u8]) -> Option<Frame> {
+    /// Decodes one AVCC frame from `feed`, and returns the picture when it
+    /// makes one.
+    pub fn decode(&mut self, frame: &[u8], feed: Feed) -> Option<Frame> {
         let mut block: *mut CMBlockBuffer = ptr::null_mut();
         // SAFETY: the block points at `frame` without owning it, and the
         // decode below is synchronous, so the bytes outlive it.
@@ -154,7 +172,12 @@ impl Decoder {
         if status != 0 {
             return None;
         }
-        self.output.lock().ok()?.take()
+        let buffer = self.output.lock().ok()?.take()?;
+        Some(Frame {
+            buffer,
+            feed,
+            degrees: 0,
+        })
     }
 }
 
@@ -178,12 +201,12 @@ unsafe extern "C-unwind" fn on_output(
         return;
     }
     // SAFETY: the refcon is the decoder's output slot, alive while the session is.
-    let output = unsafe { &*(refcon as *const Mutex<Option<Frame>>) };
+    let output = unsafe { &*(refcon as *const Mutex<Option<CFRetained<CVPixelBuffer>>>) };
     // SAFETY: VideoToolbox passes a valid pixel buffer it keeps until the
     // callback returns; retaining keeps it beyond.
     let buffer = unsafe { CFRetained::retain(NonNull::new_unchecked(image as *mut CVPixelBuffer)) };
     if let Ok(mut slot) = output.lock() {
-        *slot = Some(Frame(buffer));
+        *slot = Some(buffer);
     }
 }
 
@@ -259,7 +282,10 @@ impl Rotator {
     /// `frame` turned `degrees` clockwise: 0, 90, -90 or 180.
     pub fn rotate(&mut self, frame: &Frame, degrees: i32) -> Option<Frame> {
         if degrees == 0 {
-            return Some(frame.clone());
+            return Some(Frame {
+                degrees: 0,
+                ..frame.clone()
+            });
         }
         if degrees != self.degrees {
             // SAFETY: the constants are VideoToolbox's rotation values.
@@ -285,8 +311,8 @@ impl Rotator {
             self.degrees = degrees;
         }
         let (width, height) = (
-            CVPixelBufferGetWidth(&frame.0),
-            CVPixelBufferGetHeight(&frame.0),
+            CVPixelBufferGetWidth(&frame.buffer),
+            CVPixelBufferGetHeight(&frame.buffer),
         );
         let (width, height) = if degrees == 180 {
             (width, height)
@@ -312,8 +338,12 @@ impl Rotator {
         // SAFETY: a successful create returned a retained buffer.
         let output = unsafe { CFRetained::from_raw(NonNull::new(output)?) };
         // SAFETY: both buffers are valid and sized for the turn.
-        let status = unsafe { self.session.rotate_image(&frame.0, &output) };
-        (status == 0).then_some(Frame(output))
+        let status = unsafe { self.session.rotate_image(&frame.buffer, &output) };
+        (status == 0).then_some(Frame {
+            buffer: output,
+            feed: frame.feed,
+            degrees,
+        })
     }
 }
 

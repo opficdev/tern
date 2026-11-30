@@ -364,6 +364,8 @@ pub struct Strings {
     pub cut_short: &'static str,
     pub home: &'static str,
     pub rotate: &'static str,
+    pub fold: &'static str,
+    pub unfold: &'static str,
 
     // Notifications.
     pub thread_completed: &'static str,
@@ -833,6 +835,8 @@ pub static EN: Strings = Strings {
     cut_short: "cut short by the server",
     home: "Home",
     rotate: "Rotate",
+    fold: "Fold",
+    unfold: "Unfold",
 
     thread_completed: "Thread completed",
     approval_needed: "Approval needed",
@@ -1377,6 +1381,8 @@ pub static KO: Strings = Strings {
     cut_short: "서버가 일부만 보냄",
     home: "홈",
     rotate: "회전",
+    fold: "접기",
+    unfold: "펼치기",
 
     thread_completed: "스레드 완료",
     approval_needed: "승인 필요",

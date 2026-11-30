@@ -1,15 +1,19 @@
-//! Follows one device through the server's hub: its video on a thread of its
+//! Follows one device through the server's hub: its video on threads of its
 //! own, and its helper socket for screen changes and input.
+//!
+//! A device that folds is read one stream per screen, and the one the hinge
+//! turns on is shown, so a fold switches the picture at once.
 
 use std::io::Read;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc as sync_mpsc};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tern_client::Endpoint;
 use tern_client::device::{
-    AvccChunk, AvccDemuxer, HelperMessage, HubUrls, hub_urls, read_helper_message,
+    AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, Turns, hub_urls,
+    read_helper_message,
 };
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -21,17 +25,30 @@ use crate::backend::Event;
 use crate::device_video::{Decoder, Rotator};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+/// How long the video waits for the hub to say whether the device folds
+/// before it reads the main stream. The hub says so within a moment.
+const FEEDS_WAIT: Duration = Duration::from_secs(2);
 
-/// A device being followed. Dropping it stops both halves.
+/// What the helper socket learns and the video threads read.
+#[derive(Default)]
+struct Shared {
+    stop: AtomicBool,
+    /// The stream whose frames are shown: the main one until the hub says.
+    shown: Mutex<Option<Feed>>,
+    /// How far each stream's frames turn.
+    turns: Mutex<Turns>,
+}
+
+/// A device being followed. Dropping it stops every part.
 pub struct DeviceStream {
-    stop: Arc<AtomicBool>,
+    shared: Arc<Shared>,
     input: mpsc::UnboundedSender<Vec<u8>>,
     helper: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for DeviceStream {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Relaxed);
         self.helper.abort();
     }
 }
@@ -46,24 +63,30 @@ impl DeviceStream {
     ) -> Self {
         let urls = hub_urls(&endpoint.origin, base_path, &device);
         let token = endpoint.bearer_token.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        // How far to turn frames, kept current by the helper socket.
-        let rotation = Arc::new(AtomicI32::new(0));
+        let shared = Arc::new(Shared::default());
+        let (planner, plans) = sync_mpsc::channel();
         {
-            let (urls, token, stop, rotation, events, device) = (
+            let (urls, token, shared, events, device) = (
                 urls.clone(),
                 token.clone(),
-                stop.clone(),
-                rotation.clone(),
+                shared.clone(),
                 events.clone(),
                 device.clone(),
             );
-            std::thread::spawn(move || video(&urls, &token, &stop, &rotation, &events, &device));
+            std::thread::spawn(move || videos(urls, token, shared, plans, events, device));
         }
         let (input, inputs) = mpsc::unbounded_channel();
-        let helper = tokio::spawn(helper(urls, token, rotation, events, device, inputs));
+        let helper = tokio::spawn(helper(
+            urls,
+            token,
+            shared.clone(),
+            planner,
+            events,
+            device,
+            inputs,
+        ));
         Self {
-            stop,
+            shared,
             input,
             helper,
         }
@@ -75,23 +98,72 @@ impl DeviceStream {
     }
 }
 
-/// Reads the video until stopped, reconnecting when the stream ends.
+/// Runs a reader for each stream the hub has for the device, and replaces
+/// them when that changes, until the device is no longer followed.
+fn videos(
+    urls: HubUrls,
+    token: String,
+    shared: Arc<Shared>,
+    plans: sync_mpsc::Receiver<Vec<Feed>>,
+    events: mpsc::UnboundedSender<Event>,
+    device: String,
+) {
+    let mut plan = match plans.recv_timeout(FEEDS_WAIT) {
+        Ok(plan) => plan,
+        Err(sync_mpsc::RecvTimeoutError::Timeout) => vec![Feed::Main],
+        Err(sync_mpsc::RecvTimeoutError::Disconnected) => return,
+    };
+    loop {
+        let readers: Vec<Arc<AtomicBool>> = plan
+            .iter()
+            .map(|&feed| {
+                let stop = Arc::new(AtomicBool::new(false));
+                let (url, token, shared, events, device, own) = (
+                    urls.feed(feed),
+                    token.clone(),
+                    shared.clone(),
+                    events.clone(),
+                    device.clone(),
+                    stop.clone(),
+                );
+                std::thread::spawn(move || {
+                    video(&url, feed, &token, &own, &shared, &events, &device)
+                });
+                stop
+            })
+            .collect();
+        // The helper sends a plan only when it changes, and goes away with
+        // the stream.
+        let next = plans.recv().ok();
+        for reader in readers {
+            reader.store(true, Ordering::Relaxed);
+        }
+        match next {
+            Some(next) if !shared.stop.load(Ordering::Relaxed) => plan = next,
+            _ => return,
+        }
+    }
+}
+
+/// Reads one stream until stopped, reconnecting when it ends.
 fn video(
-    urls: &HubUrls,
+    url: &str,
+    feed: Feed,
     token: &str,
-    stop: &AtomicBool,
-    rotation: &AtomicI32,
+    own: &AtomicBool,
+    shared: &Shared,
     events: &mpsc::UnboundedSender<Event>,
     device: &str,
 ) {
+    let stopped = || own.load(Ordering::Relaxed) || shared.stop.load(Ordering::Relaxed);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .build()
         .into();
     let mut rotator = Rotator::new();
-    while !stop.load(Ordering::Relaxed) {
+    while !stopped() {
         let response = agent
-            .get(&urls.video)
+            .get(url)
             .header("authorization", &format!("Bearer {token}"))
             .call();
         let mut response = match response {
@@ -112,31 +184,53 @@ fn video(
         };
         let mut body = response.body_mut().as_reader();
         let mut demuxer = AvccDemuxer::default();
+        let mut gate = DecodeGate::default();
         let mut decoder: Option<Decoder> = None;
         let mut buffer = vec![0; 64 * 1024];
-        while !stop.load(Ordering::Relaxed) {
+        while !stopped() {
             let read = match body.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => read,
             };
             for chunk in demuxer.push(&buffer[..read]) {
-                match chunk {
-                    AvccChunk::Description(avcc) => decoder = Decoder::new(&avcc),
-                    AvccChunk::Keyframe(frame) | AvccChunk::Delta(frame) => {
-                        let Some(decoded) = decoder.as_mut().and_then(|d| d.decode(&frame)) else {
-                            continue;
-                        };
-                        let degrees = rotation.load(Ordering::Relaxed);
-                        let shown = match rotator.as_mut() {
-                            Some(rotator) => rotator.rotate(&decoded, degrees),
-                            None => Some(decoded),
-                        };
-                        if let Some(shown) = shown {
-                            let _ = events.send(Event::DeviceFrame(device.to_owned(), shown));
+                let (frame, keyframe) = match chunk {
+                    AvccChunk::Description(avcc) => {
+                        if gate.describe(&avcc) {
+                            decoder = Decoder::new(&avcc);
+                            if decoder.is_none() {
+                                gate.failed();
+                            }
                         }
+                        continue;
                     }
+                    AvccChunk::Keyframe(frame) => (frame, true),
+                    AvccChunk::Delta(frame) => (frame, false),
                     AvccChunk::End(_) => return,
-                    AvccChunk::Seed(_) => {}
+                    AvccChunk::Seed(_) => continue,
+                };
+                if !gate.admits(keyframe) {
+                    continue;
+                }
+                // A hidden screen's frames still decode, so its picture is
+                // ready the moment a fold shows it.
+                let Some(decoded) = decoder.as_mut().and_then(|d| d.decode(&frame, feed)) else {
+                    continue;
+                };
+                if shared.shown.lock().expect("shown").unwrap_or(Feed::Main) != feed {
+                    continue;
+                }
+                let (width, height) = decoded.size();
+                let degrees = shared
+                    .turns
+                    .lock()
+                    .expect("turns")
+                    .rotation(feed, width, height);
+                let shown = match rotator.as_mut() {
+                    Some(rotator) => rotator.rotate(&decoded, degrees),
+                    None => Some(decoded),
+                };
+                if let Some(shown) = shown {
+                    let _ = events.send(Event::DeviceFrame(device.to_owned(), shown));
                 }
             }
         }
@@ -148,11 +242,13 @@ fn video(
 async fn helper(
     urls: HubUrls,
     token: String,
-    rotation: Arc<AtomicI32>,
+    shared: Arc<Shared>,
+    planner: sync_mpsc::Sender<Vec<Feed>>,
     events: mpsc::UnboundedSender<Event>,
     device: String,
     mut inputs: mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
+    let mut plan: Option<Vec<Feed>> = None;
     loop {
         let Ok(mut request) = urls.helper.as_str().into_client_request() else {
             return;
@@ -173,7 +269,14 @@ async fn helper(
                 message = stream.next() => match message {
                     Some(Ok(Message::Binary(bytes))) => match read_helper_message(&bytes) {
                         HelperMessage::Screen(screen) => {
-                            rotation.store(screen.rotation(), Ordering::Relaxed);
+                            shared.turns.lock().expect("turns").record(&screen);
+                            *shared.shown.lock().expect("shown") = Some(screen.feed());
+                            if let Some(feeds) = screen.feeds()
+                                && plan.as_ref() != Some(&feeds)
+                            {
+                                plan = Some(feeds.clone());
+                                let _ = planner.send(feeds);
+                            }
                             let _ = events.send(Event::DeviceScreen(device.clone(), screen));
                         }
                         HelperMessage::InputAdmitted | HelperMessage::Other => {}
