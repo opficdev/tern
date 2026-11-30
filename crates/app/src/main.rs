@@ -9,6 +9,7 @@ mod l10n;
 mod prefs;
 mod saved;
 mod thread_view;
+mod window_state;
 mod workspace;
 
 use gpui_kit::*;
@@ -301,10 +302,13 @@ fn main() {
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+            let fallback = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+            // Opens as it was left, full screen, maximized or windowed.
+            let (window_bounds, display_id) = window_state::restore(fallback, cx);
             // The app draws its own top bar beside the traffic lights.
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
+                display_id,
                 ..gpui_kit::component::TitleBar::window_options()
             };
             let endpoint = endpoint();
@@ -319,6 +323,7 @@ fn main() {
                     })
                     .detach();
                 let workspace = cx.new(|cx| Workspace::new(endpoint, window, cx));
+                workspace.update(cx, |_, cx| window_state::track(window, cx));
                 cx.set_global(workspace::Links(workspace.downgrade()));
                 workspace
             })
