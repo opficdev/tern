@@ -9,7 +9,9 @@ use std::time::Duration;
 use tern_client::device::ScreenConfig;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::attachments::{
-    ImageUpload, PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments,
+    Attachment, CREATE_UPLOAD_URL, CreateUploadUrlInput, FileUpload, ImageUpload,
+    PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments, UploadUrl,
+    file_attachment,
 };
 use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
@@ -104,8 +106,8 @@ pub enum Event {
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
-    Dispatch(Command, Vec<ImageUpload>),
-    Launch(Box<LaunchThread>, Vec<ImageUpload>),
+    Dispatch(Command, Vec<Attachment>),
+    Launch(Box<LaunchThread>, Vec<Attachment>),
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
@@ -167,7 +169,7 @@ impl Backend {
     }
 
     /// Sends `command`, a message, with `images` stored first and attached.
-    pub fn dispatch_with(&self, command: Command, images: Vec<ImageUpload>) {
+    pub fn dispatch_with(&self, command: Command, images: Vec<Attachment>) {
         let _ = self.requests.send(Request::Dispatch(command, images));
     }
 
@@ -223,7 +225,7 @@ impl Backend {
 
     /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
     /// as [`Event::CommandFailed`].
-    pub fn launch(&self, launch: LaunchThread, images: Vec<ImageUpload>) {
+    pub fn launch(&self, launch: LaunchThread, images: Vec<Attachment>) {
         let _ = self
             .requests
             .send(Request::Launch(Box::new(launch), images));
@@ -479,10 +481,12 @@ async fn session(
                 Request::Launch(mut launch, images) => {
                     let connection = connection.clone();
                     let events = events.clone();
+                    let endpoint = endpoint.clone();
                     tokio::spawn(async move {
                         // Stored under the thread's id before the thread exists, as the web does.
                         let stored = persist(
                             &connection,
+                            &endpoint,
                             launch.thread_id.clone(),
                             launch.initial_message.message_id.clone(),
                             images,
@@ -509,6 +513,7 @@ async fn session(
                     // Run beside the streams, so a slow command holds up no update.
                     let connection = connection.clone();
                     let events = events.clone();
+                    let endpoint = endpoint.clone();
                     tokio::spawn(async move {
                         if let Command::MessageDispatch {
                             thread_id,
@@ -517,8 +522,15 @@ async fn session(
                             ..
                         } = &mut command
                         {
-                            match persist(&connection, thread_id.clone(), message_id.clone(), images)
-                                .await
+                            let stored = persist(
+                                &connection,
+                                &endpoint,
+                                thread_id.clone(),
+                                message_id.clone(),
+                                images,
+                            )
+                            .await;
+                            match stored
                             {
                                 Ok(stored) => *attachments = stored,
                                 Err(error) => {
@@ -540,24 +552,93 @@ async fn session(
     }
 }
 
-/// Stores `images` for a message and returns what to attach to it. Nothing to
-/// store is nothing to attach.
+/// Stores what goes with a message and returns what to attach to it, in the
+/// order it was attached: images inline with `assets.persistChatAttachments`,
+/// other files each uploaded to a URL the server hands out. Nothing to store is
+/// nothing to attach.
 async fn persist(
     connection: &Connection,
+    endpoint: &Endpoint,
     thread_id: ThreadId,
     message_id: MessageId,
-    images: Vec<ImageUpload>,
-) -> Result<Vec<serde_json::Value>, RpcError> {
-    if images.is_empty() {
-        return Ok(Vec::new());
+    attachments: Vec<Attachment>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let images: Vec<ImageUpload> = attachments
+        .iter()
+        .filter_map(|attachment| match attachment {
+            Attachment::Image(image) => Some(image.clone()),
+            Attachment::File(_) => None,
+        })
+        .collect();
+    let mut stored_images = if images.is_empty() {
+        Vec::new()
+    } else {
+        let input = PersistChatAttachments {
+            thread_id,
+            message_id,
+            attachments: images,
+        };
+        let stored: PersistedAttachments = connection
+            .call(PERSIST_CHAT_ATTACHMENTS, input)
+            .await
+            .map_err(|error| error.to_string())?;
+        stored.attachments
     }
-    let input = PersistChatAttachments {
-        thread_id,
-        message_id,
-        attachments: images,
-    };
-    let stored: PersistedAttachments = connection.call(PERSIST_CHAT_ATTACHMENTS, input).await?;
-    Ok(stored.attachments)
+    .into_iter();
+    let mut stored = Vec::with_capacity(attachments.len());
+    for attachment in attachments {
+        match attachment {
+            Attachment::Image(_) => stored.extend(stored_images.next()),
+            Attachment::File(file) => stored.push(upload(connection, endpoint, file).await?),
+        }
+    }
+    Ok(stored)
+}
+
+/// Uploads a file and returns the attachment that names it.
+async fn upload(
+    connection: &Connection,
+    endpoint: &Endpoint,
+    file: FileUpload,
+) -> Result<serde_json::Value, String> {
+    let url: UploadUrl = connection
+        .call(CREATE_UPLOAD_URL, CreateUploadUrlInput::file(&file))
+        .await
+        .map_err(|error| format!("{}: {error}", file.name))?;
+    let target = format!("{}{}", http_origin(&endpoint.origin), url.relative_url);
+    let token = endpoint.bearer_token.clone();
+    // ureq blocks, so the upload runs off the runtime's threads.
+    let file = tokio::task::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let response = agent
+            .post(&target)
+            .header("authorization", &format!("Bearer {token}"))
+            .header("content-type", &file.mime_type)
+            .send(&file.bytes[..])
+            .map_err(|error| format!("{}: {error}", file.name))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "{}: the upload answered {}",
+                file.name,
+                response.status()
+            ));
+        }
+        Ok(file)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(file_attachment(&url.attachment_id, &file))
+}
+
+/// The HTTP origin of a server tern reaches at `origin` over WebSocket.
+fn http_origin(origin: &str) -> String {
+    origin
+        .trim_end_matches('/')
+        .replacen("wss://", "https://", 1)
+        .replacen("ws://", "http://", 1)
 }
 
 /// Forwards the prompt suggestions of `thread` until the returned task is

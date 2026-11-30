@@ -23,7 +23,7 @@ use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::timestamps;
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
-use tern_protocol::attachments::ImageUpload;
+use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
@@ -129,9 +129,9 @@ pub struct ThreadView {
     /// Why the last command failed, until the next one goes out.
     command_error: Option<SharedString>,
     /// Images to send with the next message.
-    images: Vec<ImageUpload>,
+    attachments: Vec<Attachment>,
     /// The drafts of the threads, and new threads, not on screen.
-    drafts: Drafts<Place, ImageUpload>,
+    drafts: Drafts<Place, Attachment>,
     /// Where the composer's draft belongs.
     place: Option<Place>,
     /// The provider's guess at the next prompt for the open thread.
@@ -172,9 +172,9 @@ pub enum ThreadViewEvent {
     /// A command for the backend to send.
     Dispatch(Command),
     /// A message to send with images, stored first.
-    Send(Command, Vec<ImageUpload>),
+    Send(Command, Vec<Attachment>),
     /// The first message of a new thread.
-    StartThread(String, Vec<ImageUpload>),
+    StartThread(String, Vec<Attachment>),
     /// A turn item to fetch whole, for what the stream left out.
     FetchItem(ThreadId, TurnItemId),
     /// A running command whose output to stream.
@@ -233,7 +233,7 @@ impl ThreadView {
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
-            images: Vec::new(),
+            attachments: Vec::new(),
             responding: HashSet::new(),
             stopping: false,
             question_drafts: HashMap::new(),

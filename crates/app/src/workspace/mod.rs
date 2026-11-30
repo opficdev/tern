@@ -25,7 +25,7 @@ use tern_client::{
     pairing, project,
 };
 use tern_client::{search, snooze};
-use tern_protocol::attachments::ImageUpload;
+use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{ProjectId, RunId, ThreadId};

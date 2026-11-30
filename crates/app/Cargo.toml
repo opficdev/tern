@@ -13,6 +13,7 @@ serde_json.workspace = true
 tern-client.workspace = true
 tern-protocol.workspace = true
 tokio.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true
@@ -22,7 +23,6 @@ workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 futures-util.workspace = true
 tokio-tungstenite.workspace = true
-ureq.workspace = true
 objc2-core-foundation = "0.3"
 objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync"] }
 objc2-core-video = "0.3"

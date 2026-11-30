@@ -92,7 +92,7 @@ impl Workspace {
     pub(super) fn start_thread(
         &mut self,
         text: &str,
-        images: Vec<ImageUpload>,
+        images: Vec<Attachment>,
         cx: &mut Context<Self>,
     ) {
         let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
