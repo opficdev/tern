@@ -5,7 +5,7 @@
 T3 Code shows some screens as overlays and others beside the sidebar, with no rule. tern follows the Orca app instead. Pick the kind by what the screen is for, and keep every screen of a kind the same.
 
 - **Page:** a destination of its own, such as settings, the archive or usage. It replaces the main area and remembers the view it replaced. Esc or a Back control returns to that view. Settings also replaces the sidebar with its own section list and search.
-- **Right panel:** about the thread on screen, such as a file, a diff, a device or a pull request. It opens beside the conversation and keeps it in view. There is one panel area, with a tab per open item. Tools, the fixed views such as the device or the pull request, come first in the order the user keeps, and the user can hide one. Items opened from the conversation, such as a file or a diff, follow them. Closing the last tab hides the panel, and dragging its edge resizes it.
+- **Right panel:** about the thread on screen, such as a file, a diff, a device or a pull request. It opens beside the conversation and keeps it in view. There is one panel area, with a tab per open item. Tools, the fixed views such as the device or the pull request, come first in the order the user keeps, and the user can hide one. Items opened from the conversation, such as a file or a diff, follow them. Closing the last tab hides the panel, and dragging its edge resizes it. The top bar's panel button puts the panel away with its tabs kept, or brings it back, and showing any tab brings it back too.
 - **Dialog:** a short task or a confirmation, such as renaming, deleting, adding a project or picking a folder. It is centered with a dimmed backdrop, and Esc or Cancel closes it.
 - **Palette:** a quick picker, such as commands, files or threads. It opens near the top center, filters as you type, and Esc closes it.
 - **Popover or menu:** a small choice anchored to the control that opened it, such as a model, a mode, a snooze or a context menu.
@@ -61,7 +61,7 @@ tern looks like the Orca app. Its values come from Orca's renderer bundle (`clie
 
 ### Shared controls
 
-`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, and the radii below.
+`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, and the radii below.
 
 ### Type
 
@@ -123,6 +123,25 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 - **Code block:** the code surface, `RADIUS_LG`, the language and a copy button in its corner.
 - **Approval or question:** a card above the composer (`popover`, `border`, `RADIUS_XL`, `shadow_xs`), headed by an icon in `warning` or `info`.
 - **Empty state:** `look::empty_state`, an icon on a `muted` tile, one line, an optional hint.
+
+### Top bar
+
+- **Left:** the sidebar toggle and the app's name, as wide as the sidebar below.
+- **Middle:** the thread's title, then its project and branch in muted `text_xs`, then its pull request mark.
+- **Right:** ghost icon buttons with tooltips, never text: the Git action with its menu, the plan toggle, the Changes tab (Cmd-D) and the right panel.
+- The model and permission mode live in the composer, not here.
+
+### Right panel
+
+- **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
+- **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
+
+### Settings
+
+- **Section list:** a muted 11px heading over each group, then a row per section with its 16px icon, `px_3 py_1p5`, `RADIUS_LG`. The shown section is `sidebar_accent` with a faint `ring` border and `font_medium`; the rest are `sidebar_foreground` at 60% and fill on hover.
+- **Title row:** 48px, as tall as the Back row beside it, with the section's help under its title.
+- **Rows:** the label in `text_sm font_medium` and the help in muted `text_xs` on the left, the control against the right edge, a `border` under each. A row with help is at least 64px, one without 44px, whatever its control.
+- **Controls:** a choice of two or three is a segmented control (`text_xs`, the chosen one `accent`), a longer one a select ending in a chevron, and on or off a switch.
 
 ### Composer
 
