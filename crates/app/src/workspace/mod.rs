@@ -160,6 +160,8 @@ pub struct Workspace {
     sidebar_hidden: bool,
     /// Whether the active server is reading its usage limits again.
     limits_refreshing: bool,
+    /// The details of a provider's usage over the status bar.
+    usage_card: status_bar::UsageCard,
     /// The settings, while they show in place of the sidebar and the thread.
     settings: Option<(Entity<SettingsPage>, Subscription)>,
     /// Where focus was before the settings opened, to go back to.
@@ -294,6 +296,7 @@ impl Workspace {
             thread_view,
             sidebar_hidden: false,
             limits_refreshing: false,
+            usage_card: status_bar::UsageCard::default(),
             settings: None,
             focus_before_settings: None,
             shelves: Shelves::default(),
@@ -804,7 +807,7 @@ impl Render for Workspace {
             None => self.render_right_panel(window, cx),
         };
         let title_bar = self.render_title_bar(cx);
-        let status_bar = self.render_status_bar(cx);
+        let status_bar = self.render_status_bar(window, cx);
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)

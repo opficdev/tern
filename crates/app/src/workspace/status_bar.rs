@@ -1,22 +1,52 @@
-//! The bar along the bottom of the window, as Orca shows one: an item per
-//! provider that reports usage limits, each opening a popover with its
-//! windows, when they reset, and what can be done about them.
+//! The bar along the bottom of the window, as Orca shows one: a compact item
+//! per provider that reports usage limits, with its icon, how full its
+//! busiest window is and the share used. Resting the pointer on an item shows
+//! its details, a click keeps them open, and right-clicking the bar chooses
+//! which providers show.
 
+use std::time::Duration;
+
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::popover::Popover;
-use tern_client::usage_limits::{self, LimitsState, ProviderLimits};
+use tern_client::usage_limits::{self, LimitsState, ProviderLimits, Status};
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::{ResetCredits, ResetOutcome, UsageLimits, UsageWindow};
 
 use super::*;
 
-/// The most windows an item shows in the bar. The popover shows them all.
-const BAR_WINDOWS: usize = 3;
+/// How long the pointer rests on an item before its details show, and how
+/// long they stay once it leaves, as Orca has them.
+const OPEN_DELAY: Duration = Duration::from_millis(150);
+const CLOSE_DELAY: Duration = Duration::from_millis(80);
+/// About how wide an item is with its reset time. When the bar cannot fit
+/// every item that wide, the times are left out.
+const ITEM_WITH_RESET: f32 = 170.;
+const ICON_SIZE: f32 = 13.;
+
+/// Which provider's details show over the bar.
+#[derive(Default)]
+pub(super) struct UsageCard {
+    /// The provider instance whose details show, and whether a click keeps
+    /// them open.
+    open: Option<(String, bool)>,
+    /// The item the pointer is on.
+    over_item: Option<String>,
+    /// Whether the pointer is on the details.
+    over_card: bool,
+    /// Shows or hides the details once the pointer has rested.
+    _timer: Option<Task<()>>,
+}
 
 impl Workspace {
-    /// The status bar, when it is on and a provider of the active server has
-    /// limits to show.
-    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !prefs::get(cx).status_bar {
+    /// The status bar, when it is on and a provider of the active server can
+    /// report limits. It shows those the user chose, or else those set up.
+    pub(super) fn render_status_bar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let prefs = prefs::get(cx);
+        if !prefs.status_bar {
             return None;
         }
         let providers = &self.servers.active()?.config.as_ref()?.providers;
@@ -24,10 +54,18 @@ impl Workspace {
         if items.is_empty() {
             return None;
         }
+        let shown: Vec<&ProviderLimits> = items
+            .iter()
+            .filter(|item| prefs.usage_providers.is_visible(item))
+            .collect();
+        let room = f32::from(window.viewport_size().width) - 16.;
+        let resets = shown.len() as f32 * ITEM_WITH_RESET <= room;
         let locale = l10n::locale(cx);
         let workspace = cx.weak_entity();
+        let focused = window.focused(cx);
         let theme = cx.theme();
         let bar = h_flex()
+            .id("status-bar")
             .h(px(24.))
             .flex_shrink_0()
             .px_2()
@@ -36,29 +74,131 @@ impl Workspace {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.title_bar)
-            .text_xs()
-            .children(items.iter().map(|item| {
-                let id = SharedString::from(format!("usage-{}", item.instance_id));
+            .children(shown.into_iter().map(|item| {
                 let instance = item.instance_id.to_owned();
+                let open = self.usage_card.open.as_ref();
+                let showing = open.is_some_and(|(open, _)| *open == instance);
+                let pinned = open.is_some_and(|(open, pinned)| *open == instance && *pinned);
+                let on_hover = {
+                    let (workspace, instance) = (workspace.clone(), instance.clone());
+                    move |hovered: &bool, _: &mut Window, cx: &mut App| {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.hover_usage_item(&instance, *hovered, cx)
+                        });
+                    }
+                };
+                let on_open_change = {
+                    let (workspace, instance) = (workspace.clone(), instance.clone());
+                    move |open: &bool, _: &mut Window, cx: &mut App| {
+                        let _ = workspace
+                            .update(cx, |this, cx| this.click_usage_item(&instance, *open, cx));
+                    }
+                };
                 let workspace = workspace.clone();
-                Popover::new(ElementId::Name(id.clone()))
+                Popover::new(ElementId::Name(format!("usage-{instance}").into()))
                     .anchor(Anchor::BottomLeft)
-                    .trigger(
-                        Button::new(ElementId::Name(id))
-                            .ghost()
-                            .xsmall()
-                            .tooltip((t(cx).usage_of)(item.name))
-                            .child(bar_item(item, locale, cx)),
-                    )
-                    .content(move |_, _, cx| {
-                        let popover = cx.entity();
-                        let dismiss = move |window: &mut Window, cx: &mut App| {
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
-                        };
-                        popover_content(&workspace, &instance, dismiss, cx)
+                    .w(px(260.))
+                    .p(px(10.))
+                    .open(showing)
+                    // Shown on hover, the details leave focus where it is, so
+                    // typing goes on. A click moves it in, for Escape.
+                    .when_some(focused.as_ref().filter(|_| !pinned), |this, focused| {
+                        this.track_focus(focused)
                     })
-            }));
+                    .on_open_change(on_open_change)
+                    .trigger(UsageItem {
+                        id: ElementId::Name(format!("usage-item-{instance}").into()),
+                        open: showing,
+                        on_hover: Box::new(on_hover),
+                        children: bar_item(item, resets, locale, cx),
+                    })
+                    .content(move |_, _, cx| card(&workspace, &instance, cx))
+            }))
+            .context_menu({
+                let workspace = workspace.clone();
+                move |menu, _, cx| providers_menu(menu, &workspace, cx)
+            });
         Some(bar.into_any_element())
+    }
+
+    /// Notes the pointer coming onto or leaving the item of `instance`, to
+    /// show its details once it rests there or hide them once it left.
+    fn hover_usage_item(&mut self, instance: &str, hovered: bool, cx: &mut Context<Self>) {
+        let card = &mut self.usage_card;
+        if hovered {
+            card.over_item = Some(instance.to_owned());
+            match &card.open {
+                Some((open, _)) if open == instance => card._timer = None,
+                // Details a click kept open stay until closed.
+                Some((_, true)) => {}
+                _ => self.settle_usage_card_after(OPEN_DELAY, cx),
+            }
+        } else {
+            if card.over_item.as_deref() == Some(instance) {
+                card.over_item = None;
+            }
+            self.settle_usage_card_after(CLOSE_DELAY, cx);
+        }
+    }
+
+    /// Notes the pointer coming onto or leaving the details, which stay
+    /// while it is on them.
+    fn hover_usage_card(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.usage_card.over_card = hovered;
+        if hovered {
+            self.usage_card._timer = None;
+        } else {
+            self.settle_usage_card_after(CLOSE_DELAY, cx);
+        }
+    }
+
+    fn settle_usage_card_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        self.usage_card._timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| this.settle_usage_card(cx));
+        }));
+    }
+
+    /// Shows the details of the item the pointer rests on, or none, unless
+    /// a click keeps some open or the pointer is on them.
+    fn settle_usage_card(&mut self, cx: &mut Context<Self>) {
+        let card = &mut self.usage_card;
+        if card.over_card || matches!(card.open, Some((_, true))) {
+            return;
+        }
+        let next = card.over_item.clone().map(|instance| (instance, false));
+        if card.open != next {
+            card.open = next;
+            cx.notify();
+        }
+    }
+
+    /// Takes in a click on the item of `instance`, or a dismissal of its
+    /// details: a click keeps them open, and a second one or a click
+    /// elsewhere closes them.
+    fn click_usage_item(&mut self, instance: &str, open: bool, cx: &mut Context<Self>) {
+        let card = &mut self.usage_card;
+        card._timer = None;
+        let hovered = card.over_item.as_deref() == Some(instance);
+        let showing = match &card.open {
+            Some((shown, pinned)) if shown == instance => Some(*pinned),
+            _ => None,
+        };
+        card.open = match showing {
+            // Details that came up on hover stay once the item is clicked.
+            Some(false) if hovered => Some((instance.to_owned(), true)),
+            Some(_) => None,
+            None if open => Some((instance.to_owned(), true)),
+            None => card.open.take(),
+        };
+        cx.notify();
+    }
+
+    /// Hides the details over the bar, as an action in them starts.
+    fn close_usage_card(&mut self, cx: &mut Context<Self>) {
+        self.usage_card.open = None;
+        self.usage_card._timer = None;
+        cx.notify();
     }
 
     /// Asks the active server to read every provider's limits again.
@@ -120,89 +260,224 @@ impl Workspace {
     }
 }
 
-/// A provider's item in the bar: its name, then each window's short name,
-/// a small bar and the share used, or why there are none.
-fn bar_item(item: &ProviderLimits, locale: tern_client::Locale, cx: &App) -> AnyElement {
+type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// An item in the bar, which lights up while its details show.
+#[derive(IntoElement)]
+struct UsageItem {
+    id: ElementId,
+    open: bool,
+    on_hover: HoverHandler,
+    children: Vec<AnyElement>,
+}
+
+impl Selectable for UsageItem {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for UsageItem {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let highlight = cx.theme().accent.opacity(0.7);
+        h_flex()
+            .id(self.id)
+            .flex_shrink_0()
+            .gap(px(6.))
+            .px_1()
+            .py(px(2.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(self.open, |this| this.bg(highlight))
+            .hover(move |style| style.bg(highlight))
+            .on_hover(self.on_hover)
+            .children(self.children)
+    }
+}
+
+/// A provider's mark: the logo upstream's web app shows for it, else a
+/// neutral glyph.
+fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
     let theme = cx.theme();
-    let t = t(cx);
-    let note = |text: &'static str| {
+    let (svg, color): (&[u8], Hsla) = match driver {
+        Some("codex") => (
+            include_bytes!("../../assets/providers/openai.svg"),
+            theme.foreground,
+        ),
+        Some("claudeAgent") => (
+            include_bytes!("../../assets/providers/claude.svg"),
+            rgb(0xd97757).into(),
+        ),
+        Some("cursor") => (
+            include_bytes!("../../assets/providers/cursor.svg"),
+            theme.foreground,
+        ),
+        _ => {
+            return Icon::new(IconName::Bot)
+                .size(px(size))
+                .text_color(theme.muted_foreground);
+        }
+    };
+    Icon::default().data(svg).size(px(size)).text_color(color)
+}
+
+/// What a provider's item holds: its icon, then, for its busiest window,
+/// when it resets or an urgent window for some models, a small bar and the
+/// share used. A provider without windows shows its icon alone, dimmed.
+fn bar_item(
+    item: &ProviderLimits,
+    resets: bool,
+    locale: tern_client::Locale,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let icon = provider_icon(item.driver, ICON_SIZE, cx);
+    let muted = |text: String| {
         div()
+            .text_size(px(11.))
             .text_color(theme.muted_foreground)
+            .whitespace_nowrap()
             .child(text)
             .into_any_element()
     };
     let windows = match &item.state {
-        LimitsState::Windows(windows) => windows
-            .iter()
-            .take(BAR_WINDOWS)
-            .map(|window| {
-                h_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(theme.muted_foreground)
-                            .child(usage_limits::short_label(window, locale)),
-                    )
-                    .child(meter(window.used_percent, px(28.), px(5.), cx))
-                    .child(percent_text(window.used_percent, cx).text_size(px(11.)))
-                    .into_any_element()
-            })
-            .collect(),
-        LimitsState::SignedOut => vec![note(t.usage_sign_in_short)],
-        LimitsState::NeedsAccess => vec![note(t.usage_set_up)],
-        LimitsState::Unavailable(_) | LimitsState::Empty => vec![note("—")],
+        LimitsState::Windows(windows) => windows,
+        LimitsState::SignedOut | LimitsState::NeedsAccess => {
+            return vec![div().opacity(0.5).child(icon).into_any_element()];
+        }
+        LimitsState::Unavailable(_) | LimitsState::Empty => {
+            return vec![
+                div().opacity(0.5).child(icon).into_any_element(),
+                muted("--".into()),
+            ];
+        }
     };
-    h_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_color(theme.foreground)
-                .font_medium()
-                .child(SharedString::from(item.name.to_owned())),
-        )
-        .children(windows)
-        .into_any_element()
+    let Some(headline) = usage_limits::headline(windows) else {
+        return vec![icon.into_any_element()];
+    };
+    let beside = match usage_limits::scoped_alert(windows) {
+        Some(alert) => Some(format!(
+            "{} {}%",
+            usage_limits::short_label(alert, locale),
+            usage_limits::percent(alert.used_percent)
+        )),
+        None if resets && usage_limits::status(headline.used_percent) != Status::Urgent => headline
+            .resets_at
+            .as_deref()
+            .and_then(|at| usage_limits::until_now(at, locale)),
+        None => None,
+    };
+    let mut children = vec![icon.into_any_element()];
+    children.extend(beside.map(muted));
+    children.push(meter(headline.used_percent, px(30.), cx).into_any_element());
+    children.push(percent_text(headline.used_percent, cx).into_any_element());
+    children
 }
 
-/// How full a window is, filled in the warning color from
-/// [`usage_limits::WARNING_PERCENT`].
-fn meter(used_percent: f64, width: impl Into<Length> + Clone, height: Pixels, cx: &App) -> Div {
+/// The color a window's bar and share take.
+fn status_color(used_percent: f64, cx: &App) -> Hsla {
     let theme = cx.theme();
-    let fill = if usage_limits::status(used_percent) != usage_limits::Status::Ok {
-        theme.warning
-    } else {
-        theme.muted_foreground
-    };
+    match usage_limits::status(used_percent) {
+        Status::Ok => theme.success,
+        Status::Warning => theme.warning,
+        Status::Urgent => theme.danger,
+    }
+}
+
+/// How full a window is, as a short bar in its status color.
+fn meter(used_percent: f64, width: Pixels, cx: &App) -> Div {
+    let theme = cx.theme();
     let share = f32::from(usage_limits::percent(used_percent)) / 100.;
     div()
         .w(width)
-        .h(height)
+        .h(px(5.))
         .flex_shrink_0()
         .rounded_full()
         .overflow_hidden()
         .bg(theme.muted_foreground.opacity(0.2))
-        .child(div().h_full().w(relative(share)).bg(fill))
+        .child(
+            div()
+                .h_full()
+                .w(relative(share))
+                .bg(status_color(used_percent, cx)),
+        )
 }
 
+/// The share used, in a fixed width so items line up, colored once it
+/// warns.
 fn percent_text(used_percent: f64, cx: &App) -> Div {
-    let theme = cx.theme();
+    let color = match usage_limits::status(used_percent) {
+        Status::Ok => cx.theme().foreground,
+        _ => status_color(used_percent, cx),
+    };
     div()
-        .when(
-            usage_limits::status(used_percent) != usage_limits::Status::Ok,
-            |this| this.text_color(theme.warning),
-        )
+        .w(px(36.))
+        .flex_shrink_0()
+        .text_right()
+        .text_size(px(12.))
+        .font_medium()
+        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+        .text_color(color)
         .child(format!("{}%", usage_limits::percent(used_percent)))
 }
 
-/// What a provider's popover shows, read from the workspace each time it
-/// draws, so a refresh shows in it at once.
-fn popover_content(
+/// The menu that chooses which providers show in the bar, from a right
+/// click on it.
+fn providers_menu(
+    menu: PopupMenu,
     workspace: &WeakEntity<Workspace>,
-    instance: &str,
-    dismiss: impl Fn(&mut Window, &mut App) + Clone + 'static,
-    cx: &mut App,
-) -> AnyElement {
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(this) = workspace.upgrade() else {
+        return menu;
+    };
+    let Some(config) = this
+        .read(cx)
+        .servers
+        .active()
+        .and_then(|server| server.config.as_ref())
+    else {
+        return menu;
+    };
+    let choices = prefs::get(cx).usage_providers;
+    let entries: Vec<(String, Option<String>, String, bool)> =
+        usage_limits::providers(&config.providers)
+            .iter()
+            .map(|item| {
+                (
+                    item.instance_id.to_owned(),
+                    item.driver.map(str::to_owned),
+                    item.name.to_owned(),
+                    choices.is_visible(item),
+                )
+            })
+            .collect();
+    let t = t(cx);
+    entries
+        .into_iter()
+        .fold(menu, |menu, (instance, driver, name, visible)| {
+            let label = (t.usage_menu_item)(&name);
+            menu.item(
+                PopupMenuItem::element(move |_, cx| {
+                    h_flex()
+                        .gap_2()
+                        .child(provider_icon(driver.as_deref(), 14., cx))
+                        .child(label.clone())
+                })
+                .checked(visible)
+                .on_click(move |_, _, cx| prefs::set_usage_provider(&instance, !visible, cx)),
+            )
+        })
+}
+
+/// A provider's details, read from the workspace each time they draw, so a
+/// refresh shows in them at once.
+fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyElement {
     let Some(this) = workspace.upgrade() else {
         return div().into_any_element();
     };
@@ -225,6 +500,12 @@ fn popover_content(
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let name = item.name.to_owned();
+    let close = {
+        let workspace = workspace.clone();
+        move |cx: &mut App| {
+            let _ = workspace.update(cx, |this, cx| this.close_usage_card(cx));
+        }
+    };
 
     let refresh = {
         let workspace = workspace.clone();
@@ -242,20 +523,37 @@ fn popover_content(
         .justify_between()
         .gap_2()
         .child(
-            v_flex()
-                .child(div().text_sm().font_semibold().child((t.usage_of)(&name)))
-                .children(
-                    item.limits
-                        .and_then(|limits| usage_limits::checked_now(&limits.checked_at, locale))
-                        .map(|checked| div().text_xs().text_color(muted).child(checked)),
+            h_flex()
+                .gap(px(6.))
+                .min_w_0()
+                .child(provider_icon(item.driver, 14., cx))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_semibold()
+                                .text_color(theme.foreground)
+                                .child((t.usage_of)(&name)),
+                        )
+                        .children(
+                            item.limits
+                                .and_then(|limits| {
+                                    usage_limits::checked_now(&limits.checked_at, locale)
+                                })
+                                .map(|checked| {
+                                    div().text_size(px(11.)).text_color(muted).child(checked)
+                                }),
+                        ),
                 ),
         )
         .child(refresh);
 
-    let note = |text: String| div().text_sm().text_color(muted).child(text);
+    let note = |text: String| div().text_color(muted).child(text);
     let body = match &item.state {
         LimitsState::Windows(windows) => v_flex()
-            .gap_3()
+            .gap(px(6.))
             .children(windows.iter().map(|window| window_row(window, locale, cx)))
             .into_any_element(),
         LimitsState::SignedOut => note(t.usage_sign_in.into()).into_any_element(),
@@ -263,18 +561,18 @@ fn popover_content(
             let workspace = workspace.clone();
             let driver = item.driver.unwrap_or(instance).to_owned();
             let instance = instance.to_owned();
-            let dismiss = dismiss.clone();
+            let close = close.clone();
             v_flex()
                 .gap_2()
                 .child(note(t.usage_needs_access.into()))
                 .child(
                     h_flex().child(
                         Button::new("allow-usage-access")
-                            .small()
+                            .xsmall()
                             .primary()
                             .label(t.allow_usage_access)
                             .on_click(move |_, window, cx| {
-                                dismiss(window, cx);
+                                close(cx);
                                 allow_access_dialog(
                                     workspace.clone(),
                                     instance.clone(),
@@ -295,35 +593,40 @@ fn popover_content(
                 .unwrap_or_else(|| t.usage_unavailable.into()),
         )
         .into_any_element(),
-        LimitsState::Empty => note(t.usage_none.into()).into_any_element(),
+        LimitsState::Empty => note(t.usage_not_checked.into()).into_any_element(),
     };
 
     let credits = item
         .limits
         .and_then(|limits| limits.reset_credits.as_ref())
         .filter(|_| !matches!(item.state, LimitsState::SignedOut))
-        .map(|credits| credit_rows(credits, workspace, instance, dismiss.clone(), locale, cx));
+        .map(|credits| credit_rows(credits, workspace, instance, close.clone(), locale, cx));
     let external = item
         .limits
         .and_then(|limits: &UsageLimits| limits.external_usage.clone())
         .map(|external| {
             Button::new("external-usage")
                 .ghost()
-                .small()
+                .xsmall()
                 .compact()
                 .icon(IconName::ExternalLink)
                 .label(external.label)
                 .on_click(move |_, _, cx| cx.open_url(&external.url))
         });
 
+    let workspace = workspace.clone();
     v_flex()
-        .w(px(300.))
-        .gap_3()
+        .id("usage-card")
+        .gap_2()
+        .text_xs()
+        .on_hover(move |hovered, _, cx| {
+            let _ = workspace.update(cx, |this, cx| this.hover_usage_card(*hovered, cx));
+        })
         .child(header)
         .child(body)
         .children(credits.map(|credits| {
             v_flex()
-                .pt_3()
+                .pt_2()
                 .border_t_1()
                 .border_color(theme.border)
                 .child(credits)
@@ -332,28 +635,36 @@ fn popover_content(
         .into_any_element()
 }
 
-/// A window in the popover: its name and share used, a bar, and when it
-/// resets.
+/// A window in the details: its name, when it resets, a small bar and the
+/// share used.
 fn window_row(window: &UsageWindow, locale: tern_client::Locale, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
-    v_flex()
-        .gap_1()
+    h_flex()
+        .gap_2()
         .child(
-            h_flex()
-                .justify_between()
-                .gap_2()
-                .text_sm()
-                .child(usage_limits::label(window, locale))
-                .child(percent_text(window.used_percent, cx).font_medium()),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.))
+                .text_color(muted)
+                .child(usage_limits::label(window, locale)),
         )
-        .child(meter(window.used_percent, relative(1.), px(6.), cx))
         .children(
             window
                 .resets_at
                 .as_deref()
-                .and_then(|at| usage_limits::resets_now(at, locale))
-                .map(|resets| div().text_xs().text_color(muted).child(resets)),
+                .and_then(|at| usage_limits::until_now(at, locale))
+                .map(|resets| {
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(muted)
+                        .child(resets)
+                }),
         )
+        .child(meter(window.used_percent, px(30.), cx))
+        .child(percent_text(window.used_percent, cx))
         .into_any_element()
 }
 
@@ -363,7 +674,7 @@ fn credit_rows(
     credits: &ResetCredits,
     workspace: &WeakEntity<Workspace>,
     instance: &str,
-    dismiss: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    close: impl Fn(&mut App) + Clone + 'static,
     locale: tern_client::Locale,
     cx: &App,
 ) -> AnyElement {
@@ -403,7 +714,7 @@ fn credit_rows(
             |(index, (summary, count, credit_id, body))| {
                 let workspace = workspace.clone();
                 let instance = instance.to_owned();
-                let dismiss = dismiss.clone();
+                let close = close.clone();
                 h_flex()
                     .justify_between()
                     .gap_2()
@@ -423,7 +734,7 @@ fn credit_rows(
                                 .xsmall()
                                 .label(t.use_reset)
                                 .on_click(move |_, window, cx| {
-                                    dismiss(window, cx);
+                                    close(cx);
                                     use_reset_dialog(
                                         workspace.clone(),
                                         instance.clone(),
@@ -507,9 +818,10 @@ fn allow_access_dialog(
 }
 
 /// For a debug build run with `TERN_DEBUG_USAGE_LIMITS` set: providers with
-/// made-up limits beside the server's, so the bar can be seen without
-/// reading a real account. Their instance ids name nothing on the server, so
-/// a refresh or a reset of them changes nothing there.
+/// made-up limits, so the bar can be seen without reading a real account.
+/// Each takes the place of the server's provider of its driver, if there is
+/// one, so no provider shows twice. Their instance ids name nothing on the
+/// server, so a refresh or a reset of them changes nothing there.
 #[cfg(debug_assertions)]
 pub(super) fn add_debug_limits(providers: &mut Vec<ServerProvider>) {
     if std::env::var_os("TERN_DEBUG_USAGE_LIMITS").is_none() {
@@ -560,9 +872,16 @@ pub(super) fn add_debug_limits(providers: &mut Vec<ServerProvider>) {
     let mut grok = base("debug-grok", "Grok", "grok");
     grok["auth"] = serde_json::json!({ "status": "unauthenticated" });
     providers.retain(|provider| !provider.instance_id.starts_with("debug-"));
-    providers.extend(
-        [claude, codex, cursor, grok]
-            .into_iter()
-            .filter_map(|provider| serde_json::from_value(provider).ok()),
-    );
+    for made_up in [claude, codex, cursor, grok]
+        .into_iter()
+        .filter_map(|provider| serde_json::from_value::<ServerProvider>(provider).ok())
+    {
+        match providers
+            .iter()
+            .position(|provider| provider.driver == made_up.driver)
+        {
+            Some(index) => providers[index] = made_up,
+            None => providers.push(made_up),
+        }
+    }
 }
