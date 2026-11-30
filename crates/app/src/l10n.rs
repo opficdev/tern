@@ -2008,7 +2008,7 @@ pub static KO: Strings = Strings {
     docker_start: "시작",
     docker_stop: "중지",
     docker_restart: "재시작",
-    docker_remove: "삭제…",
+    docker_remove: "제거…",
     docker_project_up: "프로젝트 시작",
     docker_project_stop: "프로젝트 중지",
     docker_project_down: "프로젝트 내리기…",
@@ -2026,7 +2026,7 @@ pub static KO: Strings = Strings {
         None => "종료됨".into(),
     },
     docker_dead: "중단됨",
-    docker_removing: "삭제 중",
+    docker_removing: "제거 중",
     docker_uptime: |elapsed| match elapsed {
         Uptime::Seconds(count) => format!("{count}초째"),
         Uptime::Minutes(count) => format!("{count}분째"),
@@ -2038,13 +2038,13 @@ pub static KO: Strings = Strings {
     docker_log_empty: "아직 출력이 없어요.",
     docker_log_stopped: "컨테이너가 멈췄어요. 다시 시작하면 로그가 이어져요.",
     docker_log_cut: "오래된 출력은 버렸어요.",
-    docker_remove_title: "컨테이너를 삭제할까요?",
+    docker_remove_title: "컨테이너를 제거할까요?",
     docker_remove_body: |name| {
-        format!("{name}을(를) 삭제할까요? 실행 중이면 먼저 멈춰요. 볼륨은 남겨 둬요.")
+        format!("{name}을(를) 제거할까요? 실행 중이면 먼저 멈춰요. 볼륨은 남겨 둬요.")
     },
     docker_down_title: "프로젝트를 내릴까요?",
     docker_down_body: |name| {
-        format!("{name}의 컨테이너와 네트워크를 멈추고 삭제할까요? 볼륨과 이미지는 남겨 둬요.")
+        format!("{name}의 컨테이너와 네트워크를 멈추고 제거할까요? 볼륨과 이미지는 남겨 둬요.")
     },
     docker_take_down: "내리기",
     section_integrations: "연동",
