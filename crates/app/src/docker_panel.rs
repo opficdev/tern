@@ -23,7 +23,7 @@ use tern_client::docker::{
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};
 use crate::l10n::{Strings, t};
-use crate::{prefs, pull_request_panel};
+use crate::{look, prefs, pull_request_panel};
 
 /// Where Docker's own page says how to install Docker Desktop on a Mac.
 const INSTALL_URL: &str = "https://docs.docker.com/desktop/setup/install/mac-install/";
@@ -246,6 +246,8 @@ impl DockerPanel {
         });
     }
 
+    /// A state with nothing to list, as the shared empty state draws it,
+    /// with what the CLI said and what the user can do about it.
     fn render_note(
         &self,
         title: &'static str,
@@ -255,36 +257,33 @@ impl DockerPanel {
         cx: &App,
     ) -> AnyElement {
         let theme = cx.theme();
-        v_flex()
-            .p_4()
-            .gap_2()
-            .items_start()
-            .child(
-                Icon::new(gpui_kit::assets::IconName::Container)
-                    .size_5()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().text_sm().font_semibold().child(title))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(body),
-            )
+        look::empty_state(look::Lucide::Container, title, Some(body), cx)
             .when_some(detail, |this, detail| {
                 this.child(
                     div()
                         .w_full()
+                        .max_w(px(420.))
                         .p_2()
-                        .rounded_md()
-                        .bg(theme.secondary)
+                        .rounded(theme.radius_lg)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(look::code_surface(cx))
                         .text_xs()
                         .font_family(theme.mono_font_family.clone())
                         .text_color(theme.muted_foreground)
                         .child(detail),
                 )
             })
-            .child(h_flex().gap_2().flex_wrap().children(buttons))
+            .when(!buttons.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .pt_1()
+                        .gap_2()
+                        .flex_wrap()
+                        .justify_center()
+                        .children(buttons),
+                )
+            })
             .into_any_element()
     }
 
@@ -394,11 +393,7 @@ impl DockerPanel {
                         .text_color(theme.danger)
                         .child(div().flex_1().min_w_0().child(error))
                         .child(
-                            Button::new("docker-dismiss-error")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(t.close)
+                            look::row_icon_button("docker-dismiss-error", IconName::Close, t.close)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.error = None;
                                     cx.notify();
@@ -430,11 +425,7 @@ impl DockerPanel {
         );
         let actions = project.filter(|_| !busy).map(|project| {
             let button = |id: &'static str, icon: Icon, tooltip: &'static str| {
-                Button::new((id, index))
-                    .ghost()
-                    .xsmall()
-                    .icon(icon)
-                    .tooltip(tooltip)
+                look::row_icon_button((id, index), icon, tooltip)
             };
             let (up, stop, down) = (project.clone(), project.clone(), project);
             h_flex()
@@ -483,7 +474,7 @@ impl DockerPanel {
             .py_1()
             .gap_2()
             .rounded_md()
-            .when(group.here, |this| this.bg(theme.accent))
+            .when(group.here, |this| this.bg(theme.muted))
             .child(
                 v_flex()
                     .flex_1()
@@ -541,6 +532,7 @@ impl DockerPanel {
         let status = container.status();
         let color = pull_request_panel::tone_color(status.tone(), cx);
         let selected = self.selected.as_deref() == Some(container.id.as_str());
+        let hover = look::hover_fill(cx);
         let busy = self.busy.contains(&Target::Container(container.id.clone()));
         let mut state = status_label(status, t);
         if let Some(uptime) = container.uptime(now) {
@@ -548,11 +540,7 @@ impl DockerPanel {
         }
         let id = container.id.clone();
         let button = |name: &'static str, icon: Icon, tooltip: &'static str| {
-            Button::new(SharedString::from(format!("{name}-{id}")))
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(tooltip)
+            look::row_icon_button(SharedString::from(format!("{name}-{id}")), icon, tooltip)
         };
         let actions = h_flex()
             .flex_none()
@@ -617,10 +605,8 @@ impl DockerPanel {
             .items_start()
             .rounded_md()
             .cursor_pointer()
-            .when(selected, |this| this.bg(theme.accent))
-            .when(!selected, |this| {
-                this.hover(|style| style.bg(theme.accent.opacity(0.5)))
-            })
+            .when(selected, |this| this.bg(hover))
+            .when(!selected, |this| this.hover(move |style| style.bg(hover)))
             .on_click(cx.listener(move |this, _, _, cx| this.select(&select, cx)))
             .child(
                 div()
@@ -704,7 +690,7 @@ impl DockerPanel {
                 "docker-log",
                 count,
                 cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                    let background = cx.theme().secondary;
+                    let background = look::code_surface(cx);
                     this.log
                         .lines()
                         .skip(range.start)
@@ -743,12 +729,12 @@ impl DockerPanel {
                                 .child((t.docker_logs_of)(&container.name)),
                         )
                         .child(
-                            Button::new("docker-close-log")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(t.docker_close_logs)
-                                .on_click(cx.listener(|this, _, _, cx| this.show_log(None, cx))),
+                            look::row_icon_button(
+                                "docker-close-log",
+                                IconName::Close,
+                                t.docker_close_logs,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.show_log(None, cx))),
                         ),
                 )
                 .when_some(note, |this, (note, color)| {
@@ -762,7 +748,13 @@ impl DockerPanel {
                             .child(note),
                     )
                 })
-                .child(div().flex_1().min_h_0().bg(theme.secondary).child(body))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .bg(look::code_surface(cx))
+                        .child(body),
+                )
                 .into_any_element(),
         )
     }
@@ -855,7 +847,7 @@ fn port_chip(id: &str, port: &Port, cx: &App) -> AnyElement {
         .font_family(theme.mono_font_family.clone());
     match port.url() {
         Some(url) => {
-            let (hover, tooltip) = (theme.accent, url.clone());
+            let (hover, tooltip) = (look::hover_fill(cx), url.clone());
             chip.cursor_pointer()
                 .text_color(theme.link)
                 .hover(move |style| style.bg(hover))
