@@ -188,6 +188,21 @@ impl Thread {
             .unwrap_or_default()
     }
 
+    /// The id the provider itself gives the conversation, such as the
+    /// session a CLI resumes, once the thread's provider thread names one.
+    pub fn provider_session_id(&self) -> Option<&str> {
+        let projection = self.projection.as_ref()?;
+        let active = projection.thread.active_provider_thread_id.as_ref()?;
+        projection
+            .provider_threads
+            .iter()
+            .find(|thread| &thread.id == active)?
+            .native_thread_ref
+            .as_ref()?
+            .get("nativeId")?
+            .as_str()
+    }
+
     /// The messages of the conversation in display order.
     pub fn messages(&self) -> impl Iterator<Item = Message<'_>> {
         self.timeline().into_iter().filter_map(|entry| match entry {

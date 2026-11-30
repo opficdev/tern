@@ -6,6 +6,7 @@ mod device_stream;
 mod device_video;
 mod file_panel;
 mod l10n;
+mod mutes;
 mod notifications;
 mod prefs;
 mod saved;
@@ -294,6 +295,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-a", ToggleModePicker, None),
             ]);
             cx.set_global(prefs::load());
+            cx.set_global(mutes::load());
             cx.set_global(l10n::SystemLocale(l10n::system_locale()));
             let choose = |choice: OpenWith| {
                 move |cx: &mut App| {

@@ -20,6 +20,7 @@ use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::notifications::Notifier;
 use tern_client::relocate::{self, Move};
+use tern_client::selection::Selection;
 use tern_client::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
 use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
@@ -58,6 +59,7 @@ mod connect;
 mod dialogs;
 mod events;
 mod folder_browser;
+mod menus;
 mod settings;
 mod sidebar;
 mod threads;
@@ -65,6 +67,7 @@ mod title_bar;
 
 use dialogs::*;
 use folder_browser::FolderBrowser;
+use menus::Section;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
@@ -97,6 +100,9 @@ pub struct Workspace {
     adding_server: bool,
     /// A thread of the active server.
     selected: Option<ThreadId>,
+    /// The active server's threads picked with Command-click and
+    /// Shift-click, for one action on all of them.
+    picked: Selection,
     /// With no thread selected, the project a new thread would start in.
     draft: Option<ProjectId>,
     /// A thread the server started for us that the shell has not listed yet.
@@ -237,6 +243,7 @@ impl Workspace {
             servers: Servers::default(),
             adding_server: false,
             selected: None,
+            picked: Selection::default(),
             draft: None,
             launched: None,
             error: None,
@@ -432,6 +439,7 @@ impl Workspace {
     /// nothing to another.
     fn leave_server(&mut self, cx: &mut Context<Self>) {
         self.select(None, cx);
+        self.picked.clear();
         self.draft = None;
         self.launched = None;
         self.moving_from = None;
@@ -624,13 +632,7 @@ impl Workspace {
     /// project's folder.
     fn thread_folder(&self) -> Option<String> {
         let thread = self.selected_thread()?;
-        thread.worktree_path.clone().or_else(|| {
-            self.shell()
-                .projects
-                .iter()
-                .find(|project| project.id == thread.project_id)
-                .map(|project| project.workspace_root.clone())
-        })
+        tern_client::menus::thread_folder(thread, &self.shell().projects).map(str::to_owned)
     }
 
     /// Opens a link from the conversation: a web page in the browser, a file

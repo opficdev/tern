@@ -948,3 +948,29 @@ fn the_stream_still_updates_rows_after_a_page() {
     assert_eq!(row_ids(&thread).last(), Some(&"turn-item:next"));
     assert_eq!(row_ids(&thread).len(), rows + 1);
 }
+
+#[test]
+fn the_provider_session_id_is_the_active_provider_thread_s_own() {
+    use tern_protocol::ids::ProviderThreadId;
+    let mut thread = recorded_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    projection.thread.active_provider_thread_id = Some(ProviderThreadId("active".into()));
+    let provider_thread = |id: &str, native: Option<&str>| ProviderThread {
+        id: ProviderThreadId(id.into()),
+        provider_instance_id: None,
+        app_thread_id: None,
+        provider_session_id: None,
+        status: "active".into(),
+        first_run_ordinal: Some(1),
+        native_thread_ref: native
+            .map(|id| serde_json::json!({ "driver": "claude", "nativeId": id })),
+    };
+    projection.provider_threads = vec![
+        provider_thread("old", Some("old-session")),
+        provider_thread("active", None),
+    ];
+    assert_eq!(thread.provider_session_id(), None);
+    thread.projection.as_mut().unwrap().provider_threads[1] =
+        provider_thread("active", Some("native-session"));
+    assert_eq!(thread.provider_session_id(), Some("native-session"));
+}

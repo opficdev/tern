@@ -183,10 +183,22 @@ impl Workspace {
             .collect();
         let move_id = thread.id.clone();
         let move_workspace = cx.weak_entity();
+        let extras = self.thread_extras(thread, cx);
+        // While threads are picked, they are the ones that look selected.
+        let active = if self.picked.is_empty() {
+            self.selected.as_ref() == Some(&thread.id)
+        } else {
+            self.picked.contains(&thread.id)
+        };
         let item = SidebarMenuItem::new(thread.title.clone())
-            .active(self.selected.as_ref() == Some(&thread.id))
-            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
+            .active(active)
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.click_thread(id.clone(), event.modifiers(), cx)
+            }))
             .context_menu(move |menu, window, cx| {
+                if menus::is_picked(&workspace, &menu_id, cx) {
+                    return menus::picked_menu(menu, &workspace, cx);
+                }
                 let t = t(cx);
                 let action = |label: &'static str,
                               act: fn(
@@ -290,9 +302,7 @@ impl Workspace {
                         });
                         menu.item(PopupMenuItem::submenu(t.move_to_project, projects))
                     })
-                    .item(action(t.mark_unread, |id, _, workspace, _, cx| {
-                        dispatch(&workspace, command::mark_unread(id), cx)
-                    }))
+                    .map(|menu| menus::thread_extra_items(menu, &extras, &workspace, window, cx))
                     .item(action(t.rename, rename_thread_dialog))
                     .item(
                         action(t.regenerate_title, |id, _, workspace, _, cx| {
@@ -458,18 +468,20 @@ impl Workspace {
         &self,
         archive: &ArchivedShellSnapshot,
         cx: &mut Context<Self>,
-    ) -> Vec<SidebarGroup<SidebarMenu>> {
+    ) -> Vec<Section> {
         self.shell()
             .projects
             .iter()
             .filter_map(|project| {
                 let threads = archive::threads(archive, &project.id);
                 (!threads.is_empty()).then(|| {
-                    SidebarGroup::new(project.title.clone()).child(
-                        SidebarMenu::new().children(
-                            threads
-                                .into_iter()
-                                .map(|thread| self.archived_item(thread, cx)),
+                    Section::Group(
+                        SidebarGroup::new(project.title.clone()).child(
+                            SidebarMenu::new().children(
+                                threads
+                                    .into_iter()
+                                    .map(|thread| self.archived_item(thread, cx)),
+                            ),
                         ),
                     )
                 })
@@ -480,7 +492,7 @@ impl Workspace {
     /// Every server's threads, in the order the servers were added. The
     /// active server's are listed in full, the others' by project only. With
     /// one server there is nothing to tell apart, so it goes unnamed.
-    pub(super) fn server_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+    pub(super) fn server_groups(&self, cx: &mut Context<Self>) -> Vec<Section> {
         if self.servers.len() < 2 {
             return self.thread_groups(cx);
         }
@@ -491,10 +503,12 @@ impl Workspace {
             };
             let header = self.server_header(&key, &name, server, cx);
             if self.servers.is_active(&key) {
-                groups.push(header.child(SidebarMenu::new()));
+                groups.push(Section::Group(header.child(SidebarMenu::new())));
                 groups.extend(self.thread_groups(cx));
             } else {
-                groups.push(header.child(self.other_server_menu(&key, server, cx)));
+                groups.push(Section::Group(
+                    header.child(self.other_server_menu(&key, server, cx)),
+                ));
             }
         }
         groups
@@ -599,7 +613,7 @@ impl Workspace {
         SidebarMenu::new().children(items)
     }
 
-    pub(super) fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+    pub(super) fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<Section> {
         let t = t(cx);
         let query = self.search.read(cx).value();
         let pinned: Vec<_> = self
@@ -643,10 +657,14 @@ impl Workspace {
         });
         pinned
             .into_iter()
+            .map(Section::Group)
             .chain(self.project_groups(cx))
-            .chain(snoozed)
-            .chain(settled)
-            .chain(found)
+            .chain(
+                [snoozed, settled, found]
+                    .into_iter()
+                    .flatten()
+                    .map(Section::Group),
+            )
             .collect()
     }
 
@@ -704,7 +722,7 @@ impl Workspace {
         Some(group.child(SidebarMenu::new().children(items)))
     }
 
-    pub(super) fn project_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+    pub(super) fn project_groups(&self, cx: &mut Context<Self>) -> Vec<Section> {
         let query = self.search.read(cx).value();
         self.shell()
             .projects
@@ -721,73 +739,52 @@ impl Workspace {
                     return None;
                 }
                 let id = project.id.clone();
-                let title = SharedString::from(project.title.clone());
-                let workspace = cx.weak_entity();
-                let group = SidebarGroup::new(project.title.clone())
-                    .suffix(move |_, cx| {
-                        let t = t(cx);
-                        let (new_id, new_workspace) = (id.clone(), workspace.clone());
-                        let (menu_id, menu_title, menu_workspace) =
-                            (id.clone(), title.clone(), workspace.clone());
-                        h_flex()
-                            .child(
-                                Button::new(SharedString::from(format!("project-menu-{id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("⋯")
-                                    .dropdown_menu(move |menu, _, cx| {
-                                        let t = super::t(cx);
-                                        let action = |label: &'static str,
-                                                      act: fn(
-                                            ProjectId,
-                                            SharedString,
-                                            WeakEntity<Workspace>,
-                                            &mut Window,
-                                            &mut App,
-                                        )| {
-                                            let (id, title, workspace) = (
-                                                menu_id.clone(),
-                                                menu_title.clone(),
-                                                menu_workspace.clone(),
-                                            );
-                                            PopupMenuItem::new(label).on_click(
-                                                move |_, window, cx| {
-                                                    act(
-                                                        id.clone(),
-                                                        title.clone(),
-                                                        workspace.clone(),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                },
-                                            )
-                                        };
-                                        menu.item(action(t.rename, rename_project_dialog))
-                                            .separator()
-                                            .item(action(t.remove_ellipsis, remove_project_dialog))
-                                    }),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("new-thread-{id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("+")
-                                    .tooltip(t.new_thread)
-                                    .on_click(move |_, _, cx| {
-                                        let id = new_id.clone();
-                                        // The workspace outlives its sidebar.
-                                        let _ = new_workspace
-                                            .update(cx, |this, cx| this.new_thread(id, cx));
-                                    }),
-                            )
-                    })
-                    .child(
-                        SidebarMenu::new().children(
-                            threads
-                                .into_iter()
-                                .map(|thread| self.thread_item(thread, cx)),
-                        ),
-                    );
+                let target = menus::ProjectTarget {
+                    id: project.id.clone(),
+                    title: project.title.clone().into(),
+                    folder: project.workspace_root.clone().into(),
+                    local: self.on_this_mac(),
+                    workspace: cx.weak_entity(),
+                };
+                let header_target = target.clone();
+                let suffix = move |_: &mut Window, cx: &mut App| {
+                    let t = t(cx);
+                    let (new_id, new_workspace) = (id.clone(), target.workspace.clone());
+                    let menu_target = target.clone();
+                    h_flex()
+                        .child(
+                            Button::new(SharedString::from(format!("project-menu-{id}")))
+                                .ghost()
+                                .xsmall()
+                                .label("⋯")
+                                .dropdown_menu(move |menu, _, cx| {
+                                    menus::project_menu(menu, &menu_target, cx)
+                                }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("new-thread-{id}")))
+                                .ghost()
+                                .xsmall()
+                                .label("+")
+                                .tooltip(t.new_thread)
+                                .on_click(move |_, _, cx| {
+                                    let id = new_id.clone();
+                                    // The workspace outlives its sidebar.
+                                    let _ = new_workspace
+                                        .update(cx, |this, cx| this.new_thread(id, cx));
+                                }),
+                        )
+                        .into_any_element()
+                };
+                let group = Section::project(
+                    header_target,
+                    suffix,
+                    SidebarMenu::new().children(
+                        threads
+                            .into_iter()
+                            .map(|thread| self.thread_item(thread, cx)),
+                    ),
+                );
                 Some(group)
             })
             .collect()

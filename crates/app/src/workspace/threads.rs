@@ -132,18 +132,26 @@ impl Workspace {
     /// Settles `thread`. When it is on screen, opens the next thread still
     /// open, or a new thread in its project when there is none.
     pub(super) fn settle(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        self.settle_all(vec![thread], cx);
+    }
+
+    /// Settles `threads`. When the open thread is one of them, the next
+    /// thread still open takes its place.
+    pub(super) fn settle_all(&mut self, threads: Vec<ThreadId>, cx: &mut Context<Self>) {
         if self.backend().is_none() {
             return;
         }
         self.error = None;
-        self.send(command::settle_thread(thread.clone()), cx);
-        if self.selected.as_ref() == Some(&thread) {
+        for thread in &threads {
+            self.send(command::settle_thread(thread.clone()), cx);
+        }
+        if let Some(open) = self.selected.clone().filter(|open| threads.contains(open)) {
             let query = self.search.read(cx).value();
             let shown = self.shelves_shown(&query);
             let project = self.selected_thread().map(|row| row.project_id.clone());
             match self
                 .shell()
-                .after_settling(&thread, &query, shown, Timestamp::now())
+                .after_settling_with(&open, &threads, &query, shown, Timestamp::now())
             {
                 Some(next) => self.select(Some(next), cx),
                 None => {

@@ -21,7 +21,8 @@ fn title(kind: AlertKind, t: &Strings) -> &'static str {
 }
 
 /// Shows `alerts` about threads of `server`, unless tern is the active
-/// window or the user turned notifications off.
+/// window or the user turned notifications off, leaving out the threads the
+/// user muted.
 pub fn show(server: &ServerKey, alerts: &[Alert], window_active: bool, cx: &App) {
     if window_active || alerts.is_empty() || !prefs::get(cx).notifications {
         return;
@@ -30,6 +31,9 @@ pub fn show(server: &ServerKey, alerts: &[Alert], window_active: bool, cx: &App)
     for alert in alerts {
         // Named by server too, since thread ids repeat across servers.
         let thread = ServerThread::new(server.clone(), alert.thread.clone());
+        if crate::mutes::is_muted(&thread, cx) {
+            continue;
+        }
         deliver(&thread.key(), title(alert.kind, t), &alert.body);
     }
 }

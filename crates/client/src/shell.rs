@@ -253,12 +253,28 @@ impl Shell {
         shown: Shelves,
         now: Timestamp,
     ) -> Option<ThreadId> {
+        self.after_settling_with(current, &[], query, shown, now)
+    }
+
+    /// As [`Shell::after_settling`], when `also` are settled at the same
+    /// time, so none of them is the next one either.
+    pub fn after_settling_with(
+        &self,
+        current: &ThreadId,
+        also: &[ThreadId],
+        query: &str,
+        shown: Shelves,
+        now: Timestamp,
+    ) -> Option<ThreadId> {
         let order = self.sidebar_order(query, shown, now);
         let index = order.iter().position(|thread| &thread.id == current)?;
         order[index + 1..]
             .iter()
             .chain(&order[..index])
-            .find(|thread| !matches!(section(thread, now), Section::Settled | Section::Snoozed))
+            .find(|thread| {
+                !also.contains(&thread.id)
+                    && !matches!(section(thread, now), Section::Settled | Section::Snoozed)
+            })
             .map(|thread| thread.id.clone())
     }
 
@@ -589,6 +605,11 @@ mod tests {
         assert_eq!(
             shell.after_settling(second, "", shown, now()),
             Some(first.clone())
+        );
+        // Threads settled along with it are passed over too.
+        assert_eq!(
+            shell.after_settling_with(second, std::slice::from_ref(first), "", shown, now()),
+            Some(third.clone())
         );
         // A settled thread is passed over, and the list wraps round.
         shell.threads[0].settled_override = Some(SettledOverride::Settled);

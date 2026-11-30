@@ -288,6 +288,11 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// The provider's own id of the open thread's conversation, once known.
+    pub fn provider_session_id(&self) -> Option<String> {
+        self.thread.provider_session_id().map(str::to_owned)
+    }
+
     /// Shows why the server refused the last command.
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
