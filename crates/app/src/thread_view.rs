@@ -1108,23 +1108,40 @@ fn render_row(
                                     .selectable(true)
                                     .stream_fade(*streaming),
                             )
-                            .when_some(fork.clone(), |this, (thread, run)| {
-                                let view = view.clone();
+                            .when(!*streaming && !text.is_empty(), |this| {
+                                let copied = text.clone();
+                                let fork = fork.clone().map(|(thread, run)| {
+                                    let view = view.clone();
+                                    Button::new(SharedString::from(format!("fork-{id}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Fork")
+                                        .tooltip("Start a new thread from this answer")
+                                        .on_click(move |_, _, cx| {
+                                            let (thread, run) = (thread.clone(), run.clone());
+                                            // The view outlives its list, so the update only fails while it closes.
+                                            let _ = view.update(cx, |_, cx| {
+                                                cx.emit(ThreadViewEvent::Fork(thread, run))
+                                            });
+                                        })
+                                });
                                 this.child(
-                                    h_flex().child(
-                                        Button::new(SharedString::from(format!("fork-{id}")))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Fork")
-                                            .tooltip("Start a new thread from this answer")
-                                            .on_click(move |_, _, cx| {
-                                                let (thread, run) = (thread.clone(), run.clone());
-                                                // The view outlives its list, so the update only fails while it closes.
-                                                let _ = view.update(cx, |_, cx| {
-                                                    cx.emit(ThreadViewEvent::Fork(thread, run))
-                                                });
-                                            }),
-                                    ),
+                                    h_flex()
+                                        .child(
+                                            Button::new(SharedString::from(format!("copy-{id}")))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Copy")
+                                                .tooltip("Copy this answer as Markdown")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            copied.to_string(),
+                                                        ),
+                                                    )
+                                                }),
+                                        )
+                                        .children(fork),
                                 )
                             }),
                     ),
