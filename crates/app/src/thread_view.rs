@@ -590,6 +590,19 @@ impl ThreadView {
         }
     }
 
+    /// Sends the first queued message into the run under way, as upstream's
+    /// `thread.steerQueuedMessage` does, when the run can take it.
+    pub fn steer_next(&mut self, cx: &mut Context<Self>) {
+        let first = self
+            .thread
+            .queued_messages()
+            .first()
+            .map(|message| message.run.clone());
+        if let Some(run) = first {
+            self.steer_queued(&run, cx);
+        }
+    }
+
     fn steer_queued(&mut self, run: &RunId, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;

@@ -35,7 +35,9 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::saved;
 use crate::thread_view::{ThreadView, ThreadViewEvent};
-use crate::{FindThread, NewThread, NextThread, PreviousThread, TogglePin, ToggleSidebar};
+use crate::{
+    FindThread, NewThread, NextThread, PreviousThread, SteerQueued, TogglePin, ToggleSidebar,
+};
 
 pub struct Workspace {
     shell: Shell,
@@ -1470,6 +1472,9 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
+            .on_action(cx.listener(|this, _: &SteerQueued, _, cx| {
+                this.thread_view.update(cx, |view, cx| view.steer_next(cx))
+            }))
             .on_action(cx.listener(|this, _: &FindThread, window, cx| {
                 this.sidebar_hidden = false;
                 this.archive = None;

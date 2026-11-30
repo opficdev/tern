@@ -25,6 +25,8 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Pins the thread on screen, or unpins it.
         TogglePin,
+        /// Sends the next queued message into the run under way.
+        SteerQueued,
     ]
 );
 
@@ -54,6 +56,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-]", NextThread, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-shift-p", TogglePin, None),
+                KeyBinding::new("cmd-shift-enter", SteerQueued, None),
             ]);
             cx.set_menus([
                 Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
@@ -64,7 +67,10 @@ fn main() {
                     MenuItem::action("Previous Thread", PreviousThread),
                     MenuItem::action("Next Thread", NextThread),
                 ]),
-                Menu::new("Thread").items([MenuItem::action("Pin or Unpin", TogglePin)]),
+                Menu::new("Thread").items([
+                    MenuItem::action("Pin or Unpin", TogglePin),
+                    MenuItem::action("Send Next Queued Message Now", SteerQueued),
+                ]),
             ]);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
