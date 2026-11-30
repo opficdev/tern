@@ -67,6 +67,7 @@ impl Workspace {
                     self.track_visit(cx);
                     self.sync_pull_request(cx);
                     self.sync_docker(cx);
+                    self.sync_project_search(cx);
                     self.sync_git();
                     if let Some(selected) = &self.selected
                         && !self
@@ -166,6 +167,12 @@ impl Workspace {
             Event::PromptSuggestion(thread, suggestion) => {
                 self.thread_view
                     .update(cx, |view, cx| view.set_suggestion(&thread, suggestion, cx));
+            }
+            Event::ContentsFound { ticket, result } => {
+                if let Some((panel, _)) = &self.project_search {
+                    panel.update(cx, |panel, cx| panel.receive(ticket, result, cx));
+                }
+                return;
             }
             Event::FileRead { path, line, result } => match result {
                 Ok(file) => {

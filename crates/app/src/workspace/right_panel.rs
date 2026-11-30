@@ -68,6 +68,7 @@ impl Workspace {
             PanelTab::Tool(ToolTab::PullRequest) => self.pull_request = None,
             // Dropping the tab stops the CLI it runs.
             PanelTab::Tool(ToolTab::Docker) => self.docker = None,
+            PanelTab::Tool(ToolTab::Search) => self.drop_project_search(),
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => {}
         }
@@ -211,6 +212,9 @@ impl Workspace {
             #[cfg(all(target_os = "macos", debug_assertions))]
             PanelTab::MacApp => self.mac_app.as_ref()?.clone().into_any_element(),
             PanelTab::Tool(ToolTab::Docker) => self.docker.clone()?.into_any_element(),
+            PanelTab::Tool(ToolTab::Search) => {
+                self.project_search.as_ref()?.0.clone().into_any_element()
+            }
             // Later PRs fill the other tools.
             _ => return None,
         };
@@ -285,6 +289,7 @@ impl Workspace {
                 Icon::new(gpui_kit::assets::IconName::Container),
                 t(cx).docker.into(),
             ),
+            PanelTab::Tool(ToolTab::Search) => (IconName::Search.into(), t(cx).search.into()),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {
                 (IconName::LayoutDashboard.into(), SharedString::default())

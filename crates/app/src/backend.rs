@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use tern_client::device::ScreenConfig;
+use tern_client::project_search;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::attachments::{
     Attachment, CREATE_UPLOAD_URL, CreateUploadUrlInput, FileUpload, ImageUpload,
@@ -26,6 +27,7 @@ use tern_protocol::project::{
     SearchEntriesResult,
 };
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
+use tern_protocol::project::{SEARCH_CONTENTS, SearchContentsInput, SearchContentsResult};
 use tern_protocol::pull_request::{
     GIT_PREPARE_PULL_REQUEST_THREAD, GIT_RESOLVE_PULL_REQUEST, PULL_REQUESTS_CHECKS,
     PreparePullRequestThreadInput, PreparePullRequestThreadResult, PullRequestChecks,
@@ -143,6 +145,12 @@ pub enum Event {
         query: String,
         result: Result<SearchEntriesResult, String>,
     },
+    /// The lines of the files that match a text search, by the ticket it
+    /// was sent with, or why the search failed.
+    ContentsFound {
+        ticket: project_search::Ticket,
+        result: Result<SearchContentsResult, project_search::Failure>,
+    },
     /// What a thread's runs changed between two turn counts, or why it did
     /// not load.
     TurnDiff {
@@ -203,6 +211,8 @@ enum Request {
         cwd: String,
         query: String,
     },
+    SearchContents(project_search::Ticket, SearchContentsInput),
+    CancelContentSearch,
     ListRefs(String),
     SwitchRef {
         cwd: String,
@@ -363,6 +373,18 @@ impl Backend {
         let _ = self.requests.send(Request::SearchEntries { cwd, query });
     }
 
+    /// Searches the text of the files under a folder, in place of any text
+    /// search still out, which the server stops. The lines arrive as
+    /// [`Event::ContentsFound`].
+    pub fn search_contents(&self, ticket: project_search::Ticket, input: SearchContentsInput) {
+        let _ = self.requests.send(Request::SearchContents(ticket, input));
+    }
+
+    /// Stops the text search still out, if any.
+    pub fn cancel_content_search(&self) {
+        let _ = self.requests.send(Request::CancelContentSearch);
+    }
+
     /// Lists the branches of the repository `cwd` is in. They arrive as
     /// [`Event::Refs`].
     pub fn list_refs(&self, cwd: String) {
@@ -508,6 +530,9 @@ async fn session(
         Err(error) => return error.to_string(),
     };
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
+    // The text search out now. Aborting it drops its call, which stops it
+    // on the server.
+    let mut _content_search: Option<AbortOnDrop> = None;
     // Dropped with the session, which ends its stream.
     let mut _suggestions = follow_suggestions(&connection, events, open.as_ref());
     let mut device_states = connection
@@ -772,6 +797,18 @@ async fn session(
                         let _ = events.send(Event::Entries { cwd, query, result });
                     });
                 }
+                Request::SearchContents(ticket, input) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    _content_search = Some(AbortOnDrop(tokio::spawn(async move {
+                        let result = connection
+                            .call::<SearchContentsResult>(SEARCH_CONTENTS, input)
+                            .await
+                            .map_err(|error| project_search::Failure::from_rpc(&error));
+                        let _ = events.send(Event::ContentsFound { ticket, result });
+                    })));
+                }
+                Request::CancelContentSearch => _content_search = None,
                 Request::ListRefs(cwd) => {
                     let connection = connection.clone();
                     let events = events.clone();

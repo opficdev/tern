@@ -37,6 +37,7 @@ gpui_kit::assets::icon_assets!(
         Paperclip,
         Pencil,
         Pin,
+        Regex,
         Sparkles,
         Server,
         ServerOff,
@@ -46,11 +47,13 @@ gpui_kit::assets::icon_assets!(
         Smartphone,
         SquarePen,
         SquareSlash,
+        TextSearch,
         Trash,
         UnfoldHorizontal,
         UserCheck,
         UserRound,
         UserRoundX,
+        WholeWord,
         X,
     ]
 );

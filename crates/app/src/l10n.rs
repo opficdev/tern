@@ -88,6 +88,7 @@ pub struct Strings {
     pub menu_add_server: &'static str,
     pub menu_edit: &'static str,
     pub menu_find_thread: &'static str,
+    pub menu_find_in_project: &'static str,
     pub undo_thread_action: &'static str,
     pub menu_view: &'static str,
     pub toggle_sidebar: &'static str,
@@ -504,6 +505,25 @@ pub struct Strings {
     pub loading_changes: &'static str,
     pub could_not_load_changes: fn(&str) -> String,
     pub diff_cut_short: &'static str,
+    /// The Search tab, which searches the text of the thread's files.
+    pub search: &'static str,
+    pub search_files_placeholder: &'static str,
+    pub match_case: &'static str,
+    pub match_whole_word: &'static str,
+    pub use_regex: &'static str,
+    pub search_files: &'static str,
+    pub search_files_hint: &'static str,
+    pub search_no_folder: &'static str,
+    pub search_no_folder_hint: &'static str,
+    pub searching: &'static str,
+    pub search_indexing: &'static str,
+    pub search_no_results: &'static str,
+    /// Lines found, files they are in, and whether there were more.
+    pub search_counts: fn(usize, usize, bool) -> String,
+    pub search_showing_first: fn(usize) -> String,
+    pub search_too_long: fn(usize) -> String,
+    pub search_invalid_regex: fn(&str) -> String,
+    pub search_failed: fn(&str) -> String,
     pub binary_file: &'static str,
     pub renamed_from: fn(&str) -> String,
     pub show_changes_tooltip: &'static str,
@@ -722,6 +742,7 @@ pub static EN: Strings = Strings {
     menu_add_server: "Add Server…",
     menu_edit: "Edit",
     menu_find_thread: "Find Thread",
+    menu_find_in_project: "Find in Project",
     undo_thread_action: "Undo Thread Action",
     menu_view: "View",
     toggle_sidebar: "Toggle Sidebar",
@@ -1177,6 +1198,37 @@ pub static EN: Strings = Strings {
     loading_changes: "Loading changes…",
     could_not_load_changes: |error| format!("Could not load the changes: {error}"),
     diff_cut_short: "The server cut this diff short, so later files are missing.",
+    search: "Search",
+    search_files_placeholder: "Search in files",
+    match_case: "Match case",
+    match_whole_word: "Match whole word",
+    use_regex: "Use regular expression",
+    search_files: "Search the thread's files",
+    search_files_hint: "Matching lines show here as you type.",
+    search_no_folder: "No folder to search",
+    search_no_folder_hint: "Open a thread to search the files of its folder.",
+    searching: "Searching…",
+    search_indexing: "Reading the project's files for the first time. Searching again shortly…",
+    search_no_results: "No matching lines",
+    search_counts: |lines, files, more| {
+        let lines = match (lines, more) {
+            (lines, true) => format!("{lines}+ results"),
+            (1, false) => "1 result".to_owned(),
+            (lines, false) => format!("{lines} results"),
+        };
+        match files {
+            1 => format!("{lines} in 1 file"),
+            files => format!("{lines} in {files} files"),
+        }
+    },
+    search_showing_first: |count| {
+        format!("Showing the first {count}. Narrow the search to see the rest.")
+    },
+    search_too_long: |count| format!("Search is limited to {count} characters."),
+    search_invalid_regex: |error| {
+        format!("Not a valid regular expression, so it was searched as text: {error}")
+    },
+    search_failed: |error| format!("Could not search: {error}"),
     binary_file: "Binary file, not shown.",
     renamed_from: |path| format!("renamed from {path}"),
     show_changes_tooltip: "Show these changes",
@@ -1470,6 +1522,7 @@ pub static KO: Strings = Strings {
     menu_add_server: "서버 추가…",
     menu_edit: "편집",
     menu_find_thread: "스레드 찾기",
+    menu_find_in_project: "프로젝트에서 찾기",
     undo_thread_action: "스레드 작업 실행 취소",
     menu_view: "보기",
     toggle_sidebar: "사이드바 보기/숨기기",
@@ -1918,6 +1971,30 @@ pub static KO: Strings = Strings {
     loading_changes: "변경 사항 불러오는 중…",
     could_not_load_changes: |error| format!("변경 사항을 불러오지 못했어요: {error}"),
     diff_cut_short: "서버에서 diff가 잘려 뒤쪽 파일이 빠져 있어요.",
+    search: "검색",
+    search_files_placeholder: "파일 내용 검색",
+    match_case: "대소문자 구분",
+    match_whole_word: "단어 단위로 찾기",
+    use_regex: "정규식 사용",
+    search_files: "스레드 파일 검색",
+    search_files_hint: "입력하는 대로 일치하는 줄이 여기에 보여요.",
+    search_no_folder: "검색할 폴더가 없어요",
+    search_no_folder_hint: "스레드를 열면 그 폴더의 파일을 검색할 수 있어요.",
+    searching: "검색 중…",
+    search_indexing: "프로젝트 파일을 처음 읽는 중이에요. 잠시 후 다시 검색해요…",
+    search_no_results: "일치하는 줄이 없어요",
+    search_counts: |lines, files, more| {
+        let more = if more { " 이상" } else { "" };
+        format!("파일 {files}개, 결과 {lines}개{more}")
+    },
+    search_showing_first: |count| {
+        format!("처음 {count}개만 보여요. 검색어를 좁히면 나머지도 볼 수 있어요.")
+    },
+    search_too_long: |count| format!("검색어는 {count}자까지 입력할 수 있어요."),
+    search_invalid_regex: |error| {
+        format!("정규식이 올바르지 않아 일반 텍스트로 검색했어요: {error}")
+    },
+    search_failed: |error| format!("검색하지 못했어요: {error}"),
     binary_file: "바이너리 파일은 표시하지 않아요.",
     renamed_from: |path| format!("{path}에서 이름 변경됨"),
     show_changes_tooltip: "이 변경 사항 보기",

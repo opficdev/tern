@@ -24,6 +24,7 @@ mod notifications;
 mod prefs;
 mod pull_request_panel;
 mod saved;
+mod search_panel;
 mod settings_page;
 mod surfaces;
 mod theme;
@@ -66,6 +67,9 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Shows what the thread's runs changed beside it, or hides it.
         ToggleChanges,
+        /// Searches the text of the files in the thread's folder beside it,
+        /// or hides the search.
+        ToggleProjectSearch,
         /// Shows the thread's pull request beside it, or hides it.
         TogglePullRequest,
         /// Shows the containers of the Docker engine on this Mac beside the
@@ -223,6 +227,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.undo_thread_action, UndoThreadAction),
             MenuItem::separator(),
             MenuItem::action(t.menu_find_thread, FindThread),
+            MenuItem::action(t.menu_find_in_project, ToggleProjectSearch),
         ]),
         Menu::new(t.menu_view).items([
             MenuItem::action(t.menu_command_palette, ToggleCommandPalette),
@@ -376,6 +381,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-]", NextThread, None),
                 KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-d", ToggleChanges, None),
+                KeyBinding::new("cmd-shift-f", ToggleProjectSearch, None),
                 KeyBinding::new("cmd-shift-p", TogglePin, None),
                 KeyBinding::new("cmd-shift-s", ToggleSettle, None),
                 KeyBinding::new("cmd-1", JumpToThread1, None),

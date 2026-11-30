@@ -75,6 +75,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(UndoThreadAction),
         ),
         command(t.menu_find_thread, t.menu_edit, Box::new(FindThread)),
+        command(
+            t.menu_find_in_project,
+            t.menu_edit,
+            Box::new(ToggleProjectSearch),
+        ),
         command(t.toggle_sidebar, t.menu_view, Box::new(ToggleSidebar)),
         command(t.toggle_changes, t.menu_view, Box::new(ToggleChanges)),
         command(

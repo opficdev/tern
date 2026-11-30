@@ -75,7 +75,7 @@ impl DraftGit {
 
 impl Workspace {
     /// The folder of the project the new thread starts in.
-    fn draft_root(&self) -> Option<String> {
+    pub(super) fn draft_root(&self) -> Option<String> {
         let draft = self.draft.as_ref()?;
         self.shell()
             .projects
