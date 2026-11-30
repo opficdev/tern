@@ -27,3 +27,5 @@ objc2-core-foundation = "0.3"
 objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync"] }
 objc2-core-video = "0.3"
 objc2-video-toolbox = { version = "0.3", features = ["VTDecompressionSession", "VTDecompressionProperties", "VTPixelRotationSession", "VTPixelRotationProperties", "VTSession", "VTErrors", "objc2-core-media", "objc2-core-video"] }
+# The session token lives in the login Keychain.
+security-framework = "3"

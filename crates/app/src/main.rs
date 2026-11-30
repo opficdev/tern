@@ -92,15 +92,19 @@ gpui_kit::actions!(
 );
 
 /// The server to connect to: one named in the environment, for development,
-/// else the one tern paired with last.
-fn endpoint() -> Option<Endpoint> {
+/// else the one tern paired with last. An error says why the saved one
+/// could not be read.
+fn endpoint() -> Result<Option<Endpoint>, saved::StoreError> {
     let from_env = || {
         Some(Endpoint {
             origin: std::env::var("TERN_SERVER").ok()?,
             bearer_token: std::env::var("TERN_TOKEN").ok()?,
         })
     };
-    from_env().or_else(saved::load)
+    match from_env() {
+        Some(endpoint) => Ok(Some(endpoint)),
+        None => saved::load(),
+    }
 }
 
 /// The menu bar, with the settings it shows checked as they are now.

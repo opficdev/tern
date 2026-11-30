@@ -151,7 +151,11 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(endpoint: Option<Endpoint>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        endpoint: Result<Option<Endpoint>, saved::StoreError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let locale = l10n::locale(cx);
         let strings = l10n::strings(locale);
         let pair_server =
@@ -250,8 +254,10 @@ impl Workspace {
             locale,
             _language_changes: language_changes,
         };
-        if let Some(endpoint) = endpoint {
-            this.connect(endpoint, cx);
+        match endpoint {
+            Ok(Some(endpoint)) => this.connect(endpoint, cx),
+            Ok(None) => {}
+            Err(error) => this.pair_error = Some((strings.session_unreadable)(&error.0).into()),
         }
         this
     }

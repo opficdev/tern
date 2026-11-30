@@ -6648,6 +6648,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-video-toolbox",
+ "security-framework",
  "serde_json",
  "tern-client",
  "tern-protocol",

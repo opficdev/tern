@@ -112,6 +112,7 @@ pub struct Strings {
     pub connecting: &'static str,
     pub connected_but_unsaved: fn(&str) -> String,
     pub session_rejected: &'static str,
+    pub session_unreadable: fn(&str) -> String,
     pub pairing_error: fn(&PairingError) -> String,
 
     // The sidebar.
@@ -295,6 +296,11 @@ pub static EN: Strings = Strings {
     connecting: "Connecting…",
     connected_but_unsaved: |error| format!("Connected, but could not save it: {error}"),
     session_rejected: "The server no longer accepts this session. Pair again.",
+    session_unreadable: |error| {
+        format!(
+            "Could not read the saved session from the Keychain: {error}. Pair again to connect."
+        )
+    },
     pairing_error: PairingError::to_string,
 
     search_placeholder: "Search threads",
@@ -487,6 +493,9 @@ pub static KO: Strings = Strings {
     connecting: "연결 중…",
     connected_but_unsaved: |error| format!("연결했지만 저장하지 못했어요: {error}"),
     session_rejected: "서버가 더 이상 이 세션을 받지 않아요. 다시 페어링하세요.",
+    session_unreadable: |error| {
+        format!("키체인에서 저장된 세션을 읽지 못했어요: {error}. 다시 페어링하면 연결돼요.")
+    },
     pairing_error: |error| match error {
         PairingError::NoServer => "서버 주소를 입력하세요".to_owned(),
         PairingError::NoCode => "페어링 코드나 링크를 입력하세요".to_owned(),

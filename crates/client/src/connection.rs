@@ -28,7 +28,7 @@ const PING_INTERVAL: Duration = Duration::from_secs(5);
 const PING_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Where a server listens and how to authenticate to it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     /// The server's WebSocket origin, such as `ws://127.0.0.1:3773`.
     pub origin: String,
