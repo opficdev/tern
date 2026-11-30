@@ -84,8 +84,11 @@ pub enum Event {
     /// The server's devices and which thread has which open.
     DeviceState(DeviceServiceState),
     /// How the followed device's screen is set up now.
+    // Only the macOS device stream sends it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     DeviceScreen(String, ScreenConfig),
     /// Why the followed device's video is not coming.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     DeviceStatus(String, String),
     /// A picture of the followed device, upright.
     #[cfg(target_os = "macos")]
@@ -592,6 +595,8 @@ async fn next_device_state(
 
 /// The device being followed, kept across connections like the open thread.
 pub struct Watched {
+    // Only the macOS device stream reads it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     hub_base_path: String,
     id: Option<String>,
     #[cfg(target_os = "macos")]
