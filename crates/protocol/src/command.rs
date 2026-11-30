@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
+use crate::ids::{CommandId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId};
 use crate::shell::ModelSelection;
 use crate::thread::ApprovalDecision;
 
@@ -113,6 +113,20 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Starts a new thread that carries the source thread's conversation up
+    /// to a point.
+    #[serde(rename = "thread.fork", rename_all = "camelCase")]
+    ThreadFork {
+        command_id: CommandId,
+        created_by: CreatedBy,
+        creation_source: CreationSource,
+        source_thread_id: ThreadId,
+        /// The new thread's id, chosen by the client.
+        target_thread_id: ThreadId,
+        source_point: ForkPoint,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
     /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {
@@ -125,6 +139,15 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         answers: Option<BTreeMap<String, UserInputAnswer>>,
     },
+}
+
+/// Where a fork takes the conversation up to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ForkPoint {
+    /// The end of a run.
+    #[serde(rename_all = "camelCase")]
+    Run { run_id: RunId },
 }
 
 /// The answer to one question.

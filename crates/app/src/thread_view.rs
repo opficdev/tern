@@ -21,7 +21,7 @@ use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
-use tern_protocol::ids::{RuntimeRequestId, ThreadId, TurnItemId};
+use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, RuntimeRequestKind, ThreadStreamItem, TurnItem,
     UserInputQuestion,
@@ -39,6 +39,8 @@ enum Row {
         streaming: bool,
         /// The names of what came with it, such as images.
         attachments: Option<SharedString>,
+        /// Where a fork from it starts, for a finished answer.
+        fork: Option<(ThreadId, RunId)>,
     },
     Plan {
         id: SharedString,
@@ -145,6 +147,8 @@ pub enum ThreadViewEvent {
     FetchItem(ThreadId, TurnItemId),
     /// A running command whose output to stream.
     FollowOutput(ThreadId, TurnItemId),
+    /// A new thread to fork from a thread at the end of a run.
+    Fork(ThreadId, RunId),
 }
 
 /// What opening a step asks of the server.
@@ -987,6 +991,9 @@ fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
                 streaming: message.streaming,
                 attachments: (!message.attachments.is_empty())
                     .then(|| format!("Attached {}", message.attachments.join(", ")).into()),
+                fork: message
+                    .fork
+                    .map(|(thread, run)| (thread.clone(), run.clone())),
             }
         }
         Entry::Plan { id, markdown } => {
@@ -1070,6 +1077,7 @@ fn render_row(
             text,
             streaming,
             attachments,
+            fork,
         } => {
             let message = Message::new().id(id.clone());
             match author {
@@ -1093,11 +1101,32 @@ fn render_row(
                 ),
                 Author::Assistant => message.content(
                     MessageContent::new().bubble(
-                        Bubble::new().with_variant(BubbleVariant::Ghost).child(
-                            TextView::markdown(id.clone(), text.clone())
-                                .selectable(true)
-                                .stream_fade(*streaming),
-                        ),
+                        Bubble::new()
+                            .with_variant(BubbleVariant::Ghost)
+                            .child(
+                                TextView::markdown(id.clone(), text.clone())
+                                    .selectable(true)
+                                    .stream_fade(*streaming),
+                            )
+                            .when_some(fork.clone(), |this, (thread, run)| {
+                                let view = view.clone();
+                                this.child(
+                                    h_flex().child(
+                                        Button::new(SharedString::from(format!("fork-{id}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("Fork")
+                                            .tooltip("Start a new thread from this answer")
+                                            .on_click(move |_, _, cx| {
+                                                let (thread, run) = (thread.clone(), run.clone());
+                                                // The view outlives its list, so the update only fails while it closes.
+                                                let _ = view.update(cx, |_, cx| {
+                                                    cx.emit(ThreadViewEvent::Fork(thread, run))
+                                                });
+                                            }),
+                                    ),
+                                )
+                            }),
                     ),
                 ),
             }

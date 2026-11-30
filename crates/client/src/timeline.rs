@@ -121,6 +121,7 @@ pub fn entries<'a>(
                     .iter()
                     .filter_map(|attachment| attachment.get("name")?.as_str())
                     .collect(),
+                fork: None,
             }),
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
@@ -130,6 +131,15 @@ pub fn entries<'a>(
                 text,
                 streaming: *streaming,
                 attachments: Vec::new(),
+                // As `canForkProjectedAssistantItem` in
+                // `upstream/packages/client-runtime/src/state/threadWorkflows.ts`,
+                // short of provider capabilities, which tern does not follow:
+                // the server refuses a fork its provider cannot make.
+                fork: item
+                    .run_id
+                    .as_ref()
+                    .filter(|_| item.status == TurnItemStatus::Completed && !*streaming)
+                    .map(|run| (&row.source_thread_id, run)),
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
                 id: &item.id,
@@ -354,6 +364,7 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
 mod tests {
     use super::*;
     use crate::Thread;
+    use tern_protocol::ids::{MessageId, RunId, ThreadId};
     use tern_protocol::rpc::{ServerMessage, decode_frame};
     use tern_protocol::thread::{
         FileChangeDetail, PlanStep, ProviderFailure, ThreadStreamItem, TurnItemVisibility,
@@ -396,6 +407,56 @@ mod tests {
             source_item_id: item.id.clone(),
             item,
         }
+    }
+
+    fn fork_of(row: &ProjectedTurnItem) -> Option<(&ThreadId, &RunId)> {
+        match entries(std::slice::from_ref(row), none()).as_slice() {
+            [Entry::Message(message)] => message.fork,
+            other => panic!("expected one message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_finished_answer_forks_from_its_run_in_its_own_thread() {
+        let mut answer = row(TurnItemContent::AssistantMessage {
+            message_id: MessageId("m".into()),
+            text: "done".into(),
+            streaming: false,
+        });
+        answer.source_thread_id = ThreadId("parent".into());
+        let run = answer.item.run_id.clone().expect("a run");
+        assert_eq!(fork_of(&answer), Some((&ThreadId("parent".into()), &run)));
+    }
+
+    #[test]
+    fn only_a_finished_answer_in_a_run_forks() {
+        let answer = || {
+            row(TurnItemContent::AssistantMessage {
+                message_id: MessageId("m".into()),
+                text: "done".into(),
+                streaming: false,
+            })
+        };
+        let mut streaming = row(TurnItemContent::AssistantMessage {
+            message_id: MessageId("m".into()),
+            text: "do".into(),
+            streaming: true,
+        });
+        streaming.item.status = TurnItemStatus::Running;
+        assert_eq!(fork_of(&streaming), None);
+        let mut failed = answer();
+        failed.item.status = TurnItemStatus::Failed;
+        assert_eq!(fork_of(&failed), None);
+        let mut outside_a_run = answer();
+        outside_a_run.item.run_id = None;
+        assert_eq!(fork_of(&outside_a_run), None);
+        let user = row(TurnItemContent::UserMessage {
+            message_id: MessageId("u".into()),
+            text: "hi".into(),
+            input_intent: UserMessageInputIntent::TurnStart,
+            attachments: Vec::new(),
+        });
+        assert_eq!(fork_of(&user), None);
     }
 
     fn only_work(rows: &[ProjectedTurnItem]) -> Work<'_> {

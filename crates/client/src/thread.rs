@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use tern_protocol::ids::{RunId, RuntimeRequestId, TurnItemId};
+use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 
 use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
@@ -42,6 +42,8 @@ pub struct Message<'a> {
     pub streaming: bool,
     /// The names of what came with it, such as images.
     pub attachments: Vec<&'a str>,
+    /// For a finished answer, the thread and run a fork from it starts at.
+    pub fork: Option<(&'a ThreadId, &'a RunId)>,
 }
 
 /// An approval the provider waits on.

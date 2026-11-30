@@ -21,7 +21,7 @@ use tern_client::{
 };
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
-use tern_protocol::ids::{ProjectId, ThreadId};
+use tern_protocol::ids::{ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::shell::ThreadShell;
@@ -110,6 +110,7 @@ impl Workspace {
                     backend.follow_output(thread.clone(), item.clone());
                 }
             }
+            ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
             ThreadViewEvent::FetchItem(thread, item) => {
                 if let Some(backend) = &this.backend {
                     backend.get_turn_item(thread.clone(), item.clone());
@@ -807,6 +808,24 @@ impl Workspace {
                 )
             }),
         }
+    }
+
+    /// Forks `thread` at the end of `run` and opens the new thread once the
+    /// shell lists it.
+    fn fork(&mut self, thread: ThreadId, run: RunId, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        let title = self
+            .shell
+            .threads
+            .iter()
+            .find(|row| row.id == thread)
+            .map_or("", |row| row.title.as_str());
+        let (target, fork) = command::fork_thread(thread, run, title);
+        backend.dispatch(fork);
+        self.launched = Some(target);
+        self.open_launched(cx);
     }
 
     /// Opens the thread the server started, once the shell lists it.
