@@ -17,6 +17,10 @@ gpui_kit::actions!(
         NewThread,
         /// Moves focus to the thread search.
         FindThread,
+        /// Opens the thread listed above the one on screen.
+        PreviousThread,
+        /// Opens the thread listed below the one on screen.
+        NextThread,
     ]
 );
 
@@ -42,11 +46,17 @@ fn main() {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-n", NewThread, None),
                 KeyBinding::new("cmd-f", FindThread, None),
+                KeyBinding::new("cmd-shift-[", PreviousThread, None),
+                KeyBinding::new("cmd-shift-]", NextThread, None),
             ]);
             cx.set_menus([
                 Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
                 Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
                 Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
+                Menu::new("Go").items([
+                    MenuItem::action("Previous Thread", PreviousThread),
+                    MenuItem::action("Next Thread", NextThread),
+                ]),
             ]);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {

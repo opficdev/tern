@@ -123,6 +123,38 @@ impl Shell {
         keyed
     }
 
+    /// The threads in the order the sidebar lists them: pinned, then each
+    /// project's, keeping those whose title matches `query`.
+    pub fn sidebar_order(&self, query: &str) -> Vec<&ThreadShell> {
+        self.pinned_threads()
+            .into_iter()
+            .chain(
+                self.projects
+                    .iter()
+                    .flat_map(|project| self.listed_threads(&project.id)),
+            )
+            .filter(|thread| matches_query(&thread.title, query))
+            .collect()
+    }
+
+    /// The thread `step` places from `current` in the sidebar, stopping at
+    /// either end. With none selected, the first or the last.
+    pub fn step_thread(
+        &self,
+        current: Option<&ThreadId>,
+        step: isize,
+        query: &str,
+    ) -> Option<ThreadId> {
+        let order = self.sidebar_order(query);
+        let last = order.len().checked_sub(1)?;
+        let index = match current.and_then(|id| order.iter().position(|thread| &thread.id == id)) {
+            Some(index) => index.saturating_add_signed(step).min(last),
+            None if step < 0 => last,
+            None => 0,
+        };
+        Some(order[index].id.clone())
+    }
+
     fn remove_project(&mut self, id: &ProjectId) {
         self.projects.retain(|project| &project.id != id);
     }
@@ -342,6 +374,33 @@ mod tests {
         assert!(matches_query("Fix the Build", "  BUILD fix "));
         assert!(!matches_query("Fix the Build", "build test"));
         assert!(matches_query("빌드 고치기", "빌드"));
+    }
+
+    #[test]
+    fn steps_through_the_threads_as_the_sidebar_lists_them() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        shell.threads[0].updated_at = "2026-11-30T01:00:00.000Z".into();
+        shell.threads[1].updated_at = "2026-11-30T02:00:00.000Z".into();
+        let (first, second) = (shell.threads[0].id.clone(), shell.threads[1].id.clone());
+
+        // The newest is listed first.
+        assert_eq!(shell.step_thread(None, 1, ""), Some(second.clone()));
+        assert_eq!(shell.step_thread(None, -1, ""), Some(first.clone()));
+        assert_eq!(shell.step_thread(Some(&second), 1, ""), Some(first.clone()));
+        // It stops at the ends.
+        assert_eq!(shell.step_thread(Some(&first), 1, ""), Some(first.clone()));
+        assert_eq!(
+            shell.step_thread(Some(&second), -1, ""),
+            Some(second.clone())
+        );
+
+        // A pinned thread comes first.
+        shell.threads[0].pinned_at = Some("2026-11-30T03:00:00.000Z".into());
+        assert_eq!(shell.step_thread(None, 1, ""), Some(first.clone()));
+        // A search narrows the order.
+        assert_eq!(shell.step_thread(None, 1, "second"), Some(second));
+        assert_eq!(shell.step_thread(None, 1, "nothing"), None);
     }
 
     #[test]

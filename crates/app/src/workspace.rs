@@ -29,7 +29,7 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::saved;
 use crate::thread_view::{ThreadView, ThreadViewEvent};
-use crate::{FindThread, NewThread};
+use crate::{FindThread, NewThread, NextThread, PreviousThread};
 
 pub struct Workspace {
     shell: Shell,
@@ -701,6 +701,14 @@ impl Workspace {
         }
     }
 
+    /// Opens the thread `step` places from the selected one in the sidebar.
+    fn step_thread(&mut self, step: isize, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value();
+        if let Some(thread) = self.shell.step_thread(self.selected.as_ref(), step, &query) {
+            self.select(Some(thread), cx);
+        }
+    }
+
     /// Opens a new thread in the project on screen: the new thread's, the
     /// selected thread's, or else the first.
     fn new_thread_here(&mut self, cx: &mut Context<Self>) {
@@ -1120,6 +1128,8 @@ impl Render for Workspace {
         h_flex()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
+            .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextThread, _, cx| this.step_thread(1, cx)))
             .on_action(cx.listener(|this, _: &FindThread, window, cx| {
                 this.archive = None;
                 this.search.focus_handle(cx).focus(window, cx);
