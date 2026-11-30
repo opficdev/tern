@@ -291,17 +291,35 @@ impl Workspace {
             ),
         };
         let closing = tab.clone();
-        Tab::new().prefix(icon.small()).label(label).suffix(
-            Button::new(("close-panel-tab", index))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Close)
-                .tooltip(t(cx).close)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_panel_tab(&closing, cx);
-                })),
-        )
+        // The icon goes inside the tab's padding with the title. As a
+        // prefix it would sit outside it, against the tab's left edge.
+        Tab::new()
+            .aria_label(label.clone())
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .items_center()
+                    .min_w_0()
+                    .child(icon.small())
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    ),
+            )
+            .suffix(
+                Button::new(("close-panel-tab", index))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Close)
+                    .tooltip(t(cx).close)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_panel_tab(&closing, cx);
+                    })),
+            )
     }
 }
 
