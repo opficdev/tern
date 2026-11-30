@@ -41,7 +41,7 @@ pub struct Work<'a> {
     pub tone: Tone,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detail<'a> {
     /// Prose, such as the model's thinking.
     Text(&'a str),
@@ -54,6 +54,24 @@ pub enum Detail<'a> {
     },
     /// A change as a unified diff.
     Diff(&'a str),
+    /// A tool call: what it was given and, once fetched, what it returned.
+    Tool {
+        input: Option<String>,
+        output: Option<String>,
+    },
+    /// Results, one per line, such as the files a search found.
+    Lines(String),
+}
+
+/// A tool's input or output as text: a string as is, anything else as
+/// indented JSON.
+fn show_value(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.trim_end().to_owned()),
+        value => serde_json::to_string_pretty(value).ok(),
+    }
+    .filter(|text| !text.is_empty())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +173,7 @@ fn needs_fetch(item: &TurnItem) -> bool {
                 *output_omitted == Some(true)
             }
             TurnItemContent::FileChange { diff_str, .. } => diff_str.is_none(),
+            TurnItemContent::DynamicTool { output_omitted, .. } => *output_omitted == Some(true),
             _ => false,
         }
 }
@@ -173,6 +192,47 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
                 .filter(|output| !output.is_empty()),
         }),
         TurnItemContent::FileChange { diff_str, .. } => diff_str.as_deref().map(Detail::Diff),
+        TurnItemContent::DynamicTool { input, output, .. } => {
+            let (input, output) = (
+                input.as_ref().and_then(show_value),
+                output.as_ref().and_then(show_value),
+            );
+            (input.is_some() || output.is_some()).then_some(Detail::Tool { input, output })
+        }
+        TurnItemContent::FileSearch {
+            pattern, results, ..
+        } => match results.as_deref() {
+            Some(results) if !results.is_empty() => Some(Detail::Lines(
+                results
+                    .iter()
+                    .map(|result| match (&result.line, &result.preview) {
+                        (Some(line), Some(preview)) => {
+                            format!("{}:{line}  {}", result.file_name, preview.trim())
+                        }
+                        (Some(line), None) => format!("{}:{line}", result.file_name),
+                        _ => result.file_name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )),
+            _ => pattern.as_deref().map(Detail::Code),
+        },
+        TurnItemContent::WebSearch { results, .. } => results
+            .as_deref()
+            .filter(|results| !results.is_empty())
+            .map(|results| {
+                Detail::Lines(
+                    results
+                        .iter()
+                        .filter_map(|result| match (&result.title, &result.url) {
+                            (Some(title), Some(url)) => Some(format!("{title}  {url}")),
+                            (Some(text), None) | (None, Some(text)) => Some(text.clone()),
+                            (None, None) => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }),
         _ => None,
     };
     let title = item
@@ -199,12 +259,8 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
             };
             (named(label), detail, Tone::Tool)
         }
-        TurnItemContent::FileSearch { pattern } => (
-            named("Searched files".into()),
-            pattern.as_deref().map(Detail::Code),
-            Tone::Tool,
-        ),
-        TurnItemContent::WebSearch { patterns } => {
+        TurnItemContent::FileSearch { .. } => (named("Searched files".into()), detail, Tone::Tool),
+        TurnItemContent::WebSearch { patterns, .. } => {
             // What it searched for follows the label.
             let label = match patterns.as_deref() {
                 Some(patterns) if !patterns.is_empty() => {
@@ -212,11 +268,11 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
                 }
                 _ => "Searched the web".to_owned(),
             };
-            (named(label), None, Tone::Tool)
+            (named(label), detail, Tone::Tool)
         }
-        TurnItemContent::DynamicTool { tool_name } => (
+        TurnItemContent::DynamicTool { tool_name, .. } => (
             named(tool_name.clone().unwrap_or_else(|| "Tool call".into())),
-            None,
+            detail,
             Tone::Tool,
         ),
         TurnItemContent::TodoList { steps } => {
@@ -476,6 +532,7 @@ mod tests {
     fn a_web_search_shows_what_it_searched_for() {
         let rows = [row(TurnItemContent::WebSearch {
             patterns: Some(vec!["gpui".into(), "rust".into()]),
+            results: None,
         })];
         assert_eq!(only_work(&rows).label, "Searched the web: gpui, rust");
     }
@@ -536,6 +593,73 @@ mod tests {
         let work = only_work(&rows);
         assert!(!work.fetch);
         assert_eq!(work.detail, Some(Detail::Diff("+x")));
+    }
+
+    #[test]
+    fn a_tool_call_shows_its_input_and_fetches_its_output() {
+        let tool = |output: Option<serde_json::Value>, omitted: Option<bool>| {
+            row(TurnItemContent::DynamicTool {
+                tool_name: Some("Read".into()),
+                input: Some(serde_json::json!({ "path": "a.rs" })),
+                output,
+                output_omitted: omitted,
+            })
+        };
+        let rows = [tool(None, Some(true))];
+        let work = only_work(&rows);
+        assert!(work.fetch);
+        assert_eq!(
+            work.detail,
+            Some(Detail::Tool {
+                input: Some("{\n  \"path\": \"a.rs\"\n}".into()),
+                output: None
+            })
+        );
+
+        // A string comes out as it is.
+        let rows = [tool(Some(serde_json::json!("fn main() {}\n")), None)];
+        let Some(Detail::Tool { output, .. }) = only_work(&rows).detail else {
+            panic!("expected a tool call");
+        };
+        assert_eq!(output.as_deref(), Some("fn main() {}"));
+    }
+
+    #[test]
+    fn a_search_lists_what_it_found() {
+        use tern_protocol::thread::{FileSearchResult, WebSearchResult};
+        let rows = [row(TurnItemContent::FileSearch {
+            pattern: Some("clamp".into()),
+            results: Some(vec![
+                FileSearchResult {
+                    file_name: "src/math.ts".into(),
+                    line: Some(5),
+                    preview: Some("  export function clamp(".into()),
+                },
+                FileSearchResult {
+                    file_name: "README.md".into(),
+                    line: None,
+                    preview: None,
+                },
+            ]),
+        })];
+        assert_eq!(
+            only_work(&rows).detail,
+            Some(Detail::Lines(
+                "src/math.ts:5  export function clamp(\nREADME.md".into()
+            ))
+        );
+
+        let rows = [row(TurnItemContent::WebSearch {
+            patterns: None,
+            results: Some(vec![WebSearchResult {
+                title: Some("GPUI".into()),
+                url: Some("https://gpui.rs".into()),
+            }]),
+        })];
+        assert_eq!(
+            only_work(&rows).detail,
+            Some(Detail::Lines("GPUI  https://gpui.rs".into()))
+        );
     }
 
     #[test]

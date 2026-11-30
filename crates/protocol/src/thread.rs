@@ -316,6 +316,24 @@ pub enum ApprovalDecision {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSearchResult {
+    pub file_name: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct WebSearchResult {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct FileChangeDetail {
     pub path: String,
 }
@@ -512,16 +530,28 @@ pub enum TurnItemContent {
     FileSearch {
         #[serde(default)]
         pattern: Option<String>,
+        #[serde(default)]
+        results: Option<Vec<FileSearchResult>>,
     },
     WebSearch {
         #[serde(default)]
         patterns: Option<Vec<String>>,
+        #[serde(default)]
+        results: Option<Vec<WebSearchResult>>,
     },
     /// A call to a tool the provider brought, such as an MCP tool.
     #[serde(rename_all = "camelCase")]
     DynamicTool {
         #[serde(default)]
         tool_name: Option<String>,
+        #[serde(default)]
+        input: Option<Value>,
+        /// What it returned. The stream leaves it out and sets
+        /// `output_omitted`, and [`GET_TURN_ITEM`] fetches it.
+        #[serde(default)]
+        output: Option<Value>,
+        #[serde(default)]
+        output_omitted: Option<bool>,
     },
     /// The agent's task list, rewritten as it works.
     TodoList {

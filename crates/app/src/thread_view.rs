@@ -64,6 +64,11 @@ enum StepDetail {
         output: Option<SharedString>,
     },
     Diff(SharedString),
+    Tool {
+        input: Option<SharedString>,
+        output: Option<SharedString>,
+    },
+    Lines(SharedString),
 }
 
 impl Row {
@@ -890,9 +895,10 @@ fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
             StepDetail::Text(text)
             | StepDetail::Code(text)
             | StepDetail::Diff(text)
+            | StepDetail::Lines(text)
             | StepDetail::Command { input: text, .. },
         ) => Some(text),
-        None => None,
+        Some(StepDetail::Tool { .. }) | None => None,
     });
     let old_output = old.and_then(|old| match &old.detail {
         Some(StepDetail::Command { output, .. }) => output.as_ref(),
@@ -901,7 +907,7 @@ fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
     Step {
         id: share(old.map(|old| &old.id), work.id.as_str()),
         label: share(old.map(|old| &old.label), &work.label),
-        detail: work.detail.map(|detail| match detail {
+        detail: work.detail.clone().map(|detail| match detail {
             Detail::Text(text) => StepDetail::Text(share(old_detail, text)),
             Detail::Code(text) => StepDetail::Code(share(old_detail, text)),
             Detail::Diff(text) => StepDetail::Diff(share(old_detail, text)),
@@ -909,6 +915,11 @@ fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
                 input: share(old_detail, input),
                 output: output.map(|output| share(old_output, output)),
             },
+            Detail::Tool { input, output } => StepDetail::Tool {
+                input: input.map(SharedString::from),
+                output: output.map(SharedString::from),
+            },
+            Detail::Lines(lines) => StepDetail::Lines(share(old_detail, &lines)),
         }),
         fetch: work.fetch,
         status: work.status,
@@ -1061,6 +1072,30 @@ fn render_step(
             StepDetail::Command { input, output } => body
                 .font_family(mono.clone())
                 .child(div().child(format!("$ {input}")))
+                .when_some(output.clone(), |this, output| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child(output),
+                    )
+                })
+                .when(output.is_none() && step.fetch, |this| {
+                    this.child(
+                        div()
+                            .mt_2()
+                            .text_color(theme.muted_foreground)
+                            .child("Loading output…"),
+                    )
+                })
+                .into_any_element(),
+            StepDetail::Lines(text) => body
+                .font_family(mono.clone())
+                .child(text.clone())
+                .into_any_element(),
+            StepDetail::Tool { input, output } => body
+                .font_family(mono.clone())
+                .when_some(input.clone(), |this, input| this.child(div().child(input)))
                 .when_some(output.clone(), |this, output| {
                     this.child(
                         div()
