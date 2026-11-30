@@ -7,6 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
+        CircleDashed,
         CircleDot,
         CircleSlash,
         FolderGit,
@@ -15,16 +16,23 @@ gpui_kit::assets::icon_assets!(
         Gauge,
         GitBranch,
         GitBranchPlus,
+        GitFork,
         GitMerge,
         GitPullRequest,
         GitPullRequestClosed,
         GitPullRequestDraft,
         Laptop,
+        ListTodo,
+        MessageCircleQuestionMark,
+        MessagesSquare,
+        Paperclip,
+        Pencil,
         Pin,
         SquarePen,
         UserCheck,
         UserRound,
         UserRoundX,
+        X,
     ]
 );
 

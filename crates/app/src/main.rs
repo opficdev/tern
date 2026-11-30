@@ -10,6 +10,7 @@ mod device_stream;
 mod device_video;
 mod file_panel;
 mod l10n;
+mod look;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod mac_app;
 #[cfg(all(target_os = "macos", debug_assertions))]

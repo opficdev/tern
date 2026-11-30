@@ -65,19 +65,19 @@ impl Workspace {
             .gap_1()
             .pr_2()
             .child(
-                Button::new("toggle-sidebar")
-                    .ghost()
-                    .xsmall()
-                    .icon(if self.sidebar_hidden {
-                        IconName::PanelLeftOpen
+                crate::look::icon_button(
+                    "toggle-sidebar",
+                    if self.sidebar_hidden {
+                        crate::look::Lucide::PanelLeftOpen
                     } else {
-                        IconName::PanelLeftClose
-                    })
-                    .tooltip(t.toggle_sidebar)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sidebar_hidden = !this.sidebar_hidden;
-                        cx.notify();
-                    })),
+                        crate::look::Lucide::PanelLeftClose
+                    },
+                    t.toggle_sidebar,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sidebar_hidden = !this.sidebar_hidden;
+                    cx.notify();
+                })),
             )
             .child(div().text_sm().font_semibold().child("tern"))
             .child(div().flex_1());
