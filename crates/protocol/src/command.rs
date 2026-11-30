@@ -52,6 +52,27 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Moves a thread to another model, of the same provider or another one.
+    #[serde(rename = "thread.model-selection.set", rename_all = "camelCase")]
+    ThreadModelSet {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        model_selection: ModelSelection,
+    },
+    /// Sets how freely the agent may act, such as `approval-required`.
+    #[serde(rename = "thread.runtime-mode.set", rename_all = "camelCase")]
+    ThreadRuntimeModeSet {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        runtime_mode: String,
+    },
+    /// Switches between `default` and `plan`.
+    #[serde(rename = "thread.interaction-mode.set", rename_all = "camelCase")]
+    ThreadInteractionModeSet {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        interaction_mode: String,
+    },
     /// Stops every run of a thread, and the tasks it delegated.
     #[serde(rename = "thread.stop", rename_all = "camelCase")]
     ThreadStop {

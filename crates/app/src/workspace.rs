@@ -14,6 +14,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::models::{self, ModelChoice};
+use tern_client::modes;
 use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
@@ -36,8 +37,8 @@ pub struct Workspace {
     launched: Option<ThreadId>,
     /// The models the server can start a thread with.
     models: Vec<ModelChoice>,
-    /// The model the user chose for the new thread, if they chose one.
-    draft_model: Option<ModelSelection>,
+    /// What the user chose for the new thread.
+    draft_overrides: new_thread::Overrides,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
@@ -82,7 +83,7 @@ impl Workspace {
             launched: None,
             error: None,
             models: Vec::new(),
-            draft_model: None,
+            draft_overrides: new_thread::Overrides::default(),
             thread_view,
             backend,
             _follow_backend: follow_backend,
@@ -153,23 +154,89 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The model a new thread in `project` would start with.
-    fn draft_selection(&self, project: &ProjectId) -> Option<ModelSelection> {
-        self.draft_model
-            .clone()
-            .or_else(|| new_thread::settings(&self.shell, project).map(|(model, _, _)| model))
+    /// The model and modes of what the main view shows: the selected thread,
+    /// or the new thread in a project.
+    fn current_settings(&self, target: &Target) -> Option<(ModelSelection, String, String)> {
+        match target {
+            Target::Thread(id) => self
+                .shell
+                .threads
+                .iter()
+                .find(|thread| &thread.id == id)
+                .map(|thread| {
+                    (
+                        thread.model_selection.clone(),
+                        thread.runtime_mode.clone(),
+                        thread.interaction_mode.clone(),
+                    )
+                }),
+            Target::Draft(project) => {
+                new_thread::resolve(&self.shell, project, &self.draft_overrides)
+            }
+        }
     }
 
-    fn render_model_picker(&self, project: &ProjectId, cx: &mut Context<Self>) -> impl IntoElement {
-        let selection = self.draft_selection(project);
-        let current = selection
+    fn set_model(&mut self, target: Target, model: ModelSelection, cx: &mut Context<Self>) {
+        self.error = None;
+        match target {
+            Target::Draft(_) => self.draft_overrides.model = Some(model),
+            Target::Thread(id) => {
+                if let Some((current, _, _)) = self.current_settings(&Target::Thread(id.clone()))
+                    && let Some(command) = command::set_model(id, &current, model)
+                    && let Some(backend) = &self.backend
+                {
+                    backend.dispatch(command);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn set_runtime_mode(&mut self, target: Target, mode: &str, cx: &mut Context<Self>) {
+        self.error = None;
+        match target {
+            Target::Draft(_) => self.draft_overrides.runtime_mode = Some(mode.to_owned()),
+            Target::Thread(id) => {
+                if let Some((_, current, _)) = self.current_settings(&Target::Thread(id.clone()))
+                    && let Some(command) = command::set_runtime_mode(id, &current, mode)
+                    && let Some(backend) = &self.backend
+                {
+                    backend.dispatch(command);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn set_interaction_mode(&mut self, target: Target, mode: &str, cx: &mut Context<Self>) {
+        self.error = None;
+        match target {
+            Target::Draft(_) => self.draft_overrides.interaction_mode = Some(mode.to_owned()),
+            Target::Thread(id) => {
+                if let Some((_, _, current)) = self.current_settings(&Target::Thread(id.clone()))
+                    && let Some(command) = command::set_interaction_mode(id, &current, mode)
+                    && let Some(backend) = &self.backend
+                {
+                    backend.dispatch(command);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The model, runtime mode and plan pickers of the thread or new thread on
+    /// screen. A change to a thread goes to the server and shows once the
+    /// shell reports it.
+    fn render_settings(&self, target: Target, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.current_settings(&target);
+        let current = settings
             .as_ref()
-            .and_then(|selection| self.models.iter().find(|choice| choice.is(selection)))
+            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
             .cloned();
-        let label = match (&current, &selection) {
+        let model_label = match (&current, &settings) {
             (Some(choice), _) => format!("{} · {}", choice.provider, choice.name),
             // A model the server no longer lists, from an older thread.
-            (None, Some(selection)) => selection
+            (None, Some((model, _, _))) => model
                 .0
                 .get("model")
                 .and_then(|model| model.as_str())
@@ -177,28 +244,97 @@ impl Workspace {
                 .to_owned(),
             (None, None) => "Choose a model".to_owned(),
         };
-        let (models, workspace) = (self.models.clone(), cx.weak_entity());
-        Button::new("model-picker")
-            .ghost()
-            .small()
-            .label(format!("{label} ▾"))
-            .disabled(models.is_empty())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                models.iter().fold(menu, |menu, choice| {
-                    let (selection, workspace) = (choice.selection(), workspace.clone());
-                    menu.item(
-                        PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
-                            .checked(current.as_ref() == Some(choice))
-                            .on_click(move |_, _, cx| {
-                                let selection = selection.clone();
-                                let _ = workspace.update(cx, |this, cx| {
-                                    this.draft_model = Some(selection);
-                                    cx.notify();
-                                });
-                            }),
-                    )
+        let runtime = settings
+            .as_ref()
+            .map(|(_, runtime, _)| runtime.clone())
+            .unwrap_or_default();
+        let plan = settings
+            .as_ref()
+            .is_some_and(|(_, _, interaction)| interaction == modes::PLAN_INTERACTION_MODE);
+        let runtime_modes = modes::runtime_modes(
+            current
+                .as_ref()
+                .and_then(|choice| choice.runtime_modes.as_deref()),
+        );
+        let plan_mode = current.as_ref().is_some_and(|choice| choice.plan_mode);
+        let workspace = cx.weak_entity();
+
+        let model_picker = {
+            let (models, workspace, target) =
+                (self.models.clone(), workspace.clone(), target.clone());
+            Button::new("model-picker")
+                .ghost()
+                .small()
+                .label(format!("{model_label} ▾"))
+                .disabled(models.is_empty())
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    models.iter().fold(menu, |menu, choice| {
+                        let (selection, workspace, target) =
+                            (choice.selection(), workspace.clone(), target.clone());
+                        menu.item(
+                            PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
+                                .checked(current.as_ref() == Some(choice))
+                                .on_click(move |_, _, cx| {
+                                    let (selection, target) = (selection.clone(), target.clone());
+                                    let _ = workspace.update(cx, |this, cx| {
+                                        this.set_model(target, selection, cx)
+                                    });
+                                }),
+                        )
+                    })
                 })
-            })
+        };
+        let mode_picker = {
+            let (workspace, target, runtime) = (workspace.clone(), target.clone(), runtime.clone());
+            Button::new("mode-picker")
+                .ghost()
+                .small()
+                .label(format!("{} ▾", modes::runtime_mode_label(&runtime)))
+                .disabled(settings.is_none())
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    runtime_modes.iter().fold(menu, |menu, mode| {
+                        let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
+                        menu.item(
+                            PopupMenuItem::new(mode.label)
+                                .checked(mode.id == runtime)
+                                .on_click(move |_, _, cx| {
+                                    let target = target.clone();
+                                    let _ = workspace.update(cx, |this, cx| {
+                                        this.set_runtime_mode(target, id, cx)
+                                    });
+                                }),
+                        )
+                    })
+                })
+        };
+        let plan_toggle = plan_mode.then(|| {
+            let (workspace, target) = (workspace.clone(), target.clone());
+            let button = Button::new("plan-toggle")
+                .small()
+                .label("Plan")
+                .tooltip("Plan before acting")
+                .on_click(move |_, _, cx| {
+                    let target = target.clone();
+                    let next = if plan {
+                        modes::DEFAULT_INTERACTION_MODE
+                    } else {
+                        modes::PLAN_INTERACTION_MODE
+                    };
+                    let _ = workspace
+                        .update(cx, |this, cx| this.set_interaction_mode(target, next, cx));
+                });
+            if plan {
+                button.primary()
+            } else {
+                button.ghost()
+            }
+        });
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .children(plan_toggle)
+            .child(mode_picker)
+            .child(model_picker)
     }
 
     /// Asks for a folder on this Mac and adds it as a project.
@@ -245,7 +381,7 @@ impl Workspace {
         };
         self.select(None, cx);
         self.draft = Some(project);
-        self.draft_model = None;
+        self.draft_overrides = new_thread::Overrides::default();
         self.thread_view
             .update(cx, |view, cx| view.start_draft(title.into(), cx));
         cx.notify();
@@ -255,7 +391,7 @@ impl Workspace {
         let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
             return;
         };
-        match new_thread::launch(&self.shell, project, self.draft_model.clone(), text) {
+        match new_thread::launch(&self.shell, project, &self.draft_overrides, text) {
             Some(launch) => backend.launch(launch),
             None => self.thread_view.update(cx, |view, cx| {
                 view.command_failed(
@@ -471,7 +607,7 @@ impl Workspace {
                         .justify_between()
                         .gap_2()
                         .child(Label::new(format!("New thread in {}", project.title)).truncate())
-                        .child(self.render_model_picker(&project.id, cx)),
+                        .child(self.render_settings(Target::Draft(project.id.clone()), cx)),
                 )
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
@@ -484,7 +620,10 @@ impl Workspace {
                         .px_4()
                         .border_b_1()
                         .border_color(cx.theme().border)
-                        .child(Label::new(thread.title.clone()).truncate()),
+                        .justify_between()
+                        .gap_2()
+                        .child(Label::new(thread.title.clone()).truncate())
+                        .child(self.render_settings(Target::Thread(thread.id.clone()), cx)),
                 )
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
@@ -654,6 +793,14 @@ fn delete_dialog(
                 true
             })
     });
+}
+
+/// What the main view's pickers change.
+#[derive(Debug, Clone)]
+enum Target {
+    Thread(ThreadId),
+    /// The new thread about to start in this project.
+    Draft(ProjectId),
 }
 
 fn dot(color: Hsla) -> impl IntoElement {

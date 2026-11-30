@@ -9,6 +9,7 @@ use tern_protocol::command::{
     Command, CreatedBy, CreationSource, DeliveryIntent, DispatchMode, UserInputAnswer,
 };
 use tern_protocol::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
+use tern_protocol::shell::ModelSelection;
 use tern_protocol::thread::ApprovalDecision;
 use uuid::Uuid;
 
@@ -81,6 +82,37 @@ fn new_id() -> CommandId {
     CommandId(Uuid::new_v4().to_string())
 }
 
+/// The command that moves a thread to `model`, or `None` when it is on it.
+pub fn set_model(
+    thread: ThreadId,
+    current: &ModelSelection,
+    model: ModelSelection,
+) -> Option<Command> {
+    (current != &model).then(|| Command::ThreadModelSet {
+        command_id: new_id(),
+        thread_id: thread,
+        model_selection: model,
+    })
+}
+
+/// The command that sets a thread's runtime mode, or `None` when it is in it.
+pub fn set_runtime_mode(thread: ThreadId, current: &str, mode: &str) -> Option<Command> {
+    (current != mode).then(|| Command::ThreadRuntimeModeSet {
+        command_id: new_id(),
+        thread_id: thread,
+        runtime_mode: mode.to_owned(),
+    })
+}
+
+/// The command that sets a thread's interaction mode, or `None` when it is in it.
+pub fn set_interaction_mode(thread: ThreadId, current: &str, mode: &str) -> Option<Command> {
+    (current != mode).then(|| Command::ThreadInteractionModeSet {
+        command_id: new_id(),
+        thread_id: thread,
+        interaction_mode: mode.to_owned(),
+    })
+}
+
 /// The command that stops what a thread is doing.
 ///
 /// The web client sends this when it names no run, on a server that offers it,
@@ -124,6 +156,18 @@ mod tests {
             panic!("expected a rename");
         };
         assert_eq!(title, "New");
+    }
+
+    #[test]
+    fn a_setting_already_in_place_is_not_sent() {
+        assert_eq!(set_runtime_mode(thread(), "auto", "auto"), None);
+        assert!(set_runtime_mode(thread(), "auto", "full-access").is_some());
+        assert_eq!(set_interaction_mode(thread(), "plan", "plan"), None);
+        let model = |name: &str| {
+            ModelSelection(serde_json::json!({ "instanceId": "codex", "model": name }))
+        };
+        assert_eq!(set_model(thread(), &model("a"), model("a")), None);
+        assert!(set_model(thread(), &model("a"), model("b")).is_some());
     }
 
     #[test]

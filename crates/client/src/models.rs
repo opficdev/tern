@@ -11,6 +11,10 @@ pub struct ModelChoice {
     pub provider: String,
     pub slug: String,
     pub name: String,
+    /// The runtime modes its provider supports. `None` means all.
+    pub runtime_modes: Option<Vec<String>>,
+    /// Whether its provider has a plan mode.
+    pub plan_mode: bool,
 }
 
 impl ModelChoice {
@@ -49,11 +53,18 @@ pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
             let mut models: Vec<_> = provider.models.iter().collect();
             // A stable sort keeps the server's order among the rest.
             models.sort_by_key(|model| model.is_default != Some(true));
+            let runtime_modes = provider
+                .supported_runtime_modes
+                .clone()
+                .filter(|modes| !modes.is_empty());
+            let plan_mode = provider.show_interaction_mode_toggle == Some(true);
             models.into_iter().map(move |model| ModelChoice {
                 instance_id: provider.instance_id.clone(),
                 provider: name.clone(),
                 slug: model.slug.clone(),
                 name: model.name.clone(),
+                runtime_modes: runtime_modes.clone(),
+                plan_mode,
             })
         })
         .collect()

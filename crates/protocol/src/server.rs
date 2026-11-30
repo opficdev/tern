@@ -24,6 +24,12 @@ pub struct ServerProvider {
     pub installed: bool,
     pub status: ProviderStatus,
     pub models: Vec<ProviderModel>,
+    /// The runtime modes the provider can run in. `None` or empty means all.
+    #[serde(default)]
+    pub supported_runtime_modes: Option<Vec<String>>,
+    /// Whether the provider has a plan mode to switch to.
+    #[serde(default)]
+    pub show_interaction_mode_toggle: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
