@@ -1132,7 +1132,7 @@ impl Render for SettingsPage {
         let sections = self.render_sections(&found, shown, cx);
         let theme = cx.theme();
 
-        let (title, help, content) = match shown {
+        let (title, content) = match shown {
             Some(section) => {
                 let items = found
                     .iter()
@@ -1140,13 +1140,27 @@ impl Render for SettingsPage {
                     .map(|(_, items)| items.clone())
                     .unwrap_or_default();
                 (
-                    section.title(t),
-                    Some(section.help(t)),
+                    Some(section.title(t)),
                     v_flex()
                         .w_full()
                         .max_w(px(CONTENT_WIDTH))
-                        .px_6()
-                        .py_2()
+                        .px_8()
+                        .pt_6()
+                        .pb_24()
+                        // The section's title and what it holds, as Orca
+                        // heads a group of settings.
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .pb_2()
+                                .child(div().text_sm().font_semibold().child(section.title(t)))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(section.help(t)),
+                                ),
+                        )
                         .children(
                             items
                                 .into_iter()
@@ -1156,13 +1170,12 @@ impl Render for SettingsPage {
                 )
             }
             None => (
-                t.settings_title,
                 None,
                 div()
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
-                    .px_6()
-                    .py_8()
+                    .px_8()
+                    .pt_6()
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child((t.no_settings_found)(query.trim()))
@@ -1192,17 +1205,31 @@ impl Render for SettingsPage {
                             .border_b_1()
                             .border_color(theme.border)
                             .child(
-                                v_flex()
+                                // Orca's breadcrumb: the page, then the
+                                // section, on one line.
+                                h_flex()
                                     .w_full()
                                     .max_w(px(CONTENT_WIDTH))
-                                    .px_6()
-                                    .child(div().text_sm().font_semibold().child(title))
-                                    .children(help.map(|help| {
+                                    .px_8()
+                                    .gap_2()
+                                    .text_sm()
+                                    .child(
                                         div()
-                                            .text_xs()
-                                            .truncate()
+                                            .flex_none()
                                             .text_color(theme.muted_foreground)
-                                            .child(help)
+                                            .child(t.settings_title),
+                                    )
+                                    .children(title.map(|title| {
+                                        h_flex()
+                                            .min_w_0()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(theme.muted_foreground)
+                                                    .child("/"),
+                                            )
+                                            .child(div().min_w_0().truncate().child(title))
                                     })),
                             ),
                     )
@@ -1223,8 +1250,8 @@ impl Render for SettingsPage {
     }
 }
 
-/// The widest the settings column gets.
-const CONTENT_WIDTH: f32 = 760.;
+/// The widest the settings column gets, as Orca's `max-w-[784px]`.
+const CONTENT_WIDTH: f32 = 784.;
 
 /// A setting that points tern at a tool: its path as typed, how to choose
 /// it or go back to finding it, and what checking it found.

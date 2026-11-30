@@ -139,7 +139,8 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 ### Settings
 
 - **Section list:** a muted 11px heading over each group, then a row per section with its 16px icon, `px_3 py_1p5`, `RADIUS_LG`. The shown section is `sidebar_accent` with a faint `ring` border and `font_medium`; the rest are `sidebar_foreground` at 60% and fill on hover.
-- **Title row:** 48px, as tall as the Back row beside it, with the section's help under its title.
+- **Title row:** 48px, as tall as the Back row beside it, with Orca's breadcrumb on one line: the page in muted text, a slash, then the section.
+- **Column:** at most 784px, `px_8 pt_6`, headed by the section's title in `text_sm font_semibold` and its help in muted `text_xs`.
 - **Rows:** the label in `text_sm font_medium` and the help in muted `text_xs` on the left, the control against the right edge, a `border` under each. A row with help is at least 64px, one without 44px, whatever its control.
 - **Controls:** a choice of two or three is a segmented control (`text_xs`, the chosen one `accent`), a longer one a select ending in a chevron, and on or off a switch.
 
