@@ -218,6 +218,10 @@ pub struct Strings {
     pub no_model_to_start_with: &'static str,
     pub no_machine_to_reference: &'static str,
     pub device: &'static str,
+    /// How a device is turned, shown under its name when not upright.
+    pub orientation_upside_down: &'static str,
+    pub orientation_landscape_left: &'static str,
+    pub orientation_landscape_right: &'static str,
 
     // Thread and project menus.
     pub pin: &'static str,
@@ -826,6 +830,9 @@ pub static EN: Strings = Strings {
     no_model_to_start_with: "no thread on this server names a model to start with yet",
     no_machine_to_reference: "This server did not say which machine it is, so the thread cannot be referenced from another project.",
     device: "Device",
+    orientation_upside_down: "Upside down",
+    orientation_landscape_left: "Landscape left",
+    orientation_landscape_right: "Landscape right",
 
     pin: "Pin",
     unpin: "Unpin",
@@ -1536,6 +1543,9 @@ pub static KO: Strings = Strings {
     no_model_to_start_with: "이 서버에는 아직 시작할 모델을 정한 스레드가 없어요",
     no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알려 주지 않아서, 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
     device: "기기",
+    orientation_upside_down: "거꾸로",
+    orientation_landscape_left: "가로 (왼쪽)",
+    orientation_landscape_right: "가로 (오른쪽)",
 
     pin: "고정",
     unpin: "고정 해제",

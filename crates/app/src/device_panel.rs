@@ -458,7 +458,9 @@ impl Render for DevicePanel {
         let detail = match (&self.status, shown) {
             (Some(status), _) => status.clone(),
             (None, Some(Orientation::Portrait)) | (None, None) => SharedString::default(),
-            (None, Some(orientation)) => orientation.key().replace('_', " ").into(),
+            (None, Some(Orientation::PortraitUpsideDown)) => t.orientation_upside_down.into(),
+            (None, Some(Orientation::LandscapeLeft)) => t.orientation_landscape_left.into(),
+            (None, Some(Orientation::LandscapeRight)) => t.orientation_landscape_right.into(),
         };
         let available = self.frame_available();
         let framed = prefs::get(cx).device_frame && available;
