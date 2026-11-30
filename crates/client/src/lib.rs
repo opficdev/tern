@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod branches;
 pub mod changes;
 pub mod command;
+pub mod composer_menu;
 mod connection;
 pub mod context;
 pub mod device;
