@@ -19,6 +19,7 @@ use tern_protocol::command::{
 use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
 use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
+use tern_protocol::git::{ActionProgressEvent, GIT_RUN_STACKED_ACTION, RunStackedActionInput};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
@@ -51,7 +52,8 @@ use tern_protocol::usage_limits::{
 };
 use tern_protocol::vcs::{
     CreateRefInput, CreateRefResult, LIST_REFS_MAX_LIMIT, ListRefsInput, ListRefsResult,
-    SwitchRefInput, SwitchRefResult, VCS_CREATE_REF, VCS_LIST_REFS, VCS_SWITCH_REF,
+    StatusInput, SwitchRefInput, SwitchRefResult, VCS_CREATE_REF, VCS_LIST_REFS,
+    VCS_REFRESH_STATUS, VCS_SWITCH_REF, VcsStatus,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -141,6 +143,16 @@ pub enum Event {
     },
     /// The branches of a folder, or why they could not be listed.
     Refs(String, Result<ListRefsResult, String>),
+    /// A folder's repository state, or why it could not be read.
+    GitStatus(String, Result<VcsStatus, String>),
+    /// A step of a running Git action.
+    GitProgress(ActionProgressEvent),
+    /// A Git action's stream ended, with why it failed when the server
+    /// refused it rather than reporting the failure as progress.
+    GitActionEnded {
+        action_id: String,
+        error: Option<String>,
+    },
     /// The branch checked out after a switch or a new branch, or why it
     /// failed. A switch the server does not name a branch for gives `None`.
     CheckedOut(Result<Option<String>, String>),
@@ -198,6 +210,8 @@ enum Request {
         PreparePullRequestThreadInput,
         oneshot::Sender<Result<PreparePullRequestThreadResult, String>>,
     ),
+    GitStatus(String),
+    RunGitAction(RunStackedActionInput),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -346,6 +360,18 @@ impl Backend {
     /// arrives as [`Event::CheckedOut`].
     pub fn create_ref(&self, cwd: String, ref_name: String) {
         let _ = self.requests.send(Request::CreateRef { cwd, ref_name });
+    }
+
+    /// Reads the repository state of `cwd` again. It arrives as
+    /// [`Event::GitStatus`].
+    pub fn git_status(&self, cwd: String) {
+        let _ = self.requests.send(Request::GitStatus(cwd));
+    }
+
+    /// Runs a Git action. Its steps arrive as [`Event::GitProgress`], and
+    /// [`Event::GitActionEnded`] follows the last.
+    pub fn run_git_action(&self, input: RunStackedActionInput) {
+        let _ = self.requests.send(Request::RunGitAction(input));
     }
 
     /// Fetches the page of a thread's conversation before `cursor`. It
@@ -723,6 +749,44 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::Refs(cwd, result));
+                    });
+                }
+                Request::GitStatus(cwd) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = StatusInput { cwd: cwd.clone() };
+                        let result = connection
+                            .call::<VcsStatus>(VCS_REFRESH_STATUS, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::GitStatus(cwd, result));
+                    });
+                }
+                Request::RunGitAction(input) => {
+                    let action_id = input.action_id.clone();
+                    let mut steps = match connection
+                        .subscribe::<ActionProgressEvent>(GIT_RUN_STACKED_ACTION, input)
+                    {
+                        Ok(steps) => steps,
+                        Err(error) => return error.to_string(),
+                    };
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let mut error = None;
+                        while let Some(step) = steps.next().await {
+                            match step {
+                                Ok(step) => {
+                                    let _ = events.send(Event::GitProgress(step));
+                                }
+                                // A step tern cannot read leaves the rest to follow.
+                                Err(RpcError::Decode(reason)) => {
+                                    eprintln!("skipped a Git action step: {reason}");
+                                }
+                                Err(reason) => error = Some(reason.to_string()),
+                            }
+                        }
+                        let _ = events.send(Event::GitActionEnded { action_id, error });
                     });
                 }
                 Request::SwitchRef { cwd, ref_name } => {

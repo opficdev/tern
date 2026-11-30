@@ -60,6 +60,7 @@ impl Workspace {
                     self.settle_regenerations();
                     self.track_visit(cx);
                     self.sync_pull_request(cx);
+                    self.sync_git();
                     if let Some(selected) = &self.selected
                         && !self
                             .shell()
@@ -221,6 +222,11 @@ impl Workspace {
                 return;
             }
             Event::Refs(cwd, result) => self.receive_refs(cwd, result),
+            Event::GitStatus(cwd, result) => self.receive_git_status(cwd, result),
+            Event::GitProgress(step) => self.git_progress(step, cx),
+            Event::GitActionEnded { action_id, error } => {
+                self.git_action_ended(&action_id, error, cx)
+            }
             Event::CheckedOut(result) => self.checked_out(result, cx),
             Event::Launched(thread) if self.moving_from.is_some() => {
                 // The work goes on in the new thread, so the old one is done.

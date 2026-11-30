@@ -114,7 +114,13 @@ impl Workspace {
                                         .flatten(),
                                 ),
                         )
-                        .children(settings),
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .gap_2()
+                                .children(self.render_git_actions(cx))
+                                .children(settings),
+                        ),
                 ),
             )
             .into_any_element()

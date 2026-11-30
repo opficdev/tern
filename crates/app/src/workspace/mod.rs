@@ -69,6 +69,7 @@ mod dialogs;
 mod events;
 mod folder_browser;
 mod git;
+mod git_actions;
 mod menus;
 mod pull_requests;
 mod right_panel;
@@ -129,6 +130,8 @@ pub struct Workspace {
     draft_overrides: new_thread::Overrides,
     /// The new thread's workspace and branch, and the branches to pick from.
     git: git::DraftGit,
+    /// The Git state of the thread on screen and the action running on it.
+    thread_git: git_actions::ThreadGit,
     /// The archived threads while the archive page shows in place of the
     /// conversation. Empty until they arrive.
     archive: Option<ArchivedShellSnapshot>,
@@ -280,10 +283,13 @@ impl Workspace {
             }
         });
         let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));
-        let window_activation = cx.observe_window_activation(window, |this, window, _| {
+        let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
             if this.window_active {
                 notifications::clear();
+                // Work outside tern, such as a commit in a terminal, shows on return.
+                this.refresh_git();
+                cx.notify();
             }
         });
         let mut this = Self {
@@ -318,6 +324,7 @@ impl Workspace {
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             git,
+            thread_git: git_actions::ThreadGit::default(),
             thread_view,
             sidebar_hidden: false,
             limits_refreshing: false,
@@ -507,6 +514,7 @@ impl Workspace {
         self.picked.clear();
         self.draft = None;
         self.git.reset();
+        self.reset_git();
         self.launched = None;
         self.moving_from = None;
         self.undos.clear();
@@ -625,6 +633,7 @@ impl Workspace {
         self.follow_device(cx);
         self.sync_rewind(cx);
         self.sync_pull_request(cx);
+        self.sync_git();
         cx.notify();
     }
 

@@ -7,8 +7,10 @@
 use gpui_kit::{App, Global};
 use tern_client::Locale;
 use tern_client::attachments::AttachError;
+use tern_client::git_actions::Summary;
 use tern_client::pairing::PairingError;
 use tern_client::undo::Action;
+use tern_protocol::git::ActionPhase;
 
 use crate::prefs::{self, Language};
 
@@ -467,6 +469,41 @@ pub struct Strings {
     pub check_out_in_new_worktree: &'static str,
     pub could_not_check_out_pull_request: fn(&str) -> String,
     pub not_on_pull_request_head: &'static str,
+    // The Git actions of the thread on screen.
+    pub git_commit: &'static str,
+    pub git_commit_push: &'static str,
+    pub git_commit_push_pr: &'static str,
+    pub git_push: &'static str,
+    pub git_push_pr: &'static str,
+    pub git_create_pr: &'static str,
+    pub git_pull: &'static str,
+    pub git_sync: &'static str,
+    pub git_publish: &'static str,
+    pub git_more_actions: &'static str,
+    pub git_busy: &'static str,
+    pub git_no_status: &'static str,
+    pub git_detached: &'static str,
+    pub git_up_to_date: &'static str,
+    pub git_nothing_to_push: &'static str,
+    pub git_diverged: &'static str,
+    pub git_behind: &'static str,
+    pub git_no_remote: &'static str,
+    pub commit_changes: &'static str,
+    pub commit_changes_body: &'static str,
+    pub commit_message_placeholder: &'static str,
+    pub commit_on_new_branch: &'static str,
+    pub pushes_to_default_branch: fn(&str) -> String,
+    pub push_to_default_title: fn(&str) -> String,
+    pub push_to_default_body: fn(&str) -> String,
+    pub git_starting: &'static str,
+    pub git_creating_branch: &'static str,
+    pub git_committing: &'static str,
+    pub git_pushing: &'static str,
+    pub git_creating_pr: &'static str,
+    pub git_running_hook: fn(&str) -> String,
+    /// Why a step of a Git action failed. The error line says it failed.
+    pub git_step_failed: fn(Option<ActionPhase>, &str) -> String,
+    pub git_report: fn(&Summary) -> String,
 }
 
 pub static EN: Strings = Strings {
@@ -911,6 +948,77 @@ pub static EN: Strings = Strings {
         format!("Could not check out the pull request: {error}")
     },
     not_on_pull_request_head: "Local work kept the worktree off the pull request's latest commit.",
+    git_commit: "Commit",
+    git_commit_push: "Commit & push",
+    git_commit_push_pr: "Commit, push & PR",
+    git_push: "Push",
+    git_push_pr: "Push & create PR",
+    git_create_pr: "Create PR",
+    git_pull: "Pull",
+    git_sync: "Sync branch",
+    git_publish: "Publish repository",
+    git_more_actions: "More Git actions",
+    git_busy: "A Git action is running.",
+    git_no_status: "Reading the repository.",
+    git_detached: "No branch is checked out. Check one out first.",
+    git_up_to_date: "The branch is up to date.",
+    git_nothing_to_push: "There are no local commits to push.",
+    git_diverged: "The branch has diverged from its remote. Rebase or merge first.",
+    git_behind: "The remote has new commits. Pull or rebase first.",
+    git_no_remote: "Add a remote, such as origin, to push.",
+    commit_changes: "Commit changes",
+    commit_changes_body: "Leave the message blank to have one written for you.",
+    commit_message_placeholder: "Commit message",
+    commit_on_new_branch: "Commit on a new branch",
+    pushes_to_default_branch: |branch| {
+        format!(
+            "This pushes to {branch}, the default branch. Commit on a new branch to leave it as it is."
+        )
+    },
+    push_to_default_title: |branch| format!("Push to {branch}?"),
+    push_to_default_body: |branch| {
+        format!("This pushes the local commits on {branch}, the default branch.")
+    },
+    git_starting: "Starting…",
+    git_creating_branch: "Creating a branch…",
+    git_committing: "Committing…",
+    git_pushing: "Pushing…",
+    git_creating_pr: "Creating the PR…",
+    git_running_hook: |hook| format!("Running {hook}…"),
+    git_step_failed: |phase, error| {
+        let step = match phase {
+            Some(ActionPhase::Branch) => "Creating a branch",
+            Some(ActionPhase::Commit) => "Commit",
+            Some(ActionPhase::Push) => "Push",
+            Some(ActionPhase::Pr) => "Creating the PR",
+            None => "Git action",
+        };
+        format!("{step}: {error}")
+    },
+    git_report: |summary| {
+        let mut parts = Vec::new();
+        if let Some(branch) = &summary.branch {
+            parts.push(format!("Created {branch}"));
+        }
+        if let Some(commit) = &summary.commit {
+            parts.push(format!("Committed {commit}"));
+        }
+        if let Some(remote) = &summary.pushed_to {
+            parts.push(format!("Pushed to {remote}"));
+        }
+        if let Some(pr) = &summary.pull_request {
+            let verb = if pr.created { "Created" } else { "Found" };
+            parts.push(match pr.number {
+                Some(number) => format!("{verb} PR #{number}"),
+                None => format!("{verb} the PR"),
+            });
+        }
+        if parts.is_empty() {
+            "Nothing to do".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    },
 };
 
 pub static KO: Strings = Strings {
@@ -1355,6 +1463,75 @@ pub static KO: Strings = Strings {
         format!("풀 리퀘스트를 체크아웃하지 못했어요: {error}")
     },
     not_on_pull_request_head: "로컬 작업 때문에 워크트리가 풀 리퀘스트의 최신 커밋에 있지 않아요.",
+    git_commit: "커밋",
+    git_commit_push: "커밋 후 푸시",
+    git_commit_push_pr: "커밋, 푸시 후 PR",
+    git_push: "푸시",
+    git_push_pr: "푸시 후 PR 만들기",
+    git_create_pr: "PR 만들기",
+    git_pull: "풀",
+    git_sync: "브랜치 맞추기",
+    git_publish: "저장소 게시",
+    git_more_actions: "다른 Git 작업",
+    git_busy: "Git 작업이 진행 중이에요.",
+    git_no_status: "저장소 상태를 읽고 있어요.",
+    git_detached: "체크아웃한 브랜치가 없어요. 먼저 브랜치를 체크아웃하세요.",
+    git_up_to_date: "브랜치가 최신 상태예요.",
+    git_nothing_to_push: "푸시할 로컬 커밋이 없어요.",
+    git_diverged: "브랜치가 원격과 갈라졌어요. 먼저 리베이스하거나 병합하세요.",
+    git_behind: "원격에 새 커밋이 있어요. 먼저 풀하거나 리베이스하세요.",
+    git_no_remote: "푸시하려면 origin 같은 원격을 추가하세요.",
+    commit_changes: "변경 사항 커밋",
+    commit_changes_body: "메시지를 비워 두면 대신 작성해 드려요.",
+    commit_message_placeholder: "커밋 메시지",
+    commit_on_new_branch: "새 브랜치에 커밋",
+    pushes_to_default_branch: |branch| {
+        format!(
+            "기본 브랜치인 {branch}에 푸시해요. 새 브랜치에 커밋하면 {branch}는 그대로 둘 수 있어요."
+        )
+    },
+    push_to_default_title: |branch| format!("{branch}에 푸시할까요?"),
+    push_to_default_body: |branch| format!("기본 브랜치인 {branch}의 로컬 커밋을 푸시해요."),
+    git_starting: "시작하는 중…",
+    git_creating_branch: "브랜치 만드는 중…",
+    git_committing: "커밋하는 중…",
+    git_pushing: "푸시하는 중…",
+    git_creating_pr: "PR 만드는 중…",
+    git_running_hook: |hook| format!("{hook} 실행 중…"),
+    git_step_failed: |phase, error| {
+        let step = match phase {
+            Some(ActionPhase::Branch) => "브랜치 만들기",
+            Some(ActionPhase::Commit) => "커밋",
+            Some(ActionPhase::Push) => "푸시",
+            Some(ActionPhase::Pr) => "PR 만들기",
+            None => "Git 작업",
+        };
+        format!("{step}: {error}")
+    },
+    git_report: |summary| {
+        let mut parts = Vec::new();
+        if let Some(branch) = &summary.branch {
+            parts.push(format!("{branch} 브랜치 만듦"));
+        }
+        if let Some(commit) = &summary.commit {
+            parts.push(format!("{commit} 커밋함"));
+        }
+        if let Some(remote) = &summary.pushed_to {
+            parts.push(format!("{remote}에 푸시함"));
+        }
+        if let Some(pr) = &summary.pull_request {
+            let verb = if pr.created { "만듦" } else { "찾음" };
+            parts.push(match pr.number {
+                Some(number) => format!("PR #{number} {verb}"),
+                None => format!("PR {verb}"),
+            });
+        }
+        if parts.is_empty() {
+            "할 일이 없었어요".to_owned()
+        } else {
+            parts.join(", ")
+        }
+    },
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.
