@@ -269,6 +269,43 @@ pub enum ApprovalDecision {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileChangeDetail {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PlanStep {
+    pub text: String,
+    pub status: PlanStepStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStepStatus {
+    Pending,
+    Running,
+    Completed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Warning,
+    Error,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProviderFailure {
+    pub class: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInputQuestion {
     pub id: String,
@@ -332,6 +369,12 @@ pub struct TurnItem {
     /// Orders the items of a thread.
     pub ordinal: u64,
     pub status: TurnItemStatus,
+    /// What the provider calls this step, when it names it.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Why a tool did not run, such as `declined`.
+    #[serde(default)]
+    pub tool_non_execution_kind: Option<String>,
     #[serde(flatten)]
     pub content: TurnItemContent,
 }
@@ -393,6 +436,62 @@ pub enum TurnItemContent {
     },
     RunInterruptRequest,
     RunInterruptResult,
+    /// The model's thinking. Streams like a message.
+    Reasoning {
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    CommandExecution {
+        input: String,
+        #[serde(default)]
+        exit_code: Option<i64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    FileChange {
+        file_name: String,
+        #[serde(default)]
+        changes: Option<Vec<FileChangeDetail>>,
+    },
+    FileSearch {
+        #[serde(default)]
+        pattern: Option<String>,
+    },
+    WebSearch {
+        #[serde(default)]
+        patterns: Option<Vec<String>>,
+    },
+    /// A call to a tool the provider brought, such as an MCP tool.
+    #[serde(rename_all = "camelCase")]
+    DynamicTool {
+        #[serde(default)]
+        tool_name: Option<String>,
+    },
+    /// The agent's task list, rewritten as it works.
+    TodoList {
+        steps: Vec<PlanStep>,
+    },
+    /// A plan the agent proposes, in Markdown.
+    ProposedPlan {
+        markdown: String,
+    },
+    SystemNotice {
+        message: String,
+        #[serde(default)]
+        level: Option<NoticeLevel>,
+    },
+    Error {
+        failure: ProviderFailure,
+    },
+    Notification {
+        summary: String,
+    },
+    Compaction {
+        #[serde(default)]
+        summary: Option<String>,
+    },
+    ThreadCreated,
+    /// A snapshot of the workspace, which the conversation does not show.
+    Checkpoint,
     /// An item type tern does not show yet, or one a newer server added.
     #[serde(other)]
     Other,

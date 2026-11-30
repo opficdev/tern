@@ -4,11 +4,13 @@
 //! and the visibility rules in `upstream/packages/shared/src/orchestrationV2Timeline.ts`.
 
 use tern_protocol::ids::{RunId, RuntimeRequestId, TurnItemId};
+
+use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, ProjectedTurnItem, ResponseCapabilityKind, Run, RunAttempt,
     RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus, ThreadChange,
-    ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent, TurnItemStatus,
-    TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
+    ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent, TurnItemVisibility,
+    UserInputQuestion, UserMessageInputIntent,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -226,31 +228,20 @@ impl Thread {
             .collect()
     }
 
+    /// The conversation in display order.
+    pub fn timeline(&self) -> Vec<Entry<'_>> {
+        self.projection
+            .as_ref()
+            .map(|projection| timeline::entries(&projection.visible_turn_items))
+            .unwrap_or_default()
+    }
+
     /// The messages of the conversation in display order.
     pub fn messages(&self) -> impl Iterator<Item = Message<'_>> {
-        self.projection
-            .iter()
-            .flat_map(|projection| &projection.visible_turn_items)
-            .filter_map(|row| {
-                let (author, text, streaming) = match &row.item.content {
-                    // Input queued behind a run joins the conversation once it is delivered.
-                    TurnItemContent::UserMessage {
-                        input_intent: UserMessageInputIntent::QueuedTurn,
-                        ..
-                    } if row.item.status == TurnItemStatus::Pending => return None,
-                    TurnItemContent::UserMessage { text, .. } => (Author::User, text, false),
-                    TurnItemContent::AssistantMessage {
-                        text, streaming, ..
-                    } => (Author::Assistant, text, *streaming),
-                    _ => return None,
-                };
-                Some(Message {
-                    id: &row.item.id,
-                    author,
-                    text,
-                    streaming,
-                })
-            })
+        self.timeline().into_iter().filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message),
+            _ => None,
+        })
     }
 }
 
@@ -476,6 +467,7 @@ mod tests {
     use super::*;
     use tern_protocol::rpc::{ServerMessage, decode_frame};
     use tern_protocol::thread::ThreadEvent;
+    use tern_protocol::thread::TurnItemStatus;
 
     /// The frames `tern-protocol` records from an upstream server: a thread
     /// that takes one message and answers with a turn that waits for an

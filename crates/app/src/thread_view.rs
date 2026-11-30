@@ -15,6 +15,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::questions::{self, Draft};
+use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RuntimeRequestId, ThreadId};
@@ -22,14 +23,56 @@ use tern_protocol::thread::{
     ApprovalDecision, RuntimeRequestKind, ThreadStreamItem, UserInputQuestion,
 };
 
-/// One message as the list draws it. The texts are shared strings, so a frame
-/// that draws them copies no text.
+/// One entry of the conversation as the list draws it. Texts are shared
+/// strings, so drawing a frame copies none, and a row that did not change is
+/// reused as it was.
 #[derive(Debug, Clone, PartialEq)]
-struct Row {
+enum Row {
+    Message {
+        id: SharedString,
+        author: Author,
+        text: SharedString,
+        streaming: bool,
+    },
+    Plan {
+        id: SharedString,
+        markdown: SharedString,
+    },
+    /// Steps the agent took between two messages.
+    Work(Rc<[Step]>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Step {
     id: SharedString,
-    author: Author,
-    text: SharedString,
-    streaming: bool,
+    label: SharedString,
+    detail: Option<StepDetail>,
+    status: WorkStatus,
+    tone: Tone,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum StepDetail {
+    Text(SharedString),
+    Code(SharedString),
+}
+
+impl Row {
+    /// Identifies the row across updates, as the id of its first item.
+    fn id(&self) -> &SharedString {
+        match self {
+            Self::Message { id, .. } | Self::Plan { id, .. } => id,
+            Self::Work(steps) => &steps[0].id,
+        }
+    }
+}
+
+/// `text` as a shared string, reusing `old` when it already holds the same text.
+fn share(old: Option<&SharedString>, text: &str) -> SharedString {
+    match old {
+        Some(old) if old.as_ref() == text => old.clone(),
+        _ => SharedString::from(text.to_owned()),
+    }
 }
 
 pub struct ThreadView {
@@ -39,6 +82,8 @@ pub struct ThreadView {
     /// Why the thread's stream ended, if it did.
     closed: Option<SharedString>,
     rows: Rc<[Row]>,
+    /// The steps opened to show their detail.
+    expanded: Rc<HashSet<SharedString>>,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
@@ -91,6 +136,7 @@ impl ThreadView {
             thread: Thread::default(),
             closed: None,
             rows: Rc::from([]),
+            expanded: Rc::default(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
@@ -418,6 +464,7 @@ impl ThreadView {
         self.stopping = false;
         self.question_drafts.clear();
         self.question_inputs.clear();
+        self.expanded = Rc::default();
         self.set_rows(cx);
         cx.notify();
     }
@@ -463,27 +510,10 @@ impl ThreadView {
     fn set_rows(&mut self, cx: &mut Context<Self>) {
         let rows: Rc<[Row]> = self
             .thread
-            .messages()
+            .timeline()
+            .into_iter()
             .enumerate()
-            .map(|(index, message)| {
-                // A streamed message changes every few frames. Every other row is
-                // reused, so its text is not copied again.
-                match self.rows.get(index) {
-                    Some(row)
-                        if row.id.as_ref() == message.id.as_str()
-                            && row.text.as_ref() == message.text
-                            && row.streaming == message.streaming =>
-                    {
-                        row.clone()
-                    }
-                    _ => Row {
-                        id: message.id.as_str().to_owned().into(),
-                        author: message.author,
-                        text: message.text.to_owned().into(),
-                        streaming: message.streaming,
-                    },
-                }
-            })
+            .map(|(index, entry)| row(self.rows.get(index), entry))
             .collect();
 
         let unchanged = self
@@ -497,7 +527,7 @@ impl ThreadView {
             && self.rows[unchanged..]
                 .iter()
                 .zip(&rows[unchanged..])
-                .all(|(old, new)| old.id == new.id);
+                .all(|(old, new)| old.id() == new.id());
         self.rows = rows;
         self.scroller.update(cx, |scroller, cx| {
             if same_rows {
@@ -651,39 +681,242 @@ impl ThreadView {
             .into_any_element()
     }
 
-    fn render_conversation(&self) -> AnyElement {
+    /// Opens or closes a step's detail. Its row changes height.
+    fn toggle_step(&mut self, step: SharedString, row: usize, cx: &mut Context<Self>) {
+        let expanded = Rc::make_mut(&mut self.expanded);
+        if !expanded.remove(&step) {
+            expanded.insert(step);
+        }
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(row..row + 1, cx)
+        });
+        cx.notify();
+    }
+
+    fn render_conversation(&self, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.rows.clone();
+        let expanded = self.expanded.clone();
+        let view = cx.weak_entity();
         // The list asks only for rows it was told about, and `set_rows` tells it
         // in the same update that replaces `rows`.
-        MessageScroller::new("conversation", self.scroller.clone(), move |index, _, _| {
-            render_row(&rows[index])
-        })
+        MessageScroller::new(
+            "conversation",
+            self.scroller.clone(),
+            move |index, _, cx| render_row(index, &rows[index], &expanded, &view, cx),
+        )
         .size_full()
         .into_any_element()
     }
 }
 
-fn render_row(row: &Row) -> impl IntoElement + use<> {
-    let message = Message::new().id(row.id.clone());
-    match row.author {
-        // The user's words are shown as typed, not read as Markdown.
-        Author::User => message.alignment(MessageAlignment::End).content(
-            MessageContent::new().bubble(
-                Bubble::new()
-                    .with_variant(BubbleVariant::Secondary)
-                    .child(div().whitespace_normal().child(row.text.clone())),
-            ),
-        ),
-        Author::Assistant => message.content(
-            MessageContent::new().bubble(
-                Bubble::new().with_variant(BubbleVariant::Ghost).child(
-                    TextView::markdown(row.id.clone(), row.text.clone())
-                        .selectable(true)
-                        .stream_fade(row.streaming),
-                ),
-            ),
-        ),
+/// The row for `entry`, reusing what `old` already holds of it.
+fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
+    match entry {
+        Entry::Message(message) => {
+            let old_text = match old {
+                Some(Row::Message { id, text, .. }) if id.as_ref() == message.id.as_str() => {
+                    Some(text)
+                }
+                _ => None,
+            };
+            Row::Message {
+                id: share(old.map(Row::id), message.id.as_str()),
+                author: message.author,
+                text: share(old_text, message.text),
+                streaming: message.streaming,
+            }
+        }
+        Entry::Plan { id, markdown } => {
+            let old_markdown = match old {
+                Some(Row::Plan { markdown, .. }) => Some(markdown),
+                _ => None,
+            };
+            Row::Plan {
+                id: share(old.map(Row::id), id.as_str()),
+                markdown: share(old_markdown, markdown),
+            }
+        }
+        Entry::Work(work) => {
+            let old_steps = match old {
+                Some(Row::Work(steps)) => &steps[..],
+                _ => &[],
+            };
+            let steps: Rc<[Step]> = work
+                .iter()
+                .enumerate()
+                .map(|(index, work)| step(old_steps.get(index), work))
+                .collect();
+            match old {
+                Some(Row::Work(old)) if *old == steps => Row::Work(old.clone()),
+                _ => Row::Work(steps),
+            }
+        }
     }
+}
+
+fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
+    let old = old.filter(|old| old.id.as_ref() == work.id.as_str());
+    let old_detail = old.and_then(|old| match &old.detail {
+        Some(StepDetail::Text(text) | StepDetail::Code(text)) => Some(text),
+        None => None,
+    });
+    Step {
+        id: share(old.map(|old| &old.id), work.id.as_str()),
+        label: share(old.map(|old| &old.label), &work.label),
+        detail: work.detail.map(|detail| match detail {
+            Detail::Text(text) => StepDetail::Text(share(old_detail, text)),
+            Detail::Code(text) => StepDetail::Code(share(old_detail, text)),
+        }),
+        status: work.status,
+        tone: work.tone,
+    }
+}
+
+fn render_row(
+    index: usize,
+    row: &Row,
+    expanded: &HashSet<SharedString>,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    match row {
+        Row::Message {
+            id,
+            author,
+            text,
+            streaming,
+        } => {
+            let message = Message::new().id(id.clone());
+            match author {
+                // The user's words are shown as typed, not read as Markdown.
+                Author::User => message.alignment(MessageAlignment::End).content(
+                    MessageContent::new().bubble(
+                        Bubble::new()
+                            .with_variant(BubbleVariant::Secondary)
+                            .child(div().whitespace_normal().child(text.clone())),
+                    ),
+                ),
+                Author::Assistant => message.content(
+                    MessageContent::new().bubble(
+                        Bubble::new().with_variant(BubbleVariant::Ghost).child(
+                            TextView::markdown(id.clone(), text.clone())
+                                .selectable(true)
+                                .stream_fade(*streaming),
+                        ),
+                    ),
+                ),
+            }
+            .into_any_element()
+        }
+        Row::Plan { id, markdown } => v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Plan"),
+            )
+            .child(TextView::markdown(id.clone(), markdown.clone()).selectable(true))
+            .into_any_element(),
+        Row::Work(steps) => v_flex()
+            .gap_1()
+            .children(
+                steps
+                    .iter()
+                    .map(|step| render_step(index, step, expanded.contains(&step.id), view, cx)),
+            )
+            .into_any_element(),
+    }
+}
+
+/// Ported from `WorkLogRow` in `upstream/apps/web`, as one line per step.
+fn render_step(
+    row: usize,
+    step: &Step,
+    expanded: bool,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (marker, color) = match step.status {
+        WorkStatus::InProgress => ("◌", theme.muted_foreground),
+        WorkStatus::Completed | WorkStatus::Idle => ("✓", theme.muted_foreground),
+        WorkStatus::Failed => ("✕", theme.danger),
+        WorkStatus::Declined | WorkStatus::Stopped => ("–", theme.warning),
+    };
+    let label_color = match step.tone {
+        Tone::Error => theme.danger,
+        Tone::Warning => theme.warning,
+        _ => theme.muted_foreground,
+    };
+    let line = h_flex()
+        .id(step.id.clone())
+        .gap_2()
+        .min_w_0()
+        .text_sm()
+        .child(div().flex_none().w_4().text_color(color).child(
+            if step.status == WorkStatus::InProgress {
+                Spinner::new().into_any_element()
+            } else {
+                marker.into_any_element()
+            },
+        ))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(label_color)
+                .when(step.tone == Tone::Thinking, |this| this.italic())
+                .child(step.label.clone()),
+        )
+        .when(step.detail.is_some(), |this| {
+            let (view, id) = (view.clone(), step.id.clone());
+            this.cursor_pointer()
+                .hover(|style| style.text_color(theme.foreground))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(if expanded { "▾" } else { "▸" }),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    // The view outlives its list, so the update only fails while it closes.
+                    let _ = view.update(cx, |view, cx| view.toggle_step(id, row, cx));
+                })
+        });
+    let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
+        let body = div()
+            .ml_6()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(theme.secondary)
+            .text_sm()
+            .whitespace_normal();
+        match detail {
+            StepDetail::Code(text) => body
+                .font_family(theme.mono_font_family.clone())
+                .child(text.clone())
+                .into_any_element(),
+            StepDetail::Text(text) => body
+                .text_color(theme.muted_foreground)
+                .child(
+                    TextView::markdown(
+                        SharedString::from(format!("{}-detail", step.id)),
+                        text.clone(),
+                    )
+                    .selectable(true),
+                )
+                .into_any_element(),
+        }
+    });
+    v_flex().gap_1().child(line).children(detail)
 }
 
 impl Render for ThreadView {
@@ -698,7 +931,7 @@ impl Render for ThreadView {
         } else if self.rows.is_empty() {
             self.render_placeholder("No messages yet.", cx)
         } else {
-            self.render_conversation()
+            self.render_conversation(cx)
         };
 
         v_flex()

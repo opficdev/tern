@@ -8,6 +8,7 @@ mod connection;
 pub mod questions;
 mod shell;
 mod thread;
+pub mod timeline;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use shell::{Shell, ThreadActivity};
