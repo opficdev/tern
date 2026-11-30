@@ -126,11 +126,14 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### Composer
 
-One card holds everything, as every chat app does it:
+One card holds everything, as chat apps draw it:
 
-- **Card:** across the column, `RADIUS_XL`, a step lighter than the page (`popover` in dark, `background` in light), `border`, `p_1p5`. Nothing sits outside it.
-- **Text:** at the top, several lines with room around them; the placeholder names only what tern supports. It grows with the text up to a limit, then scrolls.
+- **Card:** across the column, 16px corners (`look::RADIUS_COMPOSER`), a 1px `input` border (`ring` while focused). It is `popover` in dark, a step above the page, and `background` with a soft shadow in light. Nothing sits outside it.
+- **Text:** at the top, two lines high at first, growing with the text to ten lines, then scrolling. The placeholder names only what tern supports.
 - **Controls row,** along the bottom inside the card:
-  - **left:** attach (paperclip)
-  - **right, in order:** the context ring, the model control (the provider's icon, the model, its effort in muted text, one control that opens the model and effort menu), then a round 32px send button with an up arrow. Send is a muted fill while there is nothing to send and `primary` once there is; while a run goes and the field is empty it turns into stop.
-- **Above the card:** queued messages and the prompt suggestion.
+  - **left:** `+` to attach, then a shield for the permission mode, which opens the mode menu
+  - **right:** the model, its effort in muted text and a chevron, as one control that opens the model and effort menu; then the context ring; then a round 32px send button with an up arrow
+  - **send:** a gray disc while there is nothing to send, `primary` once there is, and a stop button while a run goes and the field is empty
+- **Above the card:** the queued messages, approvals and questions, the prompt suggestion and send errors.
+- **Below the card:** a muted meta line with the machine, the folder (with "· Worktree" in a worktree) and the branch in monospace.
+- The workspace keeps the models and modes, so it draws the mode and model controls and hands them to the thread view (`ComposerParts`).
