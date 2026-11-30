@@ -1,10 +1,13 @@
-//! A project's branches: listing them, switching to one, and creating one.
+//! A project's branches: listing them, switching to one, and creating one,
+//! and the state of a folder's repository.
 //!
-//! Ported from `VcsRef`, `VcsListRefs*`, `VcsSwitchRef*` and `VcsCreateRef*`
-//! in `upstream/packages/contracts/src/git.ts`. Only the fields tern reads or
-//! sends are here.
+//! Ported from `VcsRef`, `VcsListRefs*`, `VcsSwitchRef*`, `VcsCreateRef*` and
+//! `VcsStatus*` in `upstream/packages/contracts/src/git.ts`. Only the fields
+//! tern reads or sends are here.
 
 use serde::{Deserialize, Serialize};
+
+use crate::pull_request::PullRequestState;
 
 /// Takes a [`ListRefsInput`] and returns a [`ListRefsResult`].
 pub const VCS_LIST_REFS: &str = "vcs.listRefs";
@@ -13,6 +16,10 @@ pub const VCS_LIST_REFS: &str = "vcs.listRefs";
 pub const VCS_SWITCH_REF: &str = "vcs.switchRef";
 /// Takes a [`CreateRefInput`] and returns a [`CreateRefResult`].
 pub const VCS_CREATE_REF: &str = "vcs.createRef";
+
+/// Reads a folder's repository state again, with its remote. Takes a
+/// [`StatusInput`] and returns a [`VcsStatus`].
+pub const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
 
 /// The most refs one listing returns.
 pub const LIST_REFS_MAX_LIMIT: u32 = 200;
@@ -82,4 +89,46 @@ pub struct CreateRefInput {
 #[serde(rename_all = "camelCase")]
 pub struct CreateRefResult {
     pub ref_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusInput {
+    pub cwd: String,
+}
+
+/// A folder's repository: its branch, its uncommitted changes, and how it
+/// stands against its remote.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VcsStatus {
+    pub is_repo: bool,
+    /// Whether the repository has a remote to push to, such as `origin`.
+    pub has_primary_remote: bool,
+    /// Whether the branch checked out is the repository's default one.
+    pub is_default_ref: bool,
+    /// The branch checked out, or `None` for a detached HEAD.
+    pub ref_name: Option<String>,
+    pub has_working_tree_changes: bool,
+    /// Whether the branch tracks a branch on a remote.
+    pub has_upstream: bool,
+    /// Commits the branch has that its upstream does not.
+    pub ahead_count: u32,
+    /// Commits its upstream has that the branch does not.
+    pub behind_count: u32,
+    /// Commits the branch has that the default branch does not. Older
+    /// servers leave it out.
+    #[serde(default)]
+    pub ahead_of_default_count: Option<u32>,
+    /// The open or last pull request of the branch, if the forge has one.
+    #[serde(default)]
+    pub pr: Option<StatusPullRequest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusPullRequest {
+    pub number: u64,
+    pub url: String,
+    pub state: PullRequestState,
 }

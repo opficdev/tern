@@ -1,0 +1,6 @@
+{"_tag":"Chunk","requestId":1,"values":[{"actionId":"a2","cwd":"/Users/dev/sample-project","action":"create_pr","kind":"action_started","phases":["pr"]}]}
+{"_tag":"Chunk","requestId":1,"values":[{"actionId":"a2","cwd":"/Users/dev/sample-project","action":"create_pr","kind":"phase_started","phase":"pr","label":"Preparing change request..."}]}
+{"_tag":"Chunk","requestId":1,"values":[{"actionId":"a2","cwd":"/Users/dev/sample-project","action":"create_pr","kind":"phase_started","phase":"pr","label":"Generating change request content..."}]}
+{"_tag":"Chunk","requestId":1,"values":[{"actionId":"a2","cwd":"/Users/dev/sample-project","action":"create_pr","kind":"phase_started","phase":"pr","label":"Creating change request..."}]}
+{"_tag":"Chunk","requestId":1,"values":[{"actionId":"a2","cwd":"/Users/dev/sample-project","action":"create_pr","kind":"action_failed","phase":"pr","message":"Source control provider unknown failed in createChangeRequest: No unknown source control provider is registered."}]}
+{"_tag":"Exit","requestId":1,"exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"SourceControlProviderError","provider":"unknown","operation":"createChangeRequest","cwd":"/Users/dev/sample-project","reference":"feature","detail":"No unknown source control provider is registered."}}]}}

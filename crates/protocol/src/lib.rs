@@ -9,6 +9,7 @@ pub mod command;
 pub mod device;
 pub mod diff;
 pub mod filesystem;
+pub mod git;
 pub mod ids;
 pub mod project;
 pub mod pull_request;
