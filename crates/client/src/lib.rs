@@ -15,6 +15,7 @@ pub mod diff;
 pub mod drafts;
 pub mod file_links;
 pub mod folders;
+pub mod git_actions;
 pub mod locale;
 pub mod markdown;
 pub mod menus;
