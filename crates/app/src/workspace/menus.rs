@@ -451,7 +451,7 @@ pub(super) enum FileAction {
 impl Workspace {
     /// What the file panel's menu offers for the file open in it.
     pub(super) fn file_menu(&self) -> file_panel::FileMenu {
-        let Some(panel) = &self.file_panel else {
+        let Some(panel) = self.active_file() else {
             return file_panel::FileMenu::default();
         };
         let folder = self.thread_folder();
@@ -463,7 +463,7 @@ impl Workspace {
     }
 
     pub(super) fn file_action(&mut self, action: FileAction, cx: &mut Context<Self>) {
-        let Some(panel) = &self.file_panel else {
+        let Some(panel) = self.active_file() else {
             return;
         };
         let path = panel.path.to_string();

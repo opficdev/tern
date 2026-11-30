@@ -45,18 +45,24 @@ impl ThreadView {
                     window.close_dialog(cx);
                 })
             };
-            dialog.title(t.rewind_title).child(t.rewind_body).footer(
-                DialogFooter::new()
-                    .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
-                    .when(files, |footer| {
-                        footer.child(choice(
-                            "rewind-files",
-                            t.rewind_conversation_and_files,
-                            true,
-                        ))
-                    })
-                    .child(choice("rewind-conversation", t.rewind_conversation, false).primary()),
-            )
+            dialog
+                .centered()
+                .title(t.rewind_title)
+                .child(t.rewind_body)
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                        .when(files, |footer| {
+                            footer.child(choice(
+                                "rewind-files",
+                                t.rewind_conversation_and_files,
+                                true,
+                            ))
+                        })
+                        .child(
+                            choice("rewind-conversation", t.rewind_conversation, false).primary(),
+                        ),
+                )
         });
     }
 

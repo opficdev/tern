@@ -10,6 +10,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
+use tern_client::panel::{ToolLayout, ToolTab};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
@@ -25,6 +26,10 @@ pub struct Prefs {
     pub chat_width: ChatWidth,
     /// The size of tern's text, which everything measured in rems follows.
     pub text_size: TextSize,
+    /// How wide the panel beside the conversation is.
+    pub panel_width: PanelWidth,
+    /// The order of the panel's tools, and which the user hid.
+    pub panel_tools: ToolLayout,
 }
 
 impl Default for Prefs {
@@ -37,6 +42,8 @@ impl Default for Prefs {
             notifications: true,
             chat_width: ChatWidth::default(),
             text_size: TextSize::default(),
+            panel_width: PanelWidth::default(),
+            panel_tools: ToolLayout::default(),
         }
     }
 }
@@ -115,6 +122,44 @@ impl TextSize {
 }
 
 impl Default for TextSize {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How wide the panel beside the conversation is, in whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PanelWidth(u16);
+
+impl PanelWidth {
+    /// Wide enough for a device's picture and its margins.
+    pub const MIN: u16 = 360;
+    pub const MAX: u16 = 1200;
+    pub const DEFAULT: PanelWidth = PanelWidth(520);
+
+    /// The width nearest `pixels` that the panel can take.
+    pub fn clamped(pixels: f32) -> Self {
+        Self(
+            pixels
+                .round()
+                .clamp(f32::from(Self::MIN), f32::from(Self::MAX)) as u16,
+        )
+    }
+
+    /// The width of `pixels`, if the panel can take it.
+    fn new(pixels: u64) -> Option<Self> {
+        let pixels = u16::try_from(pixels).ok()?;
+        (Self::MIN..=Self::MAX)
+            .contains(&pixels)
+            .then_some(PanelWidth(pixels))
+    }
+
+    pub fn pixels(self) -> f32 {
+        f32::from(self.0)
+    }
+}
+
+impl Default for PanelWidth {
     fn default() -> Self {
         Self::DEFAULT
     }
@@ -214,7 +259,25 @@ fn parse(text: &str) -> Prefs {
             .and_then(serde_json::Value::as_u64)
             .and_then(TextSize::new)
             .unwrap_or_default(),
+        panel_width: value
+            .get("panelWidth")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(PanelWidth::new)
+            .unwrap_or_default(),
+        panel_tools: ToolLayout::from_keys(
+            strings(value.get("panelToolOrder")),
+            strings(value.get("panelToolsHidden")),
+        ),
     }
+}
+
+/// The strings in `value`, when it is a list.
+fn strings(value: Option<&serde_json::Value>) -> impl Iterator<Item = &str> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
 }
 
 /// `existing`, the file as it was, with `prefs` written over it. Fields tern
@@ -235,6 +298,28 @@ fn merged(existing: Option<&str>, prefs: Prefs) -> String {
         ("notifications", json!(prefs.notifications)),
         ("chatWidth", json!(prefs.chat_width.key())),
         ("textSize", json!(prefs.text_size.get())),
+        ("panelWidth", json!(prefs.panel_width.0)),
+        (
+            "panelToolOrder",
+            json!(
+                prefs
+                    .panel_tools
+                    .order()
+                    .iter()
+                    .map(|tool| tool.key())
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (
+            "panelToolsHidden",
+            json!(
+                prefs
+                    .panel_tools
+                    .hidden()
+                    .map(ToolTab::key)
+                    .collect::<Vec<_>>()
+            ),
+        ),
     ];
     for (name, value) in fields {
         object.insert(name.to_owned(), value);
@@ -279,6 +364,14 @@ pub fn set_chat_width(choice: ChatWidth, cx: &mut App) {
 pub fn set_text_size(choice: TextSize, cx: &mut App) {
     update(cx, |prefs| prefs.text_size = choice);
     apply_text_size(cx);
+}
+
+/// Sets how wide the panel beside the conversation is, and keeps it for
+/// the next launch.
+pub fn set_panel_width(width: PanelWidth, cx: &mut App) {
+    if get(cx).panel_width != width {
+        update(cx, |prefs| prefs.panel_width = width);
+    }
 }
 
 /// Sizes tern's text as the setting says. The windows take it as their rem
@@ -346,6 +439,18 @@ mod tests {
     }
 
     #[test]
+    fn panel_widths_stay_in_range() {
+        assert_eq!(PanelWidth::clamped(100.), PanelWidth(PanelWidth::MIN));
+        assert_eq!(PanelWidth::clamped(5000.), PanelWidth(PanelWidth::MAX));
+        assert_eq!(PanelWidth::clamped(640.4).pixels(), 640.);
+        assert_eq!(parse(r#"{"panelWidth": 700}"#).panel_width.pixels(), 700.);
+        assert_eq!(
+            parse(r#"{"panelWidth": 2000}"#).panel_width,
+            PanelWidth::DEFAULT
+        );
+    }
+
+    #[test]
     fn missing_settings_take_their_defaults() {
         assert_eq!(parse("{}"), Prefs::default());
         assert_eq!(parse("not json"), Prefs::default());
@@ -365,7 +470,8 @@ mod tests {
     fn unknown_values_take_their_defaults() {
         let prefs = parse(
             r#"{"openFilesWith": "vim", "appearance": "sepia", "language": "fr",
-                "notifications": "yes", "chatWidth": "huge", "textSize": 40}"#,
+                "notifications": "yes", "chatWidth": "huge", "textSize": 40,
+                "panelWidth": 20}"#,
         );
         assert_eq!(prefs, Prefs::default());
         assert_eq!(parse(r#"{"textSize": 15.5}"#).text_size, TextSize::DEFAULT);
@@ -379,6 +485,8 @@ mod tests {
             chat_width: ChatWidth::Full,
             text_size: TextSize::new(18).unwrap(),
             notifications: false,
+            panel_width: PanelWidth::clamped(640.),
+            panel_tools: ToolLayout::from_keys(["device"], ["explorer"]),
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), prefs);

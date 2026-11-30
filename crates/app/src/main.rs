@@ -33,9 +33,11 @@ gpui_kit::actions!(
         OpenSettings,
         /// Leaves the settings for the workspace.
         CloseSettings,
+        /// Leaves the archive for the view it replaced.
+        CloseArchive,
         /// Opens a new thread in the project on screen.
         NewThread,
-        /// Shows the connect form to pair with one more server.
+        /// Opens the connect form to pair with one more server.
         AddServer,
         /// Moves focus to the thread search.
         FindThread,
@@ -304,6 +306,7 @@ fn main() {
                 KeyBinding::new("cmd-q", Quit, None),
                 KeyBinding::new("cmd-,", OpenSettings, None),
                 KeyBinding::new("escape", CloseSettings, Some(settings_page::CONTEXT)),
+                KeyBinding::new("escape", CloseArchive, Some(workspace::ARCHIVE_CONTEXT)),
                 KeyBinding::new("cmd-n", NewThread, None),
                 KeyBinding::new("cmd-f", FindThread, None),
                 KeyBinding::new("cmd-shift-[", PreviousThread, None),

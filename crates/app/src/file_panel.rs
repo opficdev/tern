@@ -1,9 +1,8 @@
-//! A file named in the conversation, shown beside it.
+//! A file named in the conversation, shown in a tab of the panel beside it.
 
 use std::path::Path;
 use std::process::Command as Process;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{self, Editor, EditorState, Position};
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::*;
@@ -85,64 +84,42 @@ impl FilePanel {
         editor
     }
 
-    pub fn render(
-        &mut self,
-        on_close: impl Fn(&mut Window, &mut App) + 'static,
-        file_menu: FileMenu,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+    /// The name its tab shows.
+    pub fn name(&self) -> SharedString {
+        Path::new(self.path.as_ref()).file_name().map_or_else(
+            || self.path.clone(),
+            |name| name.to_string_lossy().into_owned().into(),
+        )
+    }
+
+    pub fn render(&mut self, file_menu: FileMenu, window: &mut Window, cx: &mut App) -> AnyElement {
         let editor = self.editor(window, cx);
         let menu_editor = editor.clone();
         let (theme, t) = (cx.theme(), crate::l10n::t(cx));
-        let name = Path::new(self.path.as_ref())
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.to_string());
         let detail = match (self.line, self.truncated) {
             (Some(line), true) => (t.file_line_cut_short)(line),
             (Some(line), false) => (t.file_line)(line),
             (None, true) => t.cut_short.into(),
             (None, false) => String::new(),
         };
+        // The tab names the file. Its whole path and line show here.
         v_flex()
-            .w(px(520.))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(theme.border)
+            .size_full()
             .child(
-                h_flex()
+                div()
                     .flex_none()
-                    .h_12()
                     .px_3()
-                    .gap_2()
+                    .py_1()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().child(name))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .truncate()
-                                    .text_color(theme.muted_foreground)
-                                    .child(if detail.is_empty() {
-                                        self.path.to_string()
-                                    } else {
-                                        format!("{}, {detail}", self.path)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        Button::new("close-file")
-                            .ghost()
-                            .small()
-                            .label(t.close)
-                            .on_click(move |_, window, cx| on_close(window, cx)),
-                    ),
+                    .text_xs()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(if detail.is_empty() {
+                        self.path.to_string()
+                    } else {
+                        format!("{}, {detail}", self.path)
+                    }),
             )
             .child(
                 div().flex_1().min_h_0().child(

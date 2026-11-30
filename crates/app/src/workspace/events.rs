@@ -119,8 +119,8 @@ impl Workspace {
             }
             Event::FileRead { path, line, result } => match result {
                 Ok(file) => {
-                    self.file_panel =
-                        Some(FilePanel::new(path, line, file.contents, file.truncated));
+                    let panel = FilePanel::new(path.clone(), line, file.contents, file.truncated);
+                    self.open_file(path, panel, cx);
                 }
                 Err(error) => self.error = Some((t(cx).could_not_open)(&path, &error).into()),
             },

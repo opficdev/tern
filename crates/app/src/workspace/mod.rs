@@ -57,11 +57,13 @@ use crate::{
 };
 use crate::{notifications, prefs, saved};
 
+mod archive_page;
 mod connect;
 mod dialogs;
 mod events;
 mod folder_browser;
 mod menus;
+mod right_panel;
 mod settings;
 mod sidebar;
 mod threads;
@@ -73,6 +75,7 @@ use menus::{FileAction, Section};
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
+pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -98,7 +101,8 @@ pub struct Workspace {
     /// Every server tern follows. The active one is the one the window works
     /// on: the thread on screen, the pickers and the shortcuts are its.
     servers: Servers<Server>,
-    /// Whether the connect form shows to add a server beside the others.
+    /// Whether the connect form is open in a dialog to add a server beside
+    /// the others.
     adding_server: bool,
     /// A thread of the active server.
     selected: Option<ThreadId>,
@@ -114,11 +118,15 @@ pub struct Workspace {
     models: Vec<ModelChoice>,
     /// What the user chose for the new thread.
     draft_overrides: new_thread::Overrides,
-    /// The archived threads while the sidebar shows them instead of the
-    /// thread list. Empty until they arrive.
+    /// The archived threads while the archive page shows in place of the
+    /// conversation. Empty until they arrive.
     archive: Option<ArchivedShellSnapshot>,
-    /// Whether the archive has arrived since the sidebar switched to it.
+    /// Whether the archive has arrived since the page opened.
     archive_loaded: bool,
+    /// Holds focus on the archive page, so Esc reaches it.
+    archive_focus: FocusHandle,
+    /// Where focus was before the archive opened, to go back to.
+    focus_before_archive: Option<FocusHandle>,
     /// Tells the server the user sees the selected thread.
     visits: VisitTracker,
     /// A visit held back by the throttle.
@@ -155,12 +163,18 @@ pub struct Workspace {
     focus_before_settings: Option<FocusHandle>,
     /// Which shelves below the projects the user opened.
     shelves: Shelves,
-    /// The file open beside the conversation.
-    file_panel: Option<FilePanel>,
+    /// The tabs of the panel beside the conversation.
+    panel_tabs: tern_client::panel::Tabs,
+    /// The files open in the panel, by the path the server read them at.
+    files: std::collections::HashMap<String, FilePanel>,
+    /// The panel's width while its edge is dragged, until the drag ends.
+    dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
     no_rewind: std::collections::HashSet<String>,
-    /// The device the selected thread has open, beside the conversation.
+    /// The device the selected thread has open, in the panel.
     device: Option<(String, Entity<DevicePanel>, Subscription)>,
+    /// A device whose tab the user closed while the thread keeps it open.
+    closed_device: Option<String>,
     /// The thread whose work a new thread is starting to carry on.
     moving_from: Option<ThreadId>,
     /// What the server found in messages, and the query it ran.
@@ -268,6 +282,8 @@ impl Workspace {
             _pending_visit: None,
             archive: None,
             archive_loaded: false,
+            archive_focus: cx.focus_handle(),
+            focus_before_archive: None,
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
@@ -276,9 +292,12 @@ impl Workspace {
             focus_before_settings: None,
             shelves: Shelves::default(),
             message_search: None,
-            file_panel: None,
+            panel_tabs: Default::default(),
+            files: Default::default(),
+            dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
+            closed_device: None,
             moving_from: None,
             _search_wait: None,
             folder_browser: WeakEntity::new_invalid(),
@@ -458,7 +477,7 @@ impl Workspace {
         self.error = None;
         self.message_search = None;
         self._search_wait = None;
-        self.file_panel = None;
+        self.close_files();
         self.thread_view.update(cx, ThreadView::reset);
     }
 
@@ -531,6 +550,10 @@ impl Workspace {
     }
 
     fn select(&mut self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
+        if thread.is_some() {
+            // A thread picked in the sidebar takes the archive's place.
+            self.leave_archive();
+        }
         if self.selected == thread && self.draft.is_none() {
             return;
         }
@@ -716,7 +739,7 @@ impl Workspace {
 
     fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let main = v_flex().flex_1().min_w_0().h_full();
-        if self.adding_server || self.servers.is_empty() {
+        if self.servers.is_empty() {
             return main
                 .items_center()
                 .justify_center()
@@ -753,22 +776,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let workspace = cx.weak_entity();
-        let file_menu = self.file_menu();
-        let file_panel = self.file_panel.as_mut().map(|panel| {
-            panel.render(
-                move |_, cx| {
-                    // The workspace outlives its panels.
-                    let _ = workspace.update(cx, |this, cx| {
-                        this.file_panel = None;
-                        cx.notify();
-                    });
-                },
-                file_menu,
-                window,
-                cx,
-            )
-        });
+        // The archive page takes the panel's place too.
+        let right_panel = match self.archive {
+            Some(_) => None,
+            None => self.render_right_panel(window, cx),
+        };
         let title_bar = self.render_title_bar(cx);
         v_flex()
             .key_context(CONTEXT)
@@ -833,7 +845,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &FindThread, window, cx| {
                 this.sidebar_hidden = false;
-                this.archive = None;
+                this.leave_archive();
                 this.search.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }))
@@ -849,9 +861,20 @@ impl Render for Workspace {
                         .when(!self.sidebar_hidden, |this| {
                             this.child(self.render_sidebar(cx))
                         })
-                        .child(self.render_main(cx))
-                        .children(self.device.as_ref().map(|(_, panel, _)| panel.clone()))
-                        .children(file_panel),
+                        .map(|this| match &self.archive {
+                            Some(archive) => this.child(self.render_archive_page(archive, cx)),
+                            None => this.child(self.render_main(cx)).children(right_panel),
+                        })
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<right_panel::PanelResize>, window, cx| {
+                                this.drag_panel_edge(event.event.position.x, window, cx)
+                            },
+                        ))
+                        .on_drop(
+                            cx.listener(|this, _: &right_panel::PanelResize, window, cx| {
+                                this.end_panel_drag(window, cx)
+                            }),
+                        ),
                 ),
             })
     }

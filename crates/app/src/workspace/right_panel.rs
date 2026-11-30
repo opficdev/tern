@@ -1,0 +1,204 @@
+//! The panel beside the conversation: a tab per tool, such as the device,
+//! and per item opened there, such as a file.
+
+use gpui_kit::component::tab::{Tab, TabBar};
+use tern_client::panel::{PanelTab, ToolTab};
+
+use super::*;
+
+/// What a drag on the panel's edge carries.
+pub(super) struct PanelResize;
+
+/// What shows under the pointer while the panel's edge is dragged: nothing,
+/// as the edge itself moves.
+struct NoDragImage;
+
+impl Render for NoDragImage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl Workspace {
+    /// The file in the tab that shows, if a file shows.
+    pub(super) fn active_file(&self) -> Option<&FilePanel> {
+        match self.panel_tabs.active()? {
+            PanelTab::File(path) => self.files.get(path),
+            PanelTab::Tool(_) => None,
+        }
+    }
+
+    /// Shows a file the server read in its tab, adding the tab unless the
+    /// file is open already. An open file takes what was read now.
+    pub(super) fn open_file(&mut self, path: String, file: FilePanel, cx: &App) {
+        self.files.insert(path.clone(), file);
+        self.panel_tabs
+            .open(PanelTab::File(path), &prefs::get(cx).panel_tools);
+    }
+
+    /// Shows the device tab for the device the thread has open now, or
+    /// closes it when there is none.
+    pub(super) fn show_device_tab(&mut self, cx: &App) {
+        let tab = PanelTab::Tool(ToolTab::Device);
+        if self.device.is_some() {
+            self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
+        } else {
+            self.panel_tabs.close(&tab);
+        }
+    }
+
+    /// Closes a tab. A device closed here stays closed until the thread
+    /// opens another.
+    pub(super) fn close_panel_tab(&mut self, tab: &PanelTab, cx: &mut Context<Self>) {
+        match tab {
+            PanelTab::File(path) => {
+                self.files.remove(path);
+            }
+            PanelTab::Tool(ToolTab::Device) => {
+                self.closed_device = self.device.take().map(|(device, _, _)| device);
+                if let Some(backend) = self.backend() {
+                    backend.watch_device(None);
+                }
+            }
+            // Later PRs fill the other tools.
+            PanelTab::Tool(_) => {}
+        }
+        self.panel_tabs.close(tab);
+        cx.notify();
+    }
+
+    /// Lets go of the files open in the panel.
+    pub(super) fn close_files(&mut self) {
+        self.files.clear();
+        self.panel_tabs
+            .close_where(|tab| matches!(tab, PanelTab::File(_)));
+    }
+
+    /// How wide the panel is drawn: as it is being dragged, else as saved.
+    fn panel_width(&self, cx: &App) -> Pixels {
+        px(self
+            .dragged_panel_width
+            .unwrap_or_else(|| prefs::get(cx).panel_width)
+            .pixels())
+    }
+
+    /// Follows a drag on the panel's edge, keeping room for the
+    /// conversation.
+    pub(super) fn drag_panel_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let right = window.bounds().size.width;
+        let width = f32::from(right - x).min(f32::from(right) - MIN_MAIN_WIDTH);
+        self.dragged_panel_width = Some(prefs::PanelWidth::clamped(width));
+        cx.notify();
+    }
+
+    /// Keeps the width a drag on the panel's edge left, where it was let go.
+    pub(super) fn end_panel_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.drag_panel_edge(window.mouse_position().x, window, cx);
+        if let Some(width) = self.dragged_panel_width.take() {
+            prefs::set_panel_width(width, cx);
+        }
+    }
+
+    pub(super) fn render_right_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let active = self.panel_tabs.active()?.clone();
+        let content = match &active {
+            PanelTab::File(path) => {
+                let menu = self.file_menu();
+                let file = self.files.get_mut(path)?;
+                file.render(menu, window, cx)
+            }
+            // The device draws itself, so its frames redraw it alone.
+            PanelTab::Tool(ToolTab::Device) => self.device.as_ref()?.1.clone().into_any_element(),
+            // Later PRs fill the other tools.
+            PanelTab::Tool(_) => return None,
+        };
+        let selected = self
+            .panel_tabs
+            .tabs()
+            .iter()
+            .position(|tab| *tab == active)
+            .unwrap_or_default();
+        let tabs: Vec<Tab> = self
+            .panel_tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| self.render_panel_tab(index, tab, cx))
+            .collect();
+        let theme = cx.theme();
+        let strip = TabBar::new("panel-tabs")
+            .selected_index(selected)
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                if let Some(tab) = this.panel_tabs.tabs().get(*index).cloned() {
+                    this.panel_tabs.activate(&tab);
+                    cx.notify();
+                }
+            }))
+            .children(tabs);
+        Some(
+            v_flex()
+                .relative()
+                .w(self.panel_width(cx))
+                .flex_none()
+                .h_full()
+                .border_l_1()
+                .border_color(theme.border)
+                .child(strip)
+                .child(div().flex_1().min_h_0().child(content))
+                .child(
+                    // The panel's left edge, dragged to resize it.
+                    div()
+                        .id("panel-edge")
+                        .absolute()
+                        .top_0()
+                        .left(px(-3.))
+                        .w(px(6.))
+                        .h_full()
+                        .cursor_col_resize()
+                        .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| NoDragImage)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_panel_tab(&self, index: usize, tab: &PanelTab, cx: &mut Context<Self>) -> Tab {
+        let (icon, label): (Icon, SharedString) = match tab {
+            PanelTab::File(path) => (
+                IconName::File.into(),
+                self.files
+                    .get(path)
+                    .map_or_else(|| path.clone().into(), FilePanel::name),
+            ),
+            // Later PRs fill the other tools, with their own icons and names.
+            PanelTab::Tool(tool) if *tool != ToolTab::Device => {
+                (IconName::LayoutDashboard.into(), SharedString::default())
+            }
+            PanelTab::Tool(_) => (
+                gpui_kit::assets::IconName::Smartphone.into(),
+                self.device.as_ref().map_or_else(
+                    || t(cx).device.into(),
+                    |(_, panel, _)| panel.read(cx).name(),
+                ),
+            ),
+        };
+        let closing = tab.clone();
+        Tab::new().prefix(icon.small()).label(label).suffix(
+            Button::new(("close-panel-tab", index))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .tooltip(t(cx).close)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_panel_tab(&closing, cx);
+                })),
+        )
+    }
+}
+
+/// The narrowest the conversation gets as the panel widens.
+const MIN_MAIN_WIDTH: f32 = 360.;

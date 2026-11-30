@@ -197,6 +197,7 @@ impl Workspace {
             return;
         };
         self.select(None, cx);
+        self.leave_archive();
         self.draft = Some(project);
         self.draft_overrides = new_thread::Overrides::default();
         self.thread_view
@@ -404,6 +405,12 @@ impl Workspace {
                 .find(|session| &session.thread_id == thread && session.platform == "ios")
         });
         let wanted = session.map(|session| session.device_id.clone());
+        // A device whose tab the user closed stays closed until the thread
+        // opens another, or none.
+        if self.closed_device.is_some() && self.closed_device != wanted {
+            self.closed_device = None;
+        }
+        let wanted = wanted.filter(|device| self.closed_device.as_ref() != Some(device));
         let shown = self.device.as_ref().map(|(device, _, _)| device.clone());
         if wanted == shown {
             return;
@@ -427,6 +434,7 @@ impl Workspace {
             });
             (device, panel, input)
         });
+        self.show_device_tab(cx);
         cx.notify();
     }
 }

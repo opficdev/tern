@@ -1,4 +1,4 @@
-//! The sidebar: threads by project, the shelves below them, the archive, and search.
+//! The sidebar: threads by project, the shelves below them, and search.
 
 use super::*;
 
@@ -6,10 +6,6 @@ impl Workspace {
     /// A line under the search when the list below it would be empty.
     pub(super) fn sidebar_note(&self, cx: &App) -> Option<&'static str> {
         let t = t(cx);
-        if let Some(archive) = &self.archive {
-            return (self.archive_loaded && archive.threads.is_empty())
-                .then_some(t.no_archived_threads);
-        }
         let query = self.search.read(cx).value();
         let searching = !query.trim().is_empty();
         let every = Shelves {
@@ -24,69 +20,6 @@ impl Workspace {
             .all(|(_, server)| server.shell.sidebar_order(&query, every, now).is_empty());
         (searching && none_match && self.found_in_messages(&query).is_empty())
             .then_some(t.no_thread_matches)
-    }
-
-    /// Switches the sidebar between the thread list and the archive.
-    pub(super) fn toggle_archive(&mut self, cx: &mut Context<Self>) {
-        self.error = None;
-        self.archive = match self.archive {
-            Some(_) => None,
-            None => {
-                if let Some(backend) = self.backend() {
-                    backend.get_archived();
-                }
-                self.archive_loaded = false;
-                Some(ArchivedShellSnapshot::default())
-            }
-        };
-        cx.notify();
-    }
-
-    pub(super) fn archived_item(
-        &self,
-        thread: &ThreadShell,
-        cx: &mut Context<Self>,
-    ) -> SidebarMenuItem {
-        let (restore_id, menu_id, title, workspace) = (
-            thread.id.clone(),
-            thread.id.clone(),
-            SharedString::from(thread.title.clone()),
-            cx.weak_entity(),
-        );
-        let restore_workspace = workspace.clone();
-        SidebarMenuItem::new(thread.title.clone())
-            .suffix(move |_, cx| {
-                let (id, workspace) = (restore_id.clone(), restore_workspace.clone());
-                Button::new(SharedString::from(format!("restore-{id}")))
-                    .ghost()
-                    .xsmall()
-                    .label(t(cx).restore)
-                    .on_click(move |_, _, cx| {
-                        dispatch(&workspace, command::unarchive_thread(id.clone()), cx)
-                    })
-            })
-            .context_menu(move |menu, _, cx| {
-                let t = t(cx);
-                let (restore, delete) = (
-                    (menu_id.clone(), workspace.clone()),
-                    (menu_id.clone(), title.clone(), workspace.clone()),
-                );
-                menu.item(PopupMenuItem::new(t.restore).on_click(move |_, _, cx| {
-                    dispatch(&restore.1, command::unarchive_thread(restore.0.clone()), cx)
-                }))
-                .separator()
-                .item(
-                    PopupMenuItem::new(t.delete_ellipsis).on_click(move |_, window, cx| {
-                        delete_dialog(
-                            delete.0.clone(),
-                            delete.1.clone(),
-                            delete.2.clone(),
-                            window,
-                            cx,
-                        )
-                    }),
-                )
-            })
     }
 
     /// Which shelves below the projects the sidebar lists: those the user
@@ -322,10 +255,7 @@ impl Workspace {
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let groups = match &self.archive {
-            Some(archive) => self.archived_groups(archive, cx),
-            None => self.server_groups(cx),
-        };
+        let groups = self.server_groups(cx);
         let t = t(cx);
         let archive_label = if self.archive.is_some() {
             t.back_to_threads
@@ -340,13 +270,7 @@ impl Workspace {
                     v_flex()
                         .w_full()
                         .gap_2()
-                        .when(self.archive.is_some(), |this| {
-                            this.child(Label::new(t.archived))
-                        })
-                        // The archive is short and has no search.
-                        .when(self.archive.is_none(), |this| {
-                            this.child(Input::new(&self.search).small().cleanable(true))
-                        })
+                        .child(Input::new(&self.search).small().cleanable(true))
                         .when_some(self.sidebar_note(cx), |this, note| {
                             this.child(
                                 div()
@@ -373,7 +297,9 @@ impl Workspace {
                                 .xsmall()
                                 .label(archive_label)
                                 .disabled(self.backend().is_none())
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_archive(cx))),
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_archive(window, cx)
+                                })),
                         )
                         .child(self.status_text(cx))
                         .when(!self.servers.is_empty(), |this| {
@@ -461,32 +387,6 @@ impl Workspace {
                         }),
                 ),
             )
-    }
-
-    /// The archived threads under their projects. A project with none is left out.
-    pub(super) fn archived_groups(
-        &self,
-        archive: &ArchivedShellSnapshot,
-        cx: &mut Context<Self>,
-    ) -> Vec<Section> {
-        self.shell()
-            .projects
-            .iter()
-            .filter_map(|project| {
-                let threads = archive::threads(archive, &project.id);
-                (!threads.is_empty()).then(|| {
-                    Section::Group(
-                        SidebarGroup::new(project.title.clone()).child(
-                            SidebarMenu::new().children(
-                                threads
-                                    .into_iter()
-                                    .map(|thread| self.archived_item(thread, cx)),
-                            ),
-                        ),
-                    )
-                })
-            })
-            .collect()
     }
 
     /// Every server's threads, in the order the servers were added. The

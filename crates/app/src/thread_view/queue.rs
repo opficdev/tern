@@ -40,6 +40,7 @@ impl ThreadView {
             let (view, field, run) = (view.clone(), field.clone(), run.clone());
             let t = t(cx);
             dialog
+                .centered()
                 .title(t.edit_queued_message)
                 .child(Textarea::new(&field))
                 .footer(

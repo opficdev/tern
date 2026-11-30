@@ -1,5 +1,5 @@
-//! The screen of the device a thread has open, beside the conversation: it
-//! turns with the device's screen and takes touches.
+//! The screen of the device a thread has open, in a tab of the panel beside
+//! the conversation: it turns with the device's screen and takes touches.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,6 +42,11 @@ impl DevicePanel {
             bounds: Rc::default(),
             touching: false,
         }
+    }
+
+    /// The name its tab shows.
+    pub fn name(&self) -> SharedString {
+        self.name.clone()
     }
 
     pub fn set_screen(&mut self, screen: ScreenConfig, cx: &mut Context<Self>) {
@@ -151,11 +156,7 @@ impl Render for DevicePanel {
             (None, Some(orientation)) => orientation.key().replace('_', " ").into(),
         };
         v_flex()
-            .w(px(PICTURE_WIDTH + 32.))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(theme.border)
+            .size_full()
             .child(
                 h_flex()
                     .flex_none()

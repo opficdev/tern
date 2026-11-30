@@ -19,6 +19,7 @@ pub mod modes;
 pub mod new_thread;
 pub mod notifications;
 pub mod pairing;
+pub mod panel;
 pub mod pin_order;
 pub mod project;
 pub mod questions;
