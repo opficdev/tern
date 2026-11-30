@@ -18,8 +18,10 @@ use uuid::Uuid;
 ///
 /// It sends the web client's default: start now, and let the server decide
 /// whether a message that arrives during a run steers it or waits for it.
-pub fn send_message(thread: ThreadId, text: &str) -> Option<Command> {
-    if text.trim().is_empty() {
+///
+/// With `images`, an empty text is enough: the images are the message.
+pub fn send_message(thread: ThreadId, text: &str, images: bool) -> Option<Command> {
+    if text.trim().is_empty() && !images {
         return None;
     }
     Some(Command::MessageDispatch {
@@ -209,13 +211,19 @@ mod tests {
 
     #[test]
     fn blank_text_is_not_sent() {
-        assert_eq!(send_message(thread(), ""), None);
-        assert_eq!(send_message(thread(), " \n\t "), None);
+        assert_eq!(send_message(thread(), "", false), None);
+        assert_eq!(send_message(thread(), " \n\t ", false), None);
+    }
+
+    #[test]
+    fn images_need_no_text() {
+        assert!(send_message(thread(), "", true).is_some());
     }
 
     #[test]
     fn text_goes_as_typed() {
-        let Some(Command::MessageDispatch { text, .. }) = send_message(thread(), "\n  hi  \n")
+        let Some(Command::MessageDispatch { text, .. }) =
+            send_message(thread(), "\n  hi  \n", false)
         else {
             panic!("expected a message");
         };
@@ -232,8 +240,8 @@ mod tests {
             }) => (command_id, message_id),
             other => panic!("expected a message, got {other:?}"),
         };
-        let (first_command, first_message) = ids(send_message(thread(), "hi"));
-        let (second_command, second_message) = ids(send_message(thread(), "hi"));
+        let (first_command, first_message) = ids(send_message(thread(), "hi", false));
+        let (second_command, second_message) = ids(send_message(thread(), "hi", false));
         assert_ne!(first_command, second_command);
         assert_ne!(first_message, second_message);
     }

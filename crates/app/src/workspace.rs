@@ -19,6 +19,7 @@ use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Shell, ThreadActivity, archive, command, matches_query, new_thread, pairing, project,
 };
+use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::project::ProjectMutation;
@@ -94,7 +95,14 @@ impl Workspace {
                     backend.dispatch(command.clone());
                 }
             }
-            ThreadViewEvent::StartThread(text) => this.start_thread(text, cx),
+            ThreadViewEvent::Send(command, images) => {
+                if let Some(backend) = &this.backend {
+                    backend.dispatch_with(command.clone(), images.clone());
+                }
+            }
+            ThreadViewEvent::StartThread(text, images) => {
+                this.start_thread(text, images.clone(), cx)
+            }
             ThreadViewEvent::FollowOutput(thread, item) => {
                 if let Some(backend) = &this.backend {
                     backend.follow_output(thread.clone(), item.clone());
@@ -765,12 +773,19 @@ impl Workspace {
         cx.notify();
     }
 
-    fn start_thread(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn start_thread(&mut self, text: &str, images: Vec<ImageUpload>, cx: &mut Context<Self>) {
         let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
             return;
         };
-        match new_thread::launch(&self.shell, project, &self.draft_overrides, text) {
-            Some(launch) => backend.launch(launch),
+        let has_images = !images.is_empty();
+        match new_thread::launch(
+            &self.shell,
+            project,
+            &self.draft_overrides,
+            text,
+            has_images,
+        ) {
+            Some(launch) => backend.launch(launch, images),
             None => self.thread_view.update(cx, |view, cx| {
                 view.command_failed(
                     "no thread on this server names a model to start with yet".into(),

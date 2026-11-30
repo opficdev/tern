@@ -7,10 +7,13 @@
 use std::time::Duration;
 
 use tern_client::{Connection, Endpoint, RpcError, Subscription};
+use tern_protocol::attachments::{
+    ImageUpload, PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments,
+};
 use tern_protocol::command::{
     Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
 };
-use tern_protocol::ids::{ThreadId, TurnItemId};
+use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::server::{GET_CONFIG, ServerConfig};
 use tern_protocol::shell::{
@@ -62,8 +65,8 @@ pub enum Event {
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
-    Dispatch(Command),
-    Launch(Box<LaunchThread>),
+    Dispatch(Command, Vec<ImageUpload>),
+    Launch(Box<LaunchThread>, Vec<ImageUpload>),
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
@@ -112,7 +115,12 @@ impl Backend {
     /// [`Event::CommandFailed`]. While the connection is down the command waits
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
-        let _ = self.requests.send(Request::Dispatch(command));
+        self.dispatch_with(command, Vec::new());
+    }
+
+    /// Sends `command`, a message, with `images` stored first and attached.
+    pub fn dispatch_with(&self, command: Command, images: Vec<ImageUpload>) {
+        let _ = self.requests.send(Request::Dispatch(command, images));
     }
 
     /// Streams a running command's output, as [`Event::CommandOutput`], until
@@ -138,8 +146,10 @@ impl Backend {
 
     /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
     /// as [`Event::CommandFailed`].
-    pub fn launch(&self, launch: LaunchThread) {
-        let _ = self.requests.send(Request::Launch(Box::new(launch)));
+    pub fn launch(&self, launch: LaunchThread, images: Vec<ImageUpload>) {
+        let _ = self
+            .requests
+            .send(Request::Launch(Box::new(launch), images));
     }
 }
 
@@ -311,10 +321,25 @@ async fn session(
                         }
                     });
                 }
-                Request::Launch(launch) => {
+                Request::Launch(mut launch, images) => {
                     let connection = connection.clone();
                     let events = events.clone();
                     tokio::spawn(async move {
+                        // Stored under the thread's id before the thread exists, as the web does.
+                        let stored = persist(
+                            &connection,
+                            launch.thread_id.clone(),
+                            launch.initial_message.message_id.clone(),
+                            images,
+                        )
+                        .await;
+                        match stored {
+                            Ok(stored) => launch.initial_message.attachments = stored,
+                            Err(error) => {
+                                let _ = events.send(Event::CommandFailed(error.to_string()));
+                                return;
+                            }
+                        }
                         let event = match connection
                             .call::<LaunchResult>(LAUNCH_THREAD, launch)
                             .await
@@ -325,11 +350,28 @@ async fn session(
                         let _ = events.send(event);
                     });
                 }
-                Request::Dispatch(command) => {
+                Request::Dispatch(mut command, images) => {
                     // Run beside the streams, so a slow command holds up no update.
                     let connection = connection.clone();
                     let events = events.clone();
                     tokio::spawn(async move {
+                        if let Command::MessageDispatch {
+                            thread_id,
+                            message_id,
+                            attachments,
+                            ..
+                        } = &mut command
+                        {
+                            match persist(&connection, thread_id.clone(), message_id.clone(), images)
+                                .await
+                            {
+                                Ok(stored) => *attachments = stored,
+                                Err(error) => {
+                                    let _ = events.send(Event::CommandFailed(error.to_string()));
+                                    return;
+                                }
+                            }
+                        }
                         let result = connection
                             .call::<DispatchResult>(DISPATCH_COMMAND, command)
                             .await;
@@ -341,6 +383,26 @@ async fn session(
             },
         }
     }
+}
+
+/// Stores `images` for a message and returns what to attach to it. Nothing to
+/// store is nothing to attach.
+async fn persist(
+    connection: &Connection,
+    thread_id: ThreadId,
+    message_id: MessageId,
+    images: Vec<ImageUpload>,
+) -> Result<Vec<serde_json::Value>, RpcError> {
+    if images.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = PersistChatAttachments {
+        thread_id,
+        message_id,
+        attachments: images,
+    };
+    let stored: PersistedAttachments = connection.call(PERSIST_CHAT_ATTACHMENTS, input).await?;
+    Ok(stored.attachments)
 }
 
 fn follow(

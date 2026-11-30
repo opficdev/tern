@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
 use crate::shell::ModelSelection;
@@ -27,8 +28,9 @@ pub enum Command {
         thread_id: ThreadId,
         message_id: MessageId,
         text: String,
-        /// Always empty: tern does not attach files yet.
-        attachments: Vec<()>,
+        /// Attachments the server already stored, as
+        /// [`PERSIST_CHAT_ATTACHMENTS`](crate::attachments::PERSIST_CHAT_ATTACHMENTS) returned them.
+        attachments: Vec<Value>,
         created_by: CreatedBy,
         creation_source: CreationSource,
         dispatch_mode: DispatchMode,
@@ -198,8 +200,8 @@ pub enum WorkspaceStrategy {
 pub struct InitialMessage {
     pub message_id: MessageId,
     pub text: String,
-    /// Always empty: tern does not attach files yet.
-    pub attachments: Vec<()>,
+    /// Attachments the server already stored.
+    pub attachments: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

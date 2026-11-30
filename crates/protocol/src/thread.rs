@@ -494,6 +494,9 @@ pub enum TurnItemContent {
         message_id: MessageId,
         text: String,
         input_intent: UserMessageInputIntent,
+        /// What the server stored for it, such as images.
+        #[serde(default)]
+        attachments: Vec<Value>,
     },
     /// While it streams, the item arrives again and again, each time with the
     /// whole text so far.

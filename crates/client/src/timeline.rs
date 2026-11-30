@@ -110,11 +110,17 @@ pub fn entries<'a>(
                 input_intent: UserMessageInputIntent::QueuedTurn,
                 ..
             } if item.status == TurnItemStatus::Pending => continue,
-            TurnItemContent::UserMessage { text, .. } => Entry::Message(Message {
+            TurnItemContent::UserMessage {
+                text, attachments, ..
+            } => Entry::Message(Message {
                 id: &item.id,
                 author: Author::User,
                 text,
                 streaming: false,
+                attachments: attachments
+                    .iter()
+                    .filter_map(|attachment| attachment.get("name")?.as_str())
+                    .collect(),
             }),
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
@@ -123,6 +129,7 @@ pub fn entries<'a>(
                 author: Author::Assistant,
                 text,
                 streaming: *streaming,
+                attachments: Vec::new(),
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
                 id: &item.id,

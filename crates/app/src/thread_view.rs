@@ -14,10 +14,12 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_client::attachments;
 use tern_client::questions::{self, Draft};
 use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
+use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
@@ -35,6 +37,8 @@ enum Row {
         author: Author,
         text: SharedString,
         streaming: bool,
+        /// The names of what came with it, such as images.
+        attachments: Option<SharedString>,
     },
     Plan {
         id: SharedString,
@@ -109,6 +113,8 @@ pub struct ThreadView {
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
     command_error: Option<SharedString>,
+    /// Images to send with the next message.
+    images: Vec<ImageUpload>,
     /// Approvals answered and not yet resolved. Their buttons stay disabled,
     /// so a second click does not send a second answer.
     responding: HashSet<RuntimeRequestId>,
@@ -131,8 +137,10 @@ struct QuestionInput {
 pub enum ThreadViewEvent {
     /// A command for the backend to send.
     Dispatch(Command),
+    /// A message to send with images, stored first.
+    Send(Command, Vec<ImageUpload>),
     /// The first message of a new thread.
-    StartThread(String),
+    StartThread(String, Vec<ImageUpload>),
     /// A turn item to fetch whole, for what the stream left out.
     FetchItem(ThreadId, TurnItemId),
     /// A running command whose output to stream.
@@ -184,6 +192,7 @@ impl ThreadView {
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
+            images: Vec::new(),
             responding: HashSet::new(),
             stopping: false,
             question_drafts: HashMap::new(),
@@ -196,13 +205,14 @@ impl ThreadView {
     /// the server echoes it back, which is a moment later.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value();
+        let has_images = !self.images.is_empty();
         let event = match &self.open {
-            Some(thread) => match command::send_message(thread.clone(), &text) {
-                Some(command) => ThreadViewEvent::Dispatch(command),
+            Some(thread) => match command::send_message(thread.clone(), &text, has_images) {
+                Some(command) => ThreadViewEvent::Send(command, std::mem::take(&mut self.images)),
                 None => return,
             },
-            None if self.draft.is_some() && !text.trim().is_empty() => {
-                ThreadViewEvent::StartThread(text.to_string())
+            None if self.draft.is_some() && (!text.trim().is_empty() || has_images) => {
+                ThreadViewEvent::StartThread(text.to_string(), std::mem::take(&mut self.images))
             }
             None => return,
         };
@@ -492,6 +502,58 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// Asks for images and attaches those a provider takes.
+    fn pick_images(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            // Reading and encoding is slow for large images, so it runs off the UI thread.
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            std::fs::read(&path)
+                                .map_err(|error| format!("{name}: {error}"))
+                                .and_then(|bytes| {
+                                    attachments::image(&name, &bytes)
+                                        .map_err(|error| error.to_string())
+                                })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.command_error = None;
+                for image in read {
+                    let checked = image.and_then(|image| {
+                        attachments::check_more(&this.images, &image)
+                            .map(|()| image)
+                            .map_err(|error| error.to_string())
+                    });
+                    match checked {
+                        Ok(image) => this.images.push(image),
+                        Err(error) => this.command_error = Some(error.into()),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Shows why the server refused the last command.
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
@@ -713,13 +775,39 @@ impl ThreadView {
     }
 
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.composer.read(cx).value().trim().is_empty();
+        let empty = self.composer.read(cx).value().trim().is_empty() && self.images.is_empty();
         v_flex()
             .flex_none()
             .gap_2()
             .px_4()
             .pb_4()
             .children(self.render_queued(cx))
+            .when(!self.images.is_empty(), |this| {
+                this.child(h_flex().flex_wrap().gap_1().children(
+                    self.images.iter().enumerate().map(|(index, image)| {
+                        h_flex()
+                            .gap_1()
+                            .pl_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_sm()
+                            .child(image.name.clone())
+                            .child(
+                                Button::new(("remove-image", index))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("×")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if index < this.images.len() {
+                                            this.images.remove(index);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                    }),
+                ))
+            })
             .children(
                 self.thread
                     .pending_approvals()
@@ -753,6 +841,14 @@ impl ThreadView {
                             .flex_1()
                             .min_w_0()
                             .child(Textarea::new(&self.composer)),
+                    )
+                    .child(
+                        Button::new("attach")
+                            .ghost()
+                            .label("Image")
+                            .tooltip("Attach images")
+                            .disabled(self.open.is_none() && self.draft.is_none())
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx))),
                     )
                     .child(
                         Button::new("send")
@@ -889,6 +985,8 @@ fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
                 author: message.author,
                 text: share(old_text, message.text),
                 streaming: message.streaming,
+                attachments: (!message.attachments.is_empty())
+                    .then(|| format!("Attached {}", message.attachments.join(", ")).into()),
             }
         }
         Entry::Plan { id, markdown } => {
@@ -971,6 +1069,7 @@ fn render_row(
             author,
             text,
             streaming,
+            attachments,
         } => {
             let message = Message::new().id(id.clone());
             match author {
@@ -979,7 +1078,17 @@ fn render_row(
                     MessageContent::new().bubble(
                         Bubble::new()
                             .with_variant(BubbleVariant::Secondary)
-                            .child(div().whitespace_normal().child(text.clone())),
+                            .when(!text.is_empty(), |this| {
+                                this.child(div().whitespace_normal().child(text.clone()))
+                            })
+                            .when_some(attachments.clone(), |this, attachments| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(attachments),
+                                )
+                            }),
                     ),
                 ),
                 Author::Assistant => message.content(

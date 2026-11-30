@@ -110,8 +110,9 @@ pub fn launch(
     project: ProjectId,
     overrides: &Overrides,
     text: &str,
+    images: bool,
 ) -> Option<LaunchThread> {
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && !images {
         return None;
     }
     let (model_selection, runtime_mode, interaction_mode) = resolve(shell, &project, overrides)?;
@@ -208,7 +209,7 @@ mod tests {
         let project = shell.projects[0].id.clone();
         assert_eq!(settings(&shell, &project), None);
         assert_eq!(
-            launch(&shell, project.clone(), &Overrides::default(), "hi"),
+            launch(&shell, project.clone(), &Overrides::default(), "hi", false),
             None
         );
 
@@ -217,7 +218,7 @@ mod tests {
             model: Some(model("chosen")),
             ..Default::default()
         };
-        let launch = launch(&shell, project, &chosen, "hi").unwrap();
+        let launch = launch(&shell, project, &chosen, "hi", false).unwrap();
         assert_eq!(launch.model_selection, model("chosen"));
         assert_eq!(launch.runtime_mode, "full-access");
     }
@@ -230,7 +231,7 @@ mod tests {
             model: Some(model("chosen")),
             ..Default::default()
         };
-        let launch = launch(&shell, project, &chosen, "hi").unwrap();
+        let launch = launch(&shell, project, &chosen, "hi", false).unwrap();
         assert_eq!(launch.model_selection, model("chosen"));
         assert_eq!(launch.runtime_mode, "approval-required");
     }
@@ -253,7 +254,10 @@ mod tests {
     fn blank_text_is_not_sent() {
         let shell = shell();
         let project = shell.projects[0].id.clone();
-        assert_eq!(launch(&shell, project, &Overrides::default(), " \n "), None);
+        assert_eq!(
+            launch(&shell, project, &Overrides::default(), " \n ", false),
+            None
+        );
     }
 
     #[test]

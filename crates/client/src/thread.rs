@@ -33,13 +33,15 @@ pub enum Author {
 }
 
 /// One message of the conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message<'a> {
     pub id: &'a TurnItemId,
     pub author: Author,
     pub text: &'a str,
     /// Whether more of the text is still on its way.
     pub streaming: bool,
+    /// The names of what came with it, such as images.
+    pub attachments: Vec<&'a str>,
 }
 
 /// An approval the provider waits on.

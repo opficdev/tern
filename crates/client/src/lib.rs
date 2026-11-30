@@ -4,6 +4,7 @@
 //! crate knows nothing about the UI, so it runs in tests without GPUI.
 
 pub mod archive;
+pub mod attachments;
 pub mod command;
 mod connection;
 pub mod models;
