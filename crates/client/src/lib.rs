@@ -14,6 +14,7 @@ pub mod models;
 pub mod modes;
 pub mod new_thread;
 pub mod pairing;
+pub mod pin_order;
 pub mod project;
 pub mod questions;
 pub mod relocate;

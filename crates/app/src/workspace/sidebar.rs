@@ -153,6 +153,16 @@ impl Workspace {
         );
         let now = Timestamp::now();
         let pinned = thread.pinned_at.is_some();
+        // Where the thread sits in the pinned list, and how long the list is.
+        let (pin_index, pin_count) = if pinned {
+            let list = self.shell.pinned_threads(now);
+            let index = list.iter().position(|row| row.id == thread.id);
+            (index, list.len())
+        } else {
+            (None, 0)
+        };
+        let can_move_up = pin_index.is_some_and(|index| index > 0);
+        let can_move_down = pin_index.is_some_and(|index| index + 1 < pin_count);
         let settled = is_settled(thread);
         let snoozed = snooze::is_snoozed(thread, now);
         let snoozable = !snoozed && snooze::can_snooze(thread);
@@ -208,7 +218,15 @@ impl Workspace {
                     dispatch(&workspace, command::wake_thread(id), cx)
                 });
                 let (snooze_id, snooze_workspace) = (snooze_id.clone(), snooze_workspace.clone());
+                let move_up = action("Move Up", |id, _, workspace, _, cx| {
+                    move_pin(&workspace, id, true, cx)
+                });
+                let move_down = action("Move Down", |id, _, workspace, _, cx| {
+                    move_pin(&workspace, id, false, cx)
+                });
                 menu.when(!settled, |menu| menu.item(pin))
+                    .when(can_move_up, |menu| menu.item(move_up))
+                    .when(can_move_down, |menu| menu.item(move_down))
                     .item(settle)
                     .when(snoozed, |menu| menu.item(wake))
                     .when(snoozable, |menu| {
@@ -574,4 +592,9 @@ impl Workspace {
             })
             .collect()
     }
+}
+
+fn move_pin(workspace: &WeakEntity<Workspace>, thread: ThreadId, up: bool, cx: &mut App) {
+    // The workspace outlives its menus.
+    let _ = workspace.update(cx, |workspace, cx| workspace.move_pin(&thread, up, cx));
 }

@@ -55,6 +55,12 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    #[serde(rename = "thread.pin.reorder", rename_all = "camelCase")]
+    ThreadPinReorder {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        order_key: String,
+    },
     #[serde(rename = "thread.unpin", rename_all = "camelCase")]
     ThreadUnpin {
         command_id: CommandId,

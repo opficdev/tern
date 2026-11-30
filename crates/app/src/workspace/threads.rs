@@ -158,6 +158,18 @@ impl Workspace {
         });
     }
 
+    /// Moves pinned `thread` one place up or down the pinned list.
+    pub(super) fn move_pin(&mut self, thread: &ThreadId, up: bool, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        self.error = None;
+        for (id, key) in pin_order::move_in(&self.shell, thread, up, Timestamp::now()) {
+            backend.dispatch(command::reorder_pin(id, key));
+        }
+        cx.notify();
+    }
+
     /// Moves `thread` to `project`: as it is when it already works in the
     /// project's folder, else by a new thread there that reads it.
     pub(super) fn move_thread(

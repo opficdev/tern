@@ -22,7 +22,7 @@ use tern_client::shell::Shelves;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
-    pairing, project,
+    pairing, pin_order, project,
 };
 use tern_client::{search, snooze};
 use tern_protocol::attachments::Attachment;

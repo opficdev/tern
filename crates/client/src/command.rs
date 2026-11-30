@@ -80,6 +80,14 @@ pub fn pin_thread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn reorder_pin(thread: ThreadId, order_key: String) -> Command {
+    Command::ThreadPinReorder {
+        command_id: new_id(),
+        thread_id: thread,
+        order_key,
+    }
+}
+
 pub fn unpin_thread(thread: ThreadId) -> Command {
     Command::ThreadUnpin {
         command_id: new_id(),
