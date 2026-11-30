@@ -169,7 +169,7 @@ fn bar_item(item: &ProviderLimits, locale: tern_client::Locale, cx: &App) -> Any
 /// [`usage_limits::WARNING_PERCENT`].
 fn meter(used_percent: f64, width: impl Into<Length> + Clone, height: Pixels, cx: &App) -> Div {
     let theme = cx.theme();
-    let fill = if usage_limits::is_warning(used_percent) {
+    let fill = if usage_limits::status(used_percent) != usage_limits::Status::Ok {
         theme.warning
     } else {
         theme.muted_foreground
@@ -188,9 +188,10 @@ fn meter(used_percent: f64, width: impl Into<Length> + Clone, height: Pixels, cx
 fn percent_text(used_percent: f64, cx: &App) -> Div {
     let theme = cx.theme();
     div()
-        .when(usage_limits::is_warning(used_percent), |this| {
-            this.text_color(theme.warning)
-        })
+        .when(
+            usage_limits::status(used_percent) != usage_limits::Status::Ok,
+            |this| this.text_color(theme.warning),
+        )
         .child(format!("{}%", usage_limits::percent(used_percent)))
 }
 

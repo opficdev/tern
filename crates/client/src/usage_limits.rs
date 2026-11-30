@@ -1,9 +1,10 @@
 //! Provider usage limits as the status bar shows them: which providers get an
-//! item, in what order their windows go, when one warns, and the times beside
-//! them.
+//! item, in what order their windows go, which one an item shows, how near
+//! its limit it is, and the times beside them.
 //!
 //! The rules follow `upstream/packages/shared/src/usageLimits.ts` and
-//! `usageLimitsCopy.ts`, in English and Korean.
+//! `usageLimitsCopy.ts`, in English and Korean. The window an item shows and
+//! the colors follow Orca's status bar.
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
@@ -12,8 +13,10 @@ use tern_protocol::usage_limits::{UnavailableReason, UsageLimits, UsageWindow, W
 
 use crate::{Locale, timestamps};
 
-/// The share of a window used at which it turns to the warning color.
-pub const WARNING_PERCENT: f64 = 90.;
+/// The share of a window used from which it warns, as Orca has it.
+pub const WARNING_PERCENT: u8 = 80;
+/// The share of a window used from which it is urgent, as Orca has it.
+pub const URGENT_PERCENT: u8 = 90;
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
@@ -28,6 +31,17 @@ pub struct ProviderLimits<'a> {
     pub state: LimitsState<'a>,
     /// The whole report, when the provider sent one.
     pub limits: Option<&'a UsageLimits>,
+}
+
+impl ProviderLimits<'_> {
+    /// Whether the provider is ready to report limits: signed in, with the
+    /// server allowed to read them.
+    pub fn is_set_up(&self) -> bool {
+        !matches!(
+            self.state,
+            LimitsState::SignedOut | LimitsState::NeedsAccess
+        )
+    }
 }
 
 /// What a provider's item says.
@@ -45,11 +59,12 @@ pub enum LimitsState<'a> {
     Windows(Vec<&'a UsageWindow>),
 }
 
-/// The providers that get an item, in the server's order: those that can run
-/// here and either reported limits or are signed out. An account without
-/// limits, such as one on an API key, gets none unless it has a usage page of
-/// its own to link to.
+/// The providers that can get an item, in the server's order: those that
+/// can run here and either reported limits or are signed out. An account
+/// without limits, such as one on an API key, gets none unless it has a usage
+/// page of its own to link to. An instance the server lists twice gets one.
 pub fn providers(providers: &[ServerProvider]) -> Vec<ProviderLimits<'_>> {
+    let mut seen = Vec::new();
     providers
         .iter()
         .filter(|provider| {
@@ -78,6 +93,11 @@ pub fn providers(providers: &[ServerProvider]) -> Vec<ProviderLimits<'_>> {
                 state,
                 limits,
             })
+        })
+        .filter(|item| {
+            let first = !seen.contains(&item.instance_id);
+            seen.push(item.instance_id);
+            first
         })
         .collect()
 }
@@ -133,9 +153,118 @@ pub fn scope(window: &UsageWindow) -> Option<String> {
     }
 }
 
-/// Whether a window used this much warns.
-pub fn is_warning(used_percent: f64) -> bool {
-    used_percent >= WARNING_PERCENT
+/// How near its limit a window is, which colors its bar and its share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Ok,
+    Warning,
+    Urgent,
+}
+
+/// How near its limit a window used this much is. It goes by the whole
+/// percent shown, so the color and the number agree.
+pub fn status(used_percent: f64) -> Status {
+    match percent(used_percent) {
+        used if used >= URGENT_PERCENT => Status::Urgent,
+        used if used >= WARNING_PERCENT => Status::Warning,
+        _ => Status::Ok,
+    }
+}
+
+/// The window used most of `windows`; of those used alike, the first.
+fn most_used<'a>(windows: impl Iterator<Item = &'a UsageWindow>) -> Option<&'a UsageWindow> {
+    windows.fold(None, |most, window| match most {
+        Some(most) if percent(most.used_percent) >= percent(window.used_percent) => Some(most),
+        _ => Some(window),
+    })
+}
+
+/// The window a provider's item shows in the bar: the one for all models
+/// used most, else, when every window is for some models only, the one used
+/// most. Of windows used alike, the first in `windows` wins.
+pub fn headline<'a>(windows: &[&'a UsageWindow]) -> Option<&'a UsageWindow> {
+    most_used(
+        windows
+            .iter()
+            .copied()
+            .filter(|window| scope(window).is_none()),
+    )
+    .or_else(|| most_used(windows.iter().copied()))
+}
+
+/// A window for some models only that is urgent while the [`headline`] is
+/// not, which the item names beside it so it is not missed: the one used
+/// most.
+pub fn scoped_alert<'a>(windows: &[&'a UsageWindow]) -> Option<&'a UsageWindow> {
+    let headline = headline(windows)?;
+    if status(headline.used_percent) == Status::Urgent {
+        return None;
+    }
+    most_used(windows.iter().copied().filter(|window| {
+        !std::ptr::eq(*window, headline)
+            && scope(window).is_some()
+            && status(window.used_percent) == Status::Urgent
+    }))
+}
+
+/// Which providers the user chose to show in the status bar or to hide
+/// from it, by instance id. One the user did not choose for shows when it is
+/// set up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderChoices {
+    shown: Vec<String>,
+    hidden: Vec<String>,
+}
+
+impl ProviderChoices {
+    /// The choices kept as these lists. An instance in both is hidden.
+    pub fn from_keys<'a>(
+        shown: impl IntoIterator<Item = &'a str>,
+        hidden: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut choices = Self::default();
+        for instance in shown {
+            choices.set(instance, true);
+        }
+        for instance in hidden {
+            choices.set(instance, false);
+        }
+        choices
+    }
+
+    /// The instances the user chose to show.
+    pub fn shown(&self) -> &[String] {
+        &self.shown
+    }
+
+    /// The instances the user chose to hide.
+    pub fn hidden(&self) -> &[String] {
+        &self.hidden
+    }
+
+    /// Whether `item` shows in the bar.
+    pub fn is_visible(&self, item: &ProviderLimits) -> bool {
+        let chose = |list: &[String]| list.iter().any(|id| id == item.instance_id);
+        if chose(&self.hidden) {
+            false
+        } else if chose(&self.shown) {
+            true
+        } else {
+            item.is_set_up()
+        }
+    }
+
+    /// Shows or hides `instance` from now on, whatever its state.
+    pub fn set(&mut self, instance: &str, visible: bool) {
+        self.shown.retain(|id| id != instance);
+        self.hidden.retain(|id| id != instance);
+        let list = if visible {
+            &mut self.shown
+        } else {
+            &mut self.hidden
+        };
+        list.push(instance.to_owned());
+    }
 }
 
 /// The share used as a whole percent from 0 to 100.
@@ -356,10 +485,86 @@ mod tests {
     }
 
     #[test]
-    fn a_window_warns_from_ninety_percent() {
-        assert!(!is_warning(89.9));
-        assert!(is_warning(90.));
-        assert!(is_warning(100.));
+    fn a_window_warns_from_eighty_percent_and_is_urgent_from_ninety() {
+        assert_eq!(status(0.), Status::Ok);
+        assert_eq!(status(79.4), Status::Ok);
+        // The color goes by the percent shown, which rounds.
+        assert_eq!(status(79.5), Status::Warning);
+        assert_eq!(status(80.), Status::Warning);
+        assert_eq!(status(89.4), Status::Warning);
+        assert_eq!(status(89.6), Status::Urgent);
+        assert_eq!(status(90.), Status::Urgent);
+        assert_eq!(status(130.), Status::Urgent);
+        assert_eq!(status(f64::NAN), Status::Ok);
+    }
+
+    fn used(id: &str, kind: &str, label: &str, used_percent: f64) -> UsageWindow {
+        let mut window = window(id, kind, label);
+        window.used_percent = used_percent;
+        window
+    }
+
+    fn headline_id(windows: &[UsageWindow]) -> Option<&str> {
+        headline(&ordered(windows)).map(|window| window.id.as_str())
+    }
+
+    #[test]
+    fn the_bar_shows_the_window_for_all_models_used_most() {
+        let windows = [
+            used("seven_day_fable", "weekly", "Weekly · Fable", 97.),
+            used("seven_day", "weekly", "Weekly", 41.),
+            used("five_hour", "session", "Session", 28.4),
+        ];
+        assert_eq!(headline_id(&windows), Some("seven_day"));
+        // Of windows used alike, the first in order: the session.
+        let alike = [
+            used("seven_day", "weekly", "Weekly", 40.),
+            used("five_hour", "session", "Session", 40.2),
+        ];
+        assert_eq!(headline_id(&alike), Some("five_hour"));
+    }
+
+    #[test]
+    fn the_bar_falls_back_to_windows_for_some_models_only() {
+        let windows = [
+            used("fable", "weekly", "Weekly · Fable", 12.),
+            used("opus", "weekly", "Weekly · Opus", 51.),
+        ];
+        assert_eq!(headline_id(&windows), Some("opus"));
+        assert_eq!(headline_id(&[]), None);
+    }
+
+    #[test]
+    fn an_urgent_window_for_some_models_shows_beside_a_calm_headline() {
+        let alert = |windows: &[UsageWindow]| {
+            scoped_alert(&ordered(windows)).map(|window| window.id.clone())
+        };
+        let calm = used("seven_day", "weekly", "Weekly", 41.);
+        let fable = used("fable", "weekly", "Weekly · Fable", 95.);
+        let opus = used("opus", "weekly", "Weekly · Opus", 92.);
+        assert_eq!(
+            alert(&[calm.clone(), opus.clone(), fable.clone()]).as_deref(),
+            Some("fable")
+        );
+        // Only an urgent one; a warning shows in the popover alone.
+        let warning = used("fable", "weekly", "Weekly · Fable", 85.);
+        assert_eq!(alert(&[calm.clone(), warning]), None);
+        // An urgent headline already says it.
+        let urgent = used("seven_day", "weekly", "Weekly", 93.);
+        assert_eq!(alert(&[urgent, fable.clone()]), None);
+        // When the headline is itself for some models, it is not named twice.
+        assert_eq!(
+            alert(&[used("fable", "weekly", "Weekly · Fable", 70.)]),
+            None
+        );
+        assert_eq!(
+            alert(&[opus, used("fable", "weekly", "Weekly · Fable", 30.)]),
+            None
+        );
+    }
+
+    #[test]
+    fn shares_round_to_a_whole_percent() {
         assert_eq!(percent(89.6), 90);
         assert_eq!(percent(-3.), 0);
         assert_eq!(percent(130.), 100);
@@ -528,6 +733,75 @@ mod tests {
             )]),
             [LimitsState::Unavailable(Some("API key"))],
         );
+    }
+
+    #[test]
+    fn an_instance_listed_twice_gets_one_item() {
+        let first = provider(json!({ "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z", "windows": [] } }));
+        let again = provider(json!({ "displayName": "Claude again", "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z", "windows": [] } }));
+        let list = [first, again];
+        let shown = providers(&list);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "Claude");
+    }
+
+    fn signed_out(instance: &str) -> ServerProvider {
+        provider(json!({ "instanceId": instance, "auth": { "status": "unauthenticated" } }))
+    }
+
+    fn reporting(instance: &str) -> ServerProvider {
+        provider(json!({ "instanceId": instance, "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z",
+            "windows": [{ "id": "w", "kind": "weekly", "label": "Weekly", "usedPercent": 5 }],
+        } }))
+    }
+
+    fn visible(list: &[ServerProvider], choices: &ProviderChoices) -> Vec<String> {
+        providers(list)
+            .iter()
+            .filter(|item| choices.is_visible(item))
+            .map(|item| item.instance_id.to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn providers_show_when_set_up_unless_the_user_chose() {
+        let needs_access = provider(json!({ "instanceId": "cursor", "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z", "windows": [], "needsUsageAccess": true } }));
+        let unavailable = provider(json!({ "instanceId": "opencode", "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z", "windows": [],
+            "unavailable": { "reason": "probeFailed" } } }));
+        let list = [
+            reporting("claudeAgent"),
+            signed_out("grok"),
+            needs_access,
+            unavailable,
+        ];
+        let mut choices = ProviderChoices::default();
+        // Those not signed in, or not yet allowed to be read, stay out.
+        assert_eq!(visible(&list, &choices), ["claudeAgent", "opencode"]);
+        choices.set("grok", true);
+        choices.set("claudeAgent", false);
+        assert_eq!(visible(&list, &choices), ["grok", "opencode"]);
+        // A choice holds whatever state the provider is in later.
+        let list = [reporting("grok"), signed_out("claudeAgent")];
+        assert_eq!(visible(&list, &choices), ["grok"]);
+        choices.set("grok", false);
+        choices.set("claudeAgent", true);
+        assert_eq!(visible(&list, &choices), ["claudeAgent"]);
+    }
+
+    #[test]
+    fn choices_keep_one_entry_per_instance() {
+        let choices = ProviderChoices::from_keys(["codex", "grok", "codex"], ["grok"]);
+        assert_eq!(choices.shown(), ["codex"]);
+        assert_eq!(choices.hidden(), ["grok"]);
+        let mut choices = choices;
+        choices.set("grok", true);
+        assert_eq!(choices.shown(), ["codex", "grok"]);
+        assert!(choices.hidden().is_empty());
     }
 
     #[test]
