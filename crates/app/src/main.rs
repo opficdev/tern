@@ -14,6 +14,7 @@ mod prefs;
 mod pull_request_panel;
 mod saved;
 mod settings_page;
+mod surfaces;
 mod thread_view;
 #[cfg(target_os = "macos")]
 mod user_notifications;
@@ -122,6 +123,12 @@ gpui_kit::actions!(
         ToggleNotifications,
         /// Shows or hides the status bar with the providers' usage limits.
         ToggleStatusBar,
+        /// Opens the command palette, or closes it.
+        ToggleCommandPalette,
+        /// Opens the picker of the files of the thread on screen, or closes it.
+        ToggleFilePicker,
+        /// Shows the file highlighted in the file picker in Finder.
+        RevealPickedFile,
     ]
 );
 
@@ -202,6 +209,8 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.menu_find_thread, FindThread),
         ]),
         Menu::new(t.menu_view).items([
+            MenuItem::action(t.menu_command_palette, ToggleCommandPalette),
+            MenuItem::separator(),
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
             MenuItem::action(t.changes, ToggleChanges),
             MenuItem::action(t.pull_request, TogglePullRequest),
@@ -270,6 +279,8 @@ pub(crate) fn set_menus(cx: &mut App) {
         Menu::new(t.menu_go).items([
             MenuItem::action(t.previous_thread, PreviousThread),
             MenuItem::action(t.next_thread, NextThread),
+            MenuItem::separator(),
+            MenuItem::action(t.menu_go_to_file, ToggleFilePicker),
         ]),
         Menu::new(t.menu_thread).items([
             MenuItem::action(t.pin_or_unpin, TogglePin),
@@ -370,6 +381,13 @@ fn main() {
                 KeyBinding::new("cmd-shift-g", ToggleBranchPicker, None),
                 KeyBinding::new("cmd-shift-l", UsePreviousWorktree, None),
                 KeyBinding::new("cmd-shift-k", CopyPullRequestNumber, None),
+                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
+                KeyBinding::new("cmd-p", ToggleFilePicker, None),
+                KeyBinding::new(
+                    "cmd-enter",
+                    RevealPickedFile,
+                    Some(workspace::FILE_PICKER_CONTEXT),
+                ),
             ]);
             cx.set_global(prefs::load());
             cx.set_global(mutes::load());

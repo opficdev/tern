@@ -21,8 +21,11 @@ use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::git::{ActionProgressEvent, GIT_RUN_STACKED_ACTION, RunStackedActionInput};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
+use tern_protocol::project::{
+    EntryKind, READ_FILE, ReadFileInput, ReadFileResult, SEARCH_ENTRIES, SearchEntriesInput,
+    SearchEntriesResult,
+};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
-use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
 use tern_protocol::pull_request::{
     GIT_PREPARE_PULL_REQUEST_THREAD, GIT_RESOLVE_PULL_REQUEST, PULL_REQUESTS_CHECKS,
     PreparePullRequestThreadInput, PreparePullRequestThreadResult, PullRequestChecks,
@@ -134,6 +137,12 @@ pub enum Event {
     CommandOutput(ThreadId, TurnItemId, CommandOutputFrame),
     /// The server's folders at a path it was asked to list, or why it could not.
     Folders(String, Result<BrowseResult, String>),
+    /// The files of a folder that match a query, or why the search failed.
+    Entries {
+        cwd: String,
+        query: String,
+        result: Result<SearchEntriesResult, String>,
+    },
     /// What a thread's runs changed between two turn counts, or why it did
     /// not load.
     TurnDiff {
@@ -190,6 +199,10 @@ enum Request {
     },
     FollowOutput(ThreadId, TurnItemId),
     Browse(String),
+    SearchEntries {
+        cwd: String,
+        query: String,
+    },
     ListRefs(String),
     SwitchRef {
         cwd: String,
@@ -342,6 +355,12 @@ impl Backend {
     /// Lists the server's folders at `path`. They arrive as [`Event::Folders`].
     pub fn browse(&self, path: String) {
         let _ = self.requests.send(Request::Browse(path));
+    }
+
+    /// Searches the files under `cwd` for `query`. They arrive as
+    /// [`Event::Entries`].
+    pub fn search_entries(&self, cwd: String, query: String) {
+        let _ = self.requests.send(Request::SearchEntries { cwd, query });
     }
 
     /// Lists the branches of the repository `cwd` is in. They arrive as
@@ -734,6 +753,23 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = reply.send(result);
+                    });
+                }
+                Request::SearchEntries { cwd, query } => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = SearchEntriesInput {
+                            cwd: cwd.clone(),
+                            query: query.clone(),
+                            limit: tern_client::file_picker::RESULT_LIMIT,
+                            kind: Some(EntryKind::File),
+                        };
+                        let result = connection
+                            .call::<SearchEntriesResult>(SEARCH_ENTRIES, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::Entries { cwd, query, result });
                     });
                 }
                 Request::ListRefs(cwd) => {

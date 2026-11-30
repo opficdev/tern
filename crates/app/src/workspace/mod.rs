@@ -57,9 +57,9 @@ use crate::{
     AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
     JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
     NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread, RegenerateTitle,
-    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleModePicker, ToggleModelPicker, TogglePin,
-    TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSuggestions, ToggleWorkspacePicker,
-    UndoThreadAction, UsePreviousWorktree,
+    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette, ToggleFilePicker,
+    ToggleModePicker, ToggleModelPicker, TogglePin, TogglePullRequest, ToggleSettle, ToggleSidebar,
+    ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
 };
 use crate::{notifications, prefs, saved};
 
@@ -71,6 +71,7 @@ mod folder_browser;
 mod git;
 mod git_actions;
 mod menus;
+mod palette;
 mod pull_requests;
 mod right_panel;
 mod settings;
@@ -86,6 +87,7 @@ use menus::{FileAction, Section};
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
+pub use palette::FILE_PICKER_CONTEXT;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -208,6 +210,11 @@ pub struct Workspace {
     _search_wait: Option<Task<()>>,
     /// The open folder browser, which the server's listings go to.
     folder_browser: WeakEntity<FolderBrowser>,
+    /// The open file picker, which the server's searches go to.
+    file_picker: WeakEntity<palette::FilePicker>,
+    /// The palette query that picked the thread being opened, for the visit
+    /// that tells the server it opened.
+    visit_query: Option<String>,
     /// Redraws now and then, so a snooze that ends puts its thread back.
     _clock: Task<()>,
     /// The connect form, shown while no server is connected.
@@ -344,6 +351,8 @@ impl Workspace {
             moving_from: None,
             _search_wait: None,
             folder_browser: WeakEntity::new_invalid(),
+            file_picker: WeakEntity::new_invalid(),
+            visit_query: None,
             _clock: cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -706,8 +715,13 @@ impl Workspace {
         match self.visits.on_row(&thread, std::time::Instant::now()) {
             Visit::Send { visited_at, opened } => {
                 self._pending_visit = None;
+                let query = if opened {
+                    self.visit_query.take()
+                } else {
+                    None
+                };
                 if let Some(backend) = self.backend() {
-                    backend.dispatch(command::visit(thread.id, visited_at, opened, None));
+                    backend.dispatch(command::visit(thread.id, visited_at, opened, query));
                 }
             }
             Visit::Wait(delay) => {
@@ -878,6 +892,12 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|this, _: &AddServer, window, cx| this.add_server(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                this.open_palette(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFilePicker, window, cx| {
+                this.open_file_picker(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
             .on_action(cx.listener(|this, _: &NextThread, _, cx| this.step_thread(1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {

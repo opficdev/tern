@@ -503,6 +503,24 @@ pub struct Strings {
     /// Why a step of a Git action failed. The error line says it failed.
     pub git_step_failed: fn(Option<ActionPhase>, &str) -> String,
     pub git_report: fn(&Summary) -> String,
+    // The command palette and the file picker.
+    pub menu_command_palette: &'static str,
+    pub menu_go_to_file: &'static str,
+    pub toggle_changes: &'static str,
+    pub toggle_pull_request: &'static str,
+    pub palette_placeholder: &'static str,
+    pub palette_actions: &'static str,
+    pub palette_recent_threads: &'static str,
+    pub palette_threads: &'static str,
+    pub palette_projects: &'static str,
+    pub palette_no_results: &'static str,
+    pub current_thread: &'static str,
+    pub file_picker_placeholder: &'static str,
+    pub searching_files: &'static str,
+    pub no_matching_files: &'static str,
+    pub no_files: &'static str,
+    pub open_a_thread_for_files: &'static str,
+    pub open_file: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -1017,6 +1035,24 @@ pub static EN: Strings = Strings {
             parts.join(", ")
         }
     },
+
+    menu_command_palette: "Command Palette…",
+    menu_go_to_file: "Go to File…",
+    toggle_changes: "Toggle Changes",
+    toggle_pull_request: "Toggle Pull Request",
+    palette_placeholder: "Search commands, projects, and threads…",
+    palette_actions: "Actions",
+    palette_recent_threads: "Recent threads",
+    palette_threads: "Threads",
+    palette_projects: "Projects",
+    palette_no_results: "No matching results.",
+    current_thread: "Current thread",
+    file_picker_placeholder: "Search files…",
+    searching_files: "Searching files…",
+    no_matching_files: "No matching files.",
+    no_files: "No files found.",
+    open_a_thread_for_files: "Open a thread to search its project's files.",
+    open_file: "Open",
 };
 
 pub static KO: Strings = Strings {
@@ -1529,6 +1565,24 @@ pub static KO: Strings = Strings {
             parts.join(", ")
         }
     },
+
+    menu_command_palette: "명령 팔레트…",
+    menu_go_to_file: "파일로 이동…",
+    toggle_changes: "변경 사항 보기 전환",
+    toggle_pull_request: "풀 리퀘스트 보기 전환",
+    palette_placeholder: "명령, 프로젝트, 스레드 검색…",
+    palette_actions: "명령",
+    palette_recent_threads: "최근 스레드",
+    palette_threads: "스레드",
+    palette_projects: "프로젝트",
+    palette_no_results: "맞는 결과가 없어요.",
+    current_thread: "지금 스레드",
+    file_picker_placeholder: "파일 검색…",
+    searching_files: "파일을 찾는 중…",
+    no_matching_files: "맞는 파일이 없어요.",
+    no_files: "파일이 없어요.",
+    open_a_thread_for_files: "스레드를 열면 그 프로젝트의 파일을 찾을 수 있어요.",
+    open_file: "열기",
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.

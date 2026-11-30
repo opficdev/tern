@@ -1,0 +1,63 @@
+//! Where palettes and dialogs open and how they look, as upstream's do.
+//!
+//! Ported from `CommandDialogViewport` and `CommandDialogPopup` in
+//! `upstream/apps/web/src/components/ui/command.tsx` and from
+//! `dialog-styles.ts` beside it. Both are placed against the whole window,
+//! fade in over a dimmed backdrop, and close when it is clicked.
+
+use gpui_kit::component::dialog::{Dialog, DialogEntrance};
+use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, Theme};
+use gpui_kit::*;
+
+/// A palette's widest, `max-w-xl`.
+const PALETTE_WIDTH: f32 = 576.;
+/// A palette's tallest, `max-h-105`, its field and list together.
+const PALETTE_MAX_HEIGHT: f32 = 420.;
+/// The search field over a palette's list.
+const PALETTE_FIELD_HEIGHT: f32 = 36.;
+/// A row of key hints under a palette's list.
+pub const PALETTE_FOOTER_HEIGHT: f32 = 37.;
+
+/// Where a palette's top sits in a window `height` tall: a quarter of the way
+/// down, higher when the window is short, never under the title bar.
+fn palette_top(height: Pixels) -> Pixels {
+    let vh = height / 100.;
+    (vh * 25.)
+        .min(vh * 90. - px(PALETTE_MAX_HEIGHT))
+        .max(vh * 10.)
+        .max(TITLE_BAR_HEIGHT + px(8.))
+}
+
+/// `dialog` as a palette: centered on the window, a quarter of the way down.
+pub fn palette(dialog: Dialog, window: &Window, cx: &App) -> Dialog {
+    dialog
+        .w(px(PALETTE_WIDTH))
+        .margin_top(palette_top(window.viewport_size().height))
+        .entrance(DialogEntrance::Fade)
+        .close_button(false)
+        .p_0()
+        .min_h(px(0.))
+        .rounded(px(16.))
+        .bg(cx.theme().popover)
+}
+
+/// How tall a palette's list may grow in `window`: the palette stays within
+/// its tallest and keeps a tenth of the window free below it.
+pub fn palette_list_height(window: &Window, footer: bool) -> Pixels {
+    let height = window.viewport_size().height;
+    let room = (height - palette_top(height) - height / 10.).min(px(PALETTE_MAX_HEIGHT));
+    let footer = if footer {
+        px(PALETTE_FOOTER_HEIGHT)
+    } else {
+        px(0.)
+    };
+    (room - px(PALETTE_FIELD_HEIGHT) - footer).max(px(80.))
+}
+
+/// Dims the window behind palettes and dialogs with its own background, as
+/// upstream's backdrop does. Called after each theme change.
+pub fn apply_backdrop(cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    let alpha = if theme.is_dark() { 0.64 } else { 0.6 };
+    theme.overlay = theme.background.opacity(alpha);
+}

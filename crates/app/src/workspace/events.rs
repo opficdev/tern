@@ -122,6 +122,13 @@ impl Workspace {
                 }
                 return;
             }
+            // The file picker asked the server it opened for.
+            Event::Entries { cwd, query, result } => {
+                if let Some(picker) = self.file_picker.upgrade() {
+                    picker.update(cx, |picker, cx| picker.receive(cwd, query, result, cx));
+                }
+                return;
+            }
             // The rest is about what the window works on, which is the
             // active server's. Another server's is out of date.
             _ if !active => return,
@@ -247,7 +254,8 @@ impl Workspace {
             | Event::Providers(_)
             | Event::Settings(_)
             | Event::DeviceState(_)
-            | Event::Folders(..) => {
+            | Event::Folders(..)
+            | Event::Entries { .. } => {
                 return;
             }
             Event::CommandFailed(reason) => {

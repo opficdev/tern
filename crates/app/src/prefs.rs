@@ -433,6 +433,7 @@ pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
     }
     // A theme may carry a text size of its own.
     apply_text_size(cx);
+    crate::surfaces::apply_backdrop(cx);
 }
 
 fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
