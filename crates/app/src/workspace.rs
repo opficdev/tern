@@ -30,7 +30,7 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::saved;
 use crate::thread_view::{ThreadView, ThreadViewEvent};
-use crate::{FindThread, NewThread, NextThread, PreviousThread};
+use crate::{FindThread, NewThread, NextThread, PreviousThread, TogglePin, ToggleSidebar};
 
 pub struct Workspace {
     shell: Shell,
@@ -65,6 +65,8 @@ pub struct Workspace {
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
+    /// Whether the sidebar is put away, for more room.
+    sidebar_hidden: bool,
     /// The session token of the server followed, if any.
     token: Option<String>,
     _follow_backend: Option<Task<()>>,
@@ -139,6 +141,7 @@ impl Workspace {
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
             backend: None,
+            sidebar_hidden: false,
             token: None,
             _follow_backend: None,
             _thread_view_events: thread_view_events,
@@ -839,6 +842,19 @@ impl Workspace {
         }
     }
 
+    /// Pins the thread on screen, or unpins it.
+    fn toggle_pin(&self) {
+        let (Some(thread), Some(backend)) = (self.selected_thread(), &self.backend) else {
+            return;
+        };
+        let id = thread.id.clone();
+        backend.dispatch(if thread.pinned_at.is_some() {
+            command::unpin_thread(id)
+        } else {
+            command::pin_thread(id)
+        });
+    }
+
     fn selected_thread(&self) -> Option<&ThreadShell> {
         let selected = self.selected.as_ref()?;
         self.shell
@@ -1206,14 +1222,22 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
             .on_action(cx.listener(|this, _: &NextThread, _, cx| this.step_thread(1, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.sidebar_hidden = !this.sidebar_hidden;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
             .on_action(cx.listener(|this, _: &FindThread, window, cx| {
+                this.sidebar_hidden = false;
                 this.archive = None;
                 this.search.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }))
             .size_full()
             .bg(cx.theme().background)
-            .child(self.render_sidebar(cx))
+            .when(!self.sidebar_hidden, |this| {
+                this.child(self.render_sidebar(cx))
+            })
             .child(self.render_main(cx))
     }
 }

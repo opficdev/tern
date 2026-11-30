@@ -21,6 +21,10 @@ gpui_kit::actions!(
         PreviousThread,
         /// Opens the thread listed below the one on screen.
         NextThread,
+        /// Hides or shows the sidebar.
+        ToggleSidebar,
+        /// Pins the thread on screen, or unpins it.
+        TogglePin,
     ]
 );
 
@@ -48,15 +52,19 @@ fn main() {
                 KeyBinding::new("cmd-f", FindThread, None),
                 KeyBinding::new("cmd-shift-[", PreviousThread, None),
                 KeyBinding::new("cmd-shift-]", NextThread, None),
+                KeyBinding::new("cmd-b", ToggleSidebar, None),
+                KeyBinding::new("cmd-shift-p", TogglePin, None),
             ]);
             cx.set_menus([
                 Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
                 Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
                 Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
+                Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
                 Menu::new("Go").items([
                     MenuItem::action("Previous Thread", PreviousThread),
                     MenuItem::action("Next Thread", NextThread),
                 ]),
+                Menu::new("Thread").items([MenuItem::action("Pin or Unpin", TogglePin)]),
             ]);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
