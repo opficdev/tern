@@ -35,6 +35,7 @@ use crate::l10n::{self, t};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
 mod composer;
+mod menus;
 mod queue;
 mod requests;
 mod rewind;
@@ -168,6 +169,12 @@ pub struct ThreadView {
     column: (ChatWidth, TextSize),
     /// Remeasures the rows when the column changes.
     _prefs: Subscription,
+    /// The right-click menu open over the conversation, where it opened.
+    menu: Option<(
+        Entity<gpui_kit::component::menu::PopupMenu>,
+        Point<Pixels>,
+        Subscription,
+    )>,
 }
 
 /// The widest the conversation and the composer grow, as the chat width
@@ -297,6 +304,7 @@ impl ThreadView {
             locale,
             column: column_of(prefs::get(cx)),
             _prefs: prefs_changes,
+            menu: None,
         }
     }
 
@@ -491,5 +499,6 @@ impl Render for ThreadView {
                 ))
             })
             .child(in_column(self.render_composer(cx), width).flex_none())
+            .children(self.render_menu())
     }
 }

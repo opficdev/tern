@@ -10,6 +10,7 @@ publish.workspace = true
 base64.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
+markdown.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tern-protocol.workspace = true

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::component::Collapsible;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::sidebar::SidebarItem;
-use tern_client::menus::{self, ReadMark};
+use tern_client::menus::{self, LinkItem, ReadMark};
 
 use super::*;
 
@@ -434,6 +434,99 @@ impl SidebarItem for Section {
                     )
                     .into_any_element()
             }
+        }
+    }
+}
+
+/// What an item of the file panel's menu does.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum FileAction {
+    CopyPath,
+    CopyRelativePath,
+    CopyPathWithLine,
+    Reveal,
+    OpenWithDefaultApp,
+}
+
+impl Workspace {
+    /// What the file panel's menu offers for the file open in it.
+    pub(super) fn file_menu(&self) -> file_panel::FileMenu {
+        let Some(panel) = &self.file_panel else {
+            return file_panel::FileMenu::default();
+        };
+        let folder = self.thread_folder();
+        file_panel::FileMenu {
+            relative: folder
+                .is_some_and(|folder| menus::relative_path(&panel.path, &folder).is_some()),
+            on_this_mac: self.on_this_mac() && std::path::Path::new(panel.path.as_ref()).exists(),
+        }
+    }
+
+    pub(super) fn file_action(&mut self, action: FileAction, cx: &mut Context<Self>) {
+        let Some(panel) = &self.file_panel else {
+            return;
+        };
+        let path = panel.path.to_string();
+        match action {
+            FileAction::CopyPath => copy_text(&path, cx),
+            FileAction::CopyRelativePath => {
+                if let Some(relative) = self
+                    .thread_folder()
+                    .and_then(|folder| menus::relative_path(&path, &folder))
+                {
+                    copy_text(&relative, cx);
+                }
+            }
+            FileAction::CopyPathWithLine => {
+                let line = panel.cursor_line(cx).or(panel.line).unwrap_or(1);
+                copy_text(&menus::path_at_line(&path, line), cx);
+            }
+            FileAction::Reveal => cx.reveal_path(std::path::Path::new(&path)),
+            FileAction::OpenWithDefaultApp => cx.open_with_system(std::path::Path::new(&path)),
+        }
+    }
+
+    /// What a link's menu offers: the file it names, opened here or on the
+    /// server, or the web page.
+    pub fn link_menu(&self, href: &str) -> Vec<LinkItem> {
+        let folder = self.thread_folder();
+        let file = file_links::parse(href, folder.as_deref());
+        let here = file
+            .as_ref()
+            .is_some_and(|file| self.on_this_mac() && std::path::Path::new(&file.path).exists());
+        menus::link_items(file.as_ref(), folder.as_deref(), here)
+    }
+
+    pub fn act_on_link(&mut self, href: &str, item: LinkItem, cx: &mut Context<Self>) {
+        let folder = self.thread_folder();
+        let file = file_links::parse(href, folder.as_deref());
+        match (item, file) {
+            (LinkItem::OpenInTern, Some(file)) => {
+                if let Some(backend) = self.backend() {
+                    // A path that is already absolute needs no folder.
+                    let cwd = folder.unwrap_or_else(|| "/".into());
+                    backend.read_file(cwd, file.path, file.line);
+                }
+            }
+            (LinkItem::OpenInFinder, Some(file)) => {
+                cx.reveal_path(std::path::Path::new(&file.path))
+            }
+            (LinkItem::OpenInBrowser, Some(file)) => {
+                file_panel::open_in_browser(std::path::Path::new(&file.path))
+            }
+            (LinkItem::OpenInBrowser, None) => cx.open_url(href),
+            (LinkItem::CopyPath, Some(file)) => copy_text(&file.path, cx),
+            (LinkItem::CopyRelativePath, Some(file)) => {
+                if let Some(relative) = folder
+                    .as_deref()
+                    .and_then(|folder| menus::relative_path(&file.path, folder))
+                {
+                    copy_text(&relative, cx);
+                }
+            }
+            (LinkItem::CopyLink, _) => copy_text(href, cx),
+            // An item for a file, offered only for a link that names one.
+            _ => {}
         }
     }
 }

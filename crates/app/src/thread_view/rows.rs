@@ -1,5 +1,7 @@
 //! The conversation as rows: messages, plans, and steps of work.
 
+use gpui_kit::component::menu::ContextMenuExt as _;
+
 use super::*;
 
 impl ThreadView {
@@ -391,7 +393,13 @@ pub(super) fn render_row(
             time,
         } => {
             let message = Message::new().id(id.clone());
-            match author {
+            let target = menus::MessageTarget {
+                author: *author,
+                text: text.clone(),
+                fork: fork.clone(),
+                rewind: *rewind,
+            };
+            let message = match author {
                 // The user's words are shown as typed, not read as Markdown.
                 Author::User => message.alignment(MessageAlignment::End).content(
                     MessageContent::new().bubble(
@@ -435,8 +443,12 @@ pub(super) fn render_row(
                             .with_variant(BubbleVariant::Ghost)
                             .child(
                                 TextView::markdown(id.clone(), text.clone())
-                                    .on_link_click(|href, _, _, cx| {
-                                        crate::workspace::open_link(href, cx)
+                                    .on_link_click(|href, event, _, cx| {
+                                        if menus::is_right_click(event) {
+                                            menus::note_link(href, cx)
+                                        } else {
+                                            crate::workspace::open_link(href, cx)
+                                        }
                                     })
                                     .selectable(true)
                                     .stream_fade(*streaming),
@@ -490,7 +502,8 @@ pub(super) fn render_row(
                     ),
                 ),
             }
-            .into_any_element()
+            .into_any_element();
+            menus::with_menu(message, id, target, view)
         }
         Row::Plan { id, markdown } => v_flex()
             .gap_2()
@@ -583,6 +596,16 @@ pub(super) fn render_step(
                     let _ = view.update(cx, |view, cx| view.toggle_step(id, need, row, cx));
                 })
         });
+    let line = match &step.detail {
+        Some(StepDetail::Command { input, output }) => {
+            let (input, output) = (input.clone(), output.clone());
+            line.context_menu(move |menu, _, cx| {
+                menus::command_menu(menu, &input, output.as_ref(), cx)
+            })
+            .into_any_element()
+        }
+        _ => line.into_any_element(),
+    };
     let mono = theme.mono_font_family.clone();
     let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
         let body = div()

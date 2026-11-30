@@ -4,9 +4,35 @@ use std::path::Path;
 use std::process::Command as Process;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState, Position};
+use gpui_kit::component::input::{self, Editor, EditorState, Position};
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::*;
 use gpui_kit::*;
+
+gpui_kit::actions!(
+    file_panel,
+    [
+        /// Copies the open file's path.
+        CopyFilePath,
+        /// Copies the open file's path from the thread's folder.
+        CopyRelativeFilePath,
+        /// Copies `path:line` for the line the cursor is on.
+        CopyFilePathWithLine,
+        /// Shows the open file in Finder.
+        RevealFile,
+        /// Opens the file in the app macOS opens it with.
+        OpenFileWithDefaultApp,
+    ]
+);
+
+/// What the file panel's menu offers beyond its text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FileMenu {
+    /// Whether the file is inside the thread's folder.
+    pub relative: bool,
+    /// Whether the file is on this Mac, so Finder and its app can open it.
+    pub on_this_mac: bool,
+}
 
 /// What a file panel shows: the file as the server read it, and the line the
 /// link pointed at.
@@ -27,6 +53,12 @@ impl FilePanel {
             contents: Some(contents),
             editor: None,
         }
+    }
+
+    /// The line the cursor is on, counted from one as links count.
+    pub fn cursor_line(&self, cx: &App) -> Option<u32> {
+        let editor = self.editor.as_ref()?;
+        Some(editor.read(cx).cursor_position().line + 1)
     }
 
     /// The read-only editor that shows the file, made at the first render,
@@ -56,10 +88,12 @@ impl FilePanel {
     pub fn render(
         &mut self,
         on_close: impl Fn(&mut Window, &mut App) + 'static,
+        file_menu: FileMenu,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let editor = self.editor(window, cx);
+        let menu_editor = editor.clone();
         let (theme, t) = (cx.theme(), crate::l10n::t(cx));
         let name = Path::new(self.path.as_ref())
             .file_name()
@@ -111,12 +145,40 @@ impl FilePanel {
                     ),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Editor::new(&editor).readonly(true).bordered(false).h_full()),
+                div().flex_1().min_h_0().child(
+                    Editor::new(&editor)
+                        .readonly(true)
+                        .bordered(false)
+                        .h_full()
+                        .context_menu(move |menu, _, cx| {
+                            let selected = !menu_editor.read(cx).selected_range().is_empty();
+                            file_menu_items(menu, selected, file_menu, cx)
+                        }),
+                ),
             )
             .into_any_element()
+    }
+}
+
+fn file_menu_items(menu: NativeMenu, selected: bool, file: FileMenu, cx: &App) -> NativeMenu {
+    let t = crate::l10n::t(cx);
+    let menu = menu
+        .menu_with_disabled(t.copy, !selected, Box::new(input::Copy))
+        .menu(t.select_all, Box::new(input::SelectAll))
+        .separator()
+        .menu(t.copy_path, Box::new(CopyFilePath));
+    let menu = if file.relative {
+        menu.menu(t.copy_relative_path, Box::new(CopyRelativeFilePath))
+    } else {
+        menu
+    };
+    let menu = menu.menu(t.copy_path_with_line, Box::new(CopyFilePathWithLine));
+    if file.on_this_mac {
+        menu.separator()
+            .menu(t.reveal_in_finder, Box::new(RevealFile))
+            .menu(t.open_with_default_app, Box::new(OpenFileWithDefaultApp))
+    } else {
+        menu
     }
 }
 

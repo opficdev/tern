@@ -264,12 +264,13 @@ impl ThreadView {
                 h_flex()
                     .items_end()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Textarea::new(&self.composer)),
-                    )
+                    .child(div().flex_1().min_w_0().child({
+                        let composer = self.composer.clone();
+                        Textarea::new(&self.composer).context_menu(move |menu, _, cx| {
+                            let selected = !composer.read(cx).selected_range().is_empty();
+                            menus::composer_menu(menu, selected, cx)
+                        })
+                    }))
                     .child(
                         Button::new("attach")
                             .ghost()

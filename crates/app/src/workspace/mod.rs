@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
 use tern_client::file_links::{self, OpenWith};
+use tern_client::menus::LinkItem;
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::notifications::Notifier;
@@ -68,7 +69,7 @@ mod title_bar;
 
 use dialogs::*;
 use folder_browser::FolderBrowser;
-use menus::Section;
+use menus::{FileAction, Section};
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
@@ -753,6 +754,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = cx.weak_entity();
+        let file_menu = self.file_menu();
         let file_panel = self.file_panel.as_mut().map(|panel| {
             panel.render(
                 move |_, cx| {
@@ -762,6 +764,7 @@ impl Render for Workspace {
                         cx.notify();
                     });
                 },
+                file_menu,
                 window,
                 cx,
             )
@@ -771,6 +774,27 @@ impl Render for Workspace {
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
+            .on_action(cx.listener(|this, _: &file_panel::CopyFilePath, _, cx| {
+                this.file_action(FileAction::CopyPath, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &file_panel::CopyRelativeFilePath, _, cx| {
+                    this.file_action(FileAction::CopyRelativePath, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &file_panel::CopyFilePathWithLine, _, cx| {
+                    this.file_action(FileAction::CopyPathWithLine, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &file_panel::RevealFile, _, cx| {
+                this.file_action(FileAction::Reveal, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &file_panel::OpenFileWithDefaultApp, _, cx| {
+                    this.file_action(FileAction::OpenWithDefaultApp, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &AddServer, window, cx| this.add_server(window, cx)))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
             .on_action(cx.listener(|this, _: &NextThread, _, cx| this.step_thread(1, cx)))
@@ -853,6 +877,25 @@ pub fn set_suggestions(on: bool, cx: &mut App) {
     };
     let workspace = workspace.clone();
     let _ = workspace.update(cx, |workspace, _| workspace.set_suggestions(on));
+}
+
+/// What the menu of a link in the conversation offers.
+pub fn link_menu(href: &str, cx: &App) -> Vec<LinkItem> {
+    cx.try_global::<Links>()
+        .and_then(|Links(workspace)| workspace.upgrade())
+        .map_or_else(
+            || tern_client::menus::link_items(None, None, false),
+            |workspace| workspace.read(cx).link_menu(href),
+        )
+}
+
+/// Does what an item of a link's menu says.
+pub fn act_on_link(href: &str, item: LinkItem, cx: &mut App) {
+    let Some(Links(workspace)) = cx.try_global::<Links>() else {
+        return;
+    };
+    let workspace = workspace.clone();
+    let _ = workspace.update(cx, |workspace, cx| workspace.act_on_link(href, item, cx));
 }
 
 /// Opens a link clicked in the conversation.

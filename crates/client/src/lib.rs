@@ -12,6 +12,7 @@ pub mod drafts;
 pub mod file_links;
 pub mod folders;
 pub mod locale;
+pub mod markdown;
 pub mod menus;
 pub mod models;
 pub mod modes;
