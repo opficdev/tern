@@ -477,6 +477,9 @@ pub struct TurnItem {
     /// Why a tool did not run, such as `declined`.
     #[serde(default)]
     pub tool_non_execution_kind: Option<String>,
+    /// ISO 8601: when the item last changed.
+    #[serde(default)]
+    pub updated_at: Option<String>,
     #[serde(flatten)]
     pub content: TurnItemContent,
 }

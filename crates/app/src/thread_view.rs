@@ -19,6 +19,7 @@ use tern_client::attachments;
 use tern_client::questions::{self, Draft};
 use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
+use tern_client::timestamps;
 use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
@@ -42,6 +43,10 @@ enum Row {
         attachments: Option<SharedString>,
         /// Where a fork from it starts, for a finished answer.
         fork: Option<(ThreadId, RunId)>,
+        /// For an answer that did not complete, its status.
+        unfinished: Option<&'static str>,
+        /// When it last changed, once it stopped streaming.
+        time: Option<SharedString>,
     },
     Plan {
         id: SharedString,
@@ -1131,6 +1136,12 @@ fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
                 fork: message
                     .fork
                     .map(|(thread, run)| (thread.clone(), run.clone())),
+                unfinished: message.unfinished,
+                time: message
+                    .updated_at
+                    .filter(|_| !message.streaming)
+                    .and_then(timestamps::day_aware_now)
+                    .map(SharedString::from),
             }
         }
         Entry::Plan { id, markdown } => {
@@ -1215,6 +1226,8 @@ fn render_row(
             streaming,
             attachments,
             fork,
+            unfinished,
+            time,
         } => {
             let message = Message::new().id(id.clone());
             match author {
@@ -1245,8 +1258,20 @@ fn render_row(
                                     .selectable(true)
                                     .stream_fade(*streaming),
                             )
-                            .when(!*streaming && !text.is_empty(), |this| {
-                                let copied = text.clone();
+                            .child({
+                                let copy = (!*streaming && !text.is_empty()).then(|| {
+                                    let copied = text.clone();
+                                    Button::new(SharedString::from(format!("copy-{id}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Copy")
+                                        .tooltip("Copy this answer as Markdown")
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copied.to_string(),
+                                            ))
+                                        })
+                                });
                                 let fork = fork.clone().map(|(thread, run)| {
                                     let view = view.clone();
                                     Button::new(SharedString::from(format!("fork-{id}")))
@@ -1262,24 +1287,22 @@ fn render_row(
                                             });
                                         })
                                 });
-                                this.child(
-                                    h_flex()
-                                        .child(
-                                            Button::new(SharedString::from(format!("copy-{id}")))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("Copy")
-                                                .tooltip("Copy this answer as Markdown")
-                                                .on_click(move |_, _, cx| {
-                                                    cx.write_to_clipboard(
-                                                        ClipboardItem::new_string(
-                                                            copied.to_string(),
-                                                        ),
-                                                    )
-                                                }),
-                                        )
-                                        .children(fork),
-                                )
+                                let muted = cx.theme().muted_foreground;
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .children(unfinished.map(|status| {
+                                        div()
+                                            .px_1p5()
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .child(status)
+                                    }))
+                                    .children(copy)
+                                    .children(fork)
+                                    .children(time.clone().map(|time| div().px_1().child(time)))
                             }),
                     ),
                 ),

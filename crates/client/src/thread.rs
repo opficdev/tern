@@ -44,6 +44,11 @@ pub struct Message<'a> {
     pub attachments: Vec<&'a str>,
     /// For a finished answer, the thread and run a fork from it starts at.
     pub fork: Option<(&'a ThreadId, &'a RunId)>,
+    /// For an answer, its status when it did not complete, such as
+    /// `interrupted`.
+    pub unfinished: Option<&'static str>,
+    /// ISO 8601: when it last changed.
+    pub updated_at: Option<&'a str>,
 }
 
 /// A message waiting for the run under way to end.

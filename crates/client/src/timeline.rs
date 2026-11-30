@@ -94,6 +94,22 @@ pub enum Tone {
     Error,
 }
 
+/// The status an answer shows when it did not complete, as upstream's
+/// `AssistantStatusBadge` does. A status this client does not know shows
+/// nothing.
+fn unfinished(status: TurnItemStatus) -> Option<&'static str> {
+    Some(match status {
+        TurnItemStatus::Completed | TurnItemStatus::Unknown => return None,
+        TurnItemStatus::Idle => "idle",
+        TurnItemStatus::Pending => "pending",
+        TurnItemStatus::Running => "running",
+        TurnItemStatus::Waiting => "waiting",
+        TurnItemStatus::Failed => "failed",
+        TurnItemStatus::Cancelled => "cancelled",
+        TurnItemStatus::Interrupted => "interrupted",
+    })
+}
+
 /// The entries of the conversation in display order. `fetched` holds items
 /// fetched whole, whose details replace what the stream sent.
 pub fn entries<'a>(
@@ -122,6 +138,8 @@ pub fn entries<'a>(
                     .filter_map(|attachment| attachment.get("name")?.as_str())
                     .collect(),
                 fork: None,
+                unfinished: None,
+                updated_at: item.updated_at.as_deref(),
             }),
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
@@ -140,6 +158,8 @@ pub fn entries<'a>(
                     .as_ref()
                     .filter(|_| item.status == TurnItemStatus::Completed && !*streaming)
                     .map(|run| (&row.source_thread_id, run)),
+                unfinished: unfinished(item.status),
+                updated_at: item.updated_at.as_deref(),
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
                 id: &item.id,
