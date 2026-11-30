@@ -153,13 +153,10 @@ fn main() {
             .detach();
 
             let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+            // The app draws its own top bar beside the traffic lights.
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("tern".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
+                ..gpui_kit::component::TitleBar::window_options()
             };
             let endpoint = endpoint();
             gpui_kit::open_window(options, cx, |window, cx| {

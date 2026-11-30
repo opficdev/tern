@@ -1256,26 +1256,9 @@ impl Workspace {
                     v_flex()
                         .w_full()
                         .gap_2()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .justify_between()
-                                .child(Label::new(if self.archive.is_some() {
-                                    "Archived"
-                                } else {
-                                    "tern"
-                                }))
-                                .child(
-                                    Button::new("add-project")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Add project")
-                                        .disabled(self.backend.is_none())
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.pick_project(cx)),
-                                        ),
-                                ),
-                        )
+                        .when(self.archive.is_some(), |this| {
+                            this.child(Label::new("Archived"))
+                        })
                         // The archive is short and has no search.
                         .when(self.archive.is_none(), |this| {
                             this.child(Input::new(&self.search).small().cleanable(true))
@@ -1550,6 +1533,91 @@ impl Workspace {
             .collect()
     }
 
+    /// The window's top bar, in place of the system title bar: the app and
+    /// its sidebar controls beside the traffic lights, then what the main
+    /// view shows, with its settings.
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (title, settings) = match (self.draft.as_ref(), self.selected_thread()) {
+            (Some(draft), _) => {
+                let project = self
+                    .shell
+                    .projects
+                    .iter()
+                    .find(|project| &project.id == draft);
+                (
+                    project.map(|project| {
+                        SharedString::from(format!("New thread in {}", project.title))
+                    }),
+                    project.map(|project| {
+                        self.render_settings(Target::Draft(project.id.clone()), cx)
+                            .into_any_element()
+                    }),
+                )
+            }
+            (None, Some(thread)) => (
+                Some(SharedString::from(thread.title.clone())),
+                Some(
+                    self.render_settings(Target::Thread(thread.id.clone()), cx)
+                        .into_any_element(),
+                ),
+            ),
+            (None, None) => (None, None),
+        };
+        let theme = cx.theme();
+        // The left part lines up with the sidebar below it, past the traffic
+        // lights the title bar leaves room for.
+        let left = h_flex()
+            .flex_none()
+            .when(!self.sidebar_hidden, |this| this.w(px(255. - 80.)))
+            .gap_1()
+            .pr_2()
+            .child(
+                Button::new("toggle-sidebar")
+                    .ghost()
+                    .xsmall()
+                    .icon(if self.sidebar_hidden {
+                        IconName::PanelLeftOpen
+                    } else {
+                        IconName::PanelLeftClose
+                    })
+                    .tooltip("Toggle Sidebar")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar_hidden = !this.sidebar_hidden;
+                        cx.notify();
+                    })),
+            )
+            .child(div().text_sm().font_semibold().child("tern"))
+            .child(div().flex_1())
+            .when(!self.sidebar_hidden, |this| {
+                this.child(
+                    Button::new("add-project")
+                        .ghost()
+                        .xsmall()
+                        .label("Add project")
+                        .disabled(self.backend.is_none())
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
+                )
+            });
+        TitleBar::new()
+            .child(
+                h_flex().size_full().child(left).child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .px_3()
+                        .gap_2()
+                        .justify_between()
+                        .when(!self.sidebar_hidden, |this| {
+                            this.border_l_1().border_color(theme.border)
+                        })
+                        .child(div().min_w_0().truncate().text_sm().children(title))
+                        .children(settings),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let main = v_flex().flex_1().min_w_0().h_full();
         if let Some(project) = self.draft.as_ref().and_then(|draft| {
@@ -1558,36 +1626,11 @@ impl Workspace {
                 .iter()
                 .find(|project| &project.id == draft)
         }) {
-            return main
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .h_12()
-                        .px_4()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .justify_between()
-                        .gap_2()
-                        .child(Label::new(format!("New thread in {}", project.title)).truncate())
-                        .child(self.render_settings(Target::Draft(project.id.clone()), cx)),
-                )
-                .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
+            let _ = project;
+            return main.child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
-        if let Some(thread) = self.selected_thread() {
-            return main
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .h_12()
-                        .px_4()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .justify_between()
-                        .gap_2()
-                        .child(Label::new(thread.title.clone()).truncate())
-                        .child(self.render_settings(Target::Thread(thread.id.clone()), cx)),
-                )
-                .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
+        if self.selected_thread().is_some() {
+            return main.child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
         if self.backend.is_none() {
             return main
@@ -1628,7 +1671,8 @@ impl Render for Workspace {
                 cx,
             )
         });
-        h_flex()
+        let title_bar = self.render_title_bar(cx);
+        v_flex()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
@@ -1652,11 +1696,17 @@ impl Render for Workspace {
             }))
             .size_full()
             .bg(cx.theme().background)
-            .when(!self.sidebar_hidden, |this| {
-                this.child(self.render_sidebar(cx))
-            })
-            .child(self.render_main(cx))
-            .children(file_panel)
+            .child(title_bar)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!self.sidebar_hidden, |this| {
+                        this.child(self.render_sidebar(cx))
+                    })
+                    .child(self.render_main(cx))
+                    .children(file_panel),
+            )
     }
 }
 
