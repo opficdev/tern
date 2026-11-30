@@ -1696,7 +1696,7 @@ pub static KO: Strings = Strings {
     load_earlier: "이전 메시지 불러오기",
     earlier_failed: |reason| format!("이전 메시지를 불러오지 못했어요. {reason}"),
     working: "작업 중…",
-    stopping: "멈추는 중…",
+    stopping: "중지하는 중…",
     stop: "중지",
     attached: |names| format!("첨부: {names}"),
     rewind_tooltip: "이 메시지 전으로 돌아가기",
@@ -1707,16 +1707,16 @@ pub static KO: Strings = Strings {
     plan: "계획",
     loading_output: "출력 불러오는 중…",
     loading: "불러오는 중…",
-    stop_before_rewinding: "되감기 전에 실행을 멈추세요.",
+    stop_before_rewinding: "되감기 전에 실행을 중지하세요.",
     rewind_title: "이 메시지 전으로 되감을까요?",
-    rewind_body: "여기부터의 메시지는 대화에서 빠지고, 이 메시지는 입력창으로 돌아가요.",
+    rewind_body: "이 메시지부터 뒤의 대화가 지워지고 이 메시지는 입력창으로 돌아가요.",
     rewind_conversation_and_files: "대화와 파일 되감기",
     rewind_conversation: "대화 되감기",
     nothing_to_rewind: "여기서는 더 이상 되감을 곳이 없어요.",
 
     attach: "첨부",
     attach_tooltip: "이미지나 파일 첨부",
-    remove_attachment: "빼기",
+    remove_attachment: "삭제",
     send: "보내기",
     suggested: |text| format!("제안: {text}"),
     suggestion_keys: "→ 키로 사용, Esc로 닫기",
@@ -1724,19 +1724,21 @@ pub static KO: Strings = Strings {
     could_not_read: |name, error| format!("{name}: {error}"),
     attach_error: |error| match error {
         AttachError::TooLarge(name) => {
-            format!("{name}은(는) 10 MiB보다 커요. 이미지는 10 MiB까지예요")
+            format!("{name}: 이미지는 10 MiB까지 첨부할 수 있어요")
         }
-        AttachError::FileTooLarge(name) => format!("{name}은(는) 50 MiB보다 커요"),
+        AttachError::FileTooLarge(name) => format!("{name}: 파일은 50 MiB까지 첨부할 수 있어요"),
         AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
-        AttachError::TooMany => "메시지 하나에 첨부는 100개까지예요".to_owned(),
-        AttachError::TooMuch => "메시지 하나에 이미지는 모두 합쳐 80 MiB까지예요".to_owned(),
+        AttachError::TooMany => "메시지 하나에 100개까지 첨부할 수 있어요".to_owned(),
+        AttachError::TooMuch => {
+            "메시지 하나에 이미지는 합쳐서 80 MiB까지 첨부할 수 있어요".to_owned()
+        }
     },
     model: "모델",
     choose_a_model: "모델 선택",
     plan_tooltip: "실행 전에 계획 세우기",
     context: "컨텍스트",
     context_label: |used, window, percent| {
-        format!("컨텍스트 {window} 토큰 중 {used} 사용, {percent}%")
+        format!("컨텍스트 {used}/{window} 토큰, {percent}% 사용")
     },
     context_input: "입력",
     context_cached_input: "캐시된 입력",
@@ -1745,23 +1747,23 @@ pub static KO: Strings = Strings {
     context_auto_compacts: |percent| format!("{percent}%에서 자동 압축"),
     context_cache_expires: |minutes| format!("캐시 {} 후 만료", duration_ko(minutes)),
     context_cache_expired: "캐시 만료됨",
-    context_after_compaction: "마지막 압축 직후에 잰 값이에요.",
+    context_after_compaction: "마지막 압축 이후 기준이에요.",
 
     edit_queued_message: "대기 중인 메시지 편집",
-    queued_paused: "대기 중, 중지 후 멈춤",
+    queued_paused: "대기 중, 중지해서 보류됨",
     queued_waiting: "대기 중, 실행이 끝나면 보내요",
     resume: "재개",
     resume_tooltip: "대기 중인 메시지 보내기",
     send_now: "지금 보내기",
     send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
     edit: "편집",
-    edit_tooltip: "보내기 전에 이 메시지 바꾸기",
-    cancel_queued_tooltip: "보내기 전에 이 메시지 버리기",
+    edit_tooltip: "보내기 전에 이 메시지 수정",
+    cancel_queued_tooltip: "보내기 전에 이 메시지 삭제",
 
     own_answer_placeholder: "또는 직접 답을 입력하세요",
-    choose_any: |header| format!("{header} · 여러 개 선택 가능"),
+    choose_any: |header| format!("{header} (여러 개 선택 가능)"),
     submit_answers: "답변 제출",
-    provider_gone: "제공자 프로세스가 사라졌어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
+    provider_gone: "AI 서비스 프로세스가 종료됐어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
     question_title: "질문",
     command_approval: ("명령 승인", "명령"),
     file_change_approval: ("파일 변경 승인", "파일 변경"),
