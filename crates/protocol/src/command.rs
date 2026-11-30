@@ -47,6 +47,12 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Moves an archived thread back into the thread list.
+    #[serde(rename = "thread.unarchive", rename_all = "camelCase")]
+    ThreadUnarchive {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
     #[serde(rename = "thread.delete", rename_all = "camelCase")]
     ThreadDelete {
         command_id: CommandId,

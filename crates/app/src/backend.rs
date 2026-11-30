@@ -13,7 +13,10 @@ use tern_protocol::command::{
 use tern_protocol::ids::{ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::server::{GET_CONFIG, ServerConfig};
-use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
+use tern_protocol::shell::{
+    ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
+    SubscribeShellInput,
+};
 use tern_protocol::thread::{
     GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult, SUBSCRIBE_THREAD, SubscribeThreadInput,
     ThreadStreamItem, TurnItem,
@@ -48,6 +51,8 @@ pub enum Event {
     Config(ServerConfig),
     /// A turn item fetched whole, with the bodies the stream leaves out.
     TurnItem(ThreadId, Box<TurnItem>),
+    /// The archived threads.
+    Archived(ArchivedShellSnapshot),
 }
 
 #[derive(Debug)]
@@ -58,6 +63,7 @@ enum Request {
     Launch(Box<LaunchThread>),
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
+    GetArchived,
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -103,6 +109,11 @@ impl Backend {
     /// for the next one.
     pub fn dispatch(&self, command: Command) {
         let _ = self.requests.send(Request::Dispatch(command));
+    }
+
+    /// Fetches the archived threads. They arrive as [`Event::Archived`].
+    pub fn get_archived(&self) {
+        let _ = self.requests.send(Request::GetArchived);
     }
 
     /// Fetches a turn item whole. It arrives as [`Event::TurnItem`].
@@ -221,6 +232,20 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::GetArchived => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<ArchivedShellSnapshot>(GET_ARCHIVED_SHELL, serde_json::json!({}))
+                            .await;
+                        let event = match result {
+                            Ok(snapshot) => Event::Archived(snapshot),
+                            Err(error) => Event::CommandFailed(error.to_string()),
+                        };
+                        let _ = events.send(event);
+                    });
                 }
                 Request::GetTurnItem(thread, item) => {
                     let connection = connection.clone();

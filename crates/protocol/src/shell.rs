@@ -12,6 +12,15 @@ use crate::ids::{MessageId, ProjectId, RuntimeRequestId, ThreadId};
 /// Streams [`ShellStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
 
+/// Takes no input and returns an [`ArchivedShellSnapshot`]: the archived
+/// threads, which the shell stream leaves out.
+pub const GET_ARCHIVED_SHELL: &str = "orchestration.getArchivedShellSnapshot";
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ArchivedShellSnapshot {
+    pub threads: Vec<ThreadShell>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscribeShellInput {

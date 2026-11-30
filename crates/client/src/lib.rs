@@ -3,6 +3,7 @@
 //! Ported from the parts of `upstream/packages/client-runtime` tern needs. The
 //! crate knows nothing about the UI, so it runs in tests without GPUI.
 
+pub mod archive;
 pub mod command;
 mod connection;
 pub mod models;

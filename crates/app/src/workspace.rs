@@ -15,12 +15,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::models::{self, ModelChoice};
 use tern_client::modes;
-use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread, project};
+use tern_client::{Endpoint, Shell, ThreadActivity, archive, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::project::ProjectMutation;
-use tern_protocol::shell::ModelSelection;
 use tern_protocol::shell::ThreadShell;
+use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
@@ -39,6 +39,9 @@ pub struct Workspace {
     models: Vec<ModelChoice>,
     /// What the user chose for the new thread.
     draft_overrides: new_thread::Overrides,
+    /// The archived threads while the sidebar shows them instead of the
+    /// thread list. Empty until they arrive.
+    archive: Option<ArchivedShellSnapshot>,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
@@ -87,6 +90,7 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            archive: None,
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
@@ -106,7 +110,14 @@ impl Workspace {
                 self.status = Some(status);
             }
             Event::Shell(item) => {
-                self.shell.apply(item);
+                // An unarchive or a delete shows here first. The archive has
+                // no stream of its own, so read it again.
+                if self.shell.apply(item)
+                    && self.archive.is_some()
+                    && let Some(backend) = &self.backend
+                {
+                    backend.get_archived();
+                }
                 self.open_launched(cx);
                 if let Some(selected) = &self.selected
                     && !self
@@ -130,6 +141,11 @@ impl Workspace {
                 return;
             }
             Event::Config(config) => self.models = models::choices(&config),
+            Event::Archived(snapshot) => {
+                if self.archive.is_some() {
+                    self.archive = Some(snapshot);
+                }
+            }
             Event::TurnItem(thread, item) => {
                 self.thread_view
                     .update(cx, |view, cx| view.fetched(&thread, *item, cx));
@@ -347,6 +363,63 @@ impl Workspace {
             .child(model_picker)
     }
 
+    /// Switches the sidebar between the thread list and the archive.
+    fn toggle_archive(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.archive = match self.archive {
+            Some(_) => None,
+            None => {
+                if let Some(backend) = &self.backend {
+                    backend.get_archived();
+                }
+                Some(ArchivedShellSnapshot::default())
+            }
+        };
+        cx.notify();
+    }
+
+    fn archived_item(&self, thread: &ThreadShell, cx: &mut Context<Self>) -> SidebarMenuItem {
+        let (restore_id, menu_id, title, workspace) = (
+            thread.id.clone(),
+            thread.id.clone(),
+            SharedString::from(thread.title.clone()),
+            cx.weak_entity(),
+        );
+        let restore_workspace = workspace.clone();
+        SidebarMenuItem::new(thread.title.clone())
+            .suffix(move |_, _| {
+                let (id, workspace) = (restore_id.clone(), restore_workspace.clone());
+                Button::new(SharedString::from(format!("restore-{id}")))
+                    .ghost()
+                    .xsmall()
+                    .label("Restore")
+                    .on_click(move |_, _, cx| {
+                        dispatch(&workspace, command::unarchive_thread(id.clone()), cx)
+                    })
+            })
+            .context_menu(move |menu, _, _| {
+                let (restore, delete) = (
+                    (menu_id.clone(), workspace.clone()),
+                    (menu_id.clone(), title.clone(), workspace.clone()),
+                );
+                menu.item(PopupMenuItem::new("Restore").on_click(move |_, _, cx| {
+                    dispatch(&restore.1, command::unarchive_thread(restore.0.clone()), cx)
+                }))
+                .separator()
+                .item(
+                    PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
+                        delete_dialog(
+                            delete.0.clone(),
+                            delete.1.clone(),
+                            delete.2.clone(),
+                            window,
+                            cx,
+                        )
+                    }),
+                )
+            })
+    }
+
     /// Asks for a folder on this Mac and adds it as a project.
     ///
     /// The server works in the folder, so this fits a server on this Mac.
@@ -484,8 +557,94 @@ impl Workspace {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let groups: Vec<_> = self
-            .shell
+        let groups = match &self.archive {
+            Some(archive) => self.archived_groups(archive, cx),
+            None => self.thread_groups(cx),
+        };
+        let archive_label = if self.archive.is_some() {
+            "Back to threads"
+        } else {
+            "Archived threads"
+        };
+
+        Sidebar::new("threads")
+            .collapsible(false)
+            .header(
+                SidebarHeader::new().child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .child(Label::new(if self.archive.is_some() {
+                            "Archived"
+                        } else {
+                            "tern"
+                        }))
+                        .child(
+                            Button::new("add-project")
+                                .ghost()
+                                .xsmall()
+                                .label("Add project")
+                                .disabled(self.backend.is_none())
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
+                        ),
+                ),
+            )
+            .children(groups)
+            .footer(
+                // A plain div wraps its text, so a long reason stays readable.
+                SidebarFooter::new().child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            Button::new("archive-toggle")
+                                .ghost()
+                                .xsmall()
+                                .label(archive_label)
+                                .disabled(self.backend.is_none())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_archive(cx))),
+                        )
+                        .child(self.status_text())
+                        .when_some(self.error.clone(), |this, error| {
+                            this.child(
+                                div()
+                                    .text_color(cx.theme().danger)
+                                    .child(format!("Could not do that: {error}")),
+                            )
+                        }),
+                ),
+            )
+    }
+
+    /// The archived threads under their projects. A project with none is left out.
+    fn archived_groups(
+        &self,
+        archive: &ArchivedShellSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Vec<SidebarGroup<SidebarMenu>> {
+        self.shell
+            .projects
+            .iter()
+            .filter_map(|project| {
+                let threads = archive::threads(archive, &project.id);
+                (!threads.is_empty()).then(|| {
+                    SidebarGroup::new(project.title.clone()).child(
+                        SidebarMenu::new().children(
+                            threads
+                                .into_iter()
+                                .map(|thread| self.archived_item(thread, cx)),
+                        ),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+        self.shell
             .projects
             .iter()
             .map(|project| {
@@ -557,45 +716,7 @@ impl Workspace {
                         ),
                     )
             })
-            .collect();
-
-        Sidebar::new("threads")
-            .collapsible(false)
-            .header(
-                SidebarHeader::new().child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .child(Label::new("tern"))
-                        .child(
-                            Button::new("add-project")
-                                .ghost()
-                                .xsmall()
-                                .label("Add project")
-                                .disabled(self.backend.is_none())
-                                .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
-                        ),
-                ),
-            )
-            .children(groups)
-            .footer(
-                // A plain div wraps its text, so a long reason stays readable.
-                SidebarFooter::new().child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(self.status_text())
-                        .when_some(self.error.clone(), |this, error| {
-                            this.child(
-                                div()
-                                    .text_color(cx.theme().danger)
-                                    .child(format!("Could not do that: {error}")),
-                            )
-                        }),
-                ),
-            )
+            .collect()
     }
 
     fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {

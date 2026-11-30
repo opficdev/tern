@@ -71,6 +71,13 @@ pub fn archive_thread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn unarchive_thread(thread: ThreadId) -> Command {
+    Command::ThreadUnarchive {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
 pub fn delete_thread(thread: ThreadId) -> Command {
     Command::ThreadDelete {
         command_id: new_id(),
