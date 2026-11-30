@@ -39,6 +39,7 @@ gpui_kit::assets::icon_assets!(
         Pin,
         Sparkles,
         Server,
+        ServerOff,
         Shield,
         ShieldAlert,
         ShieldCheck,
