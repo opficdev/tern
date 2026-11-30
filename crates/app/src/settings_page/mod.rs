@@ -936,7 +936,7 @@ impl Render for SettingsPage {
                     section.title(t),
                     v_flex()
                         .w_full()
-                        .max_w(px(760.))
+                        .max_w(px(CONTENT_WIDTH))
                         .px_6()
                         .py_2()
                         .children(
@@ -951,6 +951,7 @@ impl Render for SettingsPage {
                 t.settings_title,
                 div()
                     .w_full()
+                    .max_w(px(CONTENT_WIDTH))
                     .px_6()
                     .py_8()
                     .text_sm()
@@ -974,27 +975,42 @@ impl Render for SettingsPage {
                     .min_w_0()
                     .h_full()
                     .child(
+                        // The title lines up with the centered column below.
                         h_flex()
                             .flex_none()
                             .h(px(48.))
-                            .px_6()
+                            .justify_center()
                             .border_b_1()
                             .border_color(theme.border)
-                            .text_sm()
-                            .font_semibold()
-                            .child(title),
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(CONTENT_WIDTH))
+                                    .px_6()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(title),
+                            ),
                     )
                     .child(
+                        // A wide window centers the column instead of
+                        // leaving it against the section list.
                         div()
                             .id("settings-content")
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .items_center()
                             .child(content),
                     ),
             )
     }
 }
+
+/// The widest the settings column gets.
+const CONTENT_WIDTH: f32 = 760.;
 
 /// One setting: its label and what it does, with its control on the right.
 fn row(
