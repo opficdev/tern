@@ -55,6 +55,13 @@ impl Workspace {
             }
             Event::Config(config) => {
                 self.models = models::choices(&config);
+                self.no_rewind = config
+                    .providers
+                    .iter()
+                    .filter(|provider| provider.supports_conversation_rollback == Some(false))
+                    .map(|provider| provider.instance_id.clone())
+                    .collect();
+                self.sync_rewind(cx);
                 self.environment = config
                     .environment
                     .as_ref()

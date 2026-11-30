@@ -5,12 +5,13 @@ use super::*;
 impl ThreadView {
     /// Rebuilds the rows from the thread and tells the list which ones changed.
     pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
+        let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let rows: Rc<[Row]> = self
             .thread
             .timeline_with(&self.fetched)
             .into_iter()
             .enumerate()
-            .map(|(index, entry)| row(self.rows.get(index), entry))
+            .map(|(index, entry)| row(self.rows.get(index), entry, &rewinds))
             .map(|row| with_live_output(row, &self.live_output))
             .collect();
 
@@ -145,9 +146,14 @@ pub(super) fn with_live_output(row: Row, live: &HashMap<TurnItemId, CommandOutpu
 }
 
 /// The row for `entry`, reusing what `old` already holds of it.
-pub(super) fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
+pub(super) fn row(
+    old: Option<&Row>,
+    entry: Entry<'_>,
+    rewinds: &std::collections::HashMap<&TurnItemId, u64>,
+) -> Row {
     match entry {
         Entry::Message(message) => {
+            let rewind = rewinds.get(message.id).copied();
             let old_text = match old {
                 Some(Row::Message { id, text, .. }) if id.as_ref() == message.id.as_str() => {
                     Some(text)
@@ -165,6 +171,7 @@ pub(super) fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
                     .fork
                     .map(|(thread, run)| (thread.clone(), run.clone())),
                 unfinished: message.unfinished,
+                rewind,
                 time: message
                     .updated_at
                     .filter(|_| !message.streaming)
@@ -255,6 +262,7 @@ pub(super) fn render_row(
             attachments,
             fork,
             unfinished,
+            rewind,
             time,
         } => {
             let message = Message::new().id(id.clone());
@@ -273,6 +281,25 @@ pub(super) fn render_row(
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(attachments),
+                                )
+                            })
+                            .when_some(*rewind, |this, turn_count| {
+                                let (view, text) = (view.clone(), text.clone());
+                                this.child(
+                                    h_flex().justify_end().child(
+                                        Button::new(SharedString::from(format!("rewind-{id}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("Rewind")
+                                            .tooltip("Go back to before this message")
+                                            .on_click(move |_, window, cx| {
+                                                let text = text.clone();
+                                                // The view outlives its list, so the update only fails while it closes.
+                                                let _ = view.update(cx, |view, cx| {
+                                                    view.ask_rewind(turn_count, text, window, cx)
+                                                });
+                                            }),
+                                    ),
                                 )
                             }),
                     ),

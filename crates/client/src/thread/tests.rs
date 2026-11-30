@@ -48,10 +48,10 @@ fn texts(thread: &Thread) -> Vec<(Author, &str)> {
 fn event(thread: &Thread, sequence: u64, change: ThreadChange) -> ThreadStreamItem {
     ThreadStreamItem::Event {
         sequence,
-        event: ThreadEvent {
+        event: Box::new(ThreadEvent {
             thread_id: projection(thread).thread.id.clone(),
             change,
-        },
+        }),
     }
 }
 
@@ -333,6 +333,7 @@ fn running_with_queue(turns: TurnCapabilities) -> Thread {
     projection.thread.active_provider_thread_id = Some(ProviderThreadId("provider".into()));
     projection.provider_threads = vec![ProviderThread {
         id: ProviderThreadId("provider".into()),
+        provider_instance_id: None,
         app_thread_id: Some(projection.thread.id.clone()),
         provider_session_id: Some(session.clone()),
         status: "active".into(),
@@ -346,6 +347,8 @@ fn running_with_queue(turns: TurnCapabilities) -> Thread {
     }];
     projection.provider_turns = vec![ProviderTurn {
         id: "turn".into(),
+        provider_thread_id: None,
+        ordinal: 1,
         run_attempt_id: Some(attempt),
         status: "running".into(),
     }];
@@ -554,10 +557,10 @@ fn ignores_an_event_of_another_thread() {
 
     let foreign = ThreadStreamItem::Event {
         sequence,
-        event: ThreadEvent {
+        event: Box::new(ThreadEvent {
             thread_id: tern_protocol::ids::ThreadId("another".into()),
             change: ThreadChange::TurnItem(Box::new(item)),
-        },
+        }),
     };
     assert!(!thread.apply(foreign));
     assert_eq!(projection(&thread), &before);

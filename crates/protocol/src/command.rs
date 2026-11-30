@@ -184,6 +184,16 @@ pub enum Command {
         thread_id: ThreadId,
         run_id: RunId,
     },
+    /// Rewinds a thread to a checkpoint: its later runs leave the
+    /// conversation, and with `restore_files`, its files go back too.
+    #[serde(rename = "checkpoint.rollback", rename_all = "camelCase")]
+    CheckpointRollback {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        scope_id: String,
+        checkpoint_id: String,
+        restore_files: bool,
+    },
     /// Moves a thread to a project rooted at the folder it already works in.
     #[serde(rename = "thread.project.adopt-folder", rename_all = "camelCase")]
     ThreadAdoptFolder {

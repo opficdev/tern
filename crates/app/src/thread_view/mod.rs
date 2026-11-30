@@ -34,6 +34,7 @@ use tern_protocol::thread::{
 mod composer;
 mod queue;
 mod requests;
+mod rewind;
 mod rows;
 
 /// One entry of the conversation as the list draws it. Texts are shared
@@ -52,6 +53,8 @@ enum Row {
         fork: Option<(ThreadId, RunId)>,
         /// For an answer that did not complete, its status.
         unfinished: Option<&'static str>,
+        /// For a user message, the turn count a rewind to before it goes to.
+        rewind: Option<u64>,
         /// When it last changed, once it stopped streaming.
         time: Option<SharedString>,
     },
@@ -138,6 +141,8 @@ pub struct ThreadView {
     suggestion: Option<PromptSuggestion>,
     /// The run whose suggestion the user put away.
     dismissed_suggestion: Option<RunId>,
+    /// Whether the thread's provider can rewind a conversation.
+    rewind_supported: bool,
     /// Text to put in the composer at the next render, which has the window
     /// setting it needs.
     restore: Option<String>,
@@ -222,6 +227,7 @@ impl ThreadView {
             place: None,
             suggestion: None,
             dismissed_suggestion: None,
+            rewind_supported: true,
             restore: None,
             thread: Thread::default(),
             closed: None,

@@ -92,7 +92,12 @@ pub enum ThreadStreamItem {
     },
     /// One change. The server merges changes that land within 50 ms of each
     /// other into one frame, but each still has its own sequence.
-    Event { sequence: u64, event: ThreadEvent },
+    /// Boxed because some changes, such as a run, are far larger than the
+    /// other items.
+    Event {
+        sequence: u64,
+        event: Box<ThreadEvent>,
+    },
     /// The client now holds everything up to the moment it subscribed.
     Synchronized,
     /// An item kind this client does not know. Newer servers may add some.
@@ -131,6 +136,10 @@ pub enum ThreadChange {
     ProviderThread(ProviderThread),
     /// `provider-turn.updated`.
     ProviderTurn(ProviderTurn),
+    /// `checkpoint-scope.created`.
+    CheckpointScope(CheckpointScope),
+    /// `checkpoint.captured`.
+    Checkpoint(Checkpoint),
     /// An event tern does not act on, or one a newer server added.
     Other,
 }
@@ -169,6 +178,8 @@ impl<'de> Deserialize<'de> for ThreadEvent {
             }
             "provider-thread.updated" => ThreadChange::ProviderThread(entity(raw.payload)?),
             "provider-turn.updated" => ThreadChange::ProviderTurn(entity(raw.payload)?),
+            "checkpoint-scope.created" => ThreadChange::CheckpointScope(entity(raw.payload)?),
+            "checkpoint.captured" => ThreadChange::Checkpoint(entity(raw.payload)?),
             _ => ThreadChange::Other,
         };
         Ok(Self {
@@ -222,6 +233,51 @@ pub struct ThreadProjection {
     /// The provider's own turns behind the runs.
     #[serde(default)]
     pub provider_turns: Vec<ProviderTurn>,
+    /// Where the thread's work was snapshotted, which a rewind returns to.
+    #[serde(default)]
+    pub checkpoints: Vec<Checkpoint>,
+    #[serde(default)]
+    pub checkpoint_scopes: Vec<CheckpointScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checkpoint {
+    pub id: String,
+    pub scope_id: String,
+    #[serde(default)]
+    pub run_id: Option<RunId>,
+    pub ordinal_within_scope: u64,
+    /// The run ordinal the snapshot was taken after; `None` for the
+    /// snapshot taken before the first run.
+    #[serde(default)]
+    pub app_run_ordinal: Option<u64>,
+    pub status: CheckpointStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointStatus {
+    /// The files were snapshotted, so a rewind can restore them.
+    Ready,
+    /// There is no file snapshot, as outside a Git repository, but the point
+    /// in the conversation holds.
+    Missing,
+    Error,
+    /// Too old to rewind to.
+    Stale,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointScope {
+    pub id: String,
+    /// Set for a tracked repository's own scope, whose snapshots are never a
+    /// rewind target of the thread.
+    #[serde(default)]
+    pub repository_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -231,6 +287,9 @@ pub struct AppThread {
     /// The provider thread new runs go to, once there is one.
     #[serde(default)]
     pub active_provider_thread_id: Option<ProviderThreadId>,
+    /// The provider instance and model the thread runs on.
+    #[serde(default)]
+    pub model_selection: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -266,6 +325,8 @@ pub struct TurnCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderThread {
     pub id: ProviderThreadId,
+    #[serde(default)]
+    pub provider_instance_id: Option<String>,
     #[serde(default)]
     pub app_thread_id: Option<ThreadId>,
     #[serde(default)]
@@ -303,6 +364,11 @@ pub struct ProviderSessionDetached {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTurn {
     pub id: String,
+    #[serde(default)]
+    pub provider_thread_id: Option<ProviderThreadId>,
+    /// Orders the turns of a provider thread.
+    #[serde(default)]
+    pub ordinal: u64,
     #[serde(default)]
     pub run_attempt_id: Option<RunAttemptId>,
     /// Such as `running` or `completed`.
@@ -373,6 +439,9 @@ pub struct RunAttempt {
     pub run_id: RunId,
     pub root_node_id: NodeId,
     pub status: RunAttemptStatus,
+    /// The provider turn the attempt ran as, once known.
+    #[serde(default)]
+    pub provider_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

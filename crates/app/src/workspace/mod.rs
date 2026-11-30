@@ -95,6 +95,8 @@ pub struct Workspace {
     shelves: Shelves,
     /// The file open beside the conversation.
     file_panel: Option<FilePanel>,
+    /// The provider instances that cannot rewind a conversation.
+    no_rewind: std::collections::HashSet<String>,
     /// The server's devices and which thread has which open.
     device_state: DeviceServiceState,
     /// The device the selected thread has open, beside the conversation.
@@ -188,6 +190,7 @@ impl Workspace {
             shelves: Shelves::default(),
             message_search: None,
             file_panel: None,
+            no_rewind: Default::default(),
             device_state: DeviceServiceState::default(),
             device: None,
             environment: None,
@@ -263,6 +266,7 @@ impl Workspace {
         }
         self.track_visit(cx);
         self.follow_device(cx);
+        self.sync_rewind(cx);
         cx.notify();
     }
 
@@ -287,6 +291,18 @@ impl Workspace {
             }
             Visit::Nothing => {}
         }
+    }
+
+    /// Tells the thread view whether the selected thread's provider can
+    /// rewind.
+    fn sync_rewind(&mut self, cx: &mut Context<Self>) {
+        let instance = self
+            .selected_thread()
+            .and_then(|thread| thread.model_selection.0.get("instanceId"))
+            .and_then(|id| id.as_str());
+        let supported = instance.is_none_or(|instance| !self.no_rewind.contains(instance));
+        self.thread_view
+            .update(cx, |view, cx| view.set_rewind_supported(supported, cx));
     }
 
     /// Keeps the server's settings where the menu bar reads them.

@@ -70,6 +70,9 @@ pub struct ServerProvider {
     /// Whether the provider has a plan mode to switch to.
     #[serde(default)]
     pub show_interaction_mode_toggle: Option<bool>,
+    /// `Some(false)` when the provider cannot rewind a conversation.
+    #[serde(default)]
+    pub supports_conversation_rollback: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

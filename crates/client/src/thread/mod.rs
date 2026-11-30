@@ -271,6 +271,16 @@ fn apply_change(projection: &mut ThreadProjection, change: ThreadChange) -> bool
             upsert(&mut projection.provider_turns, turn, |turn| &turn.id);
             true
         }
+        ThreadChange::CheckpointScope(scope) => {
+            upsert(&mut projection.checkpoint_scopes, scope, |scope| &scope.id);
+            true
+        }
+        ThreadChange::Checkpoint(checkpoint) => {
+            upsert(&mut projection.checkpoints, checkpoint, |checkpoint| {
+                &checkpoint.id
+            });
+            true
+        }
         ThreadChange::Other => false,
     }
 }
