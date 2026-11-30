@@ -1,7 +1,6 @@
 //! The conversation as rows: messages, plans, and steps of work.
 
 use gpui_kit::component::menu::ContextMenuExt as _;
-use tern_client::terminal::span_style;
 
 use super::*;
 
@@ -758,7 +757,7 @@ pub(super) fn render_step(
             .rounded(px(look::RADIUS_LG))
             .border_1()
             .border_color(theme.border)
-            .bg(code_surface(cx))
+            .bg(crate::look::code_surface(cx))
             .text_xs()
             .whitespace_normal();
         match detail {
@@ -859,18 +858,10 @@ pub(super) fn render_step(
 /// The hover group of a message, whose actions show while it is pointed at.
 pub(super) const MESSAGE_GROUP: &str = "message";
 
-/// The surface of code and command output: the page mixed with a little of
-/// the text color, as Orca's `chat-code-surface`.
-pub(super) fn code_surface(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    let share = if theme.is_dark() { 0.035 } else { 0.02 };
-    theme.background.blend(theme.foreground.opacity(share))
-}
-
 /// Markdown as the conversation shows it: selectable, with a copy button
 /// in the corner of each code block.
 pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextView {
-    let surface = code_surface(cx);
+    let surface = crate::look::code_surface(cx);
     TextView::markdown(id, text)
         .selectable(true)
         .style(
@@ -924,49 +915,10 @@ fn debug_output() -> Option<&'static str> {
 
 /// A command's output in its colors and styles, on the step's background.
 fn styled_output(output: &CommandText, cx: &App) -> StyledText {
-    let theme = cx.theme();
-    let rgb = |color: Hsla| {
-        let color = color.to_rgb();
-        [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
-    };
-    let hsla = |[r, g, b]: [u8; 3]| -> Hsla {
-        Rgba {
-            r: f32::from(r) / 255.0,
-            g: f32::from(g) / 255.0,
-            b: f32::from(b) / 255.0,
-            a: 1.0,
-        }
-        .into()
-    };
-    let (dark, background) = (theme.is_dark(), rgb(code_surface(cx)));
-    let mut start = 0;
-    let mut highlights = Vec::new();
-    for (len, pen) in output.spans.iter() {
-        let range = start..start + len;
-        start += len;
-        if pen.is_plain() {
-            continue;
-        }
-        let style = span_style(*pen, dark, background);
-        highlights.push((
-            range,
-            HighlightStyle {
-                color: style.fg.map(hsla),
-                background_color: style.bg.map(hsla),
-                font_weight: style.bold.then_some(FontWeight::SEMIBOLD),
-                font_style: style.italic.then_some(FontStyle::Italic),
-                underline: style.underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    ..UnderlineStyle::default()
-                }),
-                strikethrough: style.strike.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    ..StrikethroughStyle::default()
-                }),
-                // Dim text is drawn at 65% opacity, as upstream does.
-                fade_out: style.dim.then_some(0.35),
-            },
-        ));
-    }
+    let highlights = crate::command_output::highlights(
+        output.spans.iter().copied(),
+        crate::look::code_surface(cx),
+        cx,
+    );
     StyledText::new(output.text.clone()).with_highlights(highlights)
 }

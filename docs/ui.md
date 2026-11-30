@@ -90,7 +90,7 @@ The text size setting sets the rem, so every size above follows it.
 
 ### Surfaces
 
-Code and command output sit on the page mixed with 2% (light) or 3.5% (dark) of the text color, `rows::code_surface`.
+Code and command output sit on the page mixed with 2% (light) or 3.5% (dark) of the text color, `look::code_surface`. Command output and container logs draw their ANSI colors on it through `command_output::highlights`.
 
 ### Icons
 

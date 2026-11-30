@@ -1,6 +1,7 @@
 mod assets;
 mod backend;
 mod changes_panel;
+mod command_output;
 #[cfg(target_os = "macos")]
 mod device_art;
 mod device_panel;

@@ -327,7 +327,7 @@ impl ThreadView {
                         .rounded(px(look::RADIUS_LG))
                         .border_1()
                         .border_color(theme.border)
-                        .bg(super::rows::code_surface(cx))
+                        .bg(crate::look::code_surface(cx))
                         .font_family(theme.mono_font_family.clone())
                         .text_xs()
                         .whitespace_normal()

@@ -21,6 +21,14 @@ pub fn hover_fill(cx: &App) -> Hsla {
     }
 }
 
+/// The surface of code and command output: the page mixed with a little of
+/// the text color, as Orca's `chat-code-surface`.
+pub fn code_surface(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    let share = if theme.is_dark() { 0.035 } else { 0.02 };
+    theme.background.blend(theme.foreground.opacity(share))
+}
+
 /// Code blocks and popovers, `rounded-lg`.
 pub const RADIUS_LG: f32 = 10.;
 /// The user's bubble, the composer and cards, `rounded-xl`.
