@@ -240,25 +240,34 @@ impl Workspace {
                 (None, Some(ActionPhase::Pr)) => t.git_creating_pr.to_owned(),
                 (None, None) => t.git_starting.to_owned(),
             };
-            let mut button = Button::new("git-action")
+            // A spinner in the button's place, saying what runs.
+            let tooltip = match &progress.output {
+                Some(output) => format!("{label}: {output}"),
+                None => label,
+            };
+            let button = Button::new("git-action")
                 .ghost()
                 .small()
                 .loading(true)
-                .label(label);
-            if let Some(output) = &progress.output {
-                button = button.tooltip(output.clone());
-            }
+                .icon(Lucide::GitCommitHorizontal)
+                .tooltip(tooltip);
             return Some(button.into_any_element());
         }
         let busy = self.thread_git.running.is_some();
         let quick = git_actions::quick_action(Some(status), busy);
         let label = action_label(quick.label, cx);
         let reason = quick.reason.map(|reason| reason_text(reason, cx));
-        let mut button = Button::new("git-action")
+        // An icon, as the top bar's other buttons, naming the action and
+        // why it cannot run in its tooltip.
+        let tooltip = match reason {
+            Some(reason) => format!("{label}: {reason}"),
+            None => label.to_owned(),
+        };
+        let button = Button::new("git-action")
             .ghost()
             .small()
             .icon(action_icon(quick.label))
-            .label(label)
+            .tooltip(tooltip)
             .on_click(cx.listener(move |this, _, window, cx| match quick.action {
                 Some(action) => this.start_git_action(action, label, window, cx),
                 // Nothing to run says why, as upstream's hint does.
@@ -267,9 +276,6 @@ impl Workspace {
                     cx.notify();
                 }
             }));
-        if let Some(reason) = reason {
-            button = button.tooltip(reason);
-        }
         let items = git_actions::menu(Some(status), busy);
         let workspace = cx.weak_entity();
         let control = DropdownButton::new("git-actions")

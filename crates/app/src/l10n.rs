@@ -600,6 +600,8 @@ pub struct Strings {
     pub menu_command_palette: &'static str,
     pub menu_go_to_file: &'static str,
     pub toggle_changes: &'static str,
+    pub show_right_panel: &'static str,
+    pub hide_right_panel: &'static str,
     pub toggle_pull_request: &'static str,
     /// The debug tab that mirrors another app's window.
     #[cfg(all(target_os = "macos", debug_assertions))]
@@ -1313,6 +1315,8 @@ pub static EN: Strings = Strings {
     menu_command_palette: "Command Palette…",
     menu_go_to_file: "Go to File…",
     toggle_changes: "Toggle Changes",
+    show_right_panel: "Show Panel",
+    hide_right_panel: "Hide Panel",
     toggle_pull_request: "Toggle Pull Request",
     #[cfg(all(target_os = "macos", debug_assertions))]
     mac_app: MacAppStrings {
@@ -2047,6 +2051,8 @@ pub static KO: Strings = Strings {
     menu_command_palette: "명령 팔레트…",
     menu_go_to_file: "파일로 이동…",
     toggle_changes: "변경 사항 보기 전환",
+    show_right_panel: "오른쪽 패널 펼치기",
+    hide_right_panel: "오른쪽 패널 접기",
     toggle_pull_request: "풀 리퀘스트 보기 전환",
     #[cfg(all(target_os = "macos", debug_assertions))]
     mac_app: MacAppStrings {

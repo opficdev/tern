@@ -97,7 +97,7 @@ impl Workspace {
     }
 
     /// The plan toggle of the thread or new thread on screen, for the top
-    /// bar. A change to a thread goes to the server and
+    /// bar, as an icon that stays filled while the plan mode is on. A change to a thread goes to the server and
     /// shows once the shell reports it.
     pub(super) fn render_settings(
         &self,
@@ -116,11 +116,7 @@ impl Workspace {
         let workspace = cx.weak_entity();
         let plan_toggle = plan_mode.then(|| {
             let (workspace, target) = (workspace.clone(), target.clone());
-            let button = Button::new("plan-toggle")
-                .small()
-                .icon(Lucide::ListTodo)
-                .label(t.plan)
-                .tooltip(t.plan_tooltip)
+            look::icon_button("plan-toggle", Lucide::ListTodo, t.plan_tooltip)
                 .selected(plan)
                 .on_click(move |_, _, cx| {
                     let target = target.clone();
@@ -131,8 +127,7 @@ impl Workspace {
                     };
                     let _ = workspace
                         .update(cx, |this, cx| this.set_interaction_mode(target, next, cx));
-                });
-            button.ghost()
+                })
         });
         h_flex().flex_none().gap_1().children(plan_toggle)
     }
