@@ -26,6 +26,7 @@ pub mod pairing;
 pub mod panel;
 pub mod pin_order;
 pub mod project;
+pub mod pull_request;
 pub mod questions;
 pub mod relocate;
 pub mod rewind;
