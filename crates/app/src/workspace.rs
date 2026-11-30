@@ -48,6 +48,8 @@ pub struct Workspace {
     /// The archived threads while the sidebar shows them instead of the
     /// thread list. Empty until they arrive.
     archive: Option<ArchivedShellSnapshot>,
+    /// Whether the archive has arrived since the sidebar switched to it.
+    archive_loaded: bool,
     /// Tells the server the user sees the selected thread.
     visits: VisitTracker,
     /// A visit held back by the throttle.
@@ -121,6 +123,7 @@ impl Workspace {
             visits: VisitTracker::default(),
             _pending_visit: None,
             archive: None,
+            archive_loaded: false,
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
@@ -287,6 +290,7 @@ impl Workspace {
             Event::Archived(snapshot) => {
                 if self.archive.is_some() {
                     self.archive = Some(snapshot);
+                    self.archive_loaded = true;
                 }
             }
             Event::CommandOutput(thread, item, frame) => {
@@ -590,6 +594,17 @@ impl Workspace {
         }
     }
 
+    /// A line under the search when the list below it would be empty.
+    fn sidebar_note(&self, cx: &App) -> Option<&'static str> {
+        if let Some(archive) = &self.archive {
+            return (self.archive_loaded && archive.threads.is_empty())
+                .then_some("No archived threads.");
+        }
+        let query = self.search.read(cx).value();
+        let searching = !query.trim().is_empty();
+        (searching && self.shell.sidebar_order(&query).is_empty()).then_some("No thread matches.")
+    }
+
     /// Switches the sidebar between the thread list and the archive.
     fn toggle_archive(&mut self, cx: &mut Context<Self>) {
         self.error = None;
@@ -599,6 +614,7 @@ impl Workspace {
                 if let Some(backend) = &self.backend {
                     backend.get_archived();
                 }
+                self.archive_loaded = false;
                 Some(ArchivedShellSnapshot::default())
             }
         };
@@ -891,6 +907,14 @@ impl Workspace {
                         // The archive is short and has no search.
                         .when(self.archive.is_none(), |this| {
                             this.child(Input::new(&self.search).small().cleanable(true))
+                        })
+                        .when_some(self.sidebar_note(cx), |this, note| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(note),
+                            )
                         }),
                 ),
             )
@@ -1114,7 +1138,10 @@ impl Workspace {
             // Until the first snapshot lands there are no rows to choose from, and
             // the sidebar footer already says why.
             Some(_) if !self.shell.synchronized => "",
-            Some(_) if self.shell.threads.is_empty() => "This server has no threads yet.",
+            Some(_) if self.shell.projects.is_empty() => "Add a project to start a thread in it.",
+            Some(_) if self.shell.threads.is_empty() => {
+                "This server has no threads yet. Press + beside a project to start one."
+            }
             Some(_) => "Select a thread.",
         };
         main.items_center()
