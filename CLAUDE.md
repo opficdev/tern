@@ -24,7 +24,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 
 ## Commands
 
-- Run: `cargo run -p tern`. It connects to the server named by `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN`, until tern starts and pairs with a server itself.
+- Run: `cargo run -p tern`. Without a saved server it shows a connect form: paste the pairing link `t3 pair` prints, or a server address and code. The session token is saved in `~/Library/Application Support/tern/server.json`. For development, `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN` override it.
 - Check before pushing: `cargo fmt --all` and `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked`.
 - There are no git hooks, on purpose. Do not add any.
 

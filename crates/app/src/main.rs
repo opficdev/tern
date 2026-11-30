@@ -1,4 +1,5 @@
 mod backend;
+mod saved;
 mod thread_view;
 mod workspace;
 
@@ -19,13 +20,16 @@ gpui_kit::actions!(
     ]
 );
 
-/// The server to connect to. Until tern starts and pairs with a server itself,
-/// it reads one from the environment.
-fn endpoint_from_env() -> Option<Endpoint> {
-    Some(Endpoint {
-        origin: std::env::var("TERN_SERVER").ok()?,
-        bearer_token: std::env::var("TERN_TOKEN").ok()?,
-    })
+/// The server to connect to: one named in the environment, for development,
+/// else the one tern paired with last.
+fn endpoint() -> Option<Endpoint> {
+    let from_env = || {
+        Some(Endpoint {
+            origin: std::env::var("TERN_SERVER").ok()?,
+            bearer_token: std::env::var("TERN_TOKEN").ok()?,
+        })
+    };
+    from_env().or_else(saved::load)
 }
 
 fn main() {
@@ -61,7 +65,7 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            let endpoint = endpoint_from_env();
+            let endpoint = endpoint();
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| Workspace::new(endpoint, window, cx))
             })

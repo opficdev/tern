@@ -9,6 +9,7 @@ mod connection;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
+pub mod pairing;
 pub mod project;
 pub mod questions;
 mod shell;

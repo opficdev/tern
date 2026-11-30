@@ -17,7 +17,7 @@ use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Shell, ThreadActivity, archive, command, matches_query, new_thread, project,
+    Endpoint, Shell, ThreadActivity, archive, command, matches_query, new_thread, pairing, project,
 };
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
@@ -27,6 +27,7 @@ use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
+use crate::saved;
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{FindThread, NewThread};
 
@@ -62,27 +63,20 @@ pub struct Workspace {
     /// `None` when no server is configured.
     backend: Option<Backend>,
     _follow_backend: Option<Task<()>>,
+    /// The connect form, shown while no server is connected.
+    pair_server: Entity<InputState>,
+    pair_code: Entity<InputState>,
+    pairing: bool,
+    pair_error: Option<SharedString>,
     _thread_view_events: Subscription,
 }
 
 impl Workspace {
     pub fn new(endpoint: Option<Endpoint>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let status = endpoint.as_ref().map(|_| ConnectionStatus::Connecting);
-        let (backend, follow_backend) = endpoint
-            .map(|endpoint| {
-                let (backend, mut events) = Backend::start(endpoint);
-                let follow = cx.spawn(async move |this, cx| {
-                    while let Some(event) = events.recv().await {
-                        let updated = this.update(cx, |this, cx| this.receive(event, cx));
-                        if updated.is_err() {
-                            // The window is gone. Dropping `events` stops the backend.
-                            break;
-                        }
-                    }
-                });
-                (backend, follow)
-            })
-            .unzip();
+        let pair_server =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Server, such as 127.0.0.1:3773"));
+        let pair_code =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Pairing link or code"));
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -110,9 +104,13 @@ impl Workspace {
                 }
             }
         });
-        Self {
+        let mut this = Self {
+            pair_server,
+            pair_code,
+            pairing: false,
+            pair_error: None,
             shell: Shell::default(),
-            status,
+            status: None,
             selected: None,
             draft: None,
             launched: None,
@@ -126,10 +124,122 @@ impl Workspace {
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
-            backend,
-            _follow_backend: follow_backend,
+            backend: None,
+            _follow_backend: None,
             _thread_view_events: thread_view_events,
+        };
+        if let Some(endpoint) = endpoint {
+            this.connect(endpoint, cx);
         }
+        this
+    }
+
+    /// Starts following `endpoint`'s server, in place of any other.
+    fn connect(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) {
+        self.disconnect(cx);
+        let (backend, mut events) = Backend::start(endpoint);
+        self._follow_backend = Some(cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                let updated = this.update(cx, |this, cx| this.receive(event, cx));
+                if updated.is_err() {
+                    // The window is gone. Dropping `events` stops the backend.
+                    break;
+                }
+            }
+        }));
+        self.backend = Some(backend);
+        self.status = Some(ConnectionStatus::Connecting);
+        cx.notify();
+    }
+
+    /// Stops following the server and forgets what it sent.
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        // Dropping the backend and its events stops its thread.
+        self.backend = None;
+        self._follow_backend = None;
+        self.status = None;
+        self.shell = Shell::default();
+        self.models.clear();
+        self.archive = None;
+        self.error = None;
+        self.select(None, cx);
+        self.draft = None;
+        cx.notify();
+    }
+
+    /// Pairs with the server the connect form names, saves it, and connects.
+    fn pair(&mut self, cx: &mut Context<Self>) {
+        if self.pairing {
+            return;
+        }
+        let server = self.pair_server.read(cx).value();
+        let code = self.pair_code.read(cx).value();
+        let target = match pairing::parse(&server, &code) {
+            Ok(target) => target,
+            Err(error) => {
+                self.pair_error = Some(error.to_string().into());
+                cx.notify();
+                return;
+            }
+        };
+        self.pairing = true;
+        self.pair_error = None;
+        cx.notify();
+        let paired = cx
+            .background_executor()
+            .spawn(async move { pairing::pair(&target, "tern") });
+        cx.spawn(async move |this, cx| {
+            let result = paired.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pairing = false;
+                match result {
+                    Ok(endpoint) => {
+                        if let Err(error) = saved::save(&endpoint) {
+                            this.pair_error =
+                                Some(format!("Connected, but could not save it: {error}").into());
+                        }
+                        this.connect(endpoint, cx);
+                    }
+                    Err(error) => this.pair_error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Forgets the saved server and shows the connect form.
+    fn forget_server(&mut self, cx: &mut Context<Self>) {
+        saved::forget();
+        self.disconnect(cx);
+    }
+
+    fn render_connect(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .w(px(420.))
+            .gap_3()
+            .child(div().text_lg().child("Connect to a server"))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Run `t3 pair` on the machine the server runs on, then paste the pairing link it prints. A server address and a code work too."),
+            )
+            .child(Input::new(&self.pair_code))
+            .child(Input::new(&self.pair_server))
+            .when_some(self.pair_error.clone(), |this, error| {
+                this.child(div().text_sm().text_color(theme.danger).child(error))
+            })
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("pair")
+                        .primary()
+                        .label(if self.pairing { "Connecting…" } else { "Connect" })
+                        .disabled(self.pairing)
+                        .on_click(cx.listener(|this, _, _, cx| this.pair(cx))),
+                ),
+            )
     }
 
     fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -667,7 +777,7 @@ impl Workspace {
 
     fn status_text(&self) -> SharedString {
         match &self.status {
-            None => "No server configured".into(),
+            None => "Not connected".into(),
             Some(ConnectionStatus::Connecting) => "Connecting…".into(),
             Some(ConnectionStatus::Connected) if self.shell.synchronized => "Connected".into(),
             Some(ConnectionStatus::Connected) => "Loading threads…".into(),
@@ -795,6 +905,15 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_archive(cx))),
                         )
                         .child(self.status_text())
+                        .when(self.backend.is_some(), |this| {
+                            this.child(
+                                Button::new("forget-server")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Disconnect")
+                                    .on_click(cx.listener(|this, _, _, cx| this.forget_server(cx))),
+                            )
+                        })
                         .when_some(self.error.clone(), |this, error| {
                             this.child(
                                 div()
@@ -976,8 +1095,14 @@ impl Workspace {
                 )
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
+        if self.backend.is_none() {
+            return main
+                .items_center()
+                .justify_center()
+                .child(self.render_connect(cx));
+        }
         let message = match &self.status {
-            None => "Set TERN_SERVER and TERN_TOKEN to connect to a server.",
+            None => "",
             // Until the first snapshot lands there are no rows to choose from, and
             // the sidebar footer already says why.
             Some(_) if !self.shell.synchronized => "",
