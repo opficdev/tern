@@ -13,6 +13,12 @@
 //! turns it the wrong way. The hub also reports `screenOrientation`, the way
 //! the screen is drawn whoever turned the device, and tern turns the picture
 //! and maps touches by that.
+//!
+//! A device that folds, such as the iPhone Duo simulator, has a screen on each
+//! side of the fold. The hub's main stream follows the screen it last saw
+//! turned on and can stay on the dark one after a fold, so tern streams each
+//! screen by itself and shows the one the hinge angle turns on, as the hub's
+//! own viewer does.
 
 use serde::Deserialize;
 use serde_json::json;
@@ -110,6 +116,45 @@ pub fn decoder_config(avcc: &[u8]) -> Option<DecoderConfig> {
     })
 }
 
+/// Decides when the decoder must be built again and which frames it can take.
+///
+/// The hub sends a description before each keyframe. A new one, such as after
+/// a fold changes the screen's size, needs a new decoder; the same one again
+/// keeps the decoder it has. A new decoder can only start at a keyframe.
+#[derive(Debug, Default)]
+pub struct DecodeGate {
+    description: Option<Vec<u8>>,
+    keyed: bool,
+}
+
+impl DecodeGate {
+    /// Takes a description, and says whether to build a decoder for it.
+    pub fn describe(&mut self, avcc: &[u8]) -> bool {
+        if self.description.as_deref() == Some(avcc) {
+            return false;
+        }
+        self.description = Some(avcc.to_vec());
+        self.keyed = false;
+        true
+    }
+
+    /// The decoder for the last description could not be built, so the next
+    /// one, even the same, builds again.
+    pub fn failed(&mut self) {
+        self.description = None;
+        self.keyed = false;
+    }
+
+    /// Takes a frame, and says whether the decoder can decode it.
+    pub fn admits(&mut self, keyframe: bool) -> bool {
+        if self.description.is_none() {
+            return false;
+        }
+        self.keyed |= keyframe;
+        self.keyed
+    }
+}
+
 /// Which way a device faces, or its screen is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -143,7 +188,7 @@ impl Orientation {
 }
 
 /// What the helper socket says about the screen (tag `0x82`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenConfig {
     /// The size of the frames the hub sends, which stay as the panel is built
@@ -157,6 +202,61 @@ pub struct ScreenConfig {
     pub screen_orientation: Option<Orientation>,
     #[serde(default)]
     pub input_unavailable: bool,
+    /// The screen the hub captures and sends input to, by the simulator's
+    /// screen ID.
+    #[serde(default)]
+    pub screen_id: Option<u8>,
+    /// Whether the device folds. Unknown until the hub has asked the device.
+    #[serde(default)]
+    pub supports_hinge_angle: Option<bool>,
+    /// The hinge angle the device was last asked for: 0 is closed, 180 open.
+    #[serde(default)]
+    pub hinge_angle: Option<f32>,
+    /// A named pose the hinge was put in, such as `tent`.
+    #[serde(default)]
+    pub hinge_pose: Option<String>,
+}
+
+/// The iPhone Duo's screen outside the fold, by its simulator screen ID.
+pub const COVER_SCREEN: u8 = 1;
+/// The iPhone Duo's screen inside the fold.
+pub const INNER_SCREEN: u8 = 3;
+/// The widest hinge angle that still shows the cover screen. The hub turns
+/// screens at the same angle.
+const COVER_MAX_ANGLE: f32 = 54.;
+
+/// Where the hub streams a screen from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Feed {
+    /// The stream of whichever screen the hub follows.
+    Main,
+    /// The stream of one screen of a device that folds.
+    Screen(u8),
+}
+
+/// Whether a device that folds is closed or open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    Closed,
+    Open,
+}
+
+impl Fold {
+    /// The hinge angle that folds the device the other way.
+    pub fn toggled_angle(self) -> f32 {
+        match self {
+            Fold::Closed => 180.,
+            Fold::Open => 0.,
+        }
+    }
+
+    /// The screen this fold turns on.
+    pub fn screen(self) -> u8 {
+        match self {
+            Fold::Closed => COVER_SCREEN,
+            Fold::Open => INNER_SCREEN,
+        }
+    }
 }
 
 impl ScreenConfig {
@@ -166,18 +266,9 @@ impl ScreenConfig {
     }
 
     /// How far to turn the frames, in degrees clockwise, so the picture reads
-    /// upright. The hub sends portrait frames whatever the screen does; a
-    /// landscape frame is already upright.
+    /// upright.
     pub fn rotation(&self) -> i32 {
-        if self.width > self.height {
-            return 0;
-        }
-        match self.shown() {
-            Orientation::Portrait => 0,
-            Orientation::LandscapeLeft => 90,
-            Orientation::LandscapeRight => -90,
-            Orientation::PortraitUpsideDown => 180,
-        }
+        rotation(self.shown(), self.width, self.height)
     }
 
     /// The width over the height of the picture as it reads upright.
@@ -189,16 +280,208 @@ impl ScreenConfig {
         }
     }
 
-    /// Where a touch at `(x, y)` on the upright picture, each from 0 to 1,
-    /// lands on the frames the hub sends.
-    pub fn frame_point(&self, x: f32, y: f32) -> (f32, f32) {
-        match self.rotation() {
-            90 => (y, 1. - x),
-            -90 => (1. - y, x),
-            180 => (1. - x, 1. - y),
-            _ => (x, y),
+    /// Whether the device folds, once the hub knows.
+    pub fn folds(&self) -> bool {
+        self.supports_hinge_angle == Some(true)
+    }
+
+    /// Whether a device that folds is closed or open, by the hinge angle it
+    /// was asked for. `None` for a device that does not fold.
+    pub fn fold(&self) -> Option<Fold> {
+        if !self.folds() {
+            return None;
+        }
+        let closed = match self.hinge_angle {
+            _ if self.hinge_pose.as_deref() == Some("tent") => true,
+            Some(angle) => angle <= COVER_MAX_ANGLE,
+            None => self.screen_id == Some(COVER_SCREEN),
+        };
+        Some(if closed { Fold::Closed } else { Fold::Open })
+    }
+
+    /// The streams to read: one per screen for a device that folds, the main
+    /// one otherwise, or `None` while the hub has not said whether it folds.
+    pub fn feeds(&self) -> Option<Vec<Feed>> {
+        Some(match self.supports_hinge_angle? {
+            true => vec![Feed::Screen(COVER_SCREEN), Feed::Screen(INNER_SCREEN)],
+            false => vec![Feed::Main],
+        })
+    }
+
+    /// The stream to show.
+    pub fn feed(&self) -> Feed {
+        match self.fold() {
+            Some(fold) => Feed::Screen(fold.screen()),
+            None => Feed::Main,
         }
     }
+
+    /// The stream this report describes the screen of.
+    fn reported_feed(&self) -> Feed {
+        match (self.folds(), self.screen_id) {
+            (true, Some(id)) => Feed::Screen(id),
+            _ => Feed::Main,
+        }
+    }
+
+    /// Whether a touch on the shown screen reaches it. The hub sends input to
+    /// the screen it follows, which lags a fold by a moment and can stay on
+    /// the dark screen, so a touch then would land on the wrong one.
+    pub fn takes_touches(&self) -> bool {
+        match self.feed() {
+            Feed::Main => true,
+            Feed::Screen(id) => self.screen_id == Some(id),
+        }
+    }
+}
+
+/// How far to turn a `width` by `height` frame, in degrees clockwise, for a
+/// screen drawn `shown`. The hub sends frames the way the screen is built
+/// whatever it draws; a frame wider than tall is already upright.
+pub fn rotation(shown: Orientation, width: f32, height: f32) -> i32 {
+    if width > height {
+        return 0;
+    }
+    match shown {
+        Orientation::Portrait => 0,
+        Orientation::LandscapeLeft => 90,
+        Orientation::LandscapeRight => -90,
+        Orientation::PortraitUpsideDown => 180,
+    }
+}
+
+/// Where a touch at `(x, y)` on a picture turned `degrees`, each from 0 to 1,
+/// lands on the frame the hub sent.
+pub fn frame_point(degrees: i32, x: f32, y: f32) -> (f32, f32) {
+    match degrees {
+        90 => (y, 1. - x),
+        -90 => (1. - y, x),
+        180 => (1. - x, 1. - y),
+        _ => (x, y),
+    }
+}
+
+/// The way each screen was last drawn, so each stream's frames turn by their
+/// own screen while the hub's reports move to another after a fold.
+#[derive(Debug, Default)]
+pub struct Turns {
+    shown: Vec<(Feed, Orientation)>,
+}
+
+impl Turns {
+    pub fn record(&mut self, screen: &ScreenConfig) {
+        let feed = screen.reported_feed();
+        let shown = screen.shown();
+        match self.shown.iter_mut().find(|(known, _)| *known == feed) {
+            Some(entry) => entry.1 = shown,
+            None => self.shown.push((feed, shown)),
+        }
+    }
+
+    /// How far to turn a `width` by `height` frame from `feed`, in degrees
+    /// clockwise. A screen not yet reported is drawn upright.
+    pub fn rotation(&self, feed: Feed, width: f32, height: f32) -> i32 {
+        let shown = self
+            .shown
+            .iter()
+            .find(|(known, _)| *known == feed)
+            .map(|(_, shown)| *shown)
+            .unwrap_or_default();
+        rotation(shown, width, height)
+    }
+}
+
+/// The largest size with `aspect`, width over height, that fits in `width`
+/// by `height`.
+pub fn fit(aspect: f32, width: f32, height: f32) -> (f32, f32) {
+    if width <= 0. || height <= 0. || aspect <= 0. {
+        return (0., 0.);
+    }
+    if width / height > aspect {
+        (height * aspect, height)
+    } else {
+        (width, width / aspect)
+    }
+}
+
+/// The outline of one screen of a simulator, from its device profile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenShape {
+    /// The size of its frames, in pixels, the way the screen is built.
+    pub width: f32,
+    pub height: f32,
+    /// Its corner radii in pixels, clockwise from the top left. A foldable's
+    /// cover screen is barely rounded on the side of the fold.
+    pub radii: [f32; 4],
+}
+
+impl ScreenShape {
+    /// Its corner radii as fractions of the picture's width, clockwise from
+    /// the top left of the picture turned `degrees`.
+    pub fn corners(&self, degrees: i32) -> [f32; 4] {
+        let (turns, upright_width) = match degrees {
+            90 => (1, self.height),
+            -90 => (3, self.height),
+            180 => (2, self.width),
+            _ => (0, self.width),
+        };
+        let mut corners = self.radii;
+        corners.rotate_right(turns);
+        corners.map(|radius| radius / upright_width)
+    }
+}
+
+/// The shape of the screen whose frames are `width` by `height` pixels, the
+/// way it is built. The encoder can round a size up to an even number.
+pub fn shape_for(shapes: &[ScreenShape], width: f32, height: f32) -> Option<&ScreenShape> {
+    shapes
+        .iter()
+        .find(|shape| (shape.width - width).abs() <= 2. && (shape.height - height).abs() <= 2.)
+}
+
+/// The shapes of the touch screens in a device type's `capabilities.plist`,
+/// read as JSON.
+pub fn screen_shapes(capabilities: &serde_json::Value) -> Vec<ScreenShape> {
+    let Some(displays) = capabilities["capabilities"]["displays"].as_array() else {
+        return Vec::new();
+    };
+    displays
+        .iter()
+        .filter(|display| display["hasDigitizer"].as_bool() == Some(true))
+        .filter_map(|display| {
+            let number = |key: &str| display[key].as_f64().map(|value| value as f32);
+            let scale = number("scale").unwrap_or(1.);
+            let radius = |key: &str| number(key).unwrap_or(0.) * scale;
+            Some(ScreenShape {
+                width: number("width")?,
+                height: number("height")?,
+                radii: [
+                    radius("cornerRadiusUL"),
+                    radius("cornerRadiusUR"),
+                    radius("cornerRadiusLR"),
+                    radius("cornerRadiusLL"),
+                ],
+            })
+        })
+        .collect()
+}
+
+/// Where the device type of simulator `udid` keeps its profile, from
+/// `xcrun simctl list -j devices devicetypes`.
+pub fn device_type_bundle(simctl: &serde_json::Value, udid: &str) -> Option<String> {
+    let device_type = simctl["devices"]
+        .as_object()?
+        .values()
+        .filter_map(|devices| devices.as_array())
+        .flatten()
+        .find(|device| device["udid"].as_str() == Some(udid))?["deviceTypeIdentifier"]
+        .as_str()?;
+    simctl["devicetypes"]
+        .as_array()?
+        .iter()
+        .find(|row| row["identifier"].as_str() == Some(device_type))?["bundlePath"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// What a helper socket message says, by its tag byte.
@@ -235,9 +518,9 @@ fn tagged(tag: u8, payload: serde_json::Value) -> Vec<u8> {
     message
 }
 
-/// The helper message for a touch at `(x, y)` on the upright picture.
-pub fn touch_message(screen: &ScreenConfig, phase: TouchPhase, x: f32, y: f32) -> Vec<u8> {
-    let (x, y) = screen.frame_point(x.clamp(0., 1.), y.clamp(0., 1.));
+/// The helper message for a touch at `(x, y)` on a picture turned `degrees`.
+pub fn touch_message(degrees: i32, phase: TouchPhase, x: f32, y: f32) -> Vec<u8> {
+    let (x, y) = frame_point(degrees, x.clamp(0., 1.), y.clamp(0., 1.));
     let phase = match phase {
         TouchPhase::Begin => "begin",
         TouchPhase::Move => "move",
@@ -251,6 +534,12 @@ pub fn orientation_message(orientation: Orientation) -> Vec<u8> {
     tagged(0x07, json!({ "orientation": orientation.key() }))
 }
 
+/// The helper message that moves the hinge of a device that folds to
+/// `angle` degrees.
+pub fn hinge_message(angle: f32) -> Vec<u8> {
+    tagged(0x0f, json!({ "angle": angle }))
+}
+
 /// The helper message that presses the Home button.
 pub fn home_message() -> Vec<u8> {
     tagged(0x04, json!({ "button": "home" }))
@@ -261,6 +550,18 @@ pub fn home_message() -> Vec<u8> {
 pub struct HubUrls {
     pub video: String,
     pub helper: String,
+}
+
+impl HubUrls {
+    /// The video of `feed`.
+    pub fn feed(&self, feed: Feed) -> String {
+        match feed {
+            Feed::Main => self.video.clone(),
+            Feed::Screen(id) => self
+                .video
+                .replace("/stream.avcc", &format!("/panel/{id}/stream.avcc")),
+        }
+    }
 }
 
 /// Where to reach `device` through the server at `origin`, which serves the
@@ -340,7 +641,7 @@ mod tests {
             height: 2622.,
             orientation,
             screen_orientation: shown,
-            input_unavailable: false,
+            ..ScreenConfig::default()
         }
     }
 
@@ -373,24 +674,25 @@ mod tests {
     #[test]
     fn touches_land_where_they_show() {
         use Orientation::*;
+        let point = |screen: ScreenConfig, x, y| frame_point(screen.rotation(), x, y);
         // Upright: as touched.
-        assert_eq!(screen(Portrait, None).frame_point(0.25, 0.75), (0.25, 0.75));
+        assert_eq!(point(screen(Portrait, None), 0.25, 0.75), (0.25, 0.75));
         // The top left of a picture turned 90° is the frame's bottom left.
         assert_eq!(
-            screen(LandscapeLeft, Some(LandscapeLeft)).frame_point(0., 0.),
+            point(screen(LandscapeLeft, Some(LandscapeLeft)), 0., 0.),
             (0., 1.)
         );
         assert_eq!(
-            screen(LandscapeRight, Some(LandscapeRight)).frame_point(0., 0.),
+            point(screen(LandscapeRight, Some(LandscapeRight)), 0., 0.),
             (1., 0.)
         );
         assert_eq!(
-            screen(PortraitUpsideDown, None).frame_point(0.25, 0.75),
+            point(screen(PortraitUpsideDown, None), 0.25, 0.75),
             (0.75, 0.25)
         );
         // A screen drawn upright takes touches as they are, wherever the device faces.
         assert_eq!(
-            screen(LandscapeLeft, Some(Portrait)).frame_point(0.25, 0.75),
+            point(screen(LandscapeLeft, Some(Portrait)), 0.25, 0.75),
             (0.25, 0.75)
         );
     }
@@ -404,10 +706,10 @@ mod tests {
         );
         assert_eq!(
             read_helper_message(&config),
-            HelperMessage::Screen(screen(
-                Orientation::LandscapeLeft,
-                Some(Orientation::Portrait)
-            ))
+            HelperMessage::Screen(ScreenConfig {
+                screen_id: Some(1),
+                ..screen(Orientation::LandscapeLeft, Some(Orientation::Portrait))
+            })
         );
         assert_eq!(
             read_helper_message(&[0x90, b'{', b'}']),
@@ -418,7 +720,7 @@ mod tests {
     #[test]
     fn a_touch_goes_in_frame_coordinates() {
         let sideways = screen(Orientation::LandscapeLeft, Some(Orientation::LandscapeLeft));
-        let message = touch_message(&sideways, TouchPhase::Begin, 0., 0.);
+        let message = touch_message(sideways.rotation(), TouchPhase::Begin, 0., 0.);
         assert_eq!(message[0], 0x03);
         let body: serde_json::Value = serde_json::from_slice(&message[1..]).unwrap();
         assert_eq!(body, json!({ "type": "begin", "x": 0.0, "y": 1.0 }));
@@ -475,5 +777,154 @@ mod tests {
         }
         assert_eq!(seen.last(), Some(&Orientation::Portrait));
         assert_eq!(orientation_message(Orientation::LandscapeLeft)[0], 0x07);
+    }
+
+    /// The iPhone Duo as the hub reports it, `screen` being the one it follows.
+    fn duo(angle: f32, screen: u8) -> ScreenConfig {
+        let (width, height) = if screen == COVER_SCREEN {
+            (1398., 2034.)
+        } else {
+            (2007., 2853.)
+        };
+        ScreenConfig {
+            width,
+            height,
+            screen_id: Some(screen),
+            supports_hinge_angle: Some(true),
+            hinge_angle: Some(angle),
+            ..ScreenConfig::default()
+        }
+    }
+
+    #[test]
+    fn the_hinge_picks_the_screen_to_show() {
+        assert_eq!(duo(0., 1).fold(), Some(Fold::Closed));
+        assert_eq!(duo(0., 1).feed(), Feed::Screen(COVER_SCREEN));
+        assert_eq!(duo(180., 3).feed(), Feed::Screen(INNER_SCREEN));
+        // Half open reads on the inner screen, as the hub turns it on.
+        assert_eq!(duo(90., 3).fold(), Some(Fold::Open));
+        assert_eq!(duo(54., 1).fold(), Some(Fold::Closed));
+        // The hub can stay on the dark cover screen after unfolding; the
+        // hinge still says the inner one is on.
+        assert_eq!(duo(180., 1).feed(), Feed::Screen(INNER_SCREEN));
+        let tent = ScreenConfig {
+            hinge_pose: Some("tent".into()),
+            ..duo(80., 3)
+        };
+        assert_eq!(tent.fold(), Some(Fold::Closed));
+        // Toggling goes all the way the other way.
+        assert_eq!(Fold::Closed.toggled_angle(), 180.);
+        assert_eq!(Fold::Open.toggled_angle(), 0.);
+    }
+
+    #[test]
+    fn only_a_device_that_folds_reads_each_screen() {
+        assert_eq!(
+            duo(0., 1).feeds(),
+            Some(vec![Feed::Screen(COVER_SCREEN), Feed::Screen(INNER_SCREEN)])
+        );
+        let phone = ScreenConfig {
+            supports_hinge_angle: Some(false),
+            ..screen(Orientation::Portrait, None)
+        };
+        assert_eq!(phone.feeds(), Some(vec![Feed::Main]));
+        assert_eq!(phone.feed(), Feed::Main);
+        assert!(phone.takes_touches());
+        // Not known yet: wait before choosing.
+        assert_eq!(screen(Orientation::Portrait, None).feeds(), None);
+    }
+
+    #[test]
+    fn touches_wait_for_the_hub_to_follow_the_shown_screen() {
+        assert!(duo(180., 3).takes_touches());
+        assert!(duo(0., 1).takes_touches());
+        // Unfolded while the hub still sends input to the cover screen.
+        assert!(!duo(180., 1).takes_touches());
+    }
+
+    #[test]
+    fn each_screen_turns_by_its_own_way() {
+        let mut turns = Turns::default();
+        let inner = ScreenConfig {
+            screen_orientation: Some(Orientation::LandscapeLeft),
+            ..duo(180., 3)
+        };
+        turns.record(&inner);
+        turns.record(&duo(0., 1));
+        // The cover screen's report does not turn the inner screen's frames.
+        assert_eq!(turns.rotation(Feed::Screen(INNER_SCREEN), 2007., 2853.), 90);
+        assert_eq!(turns.rotation(Feed::Screen(COVER_SCREEN), 1398., 2034.), 0);
+        // A screen never reported is drawn upright.
+        assert_eq!(turns.rotation(Feed::Main, 1206., 2622.), 0);
+    }
+
+    #[test]
+    fn a_new_description_builds_a_decoder_that_starts_at_a_keyframe() {
+        let mut gate = DecodeGate::default();
+        assert!(!gate.admits(false));
+        assert!(gate.describe(b"folded"));
+        assert!(!gate.admits(false));
+        assert!(gate.admits(true));
+        assert!(gate.admits(false));
+        // The same description again keeps the decoder and its frames.
+        assert!(!gate.describe(b"folded"));
+        assert!(gate.admits(false));
+        // Unfolding changes the size: a new decoder, from the next keyframe.
+        assert!(gate.describe(b"unfolded"));
+        assert!(!gate.admits(false));
+        assert!(gate.admits(true));
+        // A decoder that could not be built is tried again.
+        gate.failed();
+        assert!(!gate.admits(true));
+        assert!(gate.describe(b"unfolded"));
+    }
+
+    #[test]
+    fn the_picture_fits_the_panel() {
+        assert_eq!(fit(0.5, 400., 400.), (200., 400.));
+        assert_eq!(fit(2., 400., 400.), (400., 200.));
+        assert_eq!(fit(1., 0., 400.), (0., 0.));
+    }
+
+    #[test]
+    fn corners_follow_the_screen_as_it_turns() {
+        // The Duo's profile: a cover screen barely rounded on the fold side,
+        // and a touchless TV out that has no shape.
+        let capabilities = json!({ "capabilities": { "displays": [
+            { "width": 1398, "height": 2034, "scale": 3, "hasDigitizer": true,
+              "cornerRadiusUL": 8, "cornerRadiusUR": 59, "cornerRadiusLR": 59, "cornerRadiusLL": 8 },
+            { "width": 720, "height": 480, "scale": 1, "hasDigitizer": false },
+            { "width": 2007, "height": 2853, "scale": 3, "hasDigitizer": true,
+              "cornerRadiusUL": 55, "cornerRadiusUR": 55, "cornerRadiusLR": 55, "cornerRadiusLL": 55 },
+        ] } });
+        let shapes = screen_shapes(&capabilities);
+        assert_eq!(shapes.len(), 2);
+        // The encoder rounds the inner screen up to an even size.
+        let inner = shape_for(&shapes, 2008., 2854.).unwrap();
+        assert_eq!(inner.radii, [165.; 4]);
+        assert!(shape_for(&shapes, 1206., 2622.).is_none());
+        let cover = shape_for(&shapes, 1398., 2034.).unwrap();
+        let [tl, tr, br, bl] = cover.corners(0);
+        assert_eq!(
+            (tl, tr, br, bl),
+            (24. / 1398., 177. / 1398., 177. / 1398., 24. / 1398.)
+        );
+        // Turned a quarter clockwise, the fold side is on top.
+        let turned = cover.corners(90);
+        assert_eq!(turned[0], 24. / 2034.);
+        assert_eq!(turned[1], 24. / 2034.);
+        assert_eq!(turned[2], 177. / 2034.);
+        assert_eq!(cover.corners(-90)[0], 177. / 2034.);
+    }
+
+    #[test]
+    fn each_screen_has_its_own_stream() {
+        let urls = hub_urls("ws://127.0.0.1:4317", "/api/device-hub", "D");
+        assert_eq!(urls.feed(Feed::Main), urls.video);
+        assert_eq!(
+            urls.feed(Feed::Screen(INNER_SCREEN)),
+            "http://127.0.0.1:4317/api/device-hub/vendor/serve-sim/helper/D/panel/3/stream.avcc"
+        );
+        assert_eq!(hinge_message(180.)[0], 0x0f);
     }
 }

@@ -87,7 +87,7 @@ impl DevicePanel {
             TouchPhase::End => self.touching = false,
             TouchPhase::Move => {}
         }
-        cx.emit(DeviceInput(touch_message(screen, phase, x, y)));
+        cx.emit(DeviceInput(touch_message(screen.rotation(), phase, x, y)));
     }
 
     /// Turns the device a quarter from the way its screen is drawn, which
