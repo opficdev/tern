@@ -38,6 +38,7 @@ gpui_kit::assets::icon_assets!(
         Shield,
         ShieldAlert,
         ShieldCheck,
+        Smartphone,
         SquarePen,
         Trash,
         UserCheck,
