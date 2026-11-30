@@ -48,6 +48,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 ## Git
 
 - `main` takes changes through PRs only, merged by squash. The PR title becomes the commit title.
+- Split a PR's commits into logical steps. See `docs/git.md`.
 - Branches: `feat/...`, `fix/...`, `chore/...`.
 - PR titles follow Conventional Commits with a crate scope, like upstream: `feat(app): ...`, `fix(protocol): ...`.
 - Commit `Cargo.lock`. CI builds with `--locked`.
