@@ -24,6 +24,9 @@ pub struct EnvironmentDescriptor {
     /// Names the machine in references, such as a thread attached to a
     /// message.
     pub environment_id: String,
+    /// What the machine calls itself, such as its host name.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 /// The server's settings. Only the ones tern shows are here.

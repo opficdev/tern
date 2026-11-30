@@ -23,6 +23,7 @@ pub mod questions;
 pub mod relocate;
 pub mod rewind;
 pub mod search;
+pub mod servers;
 pub mod shell;
 pub mod snooze;
 pub mod terminal;

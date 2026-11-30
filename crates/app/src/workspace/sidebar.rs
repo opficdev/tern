@@ -16,13 +16,14 @@ impl Workspace {
             snoozed: true,
             settled: true,
         };
-        (searching
-            && self
-                .shell
-                .sidebar_order(&query, every, Timestamp::now())
-                .is_empty()
-            && self.found_in_messages(&query).is_empty())
-        .then_some(t.no_thread_matches)
+        let now = Timestamp::now();
+        // Another server's threads are searched by title too.
+        let none_match = self
+            .servers
+            .iter()
+            .all(|(_, server)| server.shell.sidebar_order(&query, every, now).is_empty());
+        (searching && none_match && self.found_in_messages(&query).is_empty())
+            .then_some(t.no_thread_matches)
     }
 
     /// Switches the sidebar between the thread list and the archive.
@@ -31,7 +32,7 @@ impl Workspace {
         self.archive = match self.archive {
             Some(_) => None,
             None => {
-                if let Some(backend) = &self.backend {
+                if let Some(backend) = self.backend() {
                     backend.get_archived();
                 }
                 self.archive_loaded = false;
@@ -111,7 +112,7 @@ impl Workspace {
                 .timer(std::time::Duration::from_millis(search::DEBOUNCE_MS))
                 .await;
             let _ = this.update(cx, |this, _| {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.search_threads(query);
                 }
             });
@@ -122,7 +123,7 @@ impl Workspace {
     pub(super) fn found_in_messages(&self, query: &str) -> Vec<&ThreadShell> {
         match (&self.message_search, search::server_query(query)) {
             (Some((searched, matches)), Some(current)) if *searched == current => {
-                search::message_matches(&self.shell, query, matches)
+                search::message_matches(self.shell(), query, matches)
                     .into_iter()
                     .map(|(thread, _)| thread)
                     .collect()
@@ -157,7 +158,7 @@ impl Workspace {
         let pinned = thread.pinned_at.is_some();
         // Where the thread sits in the pinned list, and how long the list is.
         let (pin_index, pin_count) = if pinned {
-            let list = self.shell.pinned_threads(now);
+            let list = self.shell().pinned_threads(now);
             let index = list.iter().position(|row| row.id == thread.id);
             (index, list.len())
         } else {
@@ -174,7 +175,7 @@ impl Workspace {
         let snooze_workspace = cx.weak_entity();
         // The projects the thread can move to.
         let destinations: Vec<(ProjectId, SharedString)> = self
-            .shell
+            .shell()
             .projects
             .iter()
             .filter(|project| project.id != thread.project_id)
@@ -209,7 +210,7 @@ impl Workspace {
                     action(t.pin, |id, _, workspace, _, cx| {
                         let key = workspace
                             .upgrade()
-                            .and_then(|this| pin_order::top_key(&this.read(cx).shell));
+                            .and_then(|this| pin_order::top_key(this.read(cx).shell()));
                         dispatch(&workspace, command::pin_thread(id, key), cx)
                     })
                 };
@@ -307,19 +308,13 @@ impl Workspace {
                     .separator()
                     .item(action(t.delete_ellipsis, delete_dialog))
             });
-        match ThreadActivity::from(thread) {
-            ThreadActivity::Working => item.suffix(|_, _| Spinner::new()),
-            ThreadActivity::NeedsUser => item.suffix(|_, cx| dot(cx.theme().warning)),
-            ThreadActivity::Failed => item.suffix(|_, cx| dot(cx.theme().danger)),
-            ThreadActivity::Unread => item.suffix(|_, cx| dot(cx.theme().info)),
-            ThreadActivity::Quiet => item,
-        }
+        with_activity(item, thread)
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let groups = match &self.archive {
             Some(archive) => self.archived_groups(archive, cx),
-            None => self.thread_groups(cx),
+            None => self.server_groups(cx),
         };
         let t = t(cx);
         let archive_label = if self.archive.is_some() {
@@ -367,17 +362,43 @@ impl Workspace {
                                 .ghost()
                                 .xsmall()
                                 .label(archive_label)
-                                .disabled(self.backend.is_none())
+                                .disabled(self.backend().is_none())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_archive(cx))),
                         )
                         .child(self.status_text(cx))
-                        .when(self.backend.is_some(), |this| {
+                        .when(!self.servers.is_empty(), |this| {
+                            let active = self
+                                .server_names()
+                                .into_iter()
+                                .find(|(key, _)| self.servers.is_active(key));
+                            let workspace = cx.weak_entity();
                             this.child(
-                                Button::new("forget-server")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(t.disconnect)
-                                    .on_click(cx.listener(|this, _, _, cx| this.forget_server(cx))),
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("add-server")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(t.add_server)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.add_server(window, cx)
+                                            })),
+                                    )
+                                    .children(active.map(|(key, name)| {
+                                        Button::new("remove-server")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(t.remove_server)
+                                            .on_click(move |_, window, cx| {
+                                                remove_server_dialog(
+                                                    key.clone(),
+                                                    name.clone().into(),
+                                                    workspace.clone(),
+                                                    window,
+                                                    cx,
+                                                )
+                                            })
+                                    })),
                             )
                         })
                         .when_some(self.undos.notice(), |this, (action, count)| {
@@ -438,7 +459,7 @@ impl Workspace {
         archive: &ArchivedShellSnapshot,
         cx: &mut Context<Self>,
     ) -> Vec<SidebarGroup<SidebarMenu>> {
-        self.shell
+        self.shell()
             .projects
             .iter()
             .filter_map(|project| {
@@ -456,11 +477,133 @@ impl Workspace {
             .collect()
     }
 
+    /// Every server's threads, in the order the servers were added. The
+    /// active server's are listed in full, the others' by project only. With
+    /// one server there is nothing to tell apart, so it goes unnamed.
+    pub(super) fn server_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+        if self.servers.len() < 2 {
+            return self.thread_groups(cx);
+        }
+        let mut groups = Vec::new();
+        for (key, name) in self.server_names() {
+            let Some(server) = self.servers.get(&key) else {
+                continue;
+            };
+            let header = self.server_header(&key, &name, server, cx);
+            if self.servers.is_active(&key) {
+                groups.push(header.child(SidebarMenu::new()));
+                groups.extend(self.thread_groups(cx));
+            } else {
+                groups.push(header.child(self.other_server_menu(&key, server, cx)));
+            }
+        }
+        groups
+    }
+
+    /// A server's name over its threads, with how its connection is.
+    fn server_header(
+        &self,
+        key: &ServerKey,
+        name: &str,
+        server: &Server,
+        cx: &mut Context<Self>,
+    ) -> SidebarGroup<SidebarMenu> {
+        let color = status_color(server, cx);
+        let (key, name, workspace) = (
+            key.clone(),
+            SharedString::from(name.to_owned()),
+            cx.weak_entity(),
+        );
+        let menu_id = SharedString::from(format!("server-menu-{}", key.origin()));
+        SidebarGroup::new(name.clone()).suffix(move |_, _| {
+            let (key, name, workspace) = (key.clone(), name.clone(), workspace.clone());
+            h_flex().gap_1().child(dot(color)).child(
+                Button::new(menu_id.clone())
+                    .ghost()
+                    .xsmall()
+                    .label("⋯")
+                    .dropdown_menu(move |menu, _, cx| {
+                        let (key, name, workspace) = (key.clone(), name.clone(), workspace.clone());
+                        menu.item(PopupMenuItem::new(t(cx).remove_server).on_click(
+                            move |_, window, cx| {
+                                remove_server_dialog(
+                                    key.clone(),
+                                    name.clone(),
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                )
+                            },
+                        ))
+                    }),
+            )
+        })
+    }
+
+    /// The threads of a server other than the active one, by project.
+    /// Opening one makes its server the active one.
+    fn other_server_menu(
+        &self,
+        key: &ServerKey,
+        server: &Server,
+        cx: &mut Context<Self>,
+    ) -> SidebarMenu {
+        let query = self.search.read(cx).value();
+        let now = Timestamp::now();
+        let mut items: Vec<SidebarMenuItem> = Vec::new();
+        if !matches!(server.status, ConnectionStatus::Connected) || !server.shell.synchronized {
+            items.push(SidebarMenuItem::new(server_status(server, cx)).disable(true));
+        }
+        for project in &server.shell.projects {
+            let threads: Vec<SidebarMenuItem> = server
+                .shell
+                .project_threads(&project.id, now)
+                .into_iter()
+                .filter(|thread| matches_query(&thread.title, &query))
+                .map(|thread| {
+                    let target = ServerThread::new(key.clone(), thread.id.clone());
+                    let item = SidebarMenuItem::new(thread.title.clone()).on_click(
+                        cx.listener(move |this, _, _, cx| this.select_on(target.clone(), cx)),
+                    );
+                    with_activity(item, thread)
+                })
+                .collect();
+            // While searching, a project with no match is noise.
+            if threads.is_empty() && !query.trim().is_empty() {
+                continue;
+            }
+            let target = ServerProject::new(key.clone(), project.id.clone());
+            let new_workspace = cx.weak_entity();
+            let new_id = SharedString::from(format!("new-thread-{}-{}", key.origin(), project.id));
+            items.push(
+                SidebarMenuItem::new(project.title.clone())
+                    .default_open(true)
+                    .click_to_toggle(true)
+                    .suffix(move |_, cx| {
+                        let (target, workspace) = (target.clone(), new_workspace.clone());
+                        Button::new(new_id.clone())
+                            .ghost()
+                            .xsmall()
+                            .label("+")
+                            .tooltip(t(cx).new_thread)
+                            .on_click(move |_, _, cx| {
+                                let target = target.clone();
+                                // The workspace outlives its sidebar.
+                                let _ =
+                                    workspace.update(cx, |this, cx| this.new_thread_on(target, cx));
+                            })
+                    })
+                    .children(threads),
+            );
+        }
+        SidebarMenu::new().children(items)
+    }
+
     pub(super) fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
         let t = t(cx);
         let query = self.search.read(cx).value();
         let pinned: Vec<_> = self
-            .shell
+            .shell()
             .pinned_threads(Timestamp::now())
             .into_iter()
             .filter(|thread| matches_query(&thread.title, &query))
@@ -478,7 +621,7 @@ impl Workspace {
         let snoozed = self.shelf_group(
             "snoozed",
             t.snoozed,
-            self.shell.snoozed_threads(now),
+            self.shell().snoozed_threads(now),
             &query,
             |shelves| &mut shelves.snoozed,
             cx,
@@ -486,7 +629,7 @@ impl Workspace {
         let settled = self.shelf_group(
             "settled",
             t.settled,
-            self.shell.settled_threads(now),
+            self.shell().settled_threads(now),
             &query,
             |shelves| &mut shelves.settled,
             cx,
@@ -563,12 +706,12 @@ impl Workspace {
 
     pub(super) fn project_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
         let query = self.search.read(cx).value();
-        self.shell
+        self.shell()
             .projects
             .iter()
             .filter_map(|project| {
                 let threads: Vec<_> = self
-                    .shell
+                    .shell()
                     .listed_threads(&project.id, Timestamp::now())
                     .into_iter()
                     .filter(|thread| matches_query(&thread.title, &query))
@@ -648,6 +791,17 @@ impl Workspace {
                 Some(group)
             })
             .collect()
+    }
+}
+
+/// `item` with a mark of what its thread is doing, if anything.
+fn with_activity(item: SidebarMenuItem, thread: &ThreadShell) -> SidebarMenuItem {
+    match ThreadActivity::from(thread) {
+        ThreadActivity::Working => item.suffix(|_, _| Spinner::new()),
+        ThreadActivity::NeedsUser => item.suffix(|_, cx| dot(cx.theme().warning)),
+        ThreadActivity::Failed => item.suffix(|_, cx| dot(cx.theme().danger)),
+        ThreadActivity::Unread => item.suffix(|_, cx| dot(cx.theme().info)),
+        ThreadActivity::Quiet => item,
     }
 }
 

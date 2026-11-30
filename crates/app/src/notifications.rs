@@ -6,7 +6,7 @@
 
 use gpui_kit::App;
 use tern_client::notifications::{Alert, AlertKind};
-use tern_protocol::ids::ThreadId;
+use tern_client::servers::{ServerKey, ServerThread};
 
 use crate::l10n::{self, Strings};
 use crate::prefs;
@@ -20,25 +20,27 @@ fn title(kind: AlertKind, t: &Strings) -> &'static str {
     }
 }
 
-/// Shows `alerts`, unless tern is the active window or the user turned
-/// notifications off.
-pub fn show(alerts: &[Alert], window_active: bool, cx: &App) {
+/// Shows `alerts` about threads of `server`, unless tern is the active
+/// window or the user turned notifications off.
+pub fn show(server: &ServerKey, alerts: &[Alert], window_active: bool, cx: &App) {
     if window_active || alerts.is_empty() || !prefs::get(cx).notifications {
         return;
     }
     let t = l10n::t(cx);
     for alert in alerts {
-        deliver(&alert.thread, title(alert.kind, t), &alert.body);
+        // Named by server too, since thread ids repeat across servers.
+        let thread = ServerThread::new(server.clone(), alert.thread.clone());
+        deliver(&thread.key(), title(alert.kind, t), &alert.body);
     }
 }
 
 #[cfg(target_os = "macos")]
-fn deliver(thread: &ThreadId, title: &str, body: &str) {
-    crate::user_notifications::show(thread, title, body);
+fn deliver(identifier: &str, title: &str, body: &str) {
+    crate::user_notifications::show(identifier, title, body);
 }
 
 #[cfg(not(target_os = "macos"))]
-fn deliver(_thread: &ThreadId, _title: &str, _body: &str) {}
+fn deliver(_identifier: &str, _title: &str, _body: &str) {}
 
 /// Takes the notifications shown out of Notification Center.
 pub fn clear() {
@@ -46,9 +48,10 @@ pub fn clear() {
     crate::user_notifications::clear();
 }
 
-/// Starts hearing of clicks on notifications, and returns the threads
-/// clicked. `None` where notifications cannot show.
-pub fn start() -> Option<tokio::sync::mpsc::UnboundedReceiver<ThreadId>> {
+/// Starts hearing of clicks on notifications, and returns the identifiers of
+/// those clicked, which [`ServerThread::from_key`] reads. `None` where
+/// notifications cannot show.
+pub fn start() -> Option<tokio::sync::mpsc::UnboundedReceiver<String>> {
     #[cfg(target_os = "macos")]
     return crate::user_notifications::start();
     #[cfg(not(target_os = "macos"))]

@@ -199,7 +199,7 @@ impl Render for FolderBrowser {
 
 /// Opens the dialog that lists the server's folders, starting at its home.
 pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let Some(backend) = workspace.backend.clone() else {
+    let Some(backend) = workspace.backend().cloned() else {
         return;
     };
     let browser = cx.new(|cx| FolderBrowser::new(backend, window, cx));

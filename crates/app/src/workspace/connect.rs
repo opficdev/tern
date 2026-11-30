@@ -1,10 +1,10 @@
-//! Pairing with a server from the connect form.
+//! Pairing with a server from the connect form, and removing one.
 
 use super::*;
 
 impl Workspace {
     /// Pairs with the server the connect form names, saves it, and connects.
-    pub(super) fn pair(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pairing {
             return;
         }
@@ -24,15 +24,20 @@ impl Workspace {
         let paired = cx
             .background_executor()
             .spawn(async move { pairing::pair(&target, "tern") });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = paired.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.pairing = false;
                 match result {
                     Ok(endpoint) => {
-                        if let Err(error) = saved::save(&endpoint) {
+                        if let Err(error) = saved::add(&endpoint) {
                             let error = (t(cx).connected_but_unsaved)(&error.to_string());
-                            this.pair_error = Some(error.into());
+                            this.notice = Some(error.into());
+                        }
+                        this.adding_server = false;
+                        this.pair_error = None;
+                        for input in [&this.pair_server, &this.pair_code] {
+                            input.update(cx, |input, cx| input.set_value("", window, cx));
                         }
                         this.connect(endpoint, cx);
                     }
@@ -44,10 +49,19 @@ impl Workspace {
         .detach();
     }
 
-    /// Forgets the saved server and shows the connect form.
-    pub(super) fn forget_server(&mut self, cx: &mut Context<Self>) {
-        saved::forget();
-        self.disconnect(cx);
+    /// Shows the connect form to pair with one more server.
+    pub(super) fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding_server = true;
+        self.pair_error = None;
+        self.pair_code.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// Forgets the server at `key`, its token with it, and stops following
+    /// it.
+    pub(super) fn remove_server(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+        saved::remove(key.origin());
+        self.drop_server(key, cx);
     }
 
     pub(super) fn render_connect(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -55,7 +69,11 @@ impl Workspace {
         v_flex()
             .w(px(420.))
             .gap_3()
-            .child(div().text_lg().child(t.connect_heading))
+            .child(div().text_lg().child(if self.servers.is_empty() {
+                t.connect_heading
+            } else {
+                t.add_server_heading
+            }))
             .child(
                 div()
                     .text_sm()
@@ -68,17 +86,30 @@ impl Workspace {
                 this.child(div().text_sm().text_color(theme.danger).child(error))
             })
             .child(
-                h_flex().justify_end().child(
-                    Button::new("pair")
-                        .primary()
-                        .label(if self.pairing {
-                            t.connecting
-                        } else {
-                            t.connect
-                        })
-                        .disabled(self.pairing)
-                        .on_click(cx.listener(|this, _, _, cx| this.pair(cx))),
-                ),
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    // Adding one more server can be called off.
+                    .when(!self.servers.is_empty(), |this| {
+                        this.child(Button::new("cancel-pair").ghost().label(t.cancel).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.adding_server = false;
+                                this.pair_error = None;
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(
+                        Button::new("pair")
+                            .primary()
+                            .label(if self.pairing {
+                                t.connecting
+                            } else {
+                                t.connect
+                            })
+                            .disabled(self.pairing)
+                            .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
+                    ),
             )
     }
 }

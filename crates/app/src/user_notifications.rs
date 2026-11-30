@@ -22,15 +22,14 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
     UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tern_protocol::ids::ThreadId;
 use tokio::sync::mpsc;
 
 /// Where clicks go, once [`start`] set it.
-static CLICKS: OnceLock<mpsc::UnboundedSender<ThreadId>> = OnceLock::new();
+static CLICKS: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
 
 /// A notification waiting for the user to answer whether tern may show any.
 struct Pending {
-    thread: String,
+    identifier: String,
     title: String,
     body: String,
 }
@@ -67,9 +66,9 @@ define_class!(
             completion_handler: &block2::DynBlock<dyn Fn()>,
         ) {
             // Each notification is named after its thread.
-            let thread = response.notification().request().identifier().to_string();
+            let identifier = response.notification().request().identifier().to_string();
             if let Some(clicks) = CLICKS.get() {
-                let _ = clicks.send(ThreadId(thread));
+                let _ = clicks.send(identifier);
             }
             completion_handler.call(());
         }
@@ -90,10 +89,10 @@ fn center() -> Option<Retained<UNUserNotificationCenter>> {
     Some(UNUserNotificationCenter::currentNotificationCenter())
 }
 
-/// Starts hearing of clicks on tern's notifications, and returns the threads
-/// clicked. `None` outside an app bundle. Call it while the app launches, so
+/// Starts hearing of clicks on tern's notifications, and returns the
+/// identifiers of those clicked. `None` outside an app bundle. Call it while the app launches, so
 /// the click that launched it is heard too.
-pub fn start() -> Option<mpsc::UnboundedReceiver<ThreadId>> {
+pub fn start() -> Option<mpsc::UnboundedReceiver<String>> {
     let center = center()?;
     let (sender, receiver) = mpsc::unbounded_channel();
     CLICKS.set(sender).ok()?;
@@ -104,14 +103,15 @@ pub fn start() -> Option<mpsc::UnboundedReceiver<ThreadId>> {
     Some(receiver)
 }
 
-/// Shows a notification for `thread`, in place of any earlier one for it.
+/// Shows a notification named `identifier`, which names its thread, in
+/// place of any earlier one with that name.
 /// The first one asks the user whether tern may show notifications.
-pub fn show(thread: &ThreadId, title: &str, body: &str) {
+pub fn show(identifier: &str, title: &str, body: &str) {
     let Some(center) = center() else {
         return;
     };
     let pending = Pending {
-        thread: thread.0.clone(),
+        identifier: identifier.to_owned(),
         title: title.into(),
         body: body.into(),
     };
@@ -154,7 +154,7 @@ fn add(center: &UNUserNotificationCenter, pending: &Pending) {
     content.setTitle(&NSString::from_str(&pending.title));
     content.setBody(&NSString::from_str(&pending.body));
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(&pending.thread),
+        &NSString::from_str(&pending.identifier),
         &content,
         None,
     );

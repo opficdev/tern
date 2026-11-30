@@ -70,6 +70,7 @@ pub struct Strings {
     pub menu_quit: &'static str,
     pub menu_file: &'static str,
     pub menu_new_thread: &'static str,
+    pub menu_add_server: &'static str,
     pub menu_edit: &'static str,
     pub menu_find_thread: &'static str,
     pub undo_thread_action: &'static str,
@@ -111,6 +112,7 @@ pub struct Strings {
 
     // The connect form.
     pub connect_heading: &'static str,
+    pub add_server_heading: &'static str,
     pub connect_help: &'static str,
     pub server_placeholder: &'static str,
     pub code_placeholder: &'static str,
@@ -118,6 +120,7 @@ pub struct Strings {
     pub connecting: &'static str,
     pub connected_but_unsaved: fn(&str) -> String,
     pub session_rejected: &'static str,
+    pub server_session_rejected: fn(&str) -> String,
     pub session_unreadable: fn(&str) -> String,
     pub pairing_error: fn(&PairingError) -> String,
 
@@ -139,7 +142,8 @@ pub struct Strings {
     pub connected: &'static str,
     pub loading_threads: &'static str,
     pub disconnected_retrying: fn(&str) -> String,
-    pub disconnect: &'static str,
+    pub add_server: &'static str,
+    pub remove_server: &'static str,
     pub dismiss: &'static str,
     pub could_not_do_that: fn(&str) -> String,
     pub could_not_open: fn(&str, &str) -> String,
@@ -176,6 +180,8 @@ pub struct Strings {
     pub rename_project: &'static str,
     pub remove_project_title: &'static str,
     pub remove_project_body: fn(&str) -> String,
+    pub remove_server_title: &'static str,
+    pub remove_server_body: fn(&str) -> String,
     pub remove: &'static str,
     pub delete_thread_title: &'static str,
     pub delete_thread_body: fn(&str) -> String,
@@ -271,6 +277,7 @@ pub static EN: Strings = Strings {
     menu_quit: "Quit tern",
     menu_file: "File",
     menu_new_thread: "New Thread",
+    menu_add_server: "Add Server…",
     menu_edit: "Edit",
     menu_find_thread: "Find Thread",
     undo_thread_action: "Undo Thread Action",
@@ -308,6 +315,7 @@ pub static EN: Strings = Strings {
     no_folders: "No folders here.",
 
     connect_heading: "Connect to a server",
+    add_server_heading: "Add a server",
     connect_help: "Run `t3 pair` on the machine the server runs on, then paste the pairing link it prints. A server address and a code work too.",
     server_placeholder: "Server, such as 127.0.0.1:3773",
     code_placeholder: "Pairing link or code",
@@ -315,6 +323,9 @@ pub static EN: Strings = Strings {
     connecting: "Connecting…",
     connected_but_unsaved: |error| format!("Connected, but could not save it: {error}"),
     session_rejected: "The server no longer accepts this session. Pair again.",
+    server_session_rejected: |name| {
+        format!("{name} no longer accepts this session, so it was removed. Pair again to use it.")
+    },
     session_unreadable: |error| {
         format!(
             "Could not read the saved session from the Keychain: {error}. Pair again to connect."
@@ -339,7 +350,8 @@ pub static EN: Strings = Strings {
     connected: "Connected",
     loading_threads: "Loading threads…",
     disconnected_retrying: |reason| format!("Disconnected, retrying. {reason}"),
-    disconnect: "Disconnect",
+    add_server: "Add server",
+    remove_server: "Remove server…",
     dismiss: "Dismiss",
     could_not_do_that: |error| format!("Could not do that: {error}"),
     could_not_open: |path, error| format!("Could not open {path}: {error}"),
@@ -385,6 +397,12 @@ pub static EN: Strings = Strings {
     save: "Save",
     rename_thread: "Rename thread",
     rename_project: "Rename project",
+    remove_server_title: "Remove server?",
+    remove_server_body: |name| {
+        format!(
+            "tern forgets its session with {name} and stops connecting to it. Its projects and threads stay on the server. Pair again to use it."
+        )
+    },
     remove_project_title: "Remove project?",
     remove_project_body: |title| {
         format!(
@@ -480,6 +498,7 @@ pub static KO: Strings = Strings {
     menu_quit: "tern 종료",
     menu_file: "파일",
     menu_new_thread: "새 스레드",
+    menu_add_server: "서버 추가…",
     menu_edit: "편집",
     menu_find_thread: "스레드 찾기",
     undo_thread_action: "스레드 작업 실행 취소",
@@ -517,6 +536,7 @@ pub static KO: Strings = Strings {
     no_folders: "폴더가 없습니다.",
 
     connect_heading: "서버에 연결",
+    add_server_heading: "서버 추가",
     connect_help: "서버가 실행 중인 컴퓨터에서 `t3 pair`를 실행하고, 출력된 페어링 링크를 붙여 넣으세요. 서버 주소와 코드로도 연결할 수 있어요.",
     server_placeholder: "서버 (예: 127.0.0.1:3773)",
     code_placeholder: "페어링 링크 또는 코드",
@@ -524,6 +544,11 @@ pub static KO: Strings = Strings {
     connecting: "연결 중…",
     connected_but_unsaved: |error| format!("연결했지만 저장하지 못했어요: {error}"),
     session_rejected: "서버가 더 이상 이 세션을 받지 않아요. 다시 페어링하세요.",
+    server_session_rejected: |name| {
+        format!(
+            "“{name}” 서버가 더 이상 이 세션을 받지 않아 제거했어요. 다시 쓰려면 다시 페어링하세요."
+        )
+    },
     session_unreadable: |error| {
         format!("키체인에서 저장된 세션을 읽지 못했어요: {error}. 다시 페어링하면 연결돼요.")
     },
@@ -555,7 +580,8 @@ pub static KO: Strings = Strings {
     connected: "연결됨",
     loading_threads: "스레드 불러오는 중…",
     disconnected_retrying: |reason| format!("연결이 끊겨 다시 시도하는 중이에요. {reason}"),
-    disconnect: "연결 해제",
+    add_server: "서버 추가",
+    remove_server: "서버 제거…",
     dismiss: "닫기",
     could_not_do_that: |error| format!("실행하지 못했어요: {error}"),
     could_not_open: |path, error| format!("{path}을(를) 열지 못했어요: {error}"),
@@ -599,6 +625,12 @@ pub static KO: Strings = Strings {
     rename_thread: "스레드 이름 변경",
     rename_project: "프로젝트 이름 변경",
     remove_project_title: "프로젝트를 제거할까요?",
+    remove_server_title: "서버를 제거할까요?",
+    remove_server_body: |name| {
+        format!(
+            "tern이 “{name}” 서버의 세션을 잊고 더 이상 연결하지 않아요. 프로젝트와 스레드는 서버에 그대로 남고, 다시 쓰려면 다시 페어링하면 돼요."
+        )
+    },
     remove_project_body: |title| {
         format!(
             "“{title}” 프로젝트와 그 스레드가 서버에서 제거돼요. 폴더는 디스크에 그대로 남아요."

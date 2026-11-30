@@ -11,7 +11,7 @@ impl Workspace {
     ) -> Option<(ModelSelection, String, String)> {
         match target {
             Target::Thread(id) => self
-                .shell
+                .shell()
                 .threads
                 .iter()
                 .find(|thread| &thread.id == id)
@@ -23,7 +23,7 @@ impl Workspace {
                     )
                 }),
             Target::Draft(project) => {
-                new_thread::resolve(&self.shell, project, &self.draft_overrides)
+                new_thread::resolve(self.shell(), project, &self.draft_overrides)
             }
         }
     }
@@ -40,7 +40,7 @@ impl Workspace {
             Target::Thread(id) => {
                 if let Some((current, _, _)) = self.current_settings(&Target::Thread(id.clone()))
                     && let Some(command) = command::set_model(id, &current, model)
-                    && let Some(backend) = &self.backend
+                    && let Some(backend) = self.backend()
                 {
                     backend.dispatch(command);
                 }
@@ -56,7 +56,7 @@ impl Workspace {
             Target::Thread(id) => {
                 if let Some((_, current, _)) = self.current_settings(&Target::Thread(id.clone()))
                     && let Some(command) = command::set_runtime_mode(id, &current, mode)
-                    && let Some(backend) = &self.backend
+                    && let Some(backend) = self.backend()
                 {
                     backend.dispatch(command);
                 }
@@ -77,7 +77,7 @@ impl Workspace {
             Target::Thread(id) => {
                 if let Some((_, _, current)) = self.current_settings(&Target::Thread(id.clone()))
                     && let Some(command) = command::set_interaction_mode(id, &current, mode)
-                    && let Some(backend) = &self.backend
+                    && let Some(backend) = self.backend()
                 {
                     backend.dispatch(command);
                 }

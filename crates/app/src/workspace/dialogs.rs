@@ -102,10 +102,34 @@ pub(super) fn remove_project_dialog(
     });
 }
 
+pub(super) fn remove_server_dialog(
+    key: ServerKey,
+    name: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let (key, workspace, t) = (key.clone(), workspace.clone(), t(cx));
+        alert
+            .title(t.remove_server_title)
+            .description((t.remove_server_body)(&name))
+            .ok_text(t.remove)
+            .cancel_text(t.cancel)
+            .ok_variant(ButtonVariant::Danger)
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                // The workspace outlives its dialogs.
+                let _ = workspace.update(cx, |this, cx| this.remove_server(&key, cx));
+                true
+            })
+    });
+}
+
 /// Sends a project change through the workspace's backend.
 pub(super) fn mutate(workspace: &WeakEntity<Workspace>, mutation: ProjectMutation, cx: &mut App) {
     let _ = workspace.update(cx, |workspace, _| {
-        if let Some(backend) = &workspace.backend {
+        if let Some(backend) = workspace.backend() {
             backend.mutate_project(mutation);
         }
     });

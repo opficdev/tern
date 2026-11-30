@@ -3,47 +3,103 @@
 use super::*;
 
 impl Workspace {
-    pub(super) fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
-        match event {
+    /// Applies what the server at `from` reported. Only the active server's
+    /// news reaches the conversation and the panels; the others keep their
+    /// rows and connection for the sidebar.
+    pub(super) fn receive(&mut self, from: &ServerKey, event: Event, cx: &mut Context<Self>) {
+        let active = self.servers.is_active(from);
+        let Some(server) = self.servers.get_mut(from) else {
+            // A server removed meanwhile.
+            return;
+        };
+        let event = match event {
             Event::Status(ConnectionStatus::Unauthorized) => {
-                // The token will not work again: show the form to pair anew.
-                if let Some(token) = self.token.take() {
-                    saved::forget_token(&token);
+                // The token will not work again: the server has to be paired anew.
+                saved::remove_if_token(from.origin(), &server.token);
+                let name = self
+                    .server_names()
+                    .into_iter()
+                    .find(|(key, _)| key == from)
+                    .map(|(_, name)| name)
+                    .unwrap_or_default();
+                self.drop_server(from, cx);
+                let t = t(cx);
+                if self.servers.is_empty() {
+                    self.pair_error = Some(t.session_rejected.into());
+                } else {
+                    self.notice = Some((t.server_session_rejected)(&name).into());
                 }
-                self.disconnect(cx);
-                self.pair_error = Some(t(cx).session_rejected.into());
+                cx.notify();
+                return;
             }
             Event::Status(status) => {
                 // The next connection sends the open thread again from a snapshot.
-                if status == ConnectionStatus::Connecting {
+                if active && status == ConnectionStatus::Connecting {
                     self.thread_view.update(cx, ThreadView::reset);
                 }
-                self.status = Some(status);
+                server.status = status;
+                cx.notify();
+                return;
             }
             Event::Shell(item) => {
-                // An unarchive or a delete shows here first. The archive has
-                // no stream of its own, so read it again.
-                if self.shell.apply(item)
-                    && self.archive.is_some()
-                    && let Some(backend) = &self.backend
-                {
-                    backend.get_archived();
+                let changed = server.shell.apply(item);
+                // Any server's thread can notify, as its row changes.
+                let alerts = server.notifier.observe(&server.shell, Timestamp::now());
+                notifications::show(from, &alerts, self.window_active, cx);
+                if active {
+                    // An unarchive or a delete shows here first. The archive
+                    // has no stream of its own, so read it again.
+                    if changed
+                        && self.archive.is_some()
+                        && let Some(backend) = self.backend()
+                    {
+                        backend.get_archived();
+                    }
+                    self.open_launched(cx);
+                    self.settle_regenerations();
+                    self.track_visit(cx);
+                    if let Some(selected) = &self.selected
+                        && !self
+                            .shell()
+                            .threads
+                            .iter()
+                            .any(|thread| &thread.id == selected)
+                    {
+                        self.select(None, cx);
+                    }
                 }
-                let alerts = self.notifier.observe(&self.shell, Timestamp::now());
-                notifications::show(&alerts, self.window_active, cx);
-                self.open_launched(cx);
-                self.settle_regenerations();
-                self.track_visit(cx);
-                if let Some(selected) = &self.selected
-                    && !self
-                        .shell
-                        .threads
-                        .iter()
-                        .any(|thread| &thread.id == selected)
-                {
-                    self.select(None, cx);
-                }
+                cx.notify();
+                return;
             }
+            Event::Config(config) => {
+                server.config = Some(config);
+                if active {
+                    self.apply_config(cx);
+                }
+                // The server's name may have come with it.
+                cx.notify();
+                return;
+            }
+            Event::DeviceState(state) => {
+                server.device_state = state;
+                if active {
+                    self.follow_device(cx);
+                }
+                return;
+            }
+            // The folder browser asked the server it opened for.
+            Event::Folders(folder, result) => {
+                if let Some(browser) = self.folder_browser.upgrade() {
+                    browser.update(cx, |browser, cx| browser.receive(folder, result, cx));
+                }
+                return;
+            }
+            // The rest is about what the window works on, which is the
+            // active server's. Another server's is out of date.
+            _ if !active => return,
+            event => event,
+        };
+        match event {
             // The conversation redraws itself. The sidebar has nothing new to show.
             Event::Thread(thread, item) => {
                 self.thread_view
@@ -54,21 +110,6 @@ impl Workspace {
                 self.thread_view
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
-            }
-            Event::Config(config) => {
-                self.models = models::choices(&config);
-                self.no_rewind = config
-                    .providers
-                    .iter()
-                    .filter(|provider| provider.supports_conversation_rollback == Some(false))
-                    .map(|provider| provider.instance_id.clone())
-                    .collect();
-                self.sync_rewind(cx);
-                self.environment = config
-                    .environment
-                    .as_ref()
-                    .map(|environment| environment.environment_id.clone());
-                self.show_settings(config.settings, cx);
             }
             Event::Settings(settings) => self.show_settings(settings, cx),
             Event::PromptSuggestion(thread, suggestion) => {
@@ -82,10 +123,6 @@ impl Workspace {
                 }
                 Err(error) => self.error = Some((t(cx).could_not_open)(&path, &error).into()),
             },
-            Event::DeviceState(state) => {
-                self.device_state = state;
-                self.follow_device(cx);
-            }
             Event::DeviceScreen(device, screen) => {
                 if let Some(panel) = self.device_panel(&device) {
                     panel.update(cx, |panel, cx| panel.set_screen(screen, cx));
@@ -111,11 +148,6 @@ impl Workspace {
                 let current = search::server_query(&self.search.read(cx).value());
                 if current.as_ref() == Some(&query) {
                     self.message_search = Some((query, matches));
-                }
-            }
-            Event::Folders(folder, result) => {
-                if let Some(browser) = self.folder_browser.upgrade() {
-                    browser.update(cx, |browser, cx| browser.receive(folder, result, cx));
                 }
             }
             Event::Archived(snapshot) => {
@@ -146,7 +178,7 @@ impl Workspace {
             }
             Event::Launched(thread) if self.moving_from.is_some() => {
                 // The work goes on in the new thread, so the old one is done.
-                if let (Some(source), Some(backend)) = (self.moving_from.take(), &self.backend) {
+                if let (Some(source), Some(backend)) = (self.moving_from.take(), self.backend()) {
                     backend.dispatch(command::settle_thread(source));
                 }
                 self.launched = Some(thread);
@@ -155,6 +187,14 @@ impl Workspace {
             Event::Launched(thread) => {
                 self.launched = Some(thread);
                 self.open_launched(cx);
+            }
+            // Taken in above, whichever server sent them.
+            Event::Status(_)
+            | Event::Shell(_)
+            | Event::Config(_)
+            | Event::DeviceState(_)
+            | Event::Folders(..) => {
+                return;
             }
             Event::CommandFailed(reason) => {
                 // A move whose new thread failed to start leaves the old one as it was.

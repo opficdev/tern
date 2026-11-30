@@ -143,6 +143,19 @@ impl Shell {
         threads
     }
 
+    /// A project's threads where its server is listed without shelves, as
+    /// when the window works on another server: its pinned ones in their
+    /// order, then the rest, newest first.
+    pub fn project_threads(&self, project: &ProjectId, now: Timestamp) -> Vec<&ThreadShell> {
+        let mut threads: Vec<&ThreadShell> = self
+            .pinned_threads(now)
+            .into_iter()
+            .filter(|thread| &thread.project_id == project)
+            .collect();
+        threads.extend(self.listed_threads(project, now));
+        threads
+    }
+
     /// The pinned threads of every project: those arranged by hand in their
     /// order, then the rest, most recently created first.
     ///
@@ -442,6 +455,32 @@ mod tests {
         assert_eq!(
             titles(shell.listed_threads(&project, now())),
             ["Second thread"]
+        );
+    }
+
+    #[test]
+    fn a_project_lists_its_pinned_threads_first_without_shelves() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let project = shell.projects[0].id.clone();
+        shell.threads[0].updated_at = "2026-11-30T01:00:00.000Z".into();
+        shell.threads[1].updated_at = "2026-11-30T02:00:00.000Z".into();
+        let mut settled = shell.threads[0].clone();
+        settled.id = ThreadId("settled".into());
+        settled.settled_override = Some(SettledOverride::Settled);
+        shell.threads.push(settled);
+        shell.threads[0].pinned_at = Some("2026-11-30T01:00:00.000Z".into());
+
+        let titles: Vec<&str> = shell
+            .project_threads(&project, now())
+            .into_iter()
+            .map(|thread| thread.title.as_str())
+            .collect();
+        assert_eq!(titles, ["First thread", "Second thread"]);
+        assert!(
+            shell
+                .project_threads(&ProjectId("another".into()), now())
+                .is_empty()
         );
     }
 

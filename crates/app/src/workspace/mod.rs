@@ -20,6 +20,7 @@ use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::notifications::Notifier;
 use tern_client::relocate::{self, Move};
+use tern_client::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
 use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
 use tern_client::undo::{self, Undos};
@@ -36,7 +37,7 @@ use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
-use tern_protocol::server::{ServerSettings, SettingsPatch};
+use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
@@ -46,10 +47,10 @@ use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
-    FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5,
-    JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread, NextThread,
-    PreviousThread, RegenerateTitle, SteerQueued, ToggleModePicker, ToggleModelPicker, TogglePin,
-    ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
+    AddServer, FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4,
+    JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread,
+    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleModePicker, ToggleModelPicker,
+    TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
 };
 use crate::{notifications, prefs, saved};
 
@@ -68,10 +69,33 @@ use folder_browser::FolderBrowser;
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 
-pub struct Workspace {
+/// A server tern follows, and what it sent.
+struct Server {
+    /// The session token, to tell a refused one from the one saved.
+    token: String,
+    backend: Backend,
+    status: ConnectionStatus,
     shell: Shell,
-    /// `None` when no server is configured.
-    status: Option<ConnectionStatus>,
+    /// Decides when the server's threads notify.
+    notifier: Notifier,
+    /// What the server can run, once it said.
+    config: Option<ServerConfig>,
+    /// The server's devices and which thread has which open.
+    device_state: DeviceServiceState,
+    _follow: Task<()>,
+}
+
+/// What a server that sent nothing yet holds.
+static NOTHING_YET: std::sync::LazyLock<(Shell, DeviceServiceState)> =
+    std::sync::LazyLock::new(Default::default);
+
+pub struct Workspace {
+    /// Every server tern follows. The active one is the one the window works
+    /// on: the thread on screen, the pickers and the shortcuts are its.
+    servers: Servers<Server>,
+    /// Whether the connect form shows to add a server beside the others.
+    adding_server: bool,
+    /// A thread of the active server.
     selected: Option<ThreadId>,
     /// With no thread selected, the project a new thread would start in.
     draft: Option<ProjectId>,
@@ -115,8 +139,6 @@ pub struct Workspace {
     /// once it closes.
     focus_before_picker: Option<FocusHandle>,
     thread_view: Entity<ThreadView>,
-    /// `None` when no server is configured.
-    backend: Option<Backend>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
     /// Which shelves below the projects the user opened.
@@ -125,25 +147,16 @@ pub struct Workspace {
     file_panel: Option<FilePanel>,
     /// The provider instances that cannot rewind a conversation.
     no_rewind: std::collections::HashSet<String>,
-    /// The server's devices and which thread has which open.
-    device_state: DeviceServiceState,
     /// The device the selected thread has open, beside the conversation.
     device: Option<(String, Entity<DevicePanel>, Subscription)>,
-    /// The id of the server's machine, which a thread reference names.
-    environment: Option<String>,
     /// The thread whose work a new thread is starting to carry on.
     moving_from: Option<ThreadId>,
     /// What the server found in messages, and the query it ran.
     message_search: Option<(String, Vec<ThreadSearchMatch>)>,
     /// Waits for typing to pause before searching messages.
     _search_wait: Option<Task<()>>,
-    /// The session token of the server followed, if any.
-    token: Option<String>,
-    /// How "Add project" picks a folder on the server followed.
-    folder_picker: folders::Picker,
     /// The open folder browser, which the server's listings go to.
     folder_browser: WeakEntity<FolderBrowser>,
-    _follow_backend: Option<Task<()>>,
     /// Redraws now and then, so a snooze that ends puts its thread back.
     _clock: Task<()>,
     /// The connect form, shown while no server is connected.
@@ -155,8 +168,6 @@ pub struct Workspace {
     /// The language drawn last, to see when the setting changes it.
     locale: Locale,
     _language_changes: Subscription,
-    /// Tells which thread changes to notify the user of.
-    notifier: Notifier,
     /// Whether the window is the one the user works in, where they see
     /// for themselves what notifications would say.
     window_active: bool,
@@ -164,11 +175,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(
-        endpoint: Result<Option<Endpoint>, saved::StoreError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(saved: saved::Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = l10n::locale(cx);
         let strings = l10n::strings(locale);
         let pair_server =
@@ -192,7 +199,7 @@ impl Workspace {
         let thread_view_events = cx.subscribe(&thread_view, |this, _, event, cx| match event {
             ThreadViewEvent::Dispatch(command) => this.send(command.clone(), cx),
             ThreadViewEvent::Send(command, images) => {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.dispatch_with(command.clone(), images.clone());
                 }
             }
@@ -200,18 +207,18 @@ impl Workspace {
                 this.start_thread(text, images.clone(), cx)
             }
             ThreadViewEvent::FollowOutput(thread, item) => {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.follow_output(thread.clone(), item.clone());
                 }
             }
             ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
             ThreadViewEvent::LoadOlder(thread, cursor) => {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.load_older(thread.clone(), cursor.clone());
                 }
             }
             ThreadViewEvent::FetchItem(thread, item) => {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.get_turn_item(thread.clone(), item.clone());
                 }
             }
@@ -227,8 +234,8 @@ impl Workspace {
             pair_code,
             pairing: false,
             pair_error: None,
-            shell: Shell::default(),
-            status: None,
+            servers: Servers::default(),
+            adding_server: false,
             selected: None,
             draft: None,
             launched: None,
@@ -251,21 +258,15 @@ impl Workspace {
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
-            backend: None,
             sidebar_hidden: false,
             shelves: Shelves::default(),
             message_search: None,
             file_panel: None,
             no_rewind: Default::default(),
-            device_state: DeviceServiceState::default(),
             device: None,
-            environment: None,
             moving_from: None,
             _search_wait: None,
-            token: None,
-            folder_picker: folders::Picker::Finder,
             folder_browser: WeakEntity::new_invalid(),
-            _follow_backend: None,
             _clock: cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -279,16 +280,76 @@ impl Workspace {
             _thread_view_events: thread_view_events,
             locale,
             _language_changes: language_changes,
-            notifier: Notifier::default(),
             window_active: window.is_window_active(),
             _window_activation: window_activation,
         };
-        match endpoint {
-            Ok(Some(endpoint)) => this.connect(endpoint, cx),
-            Ok(None) => {}
-            Err(error) => this.pair_error = Some((strings.session_unreadable)(&error.0).into()),
+        for endpoint in saved.endpoints {
+            this.follow(endpoint, cx);
+        }
+        let active = saved
+            .active
+            .map(ServerKey)
+            .filter(|key| this.servers.contains(key))
+            .or_else(|| this.servers.keys().next().cloned());
+        if let Some(active) = active {
+            this.switch_to(&active, cx);
+        }
+        if let Some(error) = saved.error {
+            let error = (strings.session_unreadable)(&error.0).into();
+            // With no server to show, the connect form says it.
+            if this.servers.is_empty() {
+                this.pair_error = Some(error);
+            } else {
+                this.notice = Some(error);
+            }
         }
         this
+    }
+
+    /// The shell of the active server.
+    fn shell(&self) -> &Shell {
+        active_shell(&self.servers)
+    }
+
+    /// The backend of the active server, or `None` when there is none.
+    fn backend(&self) -> Option<&Backend> {
+        active_backend(&self.servers)
+    }
+
+    /// How the active server's connection is, or `None` when there is none.
+    fn status(&self) -> Option<&ConnectionStatus> {
+        self.servers.active().map(|server| &server.status)
+    }
+
+    /// The active server's devices and which thread has which open.
+    fn device_state(&self) -> &DeviceServiceState {
+        self.servers
+            .active()
+            .map_or(&NOTHING_YET.1, |server| &server.device_state)
+    }
+
+    /// The id of the active server's machine, which a thread reference names.
+    fn environment(&self) -> Option<&str> {
+        let config = self.servers.active()?.config.as_ref()?;
+        Some(config.environment.as_ref()?.environment_id.as_str())
+    }
+
+    /// What the sidebar calls each server, in their order.
+    fn server_names(&self) -> Vec<(ServerKey, String)> {
+        let labels: Vec<(&ServerKey, Option<&str>)> = self
+            .servers
+            .iter()
+            .map(|(key, server)| {
+                let label = server
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.environment.as_ref())
+                    .and_then(|environment| environment.label.as_deref());
+                (key, label)
+            })
+            .collect();
+        let names = servers::names(&labels);
+        self.servers.keys().cloned().zip(names).collect()
     }
 
     /// Redraws in the language the setting names, when it changed.
@@ -313,47 +374,144 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Starts following `endpoint`'s server, in place of any other.
+    /// Starts following `endpoint`'s server beside the others, and makes it
+    /// the active one.
     fn connect(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) {
-        self.disconnect(cx);
-        self.token = Some(endpoint.bearer_token.clone());
-        self.folder_picker = folders::picker(&endpoint.origin);
-        // A debug build can list a local server's folders as a remote one's.
-        #[cfg(debug_assertions)]
-        if std::env::var_os("TERN_FOLDER_BROWSER").is_some() {
-            self.folder_picker = folders::Picker::Server;
+        let key = self.follow(endpoint, cx);
+        self.switch_to(&key, cx);
+    }
+
+    /// Starts following `endpoint`'s server beside the others, in place of
+    /// one at the same origin.
+    fn follow(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) -> ServerKey {
+        let key = ServerKey(endpoint.origin.clone());
+        if self.servers.is_active(&key) {
+            // Paired again: what the old session showed goes with it.
+            self.leave_server(cx);
         }
+        let token = endpoint.bearer_token.clone();
         let (backend, mut events) = Backend::start(endpoint);
-        self._follow_backend = Some(cx.spawn(async move |this, cx| {
+        let from = key.clone();
+        let follow = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
-                let updated = this.update(cx, |this, cx| this.receive(event, cx));
+                let updated = this.update(cx, |this, cx| this.receive(&from, event, cx));
                 if updated.is_err() {
                     // The window is gone. Dropping `events` stops the backend.
                     break;
                 }
             }
-        }));
-        self.backend = Some(backend);
-        self.status = Some(ConnectionStatus::Connecting);
+        });
+        // A server it replaces stops as its backend and events drop.
+        self.servers.insert(
+            key.clone(),
+            Server {
+                token,
+                backend,
+                status: ConnectionStatus::Connecting,
+                shell: Shell::default(),
+                notifier: Notifier::default(),
+                config: None,
+                device_state: DeviceServiceState::default(),
+                _follow: follow,
+            },
+        );
+        cx.notify();
+        key
+    }
+
+    /// Makes `key` the server the window works on.
+    pub(super) fn switch_to(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+        self.leave_server(cx);
+        if self.servers.activate(key) {
+            saved::set_active(key.origin());
+        }
+        self.enter_server(cx);
+    }
+
+    /// Lets go of what the window shows of the active server, whose ids mean
+    /// nothing to another.
+    fn leave_server(&mut self, cx: &mut Context<Self>) {
+        self.select(None, cx);
+        self.draft = None;
+        self.launched = None;
+        self.moving_from = None;
+        self.undos.clear();
+        self.regenerating.clear();
+        self.archive = None;
+        self.archive_loaded = false;
+        self.error = None;
+        self.message_search = None;
+        self._search_wait = None;
+        self.file_panel = None;
+        self.thread_view.update(cx, ThreadView::reset);
+    }
+
+    /// Shows what the active server sent.
+    fn enter_server(&mut self, cx: &mut Context<Self>) {
+        self.apply_config(cx);
+        self.search_messages(cx);
         cx.notify();
     }
 
-    /// Stops following the server and forgets what it sent.
-    fn disconnect(&mut self, cx: &mut Context<Self>) {
+    /// Takes in what the active server can run.
+    fn apply_config(&mut self, cx: &mut Context<Self>) {
+        let config = self
+            .servers
+            .active()
+            .and_then(|server| server.config.clone());
+        match config {
+            Some(config) => {
+                self.models = models::choices(&config);
+                self.no_rewind = config
+                    .providers
+                    .iter()
+                    .filter(|provider| provider.supports_conversation_rollback == Some(false))
+                    .map(|provider| provider.instance_id.clone())
+                    .collect();
+                self.show_settings(config.settings, cx);
+            }
+            None => {
+                self.models.clear();
+                self.no_rewind.clear();
+                cx.set_global(ServerSettingsShown(None));
+                crate::set_menus(cx);
+            }
+        }
+        self.sync_rewind(cx);
+    }
+
+    /// Stops following the server at `key` and forgets what it sent.
+    fn drop_server(&mut self, key: &ServerKey, cx: &mut Context<Self>) {
+        let active = self.servers.is_active(key);
+        if active {
+            self.leave_server(cx);
+        }
         // Dropping the backend and its events stops its thread.
-        self.backend = None;
-        self.token = None;
-        self._follow_backend = None;
-        self.status = None;
-        self.shell = Shell::default();
-        self.notifier.clear();
-        self.undos.clear();
-        self.models.clear();
-        self.archive = None;
-        self.error = None;
-        self.select(None, cx);
-        self.draft = None;
+        self.servers.remove(key);
+        if active {
+            if let Some(next) = self.servers.active_key() {
+                saved::set_active(next.origin());
+            }
+            self.enter_server(cx);
+        }
         cx.notify();
+    }
+
+    /// Opens a thread of any server, making its server the active one.
+    pub(super) fn select_on(&mut self, thread: ServerThread, cx: &mut Context<Self>) {
+        if !self.servers.is_active(&thread.server) {
+            self.switch_to(&thread.server, cx);
+        }
+        self.select(Some(thread.id), cx);
+    }
+
+    /// Opens a new thread in a project of any server, making its server the
+    /// active one, as upstream starts a thread where its project is.
+    pub(super) fn new_thread_on(&mut self, project: ServerProject, cx: &mut Context<Self>) {
+        if !self.servers.is_active(&project.server) {
+            self.switch_to(&project.server, cx);
+        }
+        self.new_thread(project.id, cx);
     }
 
     fn select(&mut self, thread: Option<ThreadId>, cx: &mut Context<Self>) {
@@ -366,7 +524,7 @@ impl Workspace {
         self._pending_visit = None;
         self.thread_view
             .update(cx, |view, cx| view.open(thread.clone(), cx));
-        if let Some(backend) = &self.backend {
+        if let Some(backend) = self.backend() {
             backend.open_thread(thread);
         }
         self.track_visit(cx);
@@ -375,12 +533,36 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens `thread`, as a click on its notification asks, if it is still
-    /// listed.
-    pub fn open_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        if self.shell.threads.iter().any(|row| row.id == thread) {
-            self.select(Some(thread), cx);
+    /// Opens the thread a clicked notification names, on its server, if it
+    /// is still listed. A notification from before tern named servers names
+    /// a thread of the active one.
+    pub fn open_notified(&mut self, identifier: &str, cx: &mut Context<Self>) {
+        let thread = ServerThread::from_key(identifier).or_else(|| {
+            let server = self.servers.active_key()?.clone();
+            Some(ServerThread::new(server, ThreadId(identifier.to_owned())))
+        });
+        let Some(thread) = thread else {
+            return;
+        };
+        let listed = self
+            .servers
+            .get(&thread.server)
+            .is_some_and(|server| server.shell.threads.iter().any(|row| row.id == thread.id));
+        if listed {
+            self.select_on(thread, cx);
         }
+    }
+
+    /// How "Add project" picks a folder on the active server.
+    fn folder_picker(&self) -> folders::Picker {
+        // A debug build can list a local server's folders as a remote one's.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("TERN_FOLDER_BROWSER").is_some() {
+            return folders::Picker::Server;
+        }
+        self.servers
+            .active_key()
+            .map_or(folders::Picker::Finder, |key| folders::picker(key.origin()))
     }
 
     /// Records on the server that the user sees the selected thread, as its
@@ -392,7 +574,7 @@ impl Workspace {
         match self.visits.on_row(&thread, std::time::Instant::now()) {
             Visit::Send { visited_at, opened } => {
                 self._pending_visit = None;
-                if let Some(backend) = &self.backend {
+                if let Some(backend) = self.backend() {
                     backend.dispatch(command::visit(thread.id, visited_at, opened));
                 }
             }
@@ -426,7 +608,7 @@ impl Workspace {
 
     /// Turns the server's next-prompt suggestions on or off.
     fn toggle_suggestions(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = self.backend() else {
             return;
         };
         let Some(ServerSettingsShown(Some(settings))) = cx.try_global::<ServerSettingsShown>()
@@ -443,7 +625,7 @@ impl Workspace {
     fn thread_folder(&self) -> Option<String> {
         let thread = self.selected_thread()?;
         thread.worktree_path.clone().or_else(|| {
-            self.shell
+            self.shell()
                 .projects
                 .iter()
                 .find(|project| project.id == thread.project_id)
@@ -462,7 +644,7 @@ impl Workspace {
         let path = std::path::Path::new(&link.path);
         match prefs::get(cx).open_files_with.for_file(path.exists()) {
             OpenWith::Tern => {
-                if let Some(backend) = &self.backend {
+                if let Some(backend) = self.backend() {
                     // A path that is already absolute needs no folder.
                     let cwd = folder.unwrap_or_else(|| "/".into());
                     backend.read_file(cwd, link.path, link.line);
@@ -476,30 +658,29 @@ impl Workspace {
 
     fn selected_thread(&self) -> Option<&ThreadShell> {
         let selected = self.selected.as_ref()?;
-        self.shell
+        self.shell()
             .threads
             .iter()
             .find(|thread| &thread.id == selected)
     }
 
     fn status_text(&self, cx: &App) -> SharedString {
-        let t = t(cx);
-        match &self.status {
-            None => t.not_connected.into(),
-            Some(ConnectionStatus::Connecting) => t.connecting.into(),
-            Some(ConnectionStatus::Connected) if self.shell.synchronized => t.connected.into(),
-            Some(ConnectionStatus::Connected) => t.loading_threads.into(),
-            Some(ConnectionStatus::Disconnected(reason)) => {
-                (t.disconnected_retrying)(reason).into()
-            }
-            Some(ConnectionStatus::Unauthorized) => t.not_connected.into(),
+        match self.servers.active() {
+            Some(server) => server_status(server, cx),
+            None => t(cx).not_connected.into(),
         }
     }
 
     fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let main = v_flex().flex_1().min_w_0().h_full();
+        if self.adding_server || self.servers.is_empty() {
+            return main
+                .items_center()
+                .justify_center()
+                .child(self.render_connect(cx));
+        }
         if let Some(project) = self.draft.as_ref().and_then(|draft| {
-            self.shell
+            self.shell()
                 .projects
                 .iter()
                 .find(|project| &project.id == draft)
@@ -510,20 +691,15 @@ impl Workspace {
         if self.selected_thread().is_some() {
             return main.child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
-        if self.backend.is_none() {
-            return main
-                .items_center()
-                .justify_center()
-                .child(self.render_connect(cx));
-        }
         let t = t(cx);
-        let message = match &self.status {
+        let shell = self.shell();
+        let message = match self.status() {
             None => "",
             // Until the first snapshot lands there are no rows to choose from, and
             // the sidebar footer already says why.
-            Some(_) if !self.shell.synchronized => "",
-            Some(_) if self.shell.projects.is_empty() => t.add_a_project,
-            Some(_) if self.shell.threads.is_empty() => t.no_threads_yet,
+            Some(_) if !shell.synchronized => "",
+            Some(_) if shell.projects.is_empty() => t.add_a_project,
+            Some(_) if shell.threads.is_empty() => t.no_threads_yet,
             Some(_) => t.select_a_thread,
         };
         main.items_center()
@@ -553,6 +729,7 @@ impl Render for Workspace {
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
+            .on_action(cx.listener(|this, _: &AddServer, window, cx| this.add_server(window, cx)))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
             .on_action(cx.listener(|this, _: &NextThread, _, cx| this.step_thread(1, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
@@ -637,7 +814,7 @@ pub fn open_link(href: &str, cx: &mut App) {
 fn dispatch(workspace: &WeakEntity<Workspace>, command: Command, cx: &mut App) {
     // The workspace outlives its sidebar and dialogs.
     let _ = workspace.update(cx, |workspace, cx| {
-        if workspace.backend.is_some() {
+        if workspace.backend().is_some() {
             // The error shown is about an earlier command.
             workspace.error = None;
             workspace.send(command, cx);
@@ -664,4 +841,40 @@ enum Target {
 
 fn dot(color: Hsla) -> impl IntoElement {
     div().size_2().rounded_full().bg(color)
+}
+
+/// The shell of the active server among `servers`, apart from the rest of
+/// the workspace.
+fn active_shell(servers: &Servers<Server>) -> &Shell {
+    servers
+        .active()
+        .map_or(&NOTHING_YET.0, |server| &server.shell)
+}
+
+/// The backend of the active server among `servers`, apart from the rest of
+/// the workspace.
+fn active_backend(servers: &Servers<Server>) -> Option<&Backend> {
+    servers.active().map(|server| &server.backend)
+}
+
+/// How `server`'s connection is, in words.
+fn server_status(server: &Server, cx: &App) -> SharedString {
+    let t = t(cx);
+    match &server.status {
+        ConnectionStatus::Connecting => t.connecting.into(),
+        ConnectionStatus::Connected if server.shell.synchronized => t.connected.into(),
+        ConnectionStatus::Connected => t.loading_threads.into(),
+        ConnectionStatus::Disconnected(reason) => (t.disconnected_retrying)(reason).into(),
+        ConnectionStatus::Unauthorized => t.not_connected.into(),
+    }
+}
+
+/// The color of the dot beside a server's name.
+fn status_color(server: &Server, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match &server.status {
+        ConnectionStatus::Connected if server.shell.synchronized => theme.success,
+        ConnectionStatus::Connecting | ConnectionStatus::Connected => theme.warning,
+        ConnectionStatus::Disconnected(_) | ConnectionStatus::Unauthorized => theme.danger,
+    }
 }

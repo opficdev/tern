@@ -29,6 +29,8 @@ gpui_kit::actions!(
         Quit,
         /// Opens a new thread in the project on screen.
         NewThread,
+        /// Shows the connect form to pair with one more server.
+        AddServer,
         /// Moves focus to the thread search.
         FindThread,
         /// Opens the thread listed above the one on screen.
@@ -96,20 +98,25 @@ gpui_kit::actions!(
     ]
 );
 
-/// The server to connect to: one named in the environment, for development,
-/// else the one tern paired with last. An error says why the saved one
-/// could not be read.
-fn endpoint() -> Result<Option<Endpoint>, saved::StoreError> {
+/// The servers to connect to: those tern paired with, and for development
+/// one named in the environment, which goes first, shows first and is not
+/// saved.
+fn servers() -> saved::Saved {
     let from_env = || {
         Some(Endpoint {
             origin: std::env::var("TERN_SERVER").ok()?,
             bearer_token: std::env::var("TERN_TOKEN").ok()?,
         })
     };
-    match from_env() {
-        Some(endpoint) => Ok(Some(endpoint)),
-        None => saved::load(),
+    let mut saved = saved::load();
+    if let Some(endpoint) = from_env() {
+        saved
+            .endpoints
+            .retain(|saved| saved.origin != endpoint.origin);
+        saved.active = Some(endpoint.origin.clone());
+        saved.endpoints.insert(0, endpoint);
     }
+    saved
 }
 
 /// The menu bar, with the settings it shows checked as they are now.
@@ -151,7 +158,11 @@ pub(crate) fn set_menus(cx: &mut App) {
         };
     cx.set_menus([
         Menu::new("tern").items([MenuItem::action(t.menu_quit, Quit)]),
-        Menu::new(t.menu_file).items([MenuItem::action(t.menu_new_thread, NewThread)]),
+        Menu::new(t.menu_file).items([
+            MenuItem::action(t.menu_new_thread, NewThread),
+            MenuItem::separator(),
+            MenuItem::action(t.menu_add_server, AddServer),
+        ]),
         Menu::new(t.menu_edit).items([
             MenuItem::action(t.undo_thread_action, UndoThreadAction),
             MenuItem::separator(),
@@ -239,14 +250,14 @@ pub(crate) fn set_menus(cx: &mut App) {
 }
 
 /// Brings tern forward on the thread a clicked notification is about.
-fn open_clicked(thread: tern_protocol::ids::ThreadId, cx: &mut App) {
+fn open_clicked(identifier: String, cx: &mut App) {
     cx.activate(true);
     if let Some(window) = cx.windows().first() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
     }
     if let Some(workspace::Links(workspace)) = cx.try_global::<workspace::Links>() {
         let workspace = workspace.clone();
-        let _ = workspace.update(cx, |workspace, cx| workspace.open_thread(thread, cx));
+        let _ = workspace.update(cx, |workspace, cx| workspace.open_notified(&identifier, cx));
     }
 }
 
@@ -330,8 +341,8 @@ fn main() {
             // Set while the app launches, so the click that launched it is heard.
             if let Some(mut clicks) = notifications::start() {
                 cx.spawn(async move |cx| {
-                    while let Some(thread) = clicks.recv().await {
-                        cx.update(|cx| open_clicked(thread, cx));
+                    while let Some(identifier) = clicks.recv().await {
+                        cx.update(|cx| open_clicked(identifier, cx));
                     }
                 })
                 .detach();
@@ -354,7 +365,7 @@ fn main() {
                 display_id,
                 ..gpui_kit::component::TitleBar::window_options()
             };
-            let endpoint = endpoint();
+            let servers = servers();
             gpui_kit::open_window(options, cx, |window, cx| {
                 prefs::apply_appearance(Some(window), cx);
                 // Follows macOS when it turns light or dark, if set to.
@@ -365,7 +376,7 @@ fn main() {
                         }
                     })
                     .detach();
-                let workspace = cx.new(|cx| Workspace::new(endpoint, window, cx));
+                let workspace = cx.new(|cx| Workspace::new(servers, window, cx));
                 workspace.update(cx, |_, cx| window_state::track(window, cx));
                 cx.set_global(workspace::Links(workspace.downgrade()));
                 workspace

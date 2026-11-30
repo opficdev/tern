@@ -11,7 +11,7 @@ impl Workspace {
         let (title, settings) = match (self.draft.as_ref(), self.selected_thread()) {
             (Some(draft), _) => {
                 let project = self
-                    .shell
+                    .shell()
                     .projects
                     .iter()
                     .find(|project| &project.id == draft);
@@ -63,7 +63,7 @@ impl Workspace {
                         .ghost()
                         .xsmall()
                         .label(t.add_project)
-                        .disabled(self.backend.is_none())
+                        .disabled(self.backend().is_none())
                         .on_click(cx.listener(|this, _, window, cx| this.pick_project(window, cx))),
                 )
             });

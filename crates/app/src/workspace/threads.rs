@@ -7,7 +7,7 @@ impl Workspace {
     /// server on this Mac, or from the server's own folders otherwise.
     pub(super) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
-        if self.folder_picker == folders::Picker::Server {
+        if self.folder_picker() == folders::Picker::Server {
             folder_browser::open(self, window, cx);
             return;
         }
@@ -25,7 +25,7 @@ impl Workspace {
                 let added = paths
                     .first()
                     .and_then(|folder| project::add(folder))
-                    .zip(this.backend.as_ref());
+                    .zip(this.backend());
                 if let Some((mutation, backend)) = added {
                     backend.mutate_project(mutation);
                 }
@@ -39,7 +39,7 @@ impl Workspace {
     pub(super) fn step_thread(&mut self, step: isize, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
         let shown = self.shelves_shown(&query);
-        if let Some(thread) = self.shell.step_thread(
+        if let Some(thread) = self.shell().step_thread(
             self.selected.as_ref(),
             step,
             &query,
@@ -52,11 +52,11 @@ impl Workspace {
 
     /// Asks the server for a title that fits `thread`'s conversation.
     pub(super) fn regenerate_title(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = active_backend(&self.servers) else {
             return;
         };
         let busy = self
-            .shell
+            .shell()
             .threads
             .iter()
             .any(|row| row.id == thread && row.title_regeneration.is_some());
@@ -73,7 +73,8 @@ impl Workspace {
 
     /// Tells how the title generations that ended went.
     pub(super) fn settle_regenerations(&mut self) {
-        let shell = &self.shell;
+        // The rows, apart from the rest of the workspace this changes.
+        let shell = active_shell(&self.servers);
         let mut ended = Vec::new();
         self.regenerating.retain(|(thread, request)| {
             let Some(row) = shell.threads.iter().find(|row| &row.id == thread) else {
@@ -105,7 +106,7 @@ impl Workspace {
         let query = self.search.read(cx).value();
         let shown = self.shelves_shown(&query);
         let thread = self
-            .shell
+            .shell()
             .sidebar_order(&query, shown, Timestamp::now())
             .get(index)
             .map(|thread| thread.id.clone());
@@ -131,7 +132,7 @@ impl Workspace {
     /// Settles `thread`. When it is on screen, opens the next thread still
     /// open, or a new thread in its project when there is none.
     pub(super) fn settle(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        if self.backend.is_none() {
+        if self.backend().is_none() {
             return;
         }
         self.error = None;
@@ -141,7 +142,7 @@ impl Workspace {
             let shown = self.shelves_shown(&query);
             let project = self.selected_thread().map(|row| row.project_id.clone());
             match self
-                .shell
+                .shell()
                 .after_settling(&thread, &query, shown, Timestamp::now())
             {
                 Some(next) => self.select(Some(next), cx),
@@ -166,7 +167,7 @@ impl Workspace {
                     .map(|thread| thread.project_id.clone())
             })
             .or_else(|| {
-                self.shell
+                self.shell()
                     .projects
                     .first()
                     .map(|project| project.id.clone())
@@ -179,7 +180,7 @@ impl Workspace {
     /// Shows an empty thread in `project` that its first message starts.
     pub(super) fn new_thread(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let Some(title) = self
-            .shell
+            .shell()
             .projects
             .iter()
             .find(|candidate| candidate.id == project)
@@ -201,12 +202,12 @@ impl Workspace {
         images: Vec<Attachment>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
+        let (Some(project), Some(backend)) = (self.draft.clone(), self.backend()) else {
             return;
         };
         let has_images = !images.is_empty();
         match new_thread::launch(
-            &self.shell,
+            self.shell(),
             project,
             &self.draft_overrides,
             text,
@@ -222,11 +223,11 @@ impl Workspace {
     /// Forks `thread` at the end of `run` and opens the new thread once the
     /// shell lists it.
     pub(super) fn fork(&mut self, thread: ThreadId, run: RunId, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = self.backend() else {
             return;
         };
         let title = self
-            .shell
+            .shell()
             .threads
             .iter()
             .find(|row| row.id == thread)
@@ -242,7 +243,7 @@ impl Workspace {
         let Some(thread) = &self.launched else {
             return;
         };
-        if self.shell.threads.iter().any(|row| &row.id == thread) {
+        if self.shell().threads.iter().any(|row| &row.id == thread) {
             let thread = self.launched.take();
             self.select(thread, cx);
         }
@@ -257,19 +258,21 @@ impl Workspace {
         let command = if thread.pinned_at.is_some() {
             command::unpin_thread(id)
         } else {
-            command::pin_thread(id, pin_order::top_key(&self.shell))
+            command::pin_thread(id, pin_order::top_key(self.shell()))
         };
         self.send(command, cx);
     }
 
     /// Sends `command`, noting it first for undo.
     pub(super) fn send(&mut self, command: Command, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = active_backend(&self.servers) else {
             return;
         };
-        let joined = self
-            .undos
-            .record(&command, &self.shell, self.selected.as_ref());
+        let joined = self.undos.record(
+            &command,
+            active_shell(&self.servers),
+            self.selected.as_ref(),
+        );
         backend.dispatch(command);
         if joined {
             self._undo_expiry = Some(cx.spawn(async move |this, cx| {
@@ -285,10 +288,13 @@ impl Workspace {
 
     /// Undoes the latest thread actions the notice names.
     pub(super) fn undo_thread_action(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = active_backend(&self.servers) else {
             return;
         };
-        let Some(undo) = self.undos.take(&self.shell, Timestamp::now()) else {
+        let Some(undo) = self
+            .undos
+            .take(active_shell(&self.servers), Timestamp::now())
+        else {
             return;
         };
         self.error = None;
@@ -341,7 +347,7 @@ impl Workspace {
     /// Moves pinned `thread` one place up or down the pinned list.
     pub(super) fn move_pin(&mut self, thread: &ThreadId, up: bool, cx: &mut Context<Self>) {
         self.error = None;
-        for (id, key) in pin_order::move_in(&self.shell, thread, up, Timestamp::now()) {
+        for (id, key) in pin_order::move_in(self.shell(), thread, up, Timestamp::now()) {
             self.send(command::reorder_pin(id, key), cx);
         }
         cx.notify();
@@ -355,11 +361,11 @@ impl Workspace {
         project: ProjectId,
         cx: &mut Context<Self>,
     ) {
-        let Some(backend) = &self.backend else {
+        let Some(backend) = active_backend(&self.servers) else {
             return;
         };
         self.error = None;
-        match relocate::move_thread(&self.shell, &thread, &project, self.environment.as_deref()) {
+        match relocate::move_thread(self.shell(), &thread, &project, self.environment()) {
             Some(Move::Adopt(adopt)) => backend.dispatch(adopt),
             Some(Move::ContinueIn(launch)) => {
                 self.moving_from = Some(thread);
@@ -384,7 +390,7 @@ impl Workspace {
     /// agent opens, closes or turns it, or hides the panel when there is none.
     pub(super) fn follow_device(&mut self, cx: &mut Context<Self>) {
         let session = self.selected.as_ref().and_then(|thread| {
-            self.device_state
+            self.device_state()
                 .sessions
                 .iter()
                 .find(|session| &session.thread_id == thread && session.platform == "ios")
@@ -394,12 +400,12 @@ impl Workspace {
         if wanted == shown {
             return;
         }
-        if let Some(backend) = &self.backend {
+        if let Some(backend) = self.backend() {
             backend.watch_device(wanted.clone());
         }
         self.device = wanted.map(|device| {
             let name = self
-                .device_state
+                .device_state()
                 .devices
                 .iter()
                 .find(|row| row.id == device)
@@ -407,7 +413,7 @@ impl Workspace {
                 .unwrap_or_else(|| t(cx).device.into());
             let panel = cx.new(|_| DevicePanel::new(name));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
-                if let Some(backend) = &this.backend {
+                if let Some(backend) = this.backend() {
                     backend.device_input(message.clone());
                 }
             });

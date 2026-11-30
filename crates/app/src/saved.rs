@@ -1,17 +1,22 @@
-//! The server tern paired with, kept between launches.
+//! The servers tern paired with, kept between launches.
 //!
-//! The server's origin lives in `~/Library/Application Support/tern/server.json`.
-//! Its session token lives in the login Keychain, as a generic password for
-//! service `tern` whose account is the origin. Versions before that kept the
-//! token in the file too; loading moves it into the Keychain.
+//! Their origins live in `~/Library/Application Support/tern/server.json`, in
+//! the order they were added, with the one the window showed last. Each
+//! session token lives in the login Keychain, as a generic password for
+//! service `tern` whose account is the server's origin.
+//!
+//! Older versions kept one server, as `{"origin": …}`, and before that its
+//! token in the file too. Loading turns that into a list of one and moves the
+//! token into the Keychain, so nobody has to pair again.
 
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tern_client::Endpoint;
+use tern_client::servers::{ServerKey, Servers};
 
 /// Why the store would not read, keep or delete a token, as it explains it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,41 +100,59 @@ mod keychain {
     }
 }
 
-/// Off macOS, where tern only builds for CI: the token in a file of its own
-/// beside `server.json`, readable only by the user. It holds one server's.
+/// Off macOS, where tern only builds for CI: the tokens in a file of their
+/// own beside `server.json`, by origin, readable only by the user.
 #[cfg(not(target_os = "macos"))]
 mod token_file {
     use std::fs;
+
+    use serde_json::{Map, Value};
 
     use super::{StoreError, TokenStore, dir, write_private};
 
     pub struct TokenFile;
 
-    fn refused(error: std::io::Error) -> StoreError {
+    fn refused(error: impl ToString) -> StoreError {
         StoreError(error.to_string())
     }
 
+    fn read() -> Result<Map<String, Value>, StoreError> {
+        let Some(dir) = dir() else {
+            return Ok(Map::new());
+        };
+        match fs::read_to_string(dir.join("tokens.json")) {
+            Ok(text) => serde_json::from_str(&text).map_err(refused),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+            Err(error) => Err(refused(error)),
+        }
+    }
+
+    fn write(tokens: &Map<String, Value>) -> Result<(), StoreError> {
+        let dir = dir().ok_or_else(|| StoreError("HOME is not set".to_owned()))?;
+        let text = serde_json::to_string(tokens).map_err(refused)?;
+        write_private(&dir.join("tokens.json"), &text).map_err(refused)
+    }
+
     impl TokenStore for TokenFile {
-        fn get(&self, _origin: &str) -> Result<Option<String>, StoreError> {
-            let Some(dir) = dir() else { return Ok(None) };
-            match fs::read_to_string(dir.join("token")) {
-                Ok(token) => Ok(Some(token)),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(refused(error)),
-            }
+        fn get(&self, origin: &str) -> Result<Option<String>, StoreError> {
+            Ok(read()?
+                .get(origin)
+                .and_then(Value::as_str)
+                .map(str::to_owned))
         }
 
-        fn set(&self, _origin: &str, token: &str) -> Result<(), StoreError> {
-            let dir = dir().ok_or_else(|| StoreError("HOME is not set".to_owned()))?;
-            write_private(&dir.join("token"), token).map_err(refused)
+        fn set(&self, origin: &str, token: &str) -> Result<(), StoreError> {
+            let mut tokens = read()?;
+            tokens.insert(origin.to_owned(), Value::from(token));
+            write(&tokens)
         }
 
-        fn delete(&self, _origin: &str) -> Result<(), StoreError> {
-            let Some(dir) = dir() else { return Ok(()) };
-            match fs::remove_file(dir.join("token")) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(refused(error)),
-                _ => Ok(()),
+        fn delete(&self, origin: &str) -> Result<(), StoreError> {
+            let mut tokens = read()?;
+            if tokens.remove(origin).is_some() {
+                write(&tokens)?;
             }
+            Ok(())
         }
     }
 }
@@ -167,113 +190,188 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
-/// What `server.json` holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SavedFile {
-    origin: String,
-    /// Left by versions that kept the token in the file.
-    token: Option<String>,
-}
+/// What `server.json` holds: each server by its origin, with a token only
+/// where older versions left one in the file and the store has not taken it
+/// yet.
+type SavedFile = Servers<Option<String>>;
 
-fn read_file() -> Option<SavedFile> {
-    let text = fs::read_to_string(path()?).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    Some(SavedFile {
-        origin: value.get("origin")?.as_str()?.to_owned(),
-        token: value
+/// Reads `server.json`, and whether it is in the format of a version that
+/// kept one server.
+fn parse(text: &str) -> Option<(SavedFile, bool)> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let token = |entry: &Value| {
+        entry
             .get("token")
-            .and_then(|token| token.as_str())
-            .map(str::to_owned),
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let mut file = SavedFile::default();
+    if let Some(origin) = value.get("origin").and_then(Value::as_str) {
+        file.insert(ServerKey(origin.to_owned()), token(&value));
+        return Some((file, true));
+    }
+    for entry in value.get("servers")?.as_array()? {
+        if let Some(origin) = entry.get("origin").and_then(Value::as_str) {
+            file.insert(ServerKey(origin.to_owned()), token(entry));
+        }
+    }
+    if let Some(active) = value.get("active").and_then(Value::as_str) {
+        file.activate(&ServerKey(active.to_owned()));
+    }
+    Some((file, false))
+}
+
+fn format(file: &SavedFile) -> String {
+    let servers: Vec<Value> = file
+        .iter()
+        .map(|(key, token)| match token {
+            Some(token) => json!({ "origin": key.origin(), "token": token }),
+            None => json!({ "origin": key.origin() }),
+        })
+        .collect();
+    json!({
+        "servers": servers,
+        "active": file.active_key().map(ServerKey::origin),
     })
+    .to_string()
 }
 
-fn write_file(origin: &str) -> std::io::Result<()> {
+fn read_file() -> Option<(SavedFile, bool)> {
+    parse(&fs::read_to_string(path()?).ok()?)
+}
+
+fn write_file(file: &SavedFile) -> std::io::Result<()> {
     let path = path().ok_or_else(|| std::io::Error::other("HOME is not set"))?;
-    write_private(&path, &json!({ "origin": origin }).to_string())
+    write_private(&path, &format(file))
 }
 
-/// What loading found, and whether `server.json` should lose its token.
+/// The saved servers tern can connect to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// In the order they were added.
+    pub endpoints: Vec<Endpoint>,
+    /// The origin of the server the window showed last.
+    pub active: Option<String>,
+    /// Why the store would not give a token. Those servers have to be paired
+    /// again.
+    pub error: Option<StoreError>,
+}
+
+/// What loading found, and what `server.json` should hold now, if that
+/// changed.
 #[derive(Debug, PartialEq, Eq)]
 struct Loaded {
-    endpoint: Result<Option<Endpoint>, StoreError>,
-    /// The token moved into the store, so the file no longer needs it.
-    strip_token: bool,
+    saved: Saved,
+    rewrite: Option<SavedFile>,
 }
 
-/// Reads the saved server from what the file holds and what `store` keeps,
-/// moving a token the file still holds into `store`.
-fn load_from(file: Option<SavedFile>, store: &impl TokenStore) -> Loaded {
-    let Some(SavedFile { origin, token }) = file else {
-        return Loaded {
-            endpoint: Ok(None),
-            strip_token: false,
-        };
+/// Reads the saved servers from what the file holds and what `store` keeps,
+/// moving tokens the file still holds into `store`. `old_format` marks a file
+/// from a version that kept one server, which is written again as a list.
+fn load_from(file: SavedFile, old_format: bool, store: &impl TokenStore) -> Loaded {
+    let mut saved = Saved {
+        active: file.active_key().map(|key| key.origin().to_owned()),
+        ..Saved::default()
     };
-    match token {
-        // The file only holds a token tern wrote before it used the store, so
-        // it is at least as new as the stored one. If the store refuses it,
-        // the file keeps it and the next launch tries again.
-        Some(token) => Loaded {
-            strip_token: store.set(&origin, &token).is_ok(),
-            endpoint: Ok(Some(Endpoint {
-                origin,
-                bearer_token: token,
-            })),
-        },
-        None => Loaded {
-            endpoint: store.get(&origin).map(|token| {
-                token.map(|bearer_token| Endpoint {
+    let mut moved = false;
+    let kept = file.map(|key, token| {
+        let origin = key.origin().to_owned();
+        match token {
+            // The file only holds a token tern wrote before it used the
+            // store, so it is at least as new as the stored one. If the store
+            // refuses it, the file keeps it and the next launch tries again.
+            Some(token) => {
+                let taken = store.set(&origin, token).is_ok();
+                moved |= taken;
+                saved.endpoints.push(Endpoint {
                     origin,
-                    bearer_token,
-                })
-            }),
-            strip_token: false,
-        },
+                    bearer_token: token.clone(),
+                });
+                (!taken).then(|| token.clone())
+            }
+            None => {
+                match store.get(&origin) {
+                    Ok(Some(bearer_token)) => saved.endpoints.push(Endpoint {
+                        origin,
+                        bearer_token,
+                    }),
+                    // Without a token the server has to be paired again. It
+                    // stays in the file, which pairing it again reuses.
+                    Ok(None) => {}
+                    Err(error) => saved.error = Some(error),
+                }
+                None
+            }
+        }
+    });
+    Loaded {
+        saved,
+        rewrite: (old_format || moved).then_some(kept),
     }
 }
 
-/// The saved server, or `None` when there is none. An error means the store
-/// would not give its token, so the server has to be paired again.
-pub fn load() -> Result<Option<Endpoint>, StoreError> {
-    let loaded = load_from(read_file(), &store());
-    if loaded.strip_token
-        && let Ok(Some(endpoint)) = &loaded.endpoint
+/// The saved servers. A server whose token is missing is left out, so it has
+/// to be paired again.
+pub fn load() -> Saved {
+    let Some((file, old_format)) = read_file() else {
+        return Saved::default();
+    };
+    let loaded = load_from(file, old_format, &store());
+    if let Some(file) = &loaded.rewrite {
+        // If this fails the file keeps its old form, and the next launch
+        // moves it again.
+        let _ = write_file(file);
+    }
+    loaded.saved
+}
+
+/// The file with `origin` added, or kept in its place if it is there, and
+/// made the active server.
+fn with_server(mut file: SavedFile, origin: &str) -> SavedFile {
+    let key = ServerKey(origin.to_owned());
+    // Its token is in the store now.
+    file.insert(key.clone(), None);
+    file.activate(&key);
+    file
+}
+
+/// Saves a server just paired with, as the active one.
+pub fn add(endpoint: &Endpoint) -> std::io::Result<()> {
+    store().set(&endpoint.origin, &endpoint.bearer_token)?;
+    let file = read_file().map(|(file, _)| file).unwrap_or_default();
+    write_file(&with_server(file, &endpoint.origin))
+}
+
+/// Remembers which server the window shows.
+pub fn set_active(origin: &str) {
+    if let Some((mut file, _)) = read_file()
+        && file.activate(&ServerKey(origin.to_owned()))
     {
-        // If this fails the file keeps the token, and the next launch moves
-        // it again.
-        let _ = write_file(&endpoint.origin);
+        let _ = write_file(&file);
     }
-    loaded.endpoint
 }
 
-pub fn save(endpoint: &Endpoint) -> std::io::Result<()> {
-    let store = store();
-    // A server paired before keeps no token behind.
-    if let Some(old) = read_file()
-        && old.origin != endpoint.origin
+/// Forgets the server at `origin` and its token.
+pub fn remove(origin: &str) {
+    // A token the store would not delete is useless without the file.
+    let _ = store().delete(origin);
+    if let Some((mut file, _)) = read_file()
+        && file.remove(&ServerKey(origin.to_owned())).is_some()
     {
-        let _ = store.delete(&old.origin);
-    }
-    store.set(&endpoint.origin, &endpoint.bearer_token)?;
-    write_file(&endpoint.origin)
-}
-
-/// Forgets the saved server if it holds `token`, so a refused token from
-/// `TERN_TOKEN` leaves a saved one alone.
-pub fn forget_token(token: &str) {
-    if load().is_ok_and(|saved| saved.is_some_and(|saved| saved.bearer_token == token)) {
-        forget();
+        let _ = write_file(&file);
     }
 }
 
-pub fn forget() {
-    if let Some(file) = read_file() {
-        // A token the store would not delete is useless without the file.
-        let _ = store().delete(&file.origin);
-    }
-    if let Some(path) = path() {
-        // Nothing saved is as good as forgotten.
-        let _ = fs::remove_file(path);
+/// Forgets the server at `origin` if it is saved with `token`, so a refused
+/// token from `TERN_TOKEN` leaves a saved one alone.
+pub fn remove_if_token(origin: &str, token: &str) {
+    let saved = load();
+    if saved
+        .endpoints
+        .iter()
+        .any(|endpoint| endpoint.origin == origin && endpoint.bearer_token == token)
+    {
+        remove(origin);
     }
 }
 
@@ -291,12 +389,14 @@ mod tests {
     }
 
     impl MemoryStore {
-        fn holding(origin: &str, token: &str) -> Self {
+        fn holding(entries: &[(&str, &str)]) -> Self {
             let store = Self::default();
-            store
-                .tokens
-                .borrow_mut()
-                .insert(origin.to_owned(), token.to_owned());
+            for (origin, token) in entries {
+                store
+                    .tokens
+                    .borrow_mut()
+                    .insert((*origin).to_owned(), (*token).to_owned());
+            }
             store
         }
 
@@ -337,78 +437,117 @@ mod tests {
         }
     }
 
-    const ORIGIN: &str = "ws://127.0.0.1:3773";
+    const A: &str = "ws://127.0.0.1:3773";
+    const B: &str = "ws://127.0.0.1:4317";
 
-    fn file(token: Option<&str>) -> Option<SavedFile> {
-        Some(SavedFile {
-            origin: ORIGIN.to_owned(),
-            token: token.map(str::to_owned),
-        })
-    }
-
-    fn endpoint(token: &str) -> Result<Option<Endpoint>, StoreError> {
-        Ok(Some(Endpoint {
-            origin: ORIGIN.to_owned(),
+    fn endpoint(origin: &str, token: &str) -> Endpoint {
+        Endpoint {
+            origin: origin.to_owned(),
             bearer_token: token.to_owned(),
-        }))
+        }
+    }
+
+    fn load(text: &str, store: &MemoryStore) -> Loaded {
+        let (file, old_format) = parse(text).expect("a file tern can read");
+        load_from(file, old_format, store)
+    }
+
+    fn origins(file: &SavedFile) -> Vec<(&str, Option<&str>)> {
+        file.iter()
+            .map(|(key, token)| (key.origin(), token.as_deref()))
+            .collect()
     }
 
     #[test]
-    fn nothing_saved_loads_nothing() {
-        let store = MemoryStore::holding(ORIGIN, "stray");
-        let loaded = load_from(None, &store);
-        assert_eq!(loaded.endpoint, Ok(None));
-        assert!(!loaded.strip_token);
-        assert_eq!(store.token(ORIGIN).as_deref(), Some("stray"));
+    fn one_saved_server_becomes_a_list_of_one_without_pairing_again() {
+        let store = MemoryStore::holding(&[(A, "stored")]);
+        let loaded = load(&format!(r#"{{"origin":"{A}"}}"#), &store);
+        assert_eq!(loaded.saved.endpoints, [endpoint(A, "stored")]);
+        assert_eq!(loaded.saved.active.as_deref(), Some(A));
+        let rewrite = loaded.rewrite.expect("written again as a list");
+        assert_eq!(origins(&rewrite), [(A, None)]);
+        assert_eq!(rewrite.active_key().map(ServerKey::origin), Some(A));
+        // The new form reads back as the same list.
+        let again = load(&format(&rewrite), &store);
+        assert_eq!(again.saved.endpoints, [endpoint(A, "stored")]);
+        assert_eq!(again.rewrite, None);
     }
 
     #[test]
-    fn a_token_in_the_file_moves_into_the_store() {
+    fn a_token_in_an_old_file_moves_into_the_store() {
         let store = MemoryStore::default();
-        let loaded = load_from(file(Some("old")), &store);
-        assert_eq!(loaded.endpoint, endpoint("old"));
-        assert!(loaded.strip_token);
-        assert_eq!(store.token(ORIGIN).as_deref(), Some("old"));
+        let loaded = load(&format!(r#"{{"origin":"{A}","token":"old"}}"#), &store);
+        assert_eq!(loaded.saved.endpoints, [endpoint(A, "old")]);
+        assert_eq!(store.token(A).as_deref(), Some("old"));
+        assert_eq!(origins(&loaded.rewrite.unwrap()), [(A, None)]);
     }
 
     #[test]
     fn a_token_in_the_file_replaces_the_stored_one() {
-        let store = MemoryStore::holding(ORIGIN, "stored");
-        let loaded = load_from(file(Some("file")), &store);
-        assert_eq!(loaded.endpoint, endpoint("file"));
-        assert!(loaded.strip_token);
-        assert_eq!(store.token(ORIGIN).as_deref(), Some("file"));
+        let store = MemoryStore::holding(&[(A, "stored")]);
+        let loaded = load(&format!(r#"{{"origin":"{A}","token":"file"}}"#), &store);
+        assert_eq!(loaded.saved.endpoints, [endpoint(A, "file")]);
+        assert_eq!(store.token(A).as_deref(), Some("file"));
     }
 
     #[test]
     fn a_locked_store_leaves_the_token_in_the_file_and_stays_connected() {
         let store = MemoryStore::default().locked();
-        let loaded = load_from(file(Some("old")), &store);
-        assert_eq!(loaded.endpoint, endpoint("old"));
-        assert!(!loaded.strip_token);
+        let loaded = load(&format!(r#"{{"origin":"{A}","token":"old"}}"#), &store);
+        assert_eq!(loaded.saved.endpoints, [endpoint(A, "old")]);
+        assert_eq!(loaded.saved.error, None);
+        // Still a list now, with the token kept for the next launch to move.
+        assert_eq!(origins(&loaded.rewrite.unwrap()), [(A, Some("old"))]);
     }
 
     #[test]
-    fn a_migrated_file_reads_the_token_from_the_store() {
-        let store = MemoryStore::holding(ORIGIN, "stored");
-        let loaded = load_from(file(None), &store);
-        assert_eq!(loaded.endpoint, endpoint("stored"));
-        assert!(!loaded.strip_token);
+    fn each_server_reads_its_own_token() {
+        let store = MemoryStore::holding(&[(A, "token a"), (B, "token b")]);
+        let text =
+            format!(r#"{{"servers":[{{"origin":"{A}"}},{{"origin":"{B}"}}],"active":"{B}"}}"#);
+        let loaded = load(&text, &store);
+        assert_eq!(
+            loaded.saved.endpoints,
+            [endpoint(A, "token a"), endpoint(B, "token b")]
+        );
+        assert_eq!(loaded.saved.active.as_deref(), Some(B));
+        assert_eq!(loaded.rewrite, None);
     }
 
     #[test]
-    fn a_token_missing_from_the_store_asks_for_pairing() {
-        let store = MemoryStore::holding("ws://elsewhere:3773", "other");
-        let loaded = load_from(file(None), &store);
-        assert_eq!(loaded.endpoint, Ok(None));
-        assert!(!loaded.strip_token);
+    fn a_server_missing_its_token_is_left_out_but_kept_in_the_file() {
+        let store = MemoryStore::holding(&[(B, "token b")]);
+        let text = format!(r#"{{"servers":[{{"origin":"{A}"}},{{"origin":"{B}"}}]}}"#);
+        let loaded = load(&text, &store);
+        assert_eq!(loaded.saved.endpoints, [endpoint(B, "token b")]);
+        assert_eq!(loaded.saved.error, None);
+        assert_eq!(loaded.rewrite, None);
     }
 
     #[test]
-    fn a_locked_store_with_a_migrated_file_reports_why() {
-        let store = MemoryStore::holding(ORIGIN, "stored").locked();
-        let loaded = load_from(file(None), &store);
-        assert_eq!(loaded.endpoint, Err(StoreError("locked".to_owned())));
-        assert!(!loaded.strip_token);
+    fn a_locked_store_reports_why() {
+        let store = MemoryStore::holding(&[(A, "stored")]).locked();
+        let loaded = load(&format!(r#"{{"servers":[{{"origin":"{A}"}}]}}"#), &store);
+        assert!(loaded.saved.endpoints.is_empty());
+        assert_eq!(loaded.saved.error, Some(StoreError("locked".to_owned())));
+    }
+
+    #[test]
+    fn an_added_server_goes_last_and_becomes_active() {
+        let (file, _) = parse(&format!(r#"{{"origin":"{A}"}}"#)).unwrap();
+        let file = with_server(file, B);
+        assert_eq!(origins(&file), [(A, None), (B, None)]);
+        assert_eq!(file.active_key().map(ServerKey::origin), Some(B));
+    }
+
+    #[test]
+    fn a_server_paired_again_keeps_its_place_and_drops_an_old_token() {
+        let text = format!(
+            r#"{{"servers":[{{"origin":"{A}","token":"old"}},{{"origin":"{B}"}}],"active":"{B}"}}"#
+        );
+        let (file, _) = parse(&text).unwrap();
+        let file = with_server(file, A);
+        assert_eq!(origins(&file), [(A, None), (B, None)]);
+        assert_eq!(file.active_key().map(ServerKey::origin), Some(A));
     }
 }
