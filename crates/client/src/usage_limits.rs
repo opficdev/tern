@@ -60,9 +60,10 @@ pub enum LimitsState<'a> {
 }
 
 /// The providers that can get an item, in the server's order: those that
-/// can run here and either reported limits or are signed out. An account
-/// without limits, such as one on an API key, gets none unless it has a usage
-/// page of its own to link to. An instance the server lists twice gets one.
+/// are connected, meaning they can run here and are not signed out, and that
+/// have limits to show. An account without limits, such as one on an API key,
+/// gets none unless it has a usage page of its own to link to. An instance the
+/// server lists twice gets one.
 pub fn providers(providers: &[ServerProvider]) -> Vec<ProviderLimits<'_>> {
     let mut seen = Vec::new();
     providers
@@ -78,11 +79,10 @@ pub fn providers(providers: &[ServerProvider]) -> Vec<ProviderLimits<'_>> {
                 .as_ref()
                 .is_some_and(|auth| auth.status == AuthStatus::Unauthenticated);
             let limits = provider.usage_limits.as_ref();
-            let state = if signed_out {
-                LimitsState::SignedOut
-            } else {
-                state(limits?)?
-            };
+            if signed_out {
+                return None;
+            }
+            let state = state(limits?)?;
             Some(ProviderLimits {
                 instance_id: &provider.instance_id,
                 driver: provider.driver.as_deref(),
@@ -207,9 +207,8 @@ pub fn scoped_alert<'a>(windows: &[&'a UsageWindow]) -> Option<&'a UsageWindow> 
     }))
 }
 
-/// Which providers the user chose to show in the status bar or to hide
-/// from it, by instance id. One the user did not choose for shows when it is
-/// set up.
+/// Which providers the user hid from the status bar, or showed again, by
+/// instance id. Every connected provider shows unless the user hid it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderChoices {
     shown: Vec<String>,
@@ -244,14 +243,7 @@ impl ProviderChoices {
 
     /// Whether `item` shows in the bar.
     pub fn is_visible(&self, item: &ProviderLimits) -> bool {
-        let chose = |list: &[String]| list.iter().any(|id| id == item.instance_id);
-        if chose(&self.hidden) {
-            false
-        } else if chose(&self.shown) {
-            true
-        } else {
-            item.is_set_up()
-        }
+        !self.hidden.iter().any(|id| id == item.instance_id)
     }
 
     /// Shows or hides `instance` from now on, whatever its state.
@@ -689,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn only_providers_with_limits_or_signed_out_get_an_item() {
+    fn only_connected_providers_with_limits_get_an_item() {
         let with = provider(json!({
             "usageLimits": { "checkedAt": "2026-11-30T03:00:00Z", "windows": [
                 { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 95 },
@@ -705,12 +697,11 @@ mod tests {
             "checkedAt": "2026-11-30T03:00:00Z", "windows": [] } }));
         let list = [with, without, signed_out, disabled];
         let shown = providers(&list);
-        assert_eq!(shown.len(), 2);
+        assert_eq!(shown.len(), 1);
         let LimitsState::Windows(windows) = &shown[0].state else {
             panic!("expected windows, got {:?}", shown[0].state);
         };
         assert_eq!(ids(windows), ["five_hour", "seven_day"]);
-        assert_eq!(shown[1].state, LimitsState::SignedOut);
     }
 
     #[test]
@@ -767,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn providers_show_when_set_up_unless_the_user_chose() {
+    fn connected_providers_show_unless_the_user_hid_them() {
         let needs_access = provider(json!({ "instanceId": "cursor", "usageLimits": {
             "checkedAt": "2026-11-30T03:00:00Z", "windows": [], "needsUsageAccess": true } }));
         let unavailable = provider(json!({ "instanceId": "opencode", "usageLimits": {
@@ -780,15 +771,19 @@ mod tests {
             unavailable,
         ];
         let mut choices = ProviderChoices::default();
-        // Those not signed in, or not yet allowed to be read, stay out.
-        assert_eq!(visible(&list, &choices), ["claudeAgent", "opencode"]);
+        // One signed out is not connected, so it never shows, even when chosen.
+        assert_eq!(
+            visible(&list, &choices),
+            ["claudeAgent", "cursor", "opencode"]
+        );
         choices.set("grok", true);
         choices.set("claudeAgent", false);
-        assert_eq!(visible(&list, &choices), ["grok", "opencode"]);
-        // A choice holds whatever state the provider is in later.
-        let list = [reporting("grok"), signed_out("claudeAgent")];
+        assert_eq!(visible(&list, &choices), ["cursor", "opencode"]);
+        // A hidden provider stays hidden whatever state it is in later, and
+        // one that signs out leaves the bar.
+        let list = [reporting("grok"), reporting("claudeAgent")];
         assert_eq!(visible(&list, &choices), ["grok"]);
-        choices.set("grok", false);
+        let list = [signed_out("grok"), reporting("claudeAgent")];
         choices.set("claudeAgent", true);
         assert_eq!(visible(&list, &choices), ["claudeAgent"]);
     }
