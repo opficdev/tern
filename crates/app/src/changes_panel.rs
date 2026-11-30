@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -19,6 +18,7 @@ use tern_protocol::diff::TurnDiff;
 use tern_protocol::ids::ThreadId;
 
 use crate::l10n::t;
+use crate::look::{self, Lucide};
 
 /// How tall a changed file's row is, and the most rows the list shows
 /// before it scrolls.
@@ -249,13 +249,10 @@ impl ChangesPanel {
                     .child((t(cx).files_changed)(patch.files().len() as u64))
                     .child(counts(patch.additions(), patch.deletions(), cx))
             });
-        h_flex()
-            .flex_none()
+        // The picker's own padding lines its text up with the rows below.
+        look::panel_header(cx)
+            .pl_1()
             .gap_2()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(picker)
@@ -347,20 +344,19 @@ impl Render for ChangesPanel {
         let theme = cx.theme().clone();
         let t = t(cx);
         let body = match &self.load {
-            Load::Nothing => self.render_note(t.no_changes_yet, theme.muted_foreground),
-            Load::Loading => h_flex()
-                .p_3()
-                .gap_2()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(Spinner::new().small())
-                .child(t.loading_changes)
-                .into_any_element(),
+            Load::Nothing => look::empty_state(
+                Lucide::FileDiff,
+                t.no_changes_yet,
+                Some(t.no_changes_yet_hint.into()),
+                cx,
+            )
+            .into_any_element(),
+            Load::Loading => look::loading_state(t.loading_changes, cx).into_any_element(),
             Load::Failed(error) => {
                 self.render_note((t.could_not_load_changes)(error), theme.danger)
             }
             Load::Loaded(patch) if patch.files().is_empty() => {
-                self.render_note(t.nothing_changed, theme.muted_foreground)
+                look::empty_state(Lucide::FileDiff, t.nothing_changed, None, cx).into_any_element()
             }
             Load::Loaded(patch) => {
                 let patch = patch.clone();

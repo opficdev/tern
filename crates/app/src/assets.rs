@@ -13,6 +13,7 @@ gpui_kit::assets::icon_assets!(
         CircleSlash,
         CloudUpload,
         Container,
+        FileDiff,
         FolderGit,
         FolderGit2,
         FolderPlus,

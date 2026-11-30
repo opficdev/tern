@@ -305,14 +305,7 @@ impl DockerPanel {
         let t = t(cx);
         Some(match &self.status {
             CliStatus::Ready(_) => return None,
-            CliStatus::Looking => h_flex()
-                .p_4()
-                .gap_2()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(Spinner::new().small())
-                .child(t.docker_looking)
-                .into_any_element(),
+            CliStatus::Looking => look::loading_state(t.docker_looking, cx).into_any_element(),
             CliStatus::NotFound => {
                 let buttons = vec![
                     Button::new("docker-choose-cli")

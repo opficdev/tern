@@ -21,6 +21,7 @@ use tern_protocol::pull_request::{
 
 use crate::changes_panel;
 use crate::l10n::{Strings, t};
+use crate::look;
 
 /// What the panel asks of the workspace.
 pub enum PullRequestEvent {
@@ -121,32 +122,22 @@ impl PullRequestPanel {
 
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = t(cx);
-        let muted = cx.theme().muted_foreground;
-        v_flex()
-            .p_4()
-            .gap_2()
-            .items_start()
-            .child(
-                Icon::empty()
-                    .path(state_icon(DisplayState::Open))
-                    .size_5()
-                    .text_color(muted),
-            )
-            .child(div().text_sm().font_semibold().child(t.no_pull_request))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(t.no_pull_request_body),
-            )
-            .child(
+        look::empty_state(
+            Icon::empty().path(state_icon(DisplayState::Open)),
+            t.no_pull_request,
+            Some(t.no_pull_request_body.into()),
+            cx,
+        )
+        .child(
+            div().pt_1().child(
                 Button::new("check-out-pull-request")
                     .small()
                     .outline()
                     .label(t.checkout_pull_request)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PullRequestEvent::CheckOut))),
-            )
-            .into_any_element()
+            ),
+        )
+        .into_any_element()
     }
 
     fn render_header(&self, shown: &Shown, cx: &mut Context<Self>) -> impl IntoElement {

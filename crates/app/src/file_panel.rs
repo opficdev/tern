@@ -106,20 +106,19 @@ impl FilePanel {
         v_flex()
             .size_full()
             .child(
-                div()
-                    .flex_none()
-                    .px_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_xs()
-                    .truncate()
-                    .text_color(theme.muted_foreground)
-                    .child(if detail.is_empty() {
-                        self.path.to_string()
-                    } else {
-                        format!("{}, {detail}", self.path)
-                    }),
+                crate::look::panel_header(cx).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(if detail.is_empty() {
+                            self.path.to_string()
+                        } else {
+                            format!("{}, {detail}", self.path)
+                        }),
+                ),
             )
             .child(
                 div().flex_1().min_h_0().child(

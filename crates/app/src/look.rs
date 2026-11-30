@@ -3,6 +3,7 @@
 //! in `crates/app/themes/tern.json`.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -54,6 +55,41 @@ pub fn row_icon_button(
     tooltip: impl Into<SharedString>,
 ) -> Button {
     Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
+}
+
+/// The row along the top of a right panel tab, under the tab strip: one
+/// line, 40px high, with a border under it. What the tab already names,
+/// such as a device's or a file's name, stays out of it.
+pub fn panel_header(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(px(PANEL_HEADER_HEIGHT))
+        .px_3()
+        .gap_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+/// The height of [`panel_header`].
+pub const PANEL_HEADER_HEIGHT: f32 = 40.;
+
+/// What a screen shows while it loads: a spinner and a line, centered as
+/// [`empty_state`] is.
+pub fn loading_state(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .px_6()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(Spinner::new().small())
+        .child(text.into())
 }
 
 /// What a screen shows when it has nothing yet: an icon, a line saying so,
