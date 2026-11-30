@@ -402,6 +402,37 @@ pub struct ProviderTurn {
     pub run_attempt_id: Option<RunAttemptId>,
     /// Such as `running` or `completed`.
     pub status: String,
+    /// How full the model's context was after this turn, when the provider
+    /// reports it.
+    #[serde(default)]
+    pub token_usage: Option<TokenUsage>,
+}
+
+/// A provider's report of how much of the model's context a conversation
+/// holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenUsage {
+    pub used_tokens: u64,
+    /// The context window, when known.
+    #[serde(default)]
+    pub max_tokens: Option<u64>,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub cached_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub reasoning_output_tokens: Option<u64>,
+    /// The tokens at which the provider compacts the context by itself.
+    #[serde(default)]
+    pub auto_compact_threshold: Option<u64>,
+    /// ISO 8601: when the provider's prompt cache for it runs out.
+    #[serde(default)]
+    pub prompt_cache_expires_at: Option<String>,
+    /// ISO 8601.
+    pub updated_at: String,
 }
 
 /// One turn: the work a user message starts.
@@ -718,6 +749,12 @@ pub struct TurnItem {
     /// ISO 8601: when the item last changed.
     #[serde(default)]
     pub updated_at: Option<String>,
+    /// ISO 8601: when the item finished.
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    /// The provider thread the item came from, when known.
+    #[serde(default)]
+    pub provider_thread_id: Option<ProviderThreadId>,
     #[serde(flatten)]
     pub content: TurnItemContent,
 }
@@ -853,9 +890,13 @@ pub enum TurnItemContent {
     Notification {
         summary: String,
     },
+    #[serde(rename_all = "camelCase")]
     Compaction {
         #[serde(default)]
         summary: Option<String>,
+        /// The tokens the context held after compacting.
+        #[serde(default)]
+        after_token_count: Option<u64>,
     },
     ThreadCreated,
     /// A snapshot of the workspace, which the conversation does not show.

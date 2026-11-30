@@ -381,7 +381,7 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
             Tone::Error,
         ),
         TurnItemContent::Notification { summary } => (summary.clone(), None, Tone::Info),
-        TurnItemContent::Compaction { summary } => (
+        TurnItemContent::Compaction { summary, .. } => (
             named(say("Compacted context", "컨텍스트 압축")),
             summary.as_deref().map(Detail::Text),
             Tone::Info,

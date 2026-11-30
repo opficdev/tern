@@ -1,4 +1,11 @@
-//! The composer: sending, stopping, images, drafts, and the suggested prompt.
+//! The composer: sending, stopping, images, drafts, the suggested prompt,
+//! and the context meter.
+
+use std::time::Duration;
+
+use gpui_kit::component::hover_card::HoverCard;
+use gpui_kit::component::progress::ProgressCircle;
+use tern_client::context::{self, ContextUsage, Part};
 
 use super::*;
 
@@ -271,6 +278,7 @@ impl ThreadView {
                             menus::composer_menu(menu, selected, cx)
                         })
                     }))
+                    .children(self.render_context_meter(cx))
                     .child(
                         Button::new("attach")
                             .ghost()
@@ -288,4 +296,174 @@ impl ThreadView {
                     ),
             )
     }
+
+    /// The ring that shows how full the model's context is, with the parts
+    /// it is made of on hover. Hidden while the provider reports nothing.
+    fn render_context_meter(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let usage = self.context_usage()?;
+        let t = t(cx);
+        let theme = cx.theme();
+        let color = if usage.is_critical() {
+            theme.warning
+        } else {
+            theme.muted_foreground
+        };
+        let used = context::format_tokens(usage.used);
+        let window = context::format_tokens(usage.window);
+        let label = (t.context_label)(&used, &window, usage.rounded_percent());
+        let ring = div().p_1().child(
+            ProgressCircle::new("context-ring")
+                .color(color)
+                .value(usage.percent() as f32)
+                .accessibility_label(label)
+                .size_4(),
+        );
+        Some(
+            HoverCard::new("context-usage")
+                .anchor(Anchor::BottomRight)
+                .open_delay(Duration::from_millis(150))
+                .trigger(ring)
+                .content(move |_, _, cx| {
+                    context_details(&usage, &used, &window, cx).into_any_element()
+                }),
+        )
+    }
+
+    /// The thread's context usage, or in a debug build the one
+    /// `TERN_CONTEXT_PERCENT` asks for, such as `75`, so the meter can be
+    /// seen without spending a provider's tokens. The figure goes through
+    /// the same reading as a real provider report.
+    fn context_usage(&self) -> Option<ContextUsage> {
+        #[cfg(debug_assertions)]
+        if self.open.is_some()
+            && let Some(percent) = std::env::var("TERN_CONTEXT_PERCENT")
+                .ok()
+                .and_then(|percent| percent.parse::<u64>().ok())
+        {
+            let window = 200_000;
+            let used = window * percent / 100;
+            let expires = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(3);
+            return ContextUsage::from_report(&tern_protocol::thread::TokenUsage {
+                used_tokens: used,
+                max_tokens: Some(window),
+                input_tokens: Some(used * 97 / 100),
+                cached_input_tokens: Some(used * 80 / 100),
+                output_tokens: Some(used * 3 / 100),
+                reasoning_output_tokens: Some(used / 100),
+                auto_compact_threshold: Some(window * 4 / 5),
+                prompt_cache_expires_at: Some(expires.to_string()),
+                updated_at: jiff::Timestamp::now().to_string(),
+            });
+        }
+        self.thread.context_usage()
+    }
+}
+
+/// The card the context ring opens: the total, a bar, the parts, and what
+/// the provider said about compaction and its cache.
+fn context_details(usage: &ContextUsage, used: &str, window: &str, cx: &App) -> impl IntoElement {
+    let t = t(cx);
+    let theme = cx.theme();
+    let color = if usage.is_critical() {
+        theme.warning
+    } else {
+        theme.foreground
+    };
+    let percent = usage.percent() as f32 / 100.;
+    let bar = div()
+        .relative()
+        .h(px(6.))
+        .w_full()
+        .rounded_full()
+        .bg(color.opacity(0.2))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h_full()
+                .w(relative(percent))
+                .rounded_full()
+                .bg(color),
+        )
+        .when_some(usage.auto_compact_at, |bar, at| {
+            bar.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .h_full()
+                    .w(px(2.))
+                    .left(relative(usage.share(at) as f32 / 100.))
+                    .bg(theme.muted_foreground),
+            )
+        });
+    let row = |name: &'static str, value: String| {
+        h_flex()
+            .justify_between()
+            .gap_2()
+            .text_xs()
+            .child(name)
+            .child(div().text_color(theme.muted_foreground).child(value))
+    };
+    let note = |text: String| {
+        div()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(text)
+    };
+    let parts = usage.parts.iter().map(|(part, tokens)| {
+        let name = match part {
+            Part::Input => t.context_input,
+            Part::CachedInput => t.context_cached_input,
+            Part::Output => t.context_output,
+            Part::Reasoning => t.context_reasoning,
+        };
+        row(name, format_share(usage.share(*tokens)))
+    });
+    let cache = usage
+        .cache_minutes_left(jiff::Timestamp::now())
+        .map(|minutes| match minutes {
+            0 => t.context_cache_expired.to_owned(),
+            minutes => (t.context_cache_expires)(minutes),
+        });
+    let notes: Vec<String> = [
+        usage
+            .auto_compact_at
+            .map(|at| (t.context_auto_compacts)(usage.share(at).round() as u32)),
+        cache,
+        usage
+            .compacted
+            .then(|| t.context_after_compaction.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    v_flex()
+        .w(px(288.))
+        .gap_3()
+        .child(
+            h_flex()
+                .justify_between()
+                .gap_2()
+                .text_sm()
+                .child(div().font_medium().child(t.context))
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{used} / {window}")),
+                ),
+        )
+        .child(bar)
+        .when(!usage.parts.is_empty(), |card| {
+            card.child(v_flex().gap_1().children(parts))
+        })
+        .when(!notes.is_empty(), |card| {
+            card.child(v_flex().gap_1().children(notes.into_iter().map(note)))
+        })
+}
+
+/// A share of the window: "22.5%", or "40%" when whole.
+fn format_share(percent: f64) -> String {
+    let shown = format!("{percent:.1}");
+    format!("{}%", shown.strip_suffix(".0").unwrap_or(&shown))
 }

@@ -7,6 +7,7 @@ pub mod archive;
 pub mod attachments;
 pub mod command;
 mod connection;
+pub mod context;
 pub mod device;
 pub mod drafts;
 pub mod file_links;

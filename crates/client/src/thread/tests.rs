@@ -358,6 +358,7 @@ fn running_with_queue(turns: TurnCapabilities) -> Thread {
         ordinal: 1,
         run_attempt_id: Some(attempt),
         status: "running".into(),
+        token_usage: None,
     }];
     thread
 }

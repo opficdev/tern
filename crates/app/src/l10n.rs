@@ -266,6 +266,18 @@ pub struct Strings {
     pub choose_a_model: &'static str,
     pub plan_tooltip: &'static str,
 
+    // The context meter.
+    pub context: &'static str,
+    pub context_label: fn(&str, &str, u32) -> String,
+    pub context_input: &'static str,
+    pub context_cached_input: &'static str,
+    pub context_output: &'static str,
+    pub context_reasoning: &'static str,
+    pub context_auto_compacts: fn(u32) -> String,
+    pub context_cache_expires: fn(i64) -> String,
+    pub context_cache_expired: &'static str,
+    pub context_after_compaction: &'static str,
+
     // The queue.
     pub edit_queued_message: &'static str,
     pub queued_paused: &'static str,
@@ -567,6 +579,18 @@ pub static EN: Strings = Strings {
     model: "Model",
     choose_a_model: "Choose a model",
     plan_tooltip: "Plan before acting",
+    context: "Context",
+    context_label: |used, window, percent| {
+        format!("Context {used} of {window} tokens, {percent}% used")
+    },
+    context_input: "Input",
+    context_cached_input: "Cached input",
+    context_output: "Output",
+    context_reasoning: "Reasoning",
+    context_auto_compacts: |percent| format!("Auto-compacts at {percent}%"),
+    context_cache_expires: |minutes| format!("Cache expires in {}", duration_en(minutes)),
+    context_cache_expired: "Cache expired",
+    context_after_compaction: "Measured after the last compaction.",
 
     edit_queued_message: "Edit queued message",
     queued_paused: "Queued, paused after the stop",
@@ -880,6 +904,18 @@ pub static KO: Strings = Strings {
     model: "모델",
     choose_a_model: "모델 선택",
     plan_tooltip: "실행 전에 계획 세우기",
+    context: "컨텍스트",
+    context_label: |used, window, percent| {
+        format!("컨텍스트 {window} 토큰 중 {used} 사용, {percent}%")
+    },
+    context_input: "입력",
+    context_cached_input: "캐시된 입력",
+    context_output: "출력",
+    context_reasoning: "추론",
+    context_auto_compacts: |percent| format!("{percent}%에서 자동 압축"),
+    context_cache_expires: |minutes| format!("캐시 {} 후 만료", duration_ko(minutes)),
+    context_cache_expired: "캐시 만료됨",
+    context_after_compaction: "마지막 압축 직후에 잰 값이에요.",
 
     edit_queued_message: "대기 중인 메시지 편집",
     queued_paused: "대기 중, 중지 후 멈춤",
@@ -967,3 +1003,21 @@ pub static KO: Strings = Strings {
     input_needed: "입력 필요",
     thread_failed: "스레드 실패",
 };
+
+/// Minutes as "3m", or "1h 5m" from an hour on.
+fn duration_en(minutes: i64) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
+}
+
+/// Minutes as "3분", or "1시간 5분" from an hour on.
+fn duration_ko(minutes: i64) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}분"),
+        (hours, 0) => format!("{hours}시간"),
+        (hours, minutes) => format!("{hours}시간 {minutes}분"),
+    }
+}
