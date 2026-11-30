@@ -1,8 +1,8 @@
 //! Changes to the projects a server keeps.
 //!
-//! Ported from `ProjectMutation` and `ProjectSearchEntries*` in
-//! `upstream/packages/contracts/src/project.ts`. Only the mutations and
-//! fields tern sends are here.
+//! Ported from `ProjectMutation`, `ProjectSearchEntries*` and
+//! `ProjectSearchContents*` in `upstream/packages/contracts/src/project.ts`.
+//! Only the mutations and fields tern sends are here.
 
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +75,67 @@ pub enum EntryKind {
     File,
     Directory,
 }
+
+/// Takes a [`SearchContentsInput`] and returns a [`SearchContentsResult`].
+pub const SEARCH_CONTENTS: &str = "projects.searchContents";
+
+/// The most matching lines the server returns for one search.
+pub const SEARCH_CONTENTS_MAX_LIMIT: u32 = 500;
+
+/// The longest query the server takes, in UTF-16 code units as JavaScript
+/// counts a string's length.
+pub const SEARCH_CONTENTS_QUERY_MAX_LENGTH: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchContentsInput {
+    /// The project's folder.
+    pub cwd: String,
+    /// Not empty, at most [`SEARCH_CONTENTS_QUERY_MAX_LENGTH`] long, and not
+    /// trimmed: spaces count in a search of the text.
+    pub query: String,
+    /// One to [`SEARCH_CONTENTS_MAX_LIMIT`].
+    pub limit: u32,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub use_regex: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchContentsResult {
+    /// Each matching line, grouped by file in the server's order.
+    pub matches: Vec<ContentMatch>,
+    /// Whether more lines matched than the limit let through.
+    pub truncated: bool,
+    /// Why the query was not a valid regular expression, when the server
+    /// searched for it as plain text instead.
+    #[serde(default)]
+    pub regex_fallback_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentMatch {
+    /// Relative to the project's folder, with `/` between parts.
+    pub path: String,
+    /// Counted from one.
+    pub line_number: u32,
+    pub line_content: String,
+    pub match_ranges: Vec<MatchRange>,
+}
+
+/// Where a match is in its line, in UTF-16 code units as JavaScript indexes a
+/// string, not bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct MatchRange {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// What `failure` says in the error of a search the server could not run
+/// because it is still reading the project's files for the first time.
+pub const SEARCH_INDEX_SCAN_TIMED_OUT: &str = "search_index_scan_timed_out";
 
 /// Takes a [`ProjectMutation`]. tern reads nothing from the reply: the change
 /// arrives on the shell stream.
