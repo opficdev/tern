@@ -94,6 +94,10 @@ pub enum Command {
         /// The user opened the thread, as opposed to new activity on an open one.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         opened: bool,
+        /// The palette query that picked the thread, when it opened from
+        /// search, so the server ranks it first for that query next time.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search_query: Option<String>,
     },
     #[serde(rename = "thread.mark-unread", rename_all = "camelCase")]
     ThreadMarkUnread {

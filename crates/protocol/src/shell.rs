@@ -178,12 +178,49 @@ pub struct ThreadShell {
     /// track visits.
     #[serde(default)]
     pub last_visited_at: Option<String>,
+    /// When a user last sent a message in it.
+    #[serde(default)]
+    pub latest_user_message_at: Option<String>,
+    /// How often and lately the user opened it, which ranks search results.
+    /// Stats tern cannot read are none, as upstream reads them.
+    #[serde(default, deserialize_with = "lenient_opens")]
+    pub opens: Option<ThreadOpens>,
     /// A new title the server is generating, while it is.
     #[serde(default)]
     pub title_regeneration: Option<TitleRegeneration>,
     /// How the latest title generation ended.
     #[serde(default)]
     pub last_title_regeneration: Option<LastTitleRegeneration>,
+}
+
+/// How often and lately the user opened a thread, kept by the server.
+///
+/// Ported from `OrchestrationV2ThreadOpens` in
+/// `upstream/packages/contracts/src/orchestrationV2.ts`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadOpens {
+    /// The latest counted open, in milliseconds since the epoch.
+    pub opened_at: f64,
+    /// Opens, each decayed by its age as of `opened_at`.
+    pub score: f64,
+    /// The latest palette queries that picked the thread, newest first.
+    pub picks: Vec<ThreadPick>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThreadPick {
+    /// Folded and cut to 32 characters.
+    pub query: String,
+    /// In milliseconds since the epoch.
+    pub at: f64,
+}
+
+fn lenient_opens<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ThreadOpens>, D::Error> {
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// A title generation under way.

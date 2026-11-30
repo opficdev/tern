@@ -110,6 +110,7 @@ pub fn visit(thread: ThreadId, visited_at: String, opened: bool) -> Command {
         thread_id: thread,
         visited_at,
         opened,
+        search_query: None,
     }
 }
 
