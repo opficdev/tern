@@ -48,7 +48,7 @@ use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
 use crate::look::{self, Lucide};
 use crate::settings_page::{SettingsEvent, SettingsPage};
-use crate::thread_view::{ThreadView, ThreadViewEvent};
+use crate::thread_view::{ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
     AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
     JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
@@ -252,6 +252,19 @@ impl Workspace {
         let pair_code =
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.code_placeholder));
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
+        // The composer shows the mode and model controls, which the
+        // workspace keeps.
+        let workspace = cx.weak_entity();
+        thread_view.update(cx, |view, _| {
+            view.set_composer_controls(std::rc::Rc::new(move |cx: &mut App| {
+                workspace
+                    .update(cx, |this, cx| ComposerParts {
+                        mode: this.render_mode_control(cx),
+                        model: this.render_model_control(cx),
+                    })
+                    .unwrap_or_default()
+            }))
+        });
         let git = git::DraftGit::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);

@@ -86,113 +86,42 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The model, runtime mode and plan pickers of the thread or new thread on
-    /// screen. A change to a thread goes to the server and shows once the
-    /// shell reports it.
+    /// The target of the pickers: the new thread on screen, else the
+    /// selected thread.
+    pub(super) fn settings_target(&self) -> Option<Target> {
+        match (self.draft.clone(), self.selected.clone()) {
+            (Some(project), _) => Some(Target::Draft(project)),
+            (None, Some(thread)) => Some(Target::Thread(thread)),
+            (None, None) => None,
+        }
+    }
+
+    /// The plan toggle of the thread or new thread on screen, for the top
+    /// bar. A change to a thread goes to the server and
+    /// shows once the shell reports it.
     pub(super) fn render_settings(
         &self,
         target: Target,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (t, locale) = (t(cx), l10n::locale(cx));
+        let t = t(cx);
         let settings = self.current_settings(&target);
         let current = settings
             .as_ref()
-            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
-            .cloned();
-        let model_label = match (&current, &settings) {
-            (Some(choice), _) => format!("{} · {}", choice.provider, choice.name),
-            // A model the server no longer lists, from an older thread.
-            (None, Some((model, _, _))) => model
-                .0
-                .get("model")
-                .and_then(|model| model.as_str())
-                .unwrap_or(t.model)
-                .to_owned(),
-            (None, None) => t.choose_a_model.to_owned(),
-        };
-        let runtime = settings
-            .as_ref()
-            .map(|(_, runtime, _)| runtime.clone())
-            .unwrap_or_default();
+            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)));
         let plan = settings
             .as_ref()
             .is_some_and(|(_, _, interaction)| interaction == modes::PLAN_INTERACTION_MODE);
-        let runtime_modes = modes::runtime_modes(
-            current
-                .as_ref()
-                .and_then(|choice| choice.runtime_modes.as_deref()),
-        );
-        let plan_mode = current.as_ref().is_some_and(|choice| choice.plan_mode);
+        let plan_mode = current.is_some_and(|choice| choice.plan_mode);
         let workspace = cx.weak_entity();
-        let option_controls: Vec<AnyElement> = match (&current, &settings) {
-            (Some(choice), Some((selection, _, _))) => choice
-                .options
-                .iter()
-                .map(|option| self.render_option(&target, selection, option, cx))
-                .collect(),
-            _ => Vec::new(),
-        };
-
-        let opened = workspace.clone();
-        let model_picker = {
-            let (models, workspace, target) =
-                (self.models.clone(), workspace.clone(), target.clone());
-            Button::new("model-picker")
-                .ghost()
-                .small()
-                .label(format!("{model_label} ▾"))
-                .disabled(models.is_empty())
-                .track_focus(&self.model_picker_focus)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    models.iter().fold(menu, |menu, choice| {
-                        let (selection, workspace, target) =
-                            (choice.selection(), workspace.clone(), target.clone());
-                        menu.item(
-                            PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
-                                .checked(current.as_ref() == Some(choice))
-                                .on_click(move |_, _, cx| {
-                                    let (selection, target) = (selection.clone(), target.clone());
-                                    let _ = workspace.update(cx, |this, cx| {
-                                        this.set_model(target, selection, cx)
-                                    });
-                                }),
-                        )
-                    })
-                })
-                .on_open_change(picker_opened(&opened, Picker::Model))
-        };
-        let mode_picker = {
-            let (workspace, target, runtime) = (workspace.clone(), target.clone(), runtime.clone());
-            Button::new("mode-picker")
-                .ghost()
-                .small()
-                .label(format!("{} ▾", modes::runtime_mode_label(&runtime, locale)))
-                .disabled(settings.is_none())
-                .track_focus(&self.mode_picker_focus)
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                    runtime_modes.iter().fold(menu, |menu, mode| {
-                        let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
-                        menu.item(
-                            PopupMenuItem::new(mode.label(locale))
-                                .checked(mode.id == runtime)
-                                .on_click(move |_, _, cx| {
-                                    let target = target.clone();
-                                    let _ = workspace.update(cx, |this, cx| {
-                                        this.set_runtime_mode(target, id, cx)
-                                    });
-                                }),
-                        )
-                    })
-                })
-                .on_open_change(picker_opened(&opened, Picker::Mode))
-        };
         let plan_toggle = plan_mode.then(|| {
             let (workspace, target) = (workspace.clone(), target.clone());
             let button = Button::new("plan-toggle")
                 .small()
+                .icon(Lucide::ListTodo)
                 .label(t.plan)
                 .tooltip(t.plan_tooltip)
+                .selected(plan)
                 .on_click(move |_, _, cx| {
                     let target = target.clone();
                     let next = if plan {
@@ -203,81 +132,188 @@ impl Workspace {
                     let _ = workspace
                         .update(cx, |this, cx| this.set_interaction_mode(target, next, cx));
                 });
-            // A toggle shows its state as selected, not as the main action.
-            button.ghost().selected(plan)
+            button.ghost()
         });
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .children(plan_toggle)
-            .child(mode_picker)
-            .child(model_picker)
-            .children(option_controls)
+        h_flex().flex_none().gap_1().children(plan_toggle)
     }
 
-    /// A control for one option of the current model: a dropdown for a
-    /// choice, a toggle for a flag.
-    pub(super) fn render_option(
-        &self,
-        target: &Target,
-        selection: &ModelSelection,
-        option: &OptionDescriptor,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let value = models::option_value(selection, option);
+    /// The permission mode control in the composer: a shield that says how
+    /// much the agent may do alone, opening the runtime mode menu.
+    pub(crate) fn render_mode_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.settings_target()?;
+        let locale = l10n::locale(cx);
+        let settings = self.current_settings(&target);
+        let current = settings
+            .as_ref()
+            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
+            .cloned();
+        let runtime = settings
+            .as_ref()
+            .map(|(_, runtime, _)| runtime.clone())
+            .unwrap_or_default();
+        let runtime_modes = modes::runtime_modes(
+            current
+                .as_ref()
+                .and_then(|choice| choice.runtime_modes.as_deref()),
+        );
+        let icon = match runtime.as_str() {
+            "approval-required" => Lucide::ShieldCheck,
+            "full-access" => Lucide::ShieldAlert,
+            _ => Lucide::Shield,
+        };
         let workspace = cx.weak_entity();
-        let id = SharedString::from(format!("option-{}", option.id));
-        match (&option.kind, value) {
-            (OptionKind::Select { options }, OptionValue::Choice(current)) => {
-                let label = options
-                    .iter()
-                    .find(|choice| choice.id == current)
-                    .map_or(current.as_str(), |choice| choice.label.as_str());
-                let (options, option_id, selection, target) = (
-                    options.clone(),
-                    option.id.clone(),
-                    selection.clone(),
-                    target.clone(),
+        let opened = workspace.clone();
+        let (workspace, target, label) = (
+            workspace.clone(),
+            target.clone(),
+            modes::runtime_mode_label(&runtime, locale),
+        );
+        let control = look::icon_button("mode-picker", icon, label)
+            .disabled(settings.is_none())
+            .track_focus(&self.mode_picker_focus)
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                runtime_modes.iter().fold(menu, |menu, mode| {
+                    let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
+                    menu.item(
+                        PopupMenuItem::new(mode.label(locale))
+                            .checked(mode.id == runtime)
+                            .on_click(move |_, _, cx| {
+                                let target = target.clone();
+                                let _ = workspace
+                                    .update(cx, |this, cx| this.set_runtime_mode(target, id, cx));
+                            }),
+                    )
+                })
+            })
+            .on_open_change(picker_opened(&opened, Picker::Mode));
+        Some(control.into_any_element())
+    }
+
+    /// The model control in the composer: the model and its first choice (such as the reasoning effort) in muted text.
+    /// It opens one menu with the models and the current model's options.
+    pub(crate) fn render_model_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.settings_target()?;
+        let t = t(cx);
+        let settings = self.current_settings(&target);
+        let current = settings
+            .as_ref()
+            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
+            .cloned();
+        let name = match (&current, &settings) {
+            (Some(choice), _) => choice.name.clone(),
+            // A model the server no longer lists, from an older thread.
+            (None, Some((model, _, _))) => model
+                .0
+                .get("model")
+                .and_then(|model| model.as_str())
+                .unwrap_or(t.model)
+                .to_owned(),
+            (None, None) => t.choose_a_model.to_owned(),
+        };
+        let selection = settings.as_ref().map(|(selection, _, _)| selection.clone());
+        // The first choice the model offers, such as its reasoning effort.
+        let effort = current
+            .as_ref()
+            .zip(selection.as_ref())
+            .and_then(|(choice, selection)| {
+                choice.options.iter().find_map(|option| {
+                    let OptionKind::Select { options } = &option.kind else {
+                        return None;
+                    };
+                    let OptionValue::Choice(value) = models::option_value(selection, option) else {
+                        return None;
+                    };
+                    let label = options
+                        .iter()
+                        .find(|choice| choice.id == value)
+                        .map_or(value.clone(), |choice| choice.label.clone());
+                    Some(label)
+                })
+            });
+        let muted = cx.theme().muted_foreground;
+        let workspace = cx.weak_entity();
+        let opened = workspace.clone();
+        let models = self.models.clone();
+        let button = Button::new("model-picker")
+            .ghost()
+            .small()
+            .disabled(models.is_empty())
+            .track_focus(&self.model_picker_focus)
+            .tooltip(t.choose_a_model)
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .child(name)
+                    .children(effort.map(|effort| div().text_color(muted).child(effort)))
+                    .child(Icon::new(Lucide::ChevronDown).size_3p5().text_color(muted)),
+            )
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let menu = models.iter().fold(menu, |menu, choice| {
+                    let (next, workspace, target) =
+                        (choice.selection(), workspace.clone(), target.clone());
+                    menu.item(
+                        PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
+                            .checked(current.as_ref() == Some(choice))
+                            .on_click(move |_, _, cx| {
+                                let (next, target) = (next.clone(), target.clone());
+                                let _ = workspace
+                                    .update(cx, |this, cx| this.set_model(target, next, cx));
+                            }),
+                    )
+                });
+                let (Some(choice), Some(selection)) = (&current, &selection) else {
+                    return menu;
+                };
+                choice.options.iter().fold(menu, |menu, option| {
+                    option_items(menu, option, selection, &workspace, &target)
+                })
+            })
+            .on_open_change(picker_opened(&opened, Picker::Model));
+        Some(button.into_any_element())
+    }
+}
+
+/// The entries of the model menu for one option of the current model: a
+/// heading and its choices, or a checked item for a flag.
+fn option_items(
+    menu: PopupMenu,
+    option: &OptionDescriptor,
+    selection: &ModelSelection,
+    workspace: &WeakEntity<Workspace>,
+    target: &Target,
+) -> PopupMenu {
+    let value = models::option_value(selection, option);
+    let set = |next: ModelSelection| {
+        let (workspace, target) = (workspace.clone(), target.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let (next, target) = (next.clone(), target.clone());
+            let _ = workspace.update(cx, |this, cx| this.set_model(target, next, cx));
+        }
+    };
+    match (&option.kind, value) {
+        (OptionKind::Select { options }, OptionValue::Choice(current)) => options.iter().fold(
+            menu.separator().label(option.label.clone()),
+            |menu, choice| {
+                let next = models::with_option(
+                    selection,
+                    &option.id,
+                    OptionValue::Choice(choice.id.clone()),
                 );
-                Button::new(id)
-                    .ghost()
-                    .small()
-                    .label(format!("{}: {label} ▾", option.label))
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                        options.iter().fold(menu, |menu, choice| {
-                            let next = models::with_option(
-                                &selection,
-                                &option_id,
-                                OptionValue::Choice(choice.id.clone()),
-                            );
-                            let (workspace, target) = (workspace.clone(), target.clone());
-                            menu.item(
-                                PopupMenuItem::new(choice.label.clone())
-                                    .checked(choice.id == current)
-                                    .on_click(move |_, _, cx| {
-                                        let (next, target) = (next.clone(), target.clone());
-                                        let _ = workspace.update(cx, |this, cx| {
-                                            this.set_model(target, next, cx)
-                                        });
-                                    }),
-                            )
-                        })
-                    })
-                    .into_any_element()
-            }
-            (_, value) => {
-                let on = value == OptionValue::Flag(true);
-                let next = models::with_option(selection, &option.id, OptionValue::Flag(!on));
-                let target = target.clone();
-                let button = Button::new(id)
-                    .small()
-                    .label(option.label.clone())
-                    .on_click(move |_, _, cx| {
-                        let (next, target) = (next.clone(), target.clone());
-                        let _ = workspace.update(cx, |this, cx| this.set_model(target, next, cx));
-                    });
-                button.ghost().selected(on).into_any_element()
-            }
+                menu.item(
+                    PopupMenuItem::new(choice.label.clone())
+                        .checked(choice.id == current)
+                        .on_click(set(next)),
+                )
+            },
+        ),
+        (_, value) => {
+            let on = value == OptionValue::Flag(true);
+            let next = models::with_option(selection, &option.id, OptionValue::Flag(!on));
+            menu.separator().item(
+                PopupMenuItem::new(option.label.clone())
+                    .checked(on)
+                    .on_click(set(next)),
+            )
         }
     }
 }

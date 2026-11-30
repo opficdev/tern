@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::button::ButtonRounded;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_client::context::{self, ContextUsage, Part};
@@ -185,64 +186,165 @@ impl ThreadView {
         cx.notify();
     }
 
-    pub(super) fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Ported in shape from the composer every chat app shares, as
+    /// `docs/ui.md` describes it: one card with the text on top and its
+    /// controls along the bottom.
+    pub(super) fn render_composer(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
+        let somewhere = self.open.is_some() || self.draft.is_some();
+        let focused = self.composer.read(cx).focus_handle(cx).is_focused(window);
         let t = t(cx);
         let suggestion = self.offered_suggestion(cx).map(|suggestion| {
             let text = &suggestion.text;
             h_flex()
                 .gap_2()
-                .text_sm()
+                .px_1()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(Lucide::Sparkles).size_3p5().flex_none())
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(cx.theme().muted_foreground)
                         .child(SharedString::from((t.suggested)(text))),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t.suggestion_keys),
-                )
+                .child(div().flex_none().child(t.suggestion_keys))
         });
+        let theme = cx.theme();
+        let attachments = (!self.attachments.is_empty()).then(|| {
+            h_flex().flex_wrap().gap_1p5().px_1().pt_1().children(
+                self.attachments.iter().enumerate().map(|(index, image)| {
+                    h_flex()
+                        .h_6()
+                        .gap_1()
+                        .pl_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.muted)
+                        .text_xs()
+                        .child(Icon::new(Lucide::Image).size_3p5())
+                        .child(SharedString::from(image.name().to_owned()))
+                        .child(
+                            look::row_icon_button(
+                                ("remove-attachment", index),
+                                Lucide::X,
+                                t.remove_attachment,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if index < this.attachments.len() {
+                                        this.attachments.remove(index);
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                }),
+            )
+        });
+        // While a run goes and there is nothing to send, the button stops
+        // it. Anything typed meanwhile is sent, and queues behind the run.
+        let stop = self.thread.is_working() && empty;
+        let send = if stop {
+            Button::new("stop")
+                .secondary()
+                .icon(Icon::new(Lucide::Square).size_3p5())
+                .tooltip(t.stop)
+                .disabled(self.stopping)
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                .size_8()
+                .rounded(ButtonRounded::Size(px(16.)))
+                .into_any_element()
+        } else if empty || !somewhere {
+            // Nothing to send: a quiet gray disc, as chat apps show it.
+            let theme = cx.theme();
+            div()
+                .flex_none()
+                .size_8()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme.muted_foreground.opacity(0.6))
+                .text_color(theme.background)
+                .child(Icon::new(Lucide::ArrowUp).size_4())
+                .into_any_element()
+        } else {
+            Button::new("send")
+                .primary()
+                .icon(Icon::new(Lucide::ArrowUp).size_4())
+                .tooltip(t.send)
+                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                .size_8()
+                .rounded(ButtonRounded::Size(px(16.)))
+                .into_any_element()
+        };
+        let parts = self
+            .composer_controls
+            .as_ref()
+            .map(|controls| controls(cx))
+            .unwrap_or_default();
+        let theme = cx.theme();
+        let composer = self.composer.clone();
+        let card = v_flex()
+            .id("composer")
+            .w_full()
+            .p_1p5()
+            .gap_1()
+            .rounded(px(look::RADIUS_COMPOSER))
+            .border_1()
+            .border_color(if focused { theme.ring } else { theme.input })
+            .bg(if theme.is_dark() {
+                theme.popover
+            } else {
+                theme.background
+            })
+            .when(!theme.is_dark(), |this| this.shadow_sm())
+            .cursor_text()
+            // A click on the card's empty room puts the caret in the text.
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.composer.focus_handle(cx).focus(window, cx);
+            }))
+            .children(attachments)
+            .child(
+                div().px_1p5().pt_1().child(
+                    Textarea::new(&self.composer)
+                        .appearance(false)
+                        .context_menu(move |menu, _, cx| {
+                            let selected = !composer.read(cx).selected_range().is_empty();
+                            menus::composer_menu(menu, selected, cx)
+                        }),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .cursor_default()
+                    .child(
+                        look::icon_button("attach", Lucide::Plus, t.attach_tooltip)
+                            .disabled(!somewhere)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
+                    )
+                    .children(parts.mode)
+                    .child(div().flex_1())
+                    .children(parts.model)
+                    .children(self.render_context_meter(cx))
+                    .child(send),
+            );
         v_flex()
             .flex_none()
             .gap_2()
             .px_4()
+            .pt_2()
             .pb_4()
             .capture_key_down(cx.listener(Self::suggestion_key))
             .children(self.render_queued(cx))
-            .children(suggestion)
-            .when(!self.attachments.is_empty(), |this| {
-                this.child(h_flex().flex_wrap().gap_1().children(
-                    self.attachments.iter().enumerate().map(|(index, image)| {
-                        h_flex()
-                            .gap_1()
-                            .pl_2()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .text_sm()
-                            .child(SharedString::from(image.name().to_owned()))
-                            .child(
-                                Button::new(("remove-attachment", index))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("×")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if index < this.attachments.len() {
-                                            this.attachments.remove(index);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                    }),
-                ))
-            })
             .children(
                 self.thread
                     .pending_approvals(self.locale)
@@ -259,42 +361,19 @@ impl ThreadView {
                     .map(|(index, pending)| self.render_questions(index, pending, cx))
                     .collect::<Vec<_>>(),
             )
+            .children(suggestion)
             .when_some(self.command_error.clone(), |this, reason| {
                 this.child(
-                    div()
+                    h_flex()
+                        .gap_1p5()
+                        .px_1()
                         .text_xs()
                         .text_color(cx.theme().danger)
+                        .child(Icon::new(Lucide::CircleAlert).size_3p5().flex_none())
                         .child((t.could_not_send)(&reason)),
                 )
             })
-            .child(
-                h_flex()
-                    .items_end()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child({
-                        let composer = self.composer.clone();
-                        Textarea::new(&self.composer).context_menu(move |menu, _, cx| {
-                            let selected = !composer.read(cx).selected_range().is_empty();
-                            menus::composer_menu(menu, selected, cx)
-                        })
-                    }))
-                    .children(self.render_context_meter(cx))
-                    .child(
-                        Button::new("attach")
-                            .ghost()
-                            .label(t.attach)
-                            .tooltip(t.attach_tooltip)
-                            .disabled(self.open.is_none() && self.draft.is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
-                    )
-                    .child(
-                        Button::new("send")
-                            .primary()
-                            .label(t.send)
-                            .disabled(empty || (self.open.is_none() && self.draft.is_none()))
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-                    ),
-            )
+            .child(card)
     }
 
     /// The ring that shows how full the model's context is, with the parts

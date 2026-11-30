@@ -33,6 +33,8 @@ pub fn code_surface(cx: &App) -> Hsla {
 pub const RADIUS_LG: f32 = 10.;
 /// The user's bubble, the composer and cards, `rounded-xl`.
 pub const RADIUS_XL: f32 = 14.;
+/// The composer card, a little rounder than other cards, as chat apps draw it.
+pub const RADIUS_COMPOSER: f32 = 16.;
 
 /// A ghost button showing only `icon`, 24px square, with `tooltip` naming
 /// what it does, as Orca's `icon-sm` buttons.

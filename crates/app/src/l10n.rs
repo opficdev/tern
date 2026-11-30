@@ -323,6 +323,7 @@ pub struct Strings {
     // The composer.
     pub attach: &'static str,
     pub attach_tooltip: &'static str,
+    pub remove_attachment: &'static str,
     pub send: &'static str,
     pub suggested: fn(&str) -> String,
     pub suggestion_keys: &'static str,
@@ -506,8 +507,9 @@ pub struct Strings {
     pub use_previous_worktree: &'static str,
     pub workspace_heading: &'static str,
     pub current_checkout: &'static str,
-    pub local_checkout: &'static str,
     pub new_worktree: &'static str,
+    /// Follows the folder of a thread that runs in a worktree.
+    pub worktree: &'static str,
     pub previous_worktree: &'static str,
     pub previous_worktree_on: fn(&str) -> String,
     pub worktree_named: fn(&str) -> String,
@@ -906,7 +908,7 @@ pub static EN: Strings = Strings {
     no_threads_yet: "This server has no threads yet. Press + beside a project to start one.",
     select_a_thread: "Select a thread.",
 
-    composer_placeholder: "Ask anything. Shift+Enter adds a line.",
+    composer_placeholder: "Ask anything.",
     start_thread_in: |project| format!("Send a message to start a thread in {project}."),
     thread_not_loaded: "This thread could not be loaded.",
     no_messages_yet: "No messages yet.",
@@ -934,6 +936,7 @@ pub static EN: Strings = Strings {
 
     attach: "Attach",
     attach_tooltip: "Attach images or files",
+    remove_attachment: "Remove",
     send: "Send",
     suggested: |text| format!("Suggested: {text}"),
     suggestion_keys: "→ to use, Esc to dismiss",
@@ -1141,8 +1144,8 @@ pub static EN: Strings = Strings {
     use_previous_worktree: "Use Previous Worktree",
     workspace_heading: "Workspace",
     current_checkout: "Current checkout",
-    local_checkout: "Local checkout",
     new_worktree: "New worktree",
+    worktree: "Worktree",
     previous_worktree: "Previous worktree",
     previous_worktree_on: |branch| format!("Previous worktree ({branch})"),
     worktree_named: |name| format!("Worktree {name}"),
@@ -1617,7 +1620,7 @@ pub static KO: Strings = Strings {
     no_threads_yet: "이 서버에는 아직 스레드가 없어요. 프로젝트 옆의 +를 눌러 시작하세요.",
     select_a_thread: "스레드를 선택하세요.",
 
-    composer_placeholder: "무엇이든 물어보세요. Shift+Enter로 줄을 바꿔요.",
+    composer_placeholder: "무엇이든 물어보세요.",
     start_thread_in: |project| format!("메시지를 보내 {project}에서 스레드를 시작하세요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",
     no_messages_yet: "아직 메시지가 없어요.",
@@ -1645,6 +1648,7 @@ pub static KO: Strings = Strings {
 
     attach: "첨부",
     attach_tooltip: "이미지나 파일 첨부",
+    remove_attachment: "빼기",
     send: "보내기",
     suggested: |text| format!("제안: {text}"),
     suggestion_keys: "→ 키로 사용, Esc로 닫기",
@@ -1841,8 +1845,8 @@ pub static KO: Strings = Strings {
     use_previous_worktree: "이전 워크트리 사용",
     workspace_heading: "작업 공간",
     current_checkout: "현재 체크아웃",
-    local_checkout: "로컬 체크아웃",
     new_worktree: "새 워크트리",
+    worktree: "워크트리",
     previous_worktree: "이전 워크트리",
     previous_worktree_on: |branch| format!("이전 워크트리 ({branch})"),
     worktree_named: |name| format!("워크트리 {name}"),

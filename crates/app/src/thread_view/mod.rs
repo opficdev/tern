@@ -208,6 +208,9 @@ pub struct ThreadView {
     column: (ChatWidth, TextSize),
     /// Remeasures the rows when the column changes.
     _prefs: Subscription,
+    /// Draws the composer's mode and model controls, which the workspace
+    /// keeps.
+    composer_controls: Option<ComposerControls>,
     /// The right-click menu open over the conversation, where it opened.
     menu: Option<(
         Entity<gpui_kit::component::menu::PopupMenu>,
@@ -233,6 +236,19 @@ pub(crate) fn in_column(content: impl IntoElement, width: Option<Pixels>) -> Div
             .when_some(width, |this, width| this.max_w(width))
             .child(content),
     )
+}
+
+/// Draws the composer's controls that the workspace keeps.
+pub type ComposerControls = Rc<dyn Fn(&mut App) -> ComposerParts>;
+
+/// The controls the workspace draws in the composer, each missing when
+/// there is no thread or new thread to set it for.
+#[derive(Default)]
+pub struct ComposerParts {
+    /// The permission mode, on the left.
+    pub mode: Option<AnyElement>,
+    /// The model and its effort, on the right.
+    pub model: Option<AnyElement>,
 }
 
 struct QuestionInput {
@@ -286,7 +302,7 @@ impl ThreadView {
         let locale = l10n::locale(cx);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(1, 8)
+                .auto_grow(2, 10)
                 .submit_on_enter(true)
                 .placeholder(l10n::strings(locale).composer_placeholder)
         });
@@ -346,8 +362,13 @@ impl ThreadView {
             locale,
             column: column_of(prefs::get(cx)),
             _prefs: prefs_changes,
+            composer_controls: None,
             menu: None,
         }
+    }
+
+    pub fn set_composer_controls(&mut self, controls: ComposerControls) {
+        self.composer_controls = Some(controls);
     }
 
     /// Shows tern's text in `locale`, rebuilding what was built in another.
@@ -509,23 +530,15 @@ impl Render for ThreadView {
                         .flex_none()
                         .gap_2()
                         .px_4()
-                        .py_2()
-                        .text_sm()
+                        .py_1p5()
+                        .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(Spinner::new())
+                        .child(Spinner::new().xsmall())
                         .child(div().flex_1().child(if self.stopping {
                             t.stopping
                         } else {
                             t.working
-                        }))
-                        .child(
-                            Button::new("stop")
-                                .small()
-                                .outline()
-                                .label(t.stop)
-                                .disabled(self.stopping)
-                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                        ),
+                        })),
                     width,
                 ))
             })
@@ -541,7 +554,7 @@ impl Render for ThreadView {
                     width,
                 ))
             })
-            .child(in_column(self.render_composer(cx), width).flex_none())
+            .child(in_column(self.render_composer(window, cx), width).flex_none())
             .children(self.render_menu())
     }
 }

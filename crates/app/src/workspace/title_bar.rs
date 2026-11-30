@@ -98,7 +98,14 @@ impl Workspace {
                             h_flex()
                                 .min_w_0()
                                 .gap_2()
-                                .child(div().min_w_0().truncate().text_sm().children(title))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_medium()
+                                        .children(title),
+                                )
                                 .children(
                                     self.draft
                                         .is_none()
@@ -109,7 +116,7 @@ impl Workspace {
                         .child(
                             h_flex()
                                 .flex_none()
-                                .gap_2()
+                                .gap_1()
                                 .children(self.render_git_actions(cx))
                                 .children(settings),
                         ),

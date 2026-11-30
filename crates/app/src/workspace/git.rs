@@ -260,41 +260,69 @@ impl Workspace {
                 .then(|| self.render_draft_git(cx).into_any_element());
         }
         let thread = self.selected_thread()?;
-        if thread.branch.is_none() && thread.worktree_path.is_none() {
-            return None;
-        }
         let t = t(cx);
-        let (icon, place) = match &thread.worktree_path {
-            Some(path) => (
-                "icons/folder-git-2.svg",
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mono = theme.mono_font_family.clone();
+        // The machine the thread runs on, its folder, and its branch, under
+        // the composer.
+        let machine = self
+            .servers
+            .active_key()
+            .and_then(|active| {
+                self.server_names()
+                    .into_iter()
+                    .find(|(key, _)| key == active)
+                    .map(|(_, name)| name)
+            })
+            .filter(|name| !name.is_empty());
+        let folder = match &thread.worktree_path {
+            Some(path) => Some((
                 SharedString::from(branches::folder_name(path).to_owned()),
-            ),
-            None => ("icons/folder.svg", SharedString::from(t.local_checkout)),
+                true,
+            )),
+            None => self.thread_folder().map(|path| {
+                (
+                    SharedString::from(branches::folder_name(&path).to_owned()),
+                    false,
+                )
+            }),
         };
-        let muted = cx.theme().muted_foreground;
-        let item = |icon: &'static str, label: SharedString| {
+        let item = |icon: Icon, label: SharedString| {
             h_flex()
-                .gap_1()
+                .gap_1p5()
                 .min_w_0()
-                .child(Icon::empty().path(icon).size_3())
+                .child(icon.size_3p5().flex_none())
                 .child(div().min_w_0().truncate().child(label))
         };
         let tooltip = thread.worktree_path.clone();
         Some(
             git_line()
+                .gap_4()
                 .text_color(muted)
-                .child(
+                .children(machine.map(|machine| item(Lucide::Server.into(), machine.into())))
+                .children(folder.map(|(name, worktree)| {
                     div()
                         .id("thread-workspace")
-                        .child(item(icon, place))
-                        .when_some(tooltip, |this, path| {
+                        .min_w_0()
+                        .child(item(Lucide::Folder.into(), name).when(worktree, |this| {
+                            this.child(
+                                div()
+                                    .flex_none()
+                                    .child(SharedString::from(format!("· {}", t.worktree))),
+                            )
+                        }))
+                        .when_some(tooltip.clone(), |this, path| {
                             this.tooltip(move |window, cx| {
                                 Tooltip::new(path.clone()).build(window, cx)
                             })
-                        }),
-                )
+                        })
+                }))
                 .when_some(thread.branch.clone(), |this, branch| {
-                    this.child(item("icons/git-branch.svg", branch.into()))
+                    this.child(
+                        item(Icon::empty().path("icons/git-branch.svg"), branch.into())
+                            .font_family(mono.clone()),
+                    )
                 })
                 .into_any_element(),
         )

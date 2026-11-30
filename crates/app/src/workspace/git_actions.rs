@@ -242,7 +242,7 @@ impl Workspace {
             };
             let mut button = Button::new("git-action")
                 .ghost()
-                .xsmall()
+                .small()
                 .loading(true)
                 .label(label);
             if let Some(output) = &progress.output {
@@ -256,7 +256,8 @@ impl Workspace {
         let reason = quick.reason.map(|reason| reason_text(reason, cx));
         let mut button = Button::new("git-action")
             .ghost()
-            .xsmall()
+            .small()
+            .icon(action_icon(quick.label))
             .label(label)
             .on_click(cx.listener(move |this, _, window, cx| match quick.action {
                 Some(action) => this.start_git_action(action, label, window, cx),
@@ -308,6 +309,19 @@ impl Workspace {
                 .child(control)
                 .into_any_element(),
         )
+    }
+}
+
+/// The icon beside the top bar's Git action.
+fn action_icon(label: ActionLabel) -> Lucide {
+    match label {
+        ActionLabel::Commit | ActionLabel::CommitPush | ActionLabel::CommitPushPr => {
+            Lucide::GitCommitHorizontal
+        }
+        ActionLabel::Push | ActionLabel::Publish => Lucide::CloudUpload,
+        ActionLabel::PushPr | ActionLabel::CreatePr => Lucide::GitPullRequest,
+        ActionLabel::Pull => Lucide::ArrowDownToLine,
+        ActionLabel::Sync => Lucide::RefreshCw,
     }
 }
 
