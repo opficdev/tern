@@ -252,6 +252,9 @@ pub struct ConversationMessage {
     pub run_id: Option<RunId>,
     pub role: MessageRole,
     pub text: String,
+    /// What the server stored for it, such as images.
+    #[serde(default)]
+    pub attachments: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

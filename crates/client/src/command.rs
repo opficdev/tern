@@ -189,6 +189,25 @@ pub fn resume_queue(thread: ThreadId) -> Command {
     }
 }
 
+/// The command that changes a queued message's text to `text`, or `None` when
+/// it is the same, or blank with nothing attached to send instead. The text
+/// goes as typed, as a new message's does.
+pub fn edit_queued(
+    thread: ThreadId,
+    message: &crate::QueuedMessage<'_>,
+    text: &str,
+) -> Option<Command> {
+    if text == message.text || (text.trim().is_empty() && !message.attachments) {
+        return None;
+    }
+    Some(Command::QueuedRunEdit {
+        command_id: new_id(),
+        thread_id: thread,
+        run_id: message.run.clone(),
+        text: text.to_owned(),
+    })
+}
+
 /// The command that drops a queued message before its run starts.
 pub fn cancel_queued(thread: ThreadId, run: RunId) -> Command {
     Command::QueuedRunCancel {
@@ -265,6 +284,25 @@ mod tests {
         };
         assert_eq!(target, target_thread_id);
         assert_ne!(target, thread());
+    }
+
+    #[test]
+    fn an_edit_needs_new_text_or_something_attached() {
+        let run = RunId("run".into());
+        let queued = |attachments| crate::QueuedMessage {
+            run: &run,
+            text: "old",
+            attachments,
+        };
+        assert_eq!(edit_queued(thread(), &queued(false), "old"), None);
+        assert_eq!(edit_queued(thread(), &queued(false), " \n "), None);
+        assert!(edit_queued(thread(), &queued(true), "").is_some());
+        let Some(Command::QueuedRunEdit { text, .. }) =
+            edit_queued(thread(), &queued(false), " new\n")
+        else {
+            panic!("expected an edit");
+        };
+        assert_eq!(text, " new\n");
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub struct QueuedMessage<'a> {
     /// The run it starts, which cancelling it drops.
     pub run: &'a RunId,
     pub text: &'a str,
+    /// Whether it carries attachments, such as images.
+    pub attachments: bool,
 }
 
 /// An approval the provider waits on.
@@ -155,6 +157,7 @@ impl Thread {
                     QueuedMessage {
                         run: &run.id,
                         text: &message.text,
+                        attachments: !message.attachments.is_empty(),
                     },
                 ))
             })

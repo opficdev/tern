@@ -133,6 +133,15 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Changes the text of a message waiting in the queue. Its attachments
+    /// stay as they are.
+    #[serde(rename = "queued-run.edit", rename_all = "camelCase")]
+    QueuedRunEdit {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        run_id: RunId,
+        text: String,
+    },
     /// Drops a message waiting in the queue, with the run it would start.
     #[serde(rename = "queued-run.cancel", rename_all = "camelCase")]
     QueuedRunCancel {

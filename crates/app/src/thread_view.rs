@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
@@ -502,6 +503,68 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// Opens a dialog to change the text of the queued message that starts `run`.
+    fn edit_queued(&mut self, run: RunId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self
+            .thread
+            .queued_messages()
+            .into_iter()
+            .find(|message| *message.run == run)
+            .map(|message| message.text.to_owned())
+        else {
+            return;
+        };
+        let field = cx.new(|cx| {
+            let mut field = TextareaState::new(window, cx).auto_grow(3, 12);
+            let end = text.len();
+            field.set_value(text, window, cx);
+            // Editing usually adds to the end.
+            field.set_selected_range(end..end, cx);
+            field
+        });
+        let view = cx.entity().downgrade();
+        let focus = std::cell::Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if focus.replace(false) {
+                field.focus_handle(cx).focus(window, cx);
+            }
+            let (view, field, run) = (view.clone(), field.clone(), run.clone());
+            dialog
+                .title("Edit queued message")
+                .child(Textarea::new(&field))
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|button| button.label("Cancel")))
+                        .child(Button::new("save-queued").primary().label("Save").on_click(
+                            move |_, window, cx| {
+                                let text = field.read(cx).value();
+                                // The view outlives its dialogs.
+                                let _ =
+                                    view.update(cx, |view, cx| view.save_queued(&run, &text, cx));
+                                window.close_dialog(cx);
+                            },
+                        )),
+                )
+        });
+    }
+
+    fn save_queued(&mut self, run: &RunId, text: &str, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        // The message may have started while the dialog was open; then there is
+        // nothing left to change.
+        let queued = self.thread.queued_messages();
+        let Some(message) = queued.iter().find(|message| message.run == run) else {
+            return;
+        };
+        if let Some(edit) = command::edit_queued(thread, message, text) {
+            self.command_error = None;
+            cx.emit(ThreadViewEvent::Dispatch(edit));
+            cx.notify();
+        }
+    }
+
     fn cancel_queued(&mut self, run: RunId, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;
@@ -827,6 +890,17 @@ impl ThreadView {
                                         .join(" "),
                                 )),
                         )
+                        .child({
+                            let run = run.clone();
+                            Button::new(SharedString::from(format!("edit-{}", run.as_str())))
+                                .ghost()
+                                .xsmall()
+                                .label("Edit")
+                                .tooltip("Change this message before it is sent")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.edit_queued(run.clone(), window, cx)
+                                }))
+                        })
                         .child(
                             Button::new(SharedString::from(format!("cancel-{}", run.as_str())))
                                 .ghost()
