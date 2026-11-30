@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 
+use crate::Locale;
 use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
@@ -84,20 +85,25 @@ pub struct PendingApproval<'a> {
 
 impl PendingApproval<'_> {
     /// The usual choices, for a request that brings none of its own.
-    fn default_options() -> Vec<ApprovalOption> {
+    fn default_options(locale: Locale) -> Vec<ApprovalOption> {
         [
-            (ApprovalDecision::Cancel, "Cancel"),
-            (ApprovalDecision::Decline, "Decline"),
+            (ApprovalDecision::Cancel, "Cancel", "취소"),
+            (ApprovalDecision::Decline, "Decline", "거절"),
             (
                 ApprovalDecision::AcceptForSession,
                 "Always allow this session",
+                "이 세션 동안 항상 허용",
             ),
-            (ApprovalDecision::Accept, "Approve"),
+            (ApprovalDecision::Accept, "Approve", "승인"),
         ]
         .into_iter()
-        .map(|(decision, label)| ApprovalOption {
+        .map(|(decision, english, korean)| ApprovalOption {
             decision,
-            label: label.to_owned(),
+            label: match locale {
+                Locale::English => english,
+                Locale::Korean => korean,
+            }
+            .to_owned(),
             warning: None,
         })
         .collect()
@@ -155,21 +161,23 @@ impl Thread {
             .any(|run| run.status.is_live() && !(run.status == RunStatus::Queued && run.queue_held))
     }
 
-    /// The conversation in display order.
+    /// The conversation in display order, with tern's labels in English.
     pub fn timeline(&self) -> Vec<Entry<'_>> {
         static NONE: std::sync::LazyLock<HashMap<TurnItemId, TurnItem>> =
             std::sync::LazyLock::new(HashMap::new);
-        self.timeline_with(&NONE)
+        self.timeline_with(&NONE, Locale::English)
     }
 
-    /// The conversation in display order, with the details of `fetched` items.
+    /// The conversation in display order, with the details of `fetched` items
+    /// and tern's labels in `locale`.
     pub fn timeline_with<'a>(
         &'a self,
         fetched: &'a HashMap<TurnItemId, TurnItem>,
+        locale: Locale,
     ) -> Vec<Entry<'a>> {
         self.projection
             .as_ref()
-            .map(|projection| timeline::entries(&projection.visible_turn_items, fetched))
+            .map(|projection| timeline::entries(&projection.visible_turn_items, fetched, locale))
             .unwrap_or_default()
     }
 

@@ -5,9 +5,10 @@ use super::*;
 impl Workspace {
     /// A line under the search when the list below it would be empty.
     pub(super) fn sidebar_note(&self, cx: &App) -> Option<&'static str> {
+        let t = t(cx);
         if let Some(archive) = &self.archive {
             return (self.archive_loaded && archive.threads.is_empty())
-                .then_some("No archived threads.");
+                .then_some(t.no_archived_threads);
         }
         let query = self.search.read(cx).value();
         let searching = !query.trim().is_empty();
@@ -21,7 +22,7 @@ impl Workspace {
                 .sidebar_order(&query, every, Timestamp::now())
                 .is_empty()
             && self.found_in_messages(&query).is_empty())
-        .then_some("No thread matches.")
+        .then_some(t.no_thread_matches)
     }
 
     /// Switches the sidebar between the thread list and the archive.
@@ -53,27 +54,28 @@ impl Workspace {
         );
         let restore_workspace = workspace.clone();
         SidebarMenuItem::new(thread.title.clone())
-            .suffix(move |_, _| {
+            .suffix(move |_, cx| {
                 let (id, workspace) = (restore_id.clone(), restore_workspace.clone());
                 Button::new(SharedString::from(format!("restore-{id}")))
                     .ghost()
                     .xsmall()
-                    .label("Restore")
+                    .label(t(cx).restore)
                     .on_click(move |_, _, cx| {
                         dispatch(&workspace, command::unarchive_thread(id.clone()), cx)
                     })
             })
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, _, cx| {
+                let t = t(cx);
                 let (restore, delete) = (
                     (menu_id.clone(), workspace.clone()),
                     (menu_id.clone(), title.clone(), workspace.clone()),
                 );
-                menu.item(PopupMenuItem::new("Restore").on_click(move |_, _, cx| {
+                menu.item(PopupMenuItem::new(t.restore).on_click(move |_, _, cx| {
                     dispatch(&restore.1, command::unarchive_thread(restore.0.clone()), cx)
                 }))
                 .separator()
                 .item(
-                    PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
+                    PopupMenuItem::new(t.delete_ellipsis).on_click(move |_, window, cx| {
                         delete_dialog(
                             delete.0.clone(),
                             delete.1.clone(),
@@ -184,6 +186,7 @@ impl Workspace {
             .active(self.selected.as_ref() == Some(&thread.id))
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
             .context_menu(move |menu, window, cx| {
+                let t = t(cx);
                 let action = |label: &'static str,
                               act: fn(
                     ThreadId,
@@ -199,11 +202,11 @@ impl Workspace {
                     })
                 };
                 let pin = if pinned {
-                    action("Unpin", |id, _, workspace, _, cx| {
+                    action(t.unpin, |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::unpin_thread(id), cx)
                     })
                 } else {
-                    action("Pin", |id, _, workspace, _, cx| {
+                    action(t.pin, |id, _, workspace, _, cx| {
                         let key = workspace
                             .upgrade()
                             .and_then(|this| pin_order::top_key(&this.read(cx).shell));
@@ -211,23 +214,23 @@ impl Workspace {
                     })
                 };
                 let settle = if settled {
-                    action("Unsettle", |id, _, workspace, _, cx| {
+                    action(t.unsettle, |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::unsettle_thread(id), cx)
                     })
                 } else {
-                    action("Settle", |id, _, workspace, _, cx| {
+                    action(t.settle, |id, _, workspace, _, cx| {
                         // The workspace outlives its menus.
                         let _ = workspace.update(cx, |workspace, cx| workspace.settle(id, cx));
                     })
                 };
-                let wake = action("Wake", |id, _, workspace, _, cx| {
+                let wake = action(t.wake, |id, _, workspace, _, cx| {
                     dispatch(&workspace, command::wake_thread(id), cx)
                 });
                 let (snooze_id, snooze_workspace) = (snooze_id.clone(), snooze_workspace.clone());
-                let move_up = action("Move Up", |id, _, workspace, _, cx| {
+                let move_up = action(t.move_up, |id, _, workspace, _, cx| {
                     move_pin(&workspace, id, true, cx)
                 });
-                let move_down = action("Move Down", |id, _, workspace, _, cx| {
+                let move_down = action(t.move_down, |id, _, workspace, _, cx| {
                     move_pin(&workspace, id, false, cx)
                 });
                 menu.when(!settled, |menu| menu.item(pin))
@@ -236,11 +239,11 @@ impl Workspace {
                     .item(settle)
                     .when(snoozed, |menu| menu.item(wake))
                     .when(snoozable, |menu| {
-                        let presets = PopupMenu::build(window, cx, move |menu, _, _| {
+                        let presets = PopupMenu::build(window, cx, move |menu, _, cx| {
                             let now = jiff::ZonedDateTime::now();
-                            snooze::presets(&now)
-                                .into_iter()
-                                .fold(menu, |menu, preset| {
+                            snooze::presets(&now, l10n::locale(cx)).into_iter().fold(
+                                menu,
+                                |menu, preset| {
                                     let (id, workspace) =
                                         (snooze_id.clone(), snooze_workspace.clone());
                                     let label = if preset.when.is_empty() {
@@ -258,9 +261,10 @@ impl Workspace {
                                             )
                                         },
                                     ))
-                                })
+                                },
+                            )
                         });
-                        menu.item(PopupMenuItem::submenu("Snooze", presets))
+                        menu.item(PopupMenuItem::submenu(t.snooze, presets))
                     })
                     .when(!destinations.is_empty(), |menu| {
                         let (id, workspace, destinations) = (
@@ -283,25 +287,25 @@ impl Workspace {
                                 ))
                             })
                         });
-                        menu.item(PopupMenuItem::submenu("Move to Project", projects))
+                        menu.item(PopupMenuItem::submenu(t.move_to_project, projects))
                     })
-                    .item(action("Mark as unread", |id, _, workspace, _, cx| {
+                    .item(action(t.mark_unread, |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::mark_unread(id), cx)
                     }))
-                    .item(action("Rename…", rename_thread_dialog))
+                    .item(action(t.rename, rename_thread_dialog))
                     .item(
-                        action("Regenerate Title", |id, _, workspace, _, cx| {
+                        action(t.regenerate_title, |id, _, workspace, _, cx| {
                             // The workspace outlives its menus.
                             let _ = workspace
                                 .update(cx, |workspace, cx| workspace.regenerate_title(id, cx));
                         })
                         .disabled(regenerating),
                     )
-                    .item(action("Archive", |id, _, workspace, _, cx| {
+                    .item(action(t.archive, |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::archive_thread(id), cx)
                     }))
                     .separator()
-                    .item(action("Delete…", delete_dialog))
+                    .item(action(t.delete_ellipsis, delete_dialog))
             });
         match ThreadActivity::from(thread) {
             ThreadActivity::Working => item.suffix(|_, _| Spinner::new()),
@@ -317,10 +321,11 @@ impl Workspace {
             Some(archive) => self.archived_groups(archive, cx),
             None => self.thread_groups(cx),
         };
+        let t = t(cx);
         let archive_label = if self.archive.is_some() {
-            "Back to threads"
+            t.back_to_threads
         } else {
-            "Archived threads"
+            t.archived_threads
         };
 
         Sidebar::new("threads")
@@ -331,7 +336,7 @@ impl Workspace {
                         .w_full()
                         .gap_2()
                         .when(self.archive.is_some(), |this| {
-                            this.child(Label::new("Archived"))
+                            this.child(Label::new(t.archived))
                         })
                         // The archive is short and has no search.
                         .when(self.archive.is_none(), |this| {
@@ -365,13 +370,13 @@ impl Workspace {
                                 .disabled(self.backend.is_none())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_archive(cx))),
                         )
-                        .child(self.status_text())
+                        .child(self.status_text(cx))
                         .when(self.backend.is_some(), |this| {
                             this.child(
                                 Button::new("forget-server")
                                     .ghost()
                                     .xsmall()
-                                    .label("Disconnect")
+                                    .label(t.disconnect)
                                     .on_click(cx.listener(|this, _, _, cx| this.forget_server(cx))),
                             )
                         })
@@ -381,7 +386,7 @@ impl Workspace {
                                     Button::new("dismiss-notice")
                                         .ghost()
                                         .xsmall()
-                                        .label("Dismiss")
+                                        .label(t.dismiss)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.notice = None;
                                             cx.notify();
@@ -392,13 +397,13 @@ impl Workspace {
                             this.child(
                                 div()
                                     .text_color(cx.theme().danger)
-                                    .child(format!("Could not do that: {error}")),
+                                    .child((t.could_not_do_that)(&error)),
                             )
                             .child(
                                 Button::new("dismiss-error")
                                     .ghost()
                                     .xsmall()
-                                    .label("Dismiss")
+                                    .label(t.dismiss)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.error = None;
                                         cx.notify();
@@ -434,6 +439,7 @@ impl Workspace {
     }
 
     pub(super) fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+        let t = t(cx);
         let query = self.search.read(cx).value();
         let pinned: Vec<_> = self
             .shell
@@ -442,7 +448,7 @@ impl Workspace {
             .filter(|thread| matches_query(&thread.title, &query))
             .collect();
         let pinned = (!pinned.is_empty()).then(|| {
-            SidebarGroup::new("Pinned").child(
+            SidebarGroup::new(t.pinned).child(
                 SidebarMenu::new().children(
                     pinned
                         .into_iter()
@@ -452,14 +458,16 @@ impl Workspace {
         });
         let now = Timestamp::now();
         let snoozed = self.shelf_group(
-            "Snoozed",
+            "snoozed",
+            t.snoozed,
             self.shell.snoozed_threads(now),
             &query,
             |shelves| &mut shelves.snoozed,
             cx,
         );
         let settled = self.shelf_group(
-            "Settled",
+            "settled",
+            t.settled,
             self.shell.settled_threads(now),
             &query,
             |shelves| &mut shelves.settled,
@@ -467,7 +475,7 @@ impl Workspace {
         );
         let found = self.found_in_messages(&query);
         let found = (!found.is_empty()).then(|| {
-            SidebarGroup::new("In messages").child(
+            SidebarGroup::new(t.in_messages).child(
                 SidebarMenu::new()
                     .children(found.into_iter().map(|thread| self.thread_item(thread, cx))),
             )
@@ -485,6 +493,7 @@ impl Workspace {
     /// stay out of the way until the user opens it, or a search matches them.
     pub(super) fn shelf_group(
         &self,
+        key: &str,
         name: &str,
         threads: Vec<&ThreadShell>,
         query: &str,
@@ -502,16 +511,17 @@ impl Workspace {
         let shown = *open(&mut self.shelves_shown(query));
         let count = threads.len();
         let workspace = cx.weak_entity();
-        let toggle = SharedString::from(format!("toggle-{name}"));
+        let toggle = SharedString::from(format!("toggle-{key}"));
         let mut group = SidebarGroup::new(format!("{name} ({count})"));
         // While searching, matches always show, so there is nothing to toggle.
         if !searching {
-            group = group.suffix(move |_, _| {
+            group = group.suffix(move |_, cx| {
                 let workspace = workspace.clone();
+                let t = t(cx);
                 Button::new(toggle.clone())
                     .ghost()
                     .xsmall()
-                    .label(if shown { "Hide" } else { "Show" })
+                    .label(if shown { t.hide } else { t.show })
                     .on_click(move |_, _, cx| {
                         // The workspace outlives its sidebar.
                         let _ = workspace.update(cx, |this, cx| {
@@ -553,7 +563,8 @@ impl Workspace {
                 let title = SharedString::from(project.title.clone());
                 let workspace = cx.weak_entity();
                 let group = SidebarGroup::new(project.title.clone())
-                    .suffix(move |_, _| {
+                    .suffix(move |_, cx| {
+                        let t = t(cx);
                         let (new_id, new_workspace) = (id.clone(), workspace.clone());
                         let (menu_id, menu_title, menu_workspace) =
                             (id.clone(), title.clone(), workspace.clone());
@@ -563,7 +574,8 @@ impl Workspace {
                                     .ghost()
                                     .xsmall()
                                     .label("⋯")
-                                    .dropdown_menu(move |menu, _, _| {
+                                    .dropdown_menu(move |menu, _, cx| {
+                                        let t = super::t(cx);
                                         let action = |label: &'static str,
                                                       act: fn(
                                             ProjectId,
@@ -589,9 +601,9 @@ impl Workspace {
                                                 },
                                             )
                                         };
-                                        menu.item(action("Rename…", rename_project_dialog))
+                                        menu.item(action(t.rename, rename_project_dialog))
                                             .separator()
-                                            .item(action("Remove…", remove_project_dialog))
+                                            .item(action(t.remove_ellipsis, remove_project_dialog))
                                     }),
                             )
                             .child(
@@ -599,7 +611,7 @@ impl Workspace {
                                     .ghost()
                                     .xsmall()
                                     .label("+")
-                                    .tooltip("New thread")
+                                    .tooltip(t.new_thread)
                                     .on_click(move |_, _, cx| {
                                         let id = new_id.clone();
                                         // The workspace outlives its sidebar.

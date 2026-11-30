@@ -49,8 +49,9 @@ impl ThreadView {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach".into()),
+            prompt: Some(t(cx).attach.into()),
         });
+        let t = t(cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
@@ -67,10 +68,10 @@ impl ThreadView {
                                 .map(|name| name.to_string_lossy().into_owned())
                                 .unwrap_or_default();
                             std::fs::read(&path)
-                                .map_err(|error| format!("{name}: {error}"))
+                                .map_err(|error| (t.could_not_read)(&name, &error.to_string()))
                                 .and_then(|bytes| {
                                     attachments::attach(&name, bytes)
-                                        .map_err(|error| error.to_string())
+                                        .map_err(|error| (t.attach_error)(&error))
                                 })
                         })
                         .collect::<Vec<_>>()
@@ -82,7 +83,7 @@ impl ThreadView {
                     let checked = image.and_then(|image| {
                         attachments::check_more(&this.attachments, &image)
                             .map(|()| image)
-                            .map_err(|error| error.to_string())
+                            .map_err(|error| (t.attach_error)(&error))
                     });
                     match checked {
                         Ok(image) => this.attachments.push(image),
@@ -179,6 +180,7 @@ impl ThreadView {
 
     pub(super) fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
+        let t = t(cx);
         let suggestion = self.offered_suggestion(cx).map(|suggestion| {
             let text = &suggestion.text;
             h_flex()
@@ -190,14 +192,14 @@ impl ThreadView {
                         .min_w_0()
                         .truncate()
                         .text_color(cx.theme().muted_foreground)
-                        .child(SharedString::from(format!("Suggested: {text}"))),
+                        .child(SharedString::from((t.suggested)(text))),
                 )
                 .child(
                     div()
                         .flex_none()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("→ to use, Esc to dismiss"),
+                        .child(t.suggestion_keys),
                 )
         });
         v_flex()
@@ -236,7 +238,7 @@ impl ThreadView {
             })
             .children(
                 self.thread
-                    .pending_approvals()
+                    .pending_approvals(self.locale)
                     .into_iter()
                     .enumerate()
                     .map(|(index, approval)| self.render_approval(index, approval, cx))
@@ -255,7 +257,7 @@ impl ThreadView {
                     div()
                         .text_xs()
                         .text_color(cx.theme().danger)
-                        .child(format!("Could not send: {reason}")),
+                        .child((t.could_not_send)(&reason)),
                 )
             })
             .child(
@@ -271,15 +273,15 @@ impl ThreadView {
                     .child(
                         Button::new("attach")
                             .ghost()
-                            .label("Attach")
-                            .tooltip("Attach images or files")
+                            .label(t.attach)
+                            .tooltip(t.attach_tooltip)
                             .disabled(self.open.is_none() && self.draft.is_none())
                             .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
                     )
                     .child(
                         Button::new("send")
                             .primary()
-                            .label("Send")
+                            .label(t.send)
                             .disabled(empty || (self.open.is_none() && self.draft.is_none()))
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),

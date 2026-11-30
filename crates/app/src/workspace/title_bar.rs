@@ -7,6 +7,7 @@ impl Workspace {
     /// its sidebar controls beside the traffic lights, then what the main
     /// view shows, with its settings.
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = t(cx);
         let (title, settings) = match (self.draft.as_ref(), self.selected_thread()) {
             (Some(draft), _) => {
                 let project = self
@@ -15,9 +16,7 @@ impl Workspace {
                     .iter()
                     .find(|project| &project.id == draft);
                 (
-                    project.map(|project| {
-                        SharedString::from(format!("New thread in {}", project.title))
-                    }),
+                    project.map(|project| SharedString::from((t.new_thread_in)(&project.title))),
                     project.map(|project| {
                         self.render_settings(Target::Draft(project.id.clone()), cx)
                             .into_any_element()
@@ -50,7 +49,7 @@ impl Workspace {
                     } else {
                         IconName::PanelLeftClose
                     })
-                    .tooltip("Toggle Sidebar")
+                    .tooltip(t.toggle_sidebar)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar_hidden = !this.sidebar_hidden;
                         cx.notify();
@@ -63,7 +62,7 @@ impl Workspace {
                     Button::new("add-project")
                         .ghost()
                         .xsmall()
-                        .label("Add project")
+                        .label(t.add_project)
                         .disabled(self.backend.is_none())
                         .on_click(cx.listener(|this, _, _, cx| this.pick_project(cx))),
                 )

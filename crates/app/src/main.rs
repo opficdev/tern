@@ -5,6 +5,7 @@ mod device_stream;
 #[cfg(target_os = "macos")]
 mod device_video;
 mod file_panel;
+mod l10n;
 mod prefs;
 mod saved;
 mod thread_view;
@@ -14,7 +15,7 @@ use gpui_kit::*;
 use tern_client::Endpoint;
 use tern_client::file_links::OpenWith;
 
-use crate::prefs::{Appearance, Prefs};
+use crate::prefs::{Appearance, Language, Prefs};
 use crate::workspace::Workspace;
 
 gpui_kit::actions!(
@@ -74,6 +75,12 @@ gpui_kit::actions!(
         AppearanceLight,
         /// Draws tern dark.
         AppearanceDark,
+        /// Shows tern in the language macOS prefers.
+        LanguageSystem,
+        /// Shows tern in English.
+        LanguageEnglish,
+        /// Shows tern in Korean.
+        LanguageKorean,
     ]
 );
 
@@ -94,7 +101,9 @@ pub(crate) fn set_menus(cx: &mut App) {
     let Prefs {
         open_files_with: open_with,
         appearance,
+        language,
     } = prefs::get(cx);
+    let t = l10n::t(cx);
     let look =
         |label: &'static str, action: Box<dyn Action>, choice: Appearance| MenuItem::Action {
             name: label.into(),
@@ -103,6 +112,13 @@ pub(crate) fn set_menus(cx: &mut App) {
             checked: appearance == choice,
             disabled: false,
         };
+    let speak = |label: &'static str, action: Box<dyn Action>, choice: Language| MenuItem::Action {
+        name: label.into(),
+        action,
+        os_action: None,
+        checked: language == choice,
+        disabled: false,
+    };
     // Unknown until the server sends its settings.
     let suggestions = cx
         .try_global::<workspace::ServerSettingsShown>()
@@ -117,44 +133,70 @@ pub(crate) fn set_menus(cx: &mut App) {
             disabled: false,
         };
     cx.set_menus([
-        Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
-        Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
-        Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
-        Menu::new("View").items([
-            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+        Menu::new("tern").items([MenuItem::action(t.menu_quit, Quit)]),
+        Menu::new(t.menu_file).items([MenuItem::action(t.menu_new_thread, NewThread)]),
+        Menu::new(t.menu_edit).items([MenuItem::action(t.menu_find_thread, FindThread)]),
+        Menu::new(t.menu_view).items([
+            MenuItem::action(t.toggle_sidebar, ToggleSidebar),
             MenuItem::separator(),
-            MenuItem::submenu(Menu::new("Appearance").items([
-                look("System", Box::new(AppearanceSystem), Appearance::System),
-                look("Light", Box::new(AppearanceLight), Appearance::Light),
-                look("Dark", Box::new(AppearanceDark), Appearance::Dark),
+            MenuItem::submenu(Menu::new(t.menu_appearance).items([
+                look(
+                    t.appearance_system,
+                    Box::new(AppearanceSystem),
+                    Appearance::System,
+                ),
+                look(
+                    t.appearance_light,
+                    Box::new(AppearanceLight),
+                    Appearance::Light,
+                ),
+                look(
+                    t.appearance_dark,
+                    Box::new(AppearanceDark),
+                    Appearance::Dark,
+                ),
             ])),
-            MenuItem::submenu(Menu::new("Open Files").items([
-                choice("In tern", Box::new(OpenFilesInTern), OpenWith::Tern),
+            // Each language goes by its own name, so it reads in any language.
+            MenuItem::submenu(Menu::new(t.menu_language).items([
+                speak(
+                    t.language_system,
+                    Box::new(LanguageSystem),
+                    Language::System,
+                ),
+                speak("English", Box::new(LanguageEnglish), Language::English),
+                speak("한국어", Box::new(LanguageKorean), Language::Korean),
+            ])),
+            MenuItem::submenu(Menu::new(t.menu_open_files).items([
+                choice(t.open_in_tern, Box::new(OpenFilesInTern), OpenWith::Tern),
                 choice(
-                    "With Their App",
+                    t.open_with_their_app,
                     Box::new(OpenFilesWithDefaultApp),
                     OpenWith::DefaultApp,
                 ),
-                choice("In Finder", Box::new(OpenFilesInFinder), OpenWith::Finder),
                 choice(
-                    "In Browser",
+                    t.open_in_finder,
+                    Box::new(OpenFilesInFinder),
+                    OpenWith::Finder,
+                ),
+                choice(
+                    t.open_in_browser,
                     Box::new(OpenFilesInBrowser),
                     OpenWith::Browser,
                 ),
             ])),
         ]),
-        Menu::new("Go").items([
-            MenuItem::action("Previous Thread", PreviousThread),
-            MenuItem::action("Next Thread", NextThread),
+        Menu::new(t.menu_go).items([
+            MenuItem::action(t.previous_thread, PreviousThread),
+            MenuItem::action(t.next_thread, NextThread),
         ]),
-        Menu::new("Thread").items([
-            MenuItem::action("Pin or Unpin", TogglePin),
-            MenuItem::action("Settle or Unsettle", ToggleSettle),
-            MenuItem::action("Regenerate Title", RegenerateTitle),
-            MenuItem::action("Send Next Queued Message Now", SteerQueued),
+        Menu::new(t.menu_thread).items([
+            MenuItem::action(t.pin_or_unpin, TogglePin),
+            MenuItem::action(t.settle_or_unsettle, ToggleSettle),
+            MenuItem::action(t.regenerate_title, RegenerateTitle),
+            MenuItem::action(t.send_next_queued, SteerQueued),
             MenuItem::separator(),
             MenuItem::Action {
-                name: "Suggest Next Prompt".into(),
+                name: t.suggest_next_prompt.into(),
                 action: Box::new(ToggleSuggestions),
                 os_action: None,
                 checked: suggestions == Some(true),
@@ -191,6 +233,7 @@ fn main() {
                 KeyBinding::new("cmd-shift-enter", SteerQueued, None),
             ]);
             cx.set_global(prefs::load());
+            cx.set_global(l10n::SystemLocale(l10n::system_locale()));
             let choose = |choice: OpenWith| {
                 move |cx: &mut App| {
                     prefs::set_open_files_with(choice, cx);
@@ -217,6 +260,19 @@ fn main() {
             cx.on_action(move |_: &AppearanceLight, cx| light(cx));
             let dark = look(Appearance::Dark);
             cx.on_action(move |_: &AppearanceDark, cx| dark(cx));
+            // The windows redraw in the new language as they see the setting change.
+            let speak = |choice: Language| {
+                move |cx: &mut App| {
+                    prefs::set_language(choice, cx);
+                    set_menus(cx);
+                }
+            };
+            let system_language = speak(Language::System);
+            cx.on_action(move |_: &LanguageSystem, cx| system_language(cx));
+            let english = speak(Language::English);
+            cx.on_action(move |_: &LanguageEnglish, cx| english(cx));
+            let korean = speak(Language::Korean);
+            cx.on_action(move |_: &LanguageKorean, cx| korean(cx));
             set_menus(cx);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {

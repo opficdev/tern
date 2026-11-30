@@ -26,8 +26,8 @@ pub enum Outcome {
     Renamed,
     /// The title already fit, so the server kept it.
     Kept,
-    /// Why it failed.
-    Failed(String),
+    /// Why it failed, when the server said.
+    Failed(Option<String>),
 }
 
 /// How `request` ended on `thread`, or `None` while it is under way.
@@ -39,11 +39,9 @@ pub fn outcome(thread: &ThreadShell, request: &CommandId) -> Option<Outcome> {
     Some(match last.status {
         TitleRegenerationStatus::Renamed => Outcome::Renamed,
         TitleRegenerationStatus::Unchanged => Outcome::Kept,
-        TitleRegenerationStatus::Failed | TitleRegenerationStatus::Unknown => Outcome::Failed(
-            last.message
-                .clone()
-                .unwrap_or_else(|| "Title generation failed.".to_owned()),
-        ),
+        TitleRegenerationStatus::Failed | TitleRegenerationStatus::Unknown => {
+            Outcome::Failed(last.message.clone())
+        }
     })
 }
 
@@ -96,12 +94,9 @@ mod tests {
         let row = ended(TitleRegenerationStatus::Failed, Some("No model"));
         assert_eq!(
             outcome(&row, &mine),
-            Some(Outcome::Failed("No model".into()))
+            Some(Outcome::Failed(Some("No model".into())))
         );
         let row = ended(TitleRegenerationStatus::Failed, None);
-        assert_eq!(
-            outcome(&row, &mine),
-            Some(Outcome::Failed("Title generation failed.".into()))
-        );
+        assert_eq!(outcome(&row, &mine), Some(Outcome::Failed(None)));
     }
 }

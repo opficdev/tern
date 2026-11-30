@@ -143,7 +143,7 @@ impl DevicePanel {
 
 impl Render for DevicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let (theme, t) = (cx.theme(), crate::l10n::t(cx));
         let shown = self.screen.as_ref().map(ScreenConfig::shown);
         let detail = match (&self.status, shown) {
             (Some(status), _) => status.clone(),
@@ -183,7 +183,7 @@ impl Render for DevicePanel {
                         Button::new("device-home")
                             .ghost()
                             .xsmall()
-                            .label("Home")
+                            .label(t.home)
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
                             ),
@@ -192,7 +192,7 @@ impl Render for DevicePanel {
                         Button::new("device-turn")
                             .ghost()
                             .xsmall()
-                            .label("Rotate")
+                            .label(t.rotate)
                             .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
                     ),
             )

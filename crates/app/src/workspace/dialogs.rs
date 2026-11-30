@@ -38,11 +38,11 @@ pub(super) fn rename_dialog(
             })
             .footer(
                 DialogFooter::new()
-                    .child(DialogClose::new().trigger(|button| button.label("Cancel")))
+                    .child(DialogClose::new().trigger(|button| button.label(t(cx).cancel)))
                     .child(
                         Button::new("rename")
                             .primary()
-                            .label("Save")
+                            .label(t(cx).save)
                             .on_click(move |_, window, cx| on_button(window, cx)),
                     ),
             )
@@ -57,7 +57,7 @@ pub(super) fn rename_thread_dialog(
     cx: &mut App,
 ) {
     let current = title.clone();
-    rename_dialog("Rename thread", title, window, cx, move |value, cx| {
+    rename_dialog(t(cx).rename_thread, title, window, cx, move |value, cx| {
         if let Some(command) = command::rename_thread(thread.clone(), &current, value) {
             dispatch(&workspace, command, cx);
         }
@@ -72,7 +72,7 @@ pub(super) fn rename_project_dialog(
     cx: &mut App,
 ) {
     let current = title.clone();
-    rename_dialog("Rename project", title, window, cx, move |value, cx| {
+    rename_dialog(t(cx).rename_project, title, window, cx, move |value, cx| {
         if let Some(mutation) = project::rename(id.clone(), &current, value) {
             mutate(&workspace, mutation, cx);
         }
@@ -86,14 +86,13 @@ pub(super) fn remove_project_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let (id, workspace) = (id.clone(), workspace.clone());
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let (id, workspace, t) = (id.clone(), workspace.clone(), t(cx));
         alert
-            .title("Remove project?")
-            .description(format!(
-                "“{title}” and its threads will be removed from the server. Its folder stays on disk."
-            ))
-            .ok_text("Remove")
+            .title(t.remove_project_title)
+            .description((t.remove_project_body)(&title))
+            .ok_text(t.remove)
+            .cancel_text(t.cancel)
             .ok_variant(ButtonVariant::Danger)
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
@@ -119,14 +118,13 @@ pub(super) fn delete_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
-        let (thread, workspace) = (thread.clone(), workspace.clone());
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let (thread, workspace, t) = (thread.clone(), workspace.clone(), t(cx));
         alert
-            .title("Delete thread?")
-            .description(format!(
-                "“{title}” and its history will be deleted. This cannot be undone."
-            ))
-            .ok_text("Delete")
+            .title(t.delete_thread_title)
+            .description((t.delete_thread_body)(&title))
+            .ok_text(t.delete)
+            .cancel_text(t.cancel)
             .ok_variant(ButtonVariant::Danger)
             .show_cancel(true)
             .on_ok(move |_, _, cx| {

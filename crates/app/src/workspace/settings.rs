@@ -94,6 +94,7 @@ impl Workspace {
         target: Target,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let (t, locale) = (t(cx), l10n::locale(cx));
         let settings = self.current_settings(&target);
         let current = settings
             .as_ref()
@@ -106,9 +107,9 @@ impl Workspace {
                 .0
                 .get("model")
                 .and_then(|model| model.as_str())
-                .unwrap_or("Model")
+                .unwrap_or(t.model)
                 .to_owned(),
-            (None, None) => "Choose a model".to_owned(),
+            (None, None) => t.choose_a_model.to_owned(),
         };
         let runtime = settings
             .as_ref()
@@ -163,13 +164,13 @@ impl Workspace {
             Button::new("mode-picker")
                 .ghost()
                 .small()
-                .label(format!("{} ▾", modes::runtime_mode_label(&runtime)))
+                .label(format!("{} ▾", modes::runtime_mode_label(&runtime, locale)))
                 .disabled(settings.is_none())
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     runtime_modes.iter().fold(menu, |menu, mode| {
                         let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
                         menu.item(
-                            PopupMenuItem::new(mode.label)
+                            PopupMenuItem::new(mode.label(locale))
                                 .checked(mode.id == runtime)
                                 .on_click(move |_, _, cx| {
                                     let target = target.clone();
@@ -185,8 +186,8 @@ impl Workspace {
             let (workspace, target) = (workspace.clone(), target.clone());
             let button = Button::new("plan-toggle")
                 .small()
-                .label("Plan")
-                .tooltip("Plan before acting")
+                .label(t.plan)
+                .tooltip(t.plan_tooltip)
                 .on_click(move |_, _, cx| {
                     let target = target.clone();
                     let next = if plan {

@@ -12,6 +12,7 @@ use tern_protocol::thread::{
     UserMessageInputIntent,
 };
 
+use crate::Locale;
 use crate::thread::{Author, Message};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,24 +98,30 @@ pub enum Tone {
 /// The status an answer shows when it did not complete, as upstream's
 /// `AssistantStatusBadge` does. A status this client does not know shows
 /// nothing.
-fn unfinished(status: TurnItemStatus) -> Option<&'static str> {
-    Some(match status {
+fn unfinished(status: TurnItemStatus, locale: Locale) -> Option<&'static str> {
+    let (english, korean) = match status {
         TurnItemStatus::Completed | TurnItemStatus::Unknown => return None,
-        TurnItemStatus::Idle => "idle",
-        TurnItemStatus::Pending => "pending",
-        TurnItemStatus::Running => "running",
-        TurnItemStatus::Waiting => "waiting",
-        TurnItemStatus::Failed => "failed",
-        TurnItemStatus::Cancelled => "cancelled",
-        TurnItemStatus::Interrupted => "interrupted",
+        TurnItemStatus::Idle => ("idle", "유휴"),
+        TurnItemStatus::Pending => ("pending", "대기 중"),
+        TurnItemStatus::Running => ("running", "실행 중"),
+        TurnItemStatus::Waiting => ("waiting", "기다리는 중"),
+        TurnItemStatus::Failed => ("failed", "실패"),
+        TurnItemStatus::Cancelled => ("cancelled", "취소됨"),
+        TurnItemStatus::Interrupted => ("interrupted", "중단됨"),
+    };
+    Some(match locale {
+        Locale::English => english,
+        Locale::Korean => korean,
     })
 }
 
 /// The entries of the conversation in display order. `fetched` holds items
-/// fetched whole, whose details replace what the stream sent.
+/// fetched whole, whose details replace what the stream sent. tern's own
+/// labels are in `locale`.
 pub fn entries<'a>(
     rows: &'a [ProjectedTurnItem],
     fetched: &'a HashMap<TurnItemId, TurnItem>,
+    locale: Locale,
 ) -> Vec<Entry<'a>> {
     let mut entries: Vec<Entry<'_>> = Vec::new();
     for row in rows {
@@ -158,7 +165,7 @@ pub fn entries<'a>(
                     .as_ref()
                     .filter(|_| item.status == TurnItemStatus::Completed && !*streaming)
                     .map(|run| (&row.source_thread_id, run)),
-                unfinished: unfinished(item.status),
+                unfinished: unfinished(item.status, locale),
                 updated_at: item.updated_at.as_deref(),
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
@@ -166,7 +173,7 @@ pub fn entries<'a>(
                 markdown,
             },
             _ => {
-                let work = work(item, fetched.get(&item.id));
+                let work = work(item, fetched.get(&item.id), locale);
                 match entries.last_mut() {
                     Some(Entry::Work(group)) => group.push(work),
                     _ => entries.push(Entry::Work(vec![work])),
@@ -215,7 +222,7 @@ fn needs_fetch(item: &TurnItem) -> bool {
         }
 }
 
-fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
+fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -> Work<'a> {
     // The label and status follow the stream. The body comes from the fetched
     // item, which holds what the stream left out.
     let body = fetched.unwrap_or(item);
@@ -278,37 +285,56 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
         .map(str::trim)
         .filter(|title| !title.is_empty());
     let named = |fallback: String| title.map_or(fallback, str::to_owned);
+    let korean = locale == Locale::Korean;
+    let say =
+        |english: &str, korean_text: &str| if korean { korean_text } else { english }.to_owned();
     let (label, detail, tone) = match &item.content {
         TurnItemContent::Reasoning { text } => (
-            named("Thinking".into()),
+            named(say("Thinking", "생각")),
             (!text.is_empty()).then_some(Detail::Text(text)),
             Tone::Thinking,
         ),
         TurnItemContent::CommandExecution { .. } => {
-            (named("Ran command".into()), detail, Tone::Tool)
+            (named(say("Ran command", "명령 실행")), detail, Tone::Tool)
         }
         TurnItemContent::FileChange {
             file_name, changes, ..
         } => {
             let label = match changes {
+                Some(changes) if changes.len() > 1 && korean => {
+                    format!("파일 {}개 변경", changes.len())
+                }
                 Some(changes) if changes.len() > 1 => format!("Changed {} files", changes.len()),
+                _ if korean => format!("{file_name} 변경"),
                 _ => format!("Changed {file_name}"),
             };
             (named(label), detail, Tone::Tool)
         }
-        TurnItemContent::FileSearch { .. } => (named("Searched files".into()), detail, Tone::Tool),
+        TurnItemContent::FileSearch { .. } => (
+            named(say("Searched files", "파일 검색")),
+            detail,
+            Tone::Tool,
+        ),
         TurnItemContent::WebSearch { patterns, .. } => {
             // What it searched for follows the label.
             let label = match patterns.as_deref() {
                 Some(patterns) if !patterns.is_empty() => {
-                    format!("Searched the web: {}", patterns.join(", "))
+                    format!(
+                        "{}: {}",
+                        say("Searched the web", "웹 검색"),
+                        patterns.join(", ")
+                    )
                 }
-                _ => "Searched the web".to_owned(),
+                _ => say("Searched the web", "웹 검색"),
             };
             (named(label), detail, Tone::Tool)
         }
         TurnItemContent::DynamicTool { tool_name, .. } => (
-            named(tool_name.clone().unwrap_or_else(|| "Tool call".into())),
+            named(
+                tool_name
+                    .clone()
+                    .unwrap_or_else(|| say("Tool call", "도구 호출")),
+            ),
             detail,
             Tone::Tool,
         ),
@@ -325,9 +351,10 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
                         .iter()
                         .find(|step| step.status == PlanStepStatus::Pending)
                 });
+            let tasks = if korean { "작업" } else { "Tasks" };
             let label = match current {
-                Some(current) => format!("Tasks {done}/{} · {}", steps.len(), current.text),
-                None => format!("Tasks {done}/{}", steps.len()),
+                Some(current) => format!("{tasks} {done}/{} · {}", steps.len(), current.text),
+                None => format!("{tasks} {done}/{}", steps.len()),
             };
             (label, None, Tone::Info)
         }
@@ -343,9 +370,9 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
             title.map_or_else(
                 || {
                     if failure.class == "usage_limit" {
-                        "Usage limit reached".to_owned()
+                        say("Usage limit reached", "사용 한도 도달")
                     } else {
-                        "Provider error".to_owned()
+                        say("Provider error", "제공자 오류")
                     }
                 },
                 str::to_owned,
@@ -355,20 +382,24 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>) -> Work<'a> {
         ),
         TurnItemContent::Notification { summary } => (summary.clone(), None, Tone::Info),
         TurnItemContent::Compaction { summary } => (
-            named("Compacted context".into()),
+            named(say("Compacted context", "컨텍스트 압축")),
             summary.as_deref().map(Detail::Text),
             Tone::Info,
         ),
-        TurnItemContent::ThreadCreated => (named("Created thread".into()), None, Tone::Tool),
+        TurnItemContent::ThreadCreated => (
+            named(say("Created thread", "스레드 생성")),
+            None,
+            Tone::Tool,
+        ),
         TurnItemContent::ApprovalRequest { prompt, .. } => (
-            named("Approval requested".into()),
+            named(say("Approval requested", "승인 요청")),
             prompt.as_deref().map(Detail::Code),
             Tone::Tool,
         ),
         TurnItemContent::UserInputRequest { .. } => {
-            (named("Input requested".into()), None, Tone::Tool)
+            (named(say("Input requested", "입력 요청")), None, Tone::Tool)
         }
-        _ => (named("Step".into()), None, Tone::Info),
+        _ => (named(say("Step", "단계")), None, Tone::Info),
     };
     Work {
         id: &item.id,
@@ -430,7 +461,7 @@ mod tests {
     }
 
     fn fork_of(row: &ProjectedTurnItem) -> Option<(&ThreadId, &RunId)> {
-        match entries(std::slice::from_ref(row), none()).as_slice() {
+        match entries(std::slice::from_ref(row), none(), Locale::English).as_slice() {
             [Entry::Message(message)] => message.fork,
             other => panic!("expected one message, got {other:?}"),
         }
@@ -480,7 +511,7 @@ mod tests {
     }
 
     fn only_work(rows: &[ProjectedTurnItem]) -> Work<'_> {
-        match entries(rows, none()).as_slice() {
+        match entries(rows, none(), Locale::English).as_slice() {
             [Entry::Work(group)] if group.len() == 1 => group[0].clone(),
             other => panic!("expected one step, got {other:?}"),
         }
@@ -648,7 +679,7 @@ mod tests {
             output_omitted: None,
         };
         let fetched = HashMap::from([(whole.id.clone(), whole)]);
-        let entries = entries(&rows, &fetched);
+        let entries = entries(&rows, &fetched, Locale::English);
         let [Entry::Work(group)] = entries.as_slice() else {
             panic!("expected one step");
         };
@@ -753,6 +784,6 @@ mod tests {
     #[test]
     fn checkpoints_are_not_shown() {
         let rows = [row(TurnItemContent::Checkpoint)];
-        assert!(entries(&rows, none()).is_empty());
+        assert!(entries(&rows, none(), Locale::English).is_empty());
     }
 }

@@ -3,11 +3,12 @@
 use super::*;
 
 impl Thread {
-    /// The approvals the provider waits on, oldest first.
+    /// The approvals the provider waits on, oldest first. A request that
+    /// brings no choices of its own gets the usual ones, labeled in `locale`.
     ///
     /// Ported from `derivePendingThreadRequests` in
     /// `upstream/packages/client-runtime/src/state/threadRequests.ts`.
-    pub fn pending_approvals(&self) -> Vec<PendingApproval<'_>> {
+    pub fn pending_approvals(&self, locale: Locale) -> Vec<PendingApproval<'_>> {
         let Some(projection) = &self.projection else {
             return Vec::new();
         };
@@ -51,7 +52,7 @@ impl Thread {
                         .filter(|option| option.decision != ApprovalDecision::Unknown)
                         .cloned()
                         .collect(),
-                    None => PendingApproval::default_options(),
+                    None => PendingApproval::default_options(locale),
                 };
                 PendingApproval {
                     request_id: &request.id,

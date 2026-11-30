@@ -130,7 +130,8 @@ impl ThreadView {
                 continue;
             }
             let state = cx.new(|cx| {
-                let mut state = InputState::new(window, cx).placeholder("Or type your own answer");
+                let mut state =
+                    InputState::new(window, cx).placeholder(t(cx).own_answer_placeholder);
                 if let Some(text) = &draft.custom {
                     state.set_value(text.clone(), window, cx);
                 }
@@ -214,7 +215,7 @@ impl ThreadView {
                 .get(&(request.clone(), question.id.clone()))
                 .map(|input| Input::new(&input.state));
             let hint = match question.multi_select {
-                Some(true) => format!("{} · Choose any", question.header),
+                Some(true) => (t(cx).choose_any)(&question.header),
                 _ => question.header.clone(),
             };
             v_flex()
@@ -245,7 +246,7 @@ impl ThreadView {
                         Button::new(("answer", index))
                             .small()
                             .primary()
-                            .label("Submit answers")
+                            .label(t(cx).submit_answers)
                             .disabled(!ready || responding)
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.answer(request.clone(), cx)),
@@ -256,7 +257,7 @@ impl ThreadView {
                 div()
                     .text_xs()
                     .text_color(theme.warning)
-                    .child("Provider process is gone. Interrupt or restart the run to respond.")
+                    .child(t(cx).provider_gone)
                     .into_any_element()
             })
     }
@@ -269,7 +270,7 @@ impl ThreadView {
         approval: PendingApproval<'_>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (label, detail_label) = approval_labels(approval.kind);
+        let (label, detail_label) = approval_labels(approval.kind, t(cx));
         let responding = self.responding.contains(approval.request_id);
         let theme = cx.theme();
         let title = match approval.prompt {
@@ -338,20 +339,23 @@ impl ThreadView {
                 div()
                     .text_xs()
                     .text_color(theme.warning)
-                    .child("Provider process is gone. Interrupt or restart the run to respond.")
+                    .child(t(cx).provider_gone)
                     .into_any_element()
             })
     }
 }
 
 /// What an approval of each kind is called, and what its prompt names.
-pub(super) fn approval_labels(kind: RuntimeRequestKind) -> (&'static str, &'static str) {
+pub(super) fn approval_labels(
+    kind: RuntimeRequestKind,
+    t: &l10n::Strings,
+) -> (&'static str, &'static str) {
     match kind {
-        RuntimeRequestKind::Command => ("Command approval", "Command"),
-        RuntimeRequestKind::FileChange => ("File change approval", "File change"),
-        RuntimeRequestKind::FileRead => ("File read approval", "File to read"),
-        RuntimeRequestKind::Permission => ("App permission approval", "Permission request"),
-        RuntimeRequestKind::McpElicitation => ("App access approval", "App access request"),
-        _ => ("Approval", "Request"),
+        RuntimeRequestKind::Command => t.command_approval,
+        RuntimeRequestKind::FileChange => t.file_change_approval,
+        RuntimeRequestKind::FileRead => t.file_read_approval,
+        RuntimeRequestKind::Permission => t.permission_approval,
+        RuntimeRequestKind::McpElicitation => t.app_access_approval,
+        _ => t.other_approval,
     }
 }

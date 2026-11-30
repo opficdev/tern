@@ -29,6 +29,8 @@ pub enum PairingError {
     NoCode,
     #[error("“{0}” is not a server address")]
     BadServer(String),
+    #[error("the server refused the pairing code: it is wrong, already used, or expired")]
+    Expired,
     #[error("the server refused the pairing code: {0}")]
     Refused(String),
     #[error("could not reach the server: {0}")]
@@ -178,9 +180,7 @@ pub fn pair(target: &PairingTarget, label: &str) -> Result<Endpoint, PairingErro
         .read_to_string()
         .map_err(|error| PairingError::Unreachable(error.to_string()))?;
     if status.as_u16() == 401 {
-        return Err(PairingError::Refused(
-            "it is wrong, already used, or expired".into(),
-        ));
+        return Err(PairingError::Expired);
     }
     if !status.is_success() {
         return Err(PairingError::Refused(format!("HTTP {status}: {body}")));

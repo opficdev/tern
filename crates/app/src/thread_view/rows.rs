@@ -8,10 +8,10 @@ impl ThreadView {
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let rows: Rc<[Row]> = self
             .thread
-            .timeline_with(&self.fetched)
+            .timeline_with(&self.fetched, self.locale)
             .into_iter()
             .enumerate()
-            .map(|(index, entry)| row(self.rows.get(index), entry, &rewinds))
+            .map(|(index, entry)| row(self.rows.get(index), entry, &rewinds, self.locale))
             .map(|row| with_live_output(row, &self.live_output))
             .collect();
 
@@ -150,6 +150,7 @@ pub(super) fn row(
     old: Option<&Row>,
     entry: Entry<'_>,
     rewinds: &std::collections::HashMap<&TurnItemId, u64>,
+    locale: Locale,
 ) -> Row {
     match entry {
         Entry::Message(message) => {
@@ -165,8 +166,9 @@ pub(super) fn row(
                 author: message.author,
                 text: share(old_text, &relocate::display_text(message.text)),
                 streaming: message.streaming,
-                attachments: (!message.attachments.is_empty())
-                    .then(|| format!("Attached {}", message.attachments.join(", ")).into()),
+                attachments: (!message.attachments.is_empty()).then(|| {
+                    (l10n::strings(locale).attached)(&message.attachments.join(", ")).into()
+                }),
                 fork: message
                     .fork
                     .map(|(thread, run)| (thread.clone(), run.clone())),
@@ -175,7 +177,7 @@ pub(super) fn row(
                 time: message
                     .updated_at
                     .filter(|_| !message.streaming)
-                    .and_then(timestamps::day_aware_now)
+                    .and_then(|at| timestamps::day_aware_now(at, locale))
                     .map(SharedString::from),
             }
         }
@@ -290,8 +292,8 @@ pub(super) fn render_row(
                                         Button::new(SharedString::from(format!("rewind-{id}")))
                                             .ghost()
                                             .xsmall()
-                                            .label("Rewind")
-                                            .tooltip("Go back to before this message")
+                                            .label(t(cx).rewind)
+                                            .tooltip(t(cx).rewind_tooltip)
                                             .on_click(move |_, window, cx| {
                                                 let text = text.clone();
                                                 // The view outlives its list, so the update only fails while it closes.
@@ -322,8 +324,8 @@ pub(super) fn render_row(
                                     Button::new(SharedString::from(format!("copy-{id}")))
                                         .ghost()
                                         .xsmall()
-                                        .label("Copy")
-                                        .tooltip("Copy this answer as Markdown")
+                                        .label(t(cx).copy)
+                                        .tooltip(t(cx).copy_tooltip)
                                         .on_click(move |_, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 copied.to_string(),
@@ -335,8 +337,8 @@ pub(super) fn render_row(
                                     Button::new(SharedString::from(format!("fork-{id}")))
                                         .ghost()
                                         .xsmall()
-                                        .label("Fork")
-                                        .tooltip("Start a new thread from this answer")
+                                        .label(t(cx).fork)
+                                        .tooltip(t(cx).fork_tooltip)
                                         .on_click(move |_, _, cx| {
                                             let (thread, run) = (thread.clone(), run.clone());
                                             // The view outlives its list, so the update only fails while it closes.
@@ -377,7 +379,7 @@ pub(super) fn render_row(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Plan"),
+                    .child(t(cx).plan),
             )
             .child(TextView::markdown(id.clone(), markdown.clone()).selectable(true))
             .into_any_element(),
@@ -489,7 +491,7 @@ pub(super) fn render_step(
                         div()
                             .mt_2()
                             .text_color(theme.muted_foreground)
-                            .child("Loading output…"),
+                            .child(t(cx).loading_output),
                     )
                 })
                 .into_any_element(),
@@ -513,7 +515,7 @@ pub(super) fn render_step(
                         div()
                             .mt_2()
                             .text_color(theme.muted_foreground)
-                            .child("Loading output…"),
+                            .child(t(cx).loading_output),
                     )
                 })
                 .into_any_element(),
@@ -554,7 +556,7 @@ pub(super) fn render_step(
             .ml_6()
             .text_sm()
             .text_color(theme.muted_foreground)
-            .child("Loading…")
+            .child(t(cx).loading)
     });
     v_flex()
         .gap_1()

@@ -22,8 +22,8 @@ use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
-    pairing, pin_order, project,
+    Endpoint, Locale, Shell, ThreadActivity, archive, command, is_settled, matches_query,
+    new_thread, pairing, pin_order, project,
 };
 use tern_client::{search, snooze};
 use tern_protocol::attachments::Attachment;
@@ -40,6 +40,7 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
+use crate::l10n::{self, t};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5,
@@ -127,18 +128,27 @@ pub struct Workspace {
     pairing: bool,
     pair_error: Option<SharedString>,
     _thread_view_events: Subscription,
+    /// The language drawn last, to see when the setting changes it.
+    locale: Locale,
+    _language_changes: Subscription,
 }
 
 impl Workspace {
     pub fn new(endpoint: Option<Endpoint>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale = l10n::locale(cx);
+        let strings = l10n::strings(locale);
         let pair_server =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Server, such as 127.0.0.1:3773"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(strings.server_placeholder));
         let pair_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Pairing link or code"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(strings.code_placeholder));
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(strings.search_placeholder));
+        let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
+            this.relocalize(window, cx)
+        });
         let search_changes = cx.subscribe(&search, |this, _, event, cx| {
             if let InputEvent::Change = event {
                 this.search_messages(cx);
@@ -218,11 +228,35 @@ impl Workspace {
                 }
             }),
             _thread_view_events: thread_view_events,
+            locale,
+            _language_changes: language_changes,
         };
         if let Some(endpoint) = endpoint {
             this.connect(endpoint, cx);
         }
         this
+    }
+
+    /// Redraws in the language the setting names, when it changed.
+    fn relocalize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let locale = l10n::locale(cx);
+        if locale == self.locale {
+            return;
+        }
+        self.locale = locale;
+        let strings = l10n::strings(locale);
+        for (input, placeholder) in [
+            (&self.pair_server, strings.server_placeholder),
+            (&self.pair_code, strings.code_placeholder),
+            (&self.search, strings.search_placeholder),
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
+        self.thread_view
+            .update(cx, |view, cx| view.relocalize(locale, window, cx));
+        cx.notify();
     }
 
     /// Starts following `endpoint`'s server, in place of any other.
@@ -378,16 +412,17 @@ impl Workspace {
             .find(|thread| &thread.id == selected)
     }
 
-    fn status_text(&self) -> SharedString {
+    fn status_text(&self, cx: &App) -> SharedString {
+        let t = t(cx);
         match &self.status {
-            None => "Not connected".into(),
-            Some(ConnectionStatus::Connecting) => "Connecting…".into(),
-            Some(ConnectionStatus::Connected) if self.shell.synchronized => "Connected".into(),
-            Some(ConnectionStatus::Connected) => "Loading threads…".into(),
+            None => t.not_connected.into(),
+            Some(ConnectionStatus::Connecting) => t.connecting.into(),
+            Some(ConnectionStatus::Connected) if self.shell.synchronized => t.connected.into(),
+            Some(ConnectionStatus::Connected) => t.loading_threads.into(),
             Some(ConnectionStatus::Disconnected(reason)) => {
-                format!("Disconnected, retrying. {reason}").into()
+                (t.disconnected_retrying)(reason).into()
             }
-            Some(ConnectionStatus::Unauthorized) => "Not connected".into(),
+            Some(ConnectionStatus::Unauthorized) => t.not_connected.into(),
         }
     }
 
@@ -411,16 +446,15 @@ impl Workspace {
                 .justify_center()
                 .child(self.render_connect(cx));
         }
+        let t = t(cx);
         let message = match &self.status {
             None => "",
             // Until the first snapshot lands there are no rows to choose from, and
             // the sidebar footer already says why.
             Some(_) if !self.shell.synchronized => "",
-            Some(_) if self.shell.projects.is_empty() => "Add a project to start a thread in it.",
-            Some(_) if self.shell.threads.is_empty() => {
-                "This server has no threads yet. Press + beside a project to start one."
-            }
-            Some(_) => "Select a thread.",
+            Some(_) if self.shell.projects.is_empty() => t.add_a_project,
+            Some(_) if self.shell.threads.is_empty() => t.no_threads_yet,
+            Some(_) => t.select_a_thread,
         };
         main.items_center()
             .justify_center()

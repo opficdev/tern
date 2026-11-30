@@ -3,35 +3,59 @@
 //! Ported from `runtimeModeConfig` and `resolveCompatibleRuntimeMode` in
 //! `upstream/apps/web/src/components/chat/runtimeModeConfig.ts`.
 
-/// A runtime mode, with what the web client calls it.
+use crate::Locale;
+
+/// A runtime mode, with what the web client calls it, in English and Korean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeMode {
     pub id: &'static str,
-    pub label: &'static str,
-    pub description: &'static str,
+    label: [&'static str; 2],
+    description: [&'static str; 2],
+}
+
+impl RuntimeMode {
+    pub fn label(&self, locale: Locale) -> &'static str {
+        self.label[locale as usize]
+    }
+
+    pub fn description(&self, locale: Locale) -> &'static str {
+        self.description[locale as usize]
+    }
 }
 
 /// Every runtime mode, from the most careful to the most free.
 pub const RUNTIME_MODES: [RuntimeMode; 4] = [
     RuntimeMode {
         id: "approval-required",
-        label: "Supervised",
-        description: "Ask before commands and file changes.",
+        label: ["Supervised", "승인 필요"],
+        description: [
+            "Ask before commands and file changes.",
+            "명령과 파일 변경 전에 물어봐요.",
+        ],
     },
     RuntimeMode {
         id: "auto-accept-edits",
-        label: "Auto-accept edits",
-        description: "Auto-approve edits, ask before other actions.",
+        label: ["Auto-accept edits", "편집 자동 승인"],
+        description: [
+            "Auto-approve edits, ask before other actions.",
+            "편집은 자동으로 승인하고, 다른 작업은 물어봐요.",
+        ],
     },
     RuntimeMode {
         id: "auto",
-        label: "Auto",
-        description: "Supported providers approve routine actions; others still ask.",
+        label: ["Auto", "자동"],
+        description: [
+            "Supported providers approve routine actions; others still ask.",
+            "지원하는 제공자는 일상적인 작업을 승인하고, 나머지는 물어봐요.",
+        ],
     },
     RuntimeMode {
         id: "full-access",
-        label: "Full access",
-        description: "Allow commands and edits without prompts.",
+        label: ["Full access", "전체 접근"],
+        description: [
+            "Allow commands and edits without prompts.",
+            "명령과 편집을 묻지 않고 허용해요.",
+        ],
     },
 ];
 
@@ -50,11 +74,11 @@ pub fn runtime_modes(supported: Option<&[String]>) -> Vec<RuntimeMode> {
 }
 
 /// What a runtime mode is called, or its id for one tern does not know.
-pub fn runtime_mode_label(id: &str) -> &str {
+pub fn runtime_mode_label(id: &str, locale: Locale) -> &str {
     RUNTIME_MODES
         .iter()
         .find(|mode| mode.id == id)
-        .map_or(id, |mode| mode.label)
+        .map_or(id, |mode| mode.label(locale))
 }
 
 #[cfg(test)]
@@ -82,7 +106,10 @@ mod tests {
 
     #[test]
     fn an_unknown_mode_goes_by_its_id() {
-        assert_eq!(runtime_mode_label("auto-accept-edits"), "Auto-accept edits");
-        assert_eq!(runtime_mode_label("later"), "later");
+        assert_eq!(
+            runtime_mode_label("auto-accept-edits", Locale::English),
+            "Auto-accept edits"
+        );
+        assert_eq!(runtime_mode_label("later", Locale::Korean), "later");
     }
 }

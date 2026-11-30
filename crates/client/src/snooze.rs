@@ -2,11 +2,15 @@
 //!
 //! Ported from `effectiveSnoozed`, `canSnooze` and `resolveSnoozePresets` in
 //! `upstream/packages/client-runtime/src/state/threadSettled.ts`, with the
-//! default presets of `DEFAULT_SNOOZE_PRESETS` and English labels.
+//! default presets of `DEFAULT_SNOOZE_PRESETS` and labels in English or
+//! Korean.
 
 use jiff::civil::{Date, Weekday};
 use jiff::{Timestamp, ZonedDateTime};
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
+
+use crate::Locale;
+use crate::timestamps::clock;
 
 /// A wake so far out it never comes: the thread stays snoozed until woken by
 /// hand.
@@ -45,10 +49,10 @@ const DEFAULTS: [Setting; 5] = [
 
 /// The Snooze menu at `now`: soonest first, one choice per wake minute, then
 /// one without end. A time today that has passed is left out.
-pub fn presets(now: &ZonedDateTime) -> Vec<Preset> {
+pub fn presets(now: &ZonedDateTime, locale: Locale) -> Vec<Preset> {
     let mut timed: Vec<(i64, Preset)> = DEFAULTS
         .iter()
-        .filter_map(|setting| preset(setting, now))
+        .filter_map(|setting| preset(setting, now, locale))
         .collect();
     timed.sort_by_key(|(minute, _)| *minute);
     timed.dedup_by_key(|(minute, _)| *minute);
@@ -56,18 +60,22 @@ pub fn presets(now: &ZonedDateTime) -> Vec<Preset> {
         .into_iter()
         .map(|(_, preset)| preset)
         .chain([Preset {
-            label: "Indefinitely".into(),
+            label: match locale {
+                Locale::English => "Indefinitely",
+                Locale::Korean => "무기한",
+            }
+            .into(),
             when: String::new(),
             until: INDEFINITE.into(),
         }])
         .collect()
 }
 
-fn preset(setting: &Setting, now: &ZonedDateTime) -> Option<(i64, Preset)> {
+fn preset(setting: &Setting, now: &ZonedDateTime, locale: Locale) -> Option<(i64, Preset)> {
     let (wake, label, names_day) = match *setting {
         Setting::After(minutes) => {
             let wake = now.checked_add(jiff::Span::new().minutes(minutes)).ok()?;
-            (wake, duration_label(minutes), false)
+            (wake, duration_label(minutes, locale), false)
         }
         Setting::At(day, hour) => {
             let ahead = days_ahead(day, now.date());
@@ -80,22 +88,30 @@ fn preset(setting: &Setting, now: &ZonedDateTime) -> Option<(i64, Preset)> {
             if wake.timestamp() <= now.timestamp() {
                 return None;
             }
-            let label = match ahead {
-                0 if hour < 12 => "This morning",
-                0 if hour < 17 => "This afternoon",
-                0 => "This evening",
-                1 => "Tomorrow",
-                _ => "Next week",
+            let label = match (locale, ahead) {
+                (Locale::English, 0) if hour < 12 => "This morning",
+                (Locale::English, 0) if hour < 17 => "This afternoon",
+                (Locale::English, 0) => "This evening",
+                (Locale::English, 1) => "Tomorrow",
+                (Locale::English, _) => "Next week",
+                (Locale::Korean, 0) if hour < 12 => "오늘 오전",
+                (Locale::Korean, 0) if hour < 17 => "오늘 오후",
+                (Locale::Korean, 0) => "오늘 저녁",
+                (Locale::Korean, 1) => "내일",
+                (Locale::Korean, _) => "다음 주",
             };
             // "Next week" does not name the day it wakes on.
             (wake, label.to_owned(), !(ahead > 1 && day == Day::Monday))
         }
     };
-    let time = wake.strftime("%-I:%M %p").to_string();
+    let time = clock(&wake, locale);
     let when = if names_day || wake.date() == now.date() {
         time
     } else {
-        format!("{} {time}", wake.strftime("%a"))
+        match locale {
+            Locale::English => format!("{} {time}", wake.strftime("%a")),
+            Locale::Korean => format!("{} {time}", korean_weekday(wake.weekday())),
+        }
     };
     let minute = wake.timestamp().as_second().div_euclid(60);
     let until = wake.timestamp().to_string();
@@ -116,17 +132,34 @@ fn days_ahead(day: Day, today: Date) -> i64 {
     }
 }
 
+fn korean_weekday(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => "월요일",
+        Weekday::Tuesday => "화요일",
+        Weekday::Wednesday => "수요일",
+        Weekday::Thursday => "목요일",
+        Weekday::Friday => "금요일",
+        Weekday::Saturday => "토요일",
+        Weekday::Sunday => "일요일",
+    }
+}
+
 /// "In 3 hours", "In 90 minutes", "In 2 days": the largest unit that
 /// divides the duration evenly.
-fn duration_label(minutes: i64) -> String {
+fn duration_label(minutes: i64, locale: Locale) -> String {
     let (count, unit) = if minutes % (24 * 60) == 0 {
-        (minutes / (24 * 60), "day")
+        (minutes / (24 * 60), ("day", "일"))
     } else if minutes % 60 == 0 {
-        (minutes / 60, "hour")
+        (minutes / 60, ("hour", "시간"))
     } else {
-        (minutes, "minute")
+        (minutes, ("minute", "분"))
     };
-    format!("In {count} {unit}{}", if count == 1 { "" } else { "s" })
+    match locale {
+        Locale::English => {
+            format!("In {count} {}{}", unit.0, if count == 1 { "" } else { "s" })
+        }
+        Locale::Korean => format!("{count}{} 후", unit.1),
+    }
 }
 
 fn parse(at: &str) -> Option<Timestamp> {
@@ -191,7 +224,7 @@ mod tests {
     }
 
     fn menu(now: &str) -> Vec<(String, String)> {
-        presets(&at(now))
+        presets(&at(now), Locale::English)
             .into_iter()
             .map(|preset| (preset.label, preset.when))
             .collect()
@@ -244,6 +277,24 @@ mod tests {
                 ("In 3 hours", "11:00 PM"),
                 ("Tomorrow", "9:00 AM"),
                 ("Indefinitely", ""),
+            ])
+        );
+    }
+
+    #[test]
+    fn korean_names_the_same_wakes_in_korean() {
+        let menu: Vec<(String, String)> = presets(&at("2026-11-30T22:30"), Locale::Korean)
+            .into_iter()
+            .map(|preset| (preset.label, preset.when))
+            .collect();
+        assert_eq!(
+            menu,
+            pairs(&[
+                ("1시간 후", "오후 11:30"),
+                ("3시간 후", "화요일 오전 1:30"),
+                ("내일", "오전 9:00"),
+                ("다음 주", "월요일 오전 9:00"),
+                ("무기한", ""),
             ])
         );
     }
@@ -330,7 +381,7 @@ mod tests {
 
     #[test]
     fn the_wake_goes_out_in_utc() {
-        let tomorrow = presets(&at("2026-11-30T14:10"))
+        let tomorrow = presets(&at("2026-11-30T14:10"), Locale::English)
             .into_iter()
             .find(|preset| preset.label == "Tomorrow")
             .unwrap();

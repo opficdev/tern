@@ -11,8 +11,7 @@ impl Workspace {
                     saved::forget_token(&token);
                 }
                 self.disconnect(cx);
-                self.pair_error =
-                    Some("The server no longer accepts this session. Pair again.".into());
+                self.pair_error = Some(t(cx).session_rejected.into());
             }
             Event::Status(status) => {
                 // The next connection sends the open thread again from a snapshot.
@@ -79,7 +78,7 @@ impl Workspace {
                     self.file_panel =
                         Some(FilePanel::new(path, line, file.contents, file.truncated));
                 }
-                Err(error) => self.error = Some(format!("Could not open {path}: {error}").into()),
+                Err(error) => self.error = Some((t(cx).could_not_open)(&path, &error).into()),
             },
             Event::DeviceState(state) => {
                 self.device_state = state;

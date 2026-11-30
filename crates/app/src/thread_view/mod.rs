@@ -22,7 +22,7 @@ use tern_client::relocate;
 use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::timestamps;
-use tern_client::{Author, PendingApproval, PendingQuestions, Thread, command};
+use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
@@ -30,6 +30,8 @@ use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadStreamItem,
     TurnItem, UserInputQuestion,
 };
+
+use crate::l10n::{self, t};
 
 mod composer;
 mod queue;
@@ -157,6 +159,8 @@ pub struct ThreadView {
     /// The text field of each question that takes typed answers.
     question_inputs: HashMap<(RuntimeRequestId, String), QuestionInput>,
     _composer_events: Subscription,
+    /// The language the rows were built in.
+    locale: Locale,
 }
 
 struct QuestionInput {
@@ -202,11 +206,12 @@ impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl ThreadView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale = l10n::locale(cx);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 8)
                 .submit_on_enter(true)
-                .placeholder("Ask anything. Shift+Enter adds a line.")
+                .placeholder(l10n::strings(locale).composer_placeholder)
         });
         // Enter sends and Shift+Enter adds a line, as in other chat clients.
         let composer_events =
@@ -245,7 +250,24 @@ impl ThreadView {
             question_drafts: HashMap::new(),
             question_inputs: HashMap::new(),
             _composer_events: composer_events,
+            locale,
         }
+    }
+
+    /// Shows tern's text in `locale`, rebuilding what was built in another.
+    pub fn relocalize(&mut self, locale: Locale, window: &mut Window, cx: &mut Context<Self>) {
+        self.locale = locale;
+        let strings = l10n::strings(locale);
+        self.composer.update(cx, |composer, cx| {
+            composer.set_placeholder(strings.composer_placeholder, window, cx)
+        });
+        for input in self.question_inputs.values() {
+            input.state.update(cx, |state, cx| {
+                state.set_placeholder(strings.own_answer_placeholder, window, cx)
+            });
+        }
+        self.set_rows(cx);
+        cx.notify();
     }
 
     /// Shows an empty conversation whose first message starts a thread in
@@ -308,7 +330,7 @@ impl ThreadView {
         // What was given for a request that no longer waits is of no more use.
         let pending: HashSet<RuntimeRequestId> = self
             .thread
-            .pending_approvals()
+            .pending_approvals(self.locale)
             .into_iter()
             .map(|approval| approval.request_id.clone())
             .chain(
@@ -351,24 +373,25 @@ impl Render for ThreadView {
                 .update(cx, |composer, cx| composer.set_value(text, window, cx));
         }
         self.prepare_questions(window, cx);
+        let t = t(cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {
             v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
                 .child(
-                    Label::new(format!("Send a message to start a thread in {project}."))
+                    Label::new((t.start_thread_in)(project))
                         .text_color(cx.theme().muted_foreground),
                 )
                 .into_any_element()
         } else if self.thread.projection.is_none() {
             // The stream's first item is the snapshot, so this lasts a moment.
             match &self.closed {
-                Some(_) => self.render_placeholder("This thread could not be loaded.", cx),
+                Some(_) => self.render_placeholder(t.thread_not_loaded, cx),
                 None => self.render_placeholder("", cx),
             }
         } else if self.rows.is_empty() {
-            self.render_placeholder("No messages yet.", cx)
+            self.render_placeholder(t.no_messages_yet, cx)
         } else {
             self.render_conversation(cx)
         };
@@ -388,15 +411,15 @@ impl Render for ThreadView {
                         .text_color(cx.theme().muted_foreground)
                         .child(Spinner::new())
                         .child(div().flex_1().child(if self.stopping {
-                            "Stopping…"
+                            t.stopping
                         } else {
-                            "Working…"
+                            t.working
                         }))
                         .child(
                             Button::new("stop")
                                 .small()
                                 .outline()
-                                .label("Stop")
+                                .label(t.stop)
                                 .disabled(self.stopping)
                                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                         ),

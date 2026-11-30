@@ -10,6 +10,7 @@ mod connection;
 pub mod device;
 pub mod drafts;
 pub mod file_links;
+pub mod locale;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
@@ -30,5 +31,6 @@ pub mod title;
 pub mod visits;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
+pub use locale::Locale;
 pub use shell::{Shell, ThreadActivity, has_unseen_completion, is_settled, matches_query};
 pub use thread::{Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Thread};

@@ -23,7 +23,7 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) {
         if self.thread.is_working() {
-            self.command_error = Some("Stop the run before rewinding.".into());
+            self.command_error = Some(t(cx).stop_before_rewinding.into());
             cx.notify();
             return;
         }
@@ -32,37 +32,31 @@ impl ThreadView {
         };
         let files = rewind::can_restore_files(projection, turn_count);
         let view = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let t = t(cx);
             let choice = |id: &'static str, label: &'static str, restore_files: bool| {
                 let (view, text) = (view.clone(), text.clone());
-                Button::new(id)
-                    .label(label)
-                    .on_click(move |_, window, cx| {
-                        let text = text.clone();
-                        // The view outlives its dialogs.
-                        let _ = view.update(cx, |view, cx| {
-                            view.rewind(turn_count, restore_files, text, cx)
-                        });
-                        window.close_dialog(cx);
-                    })
+                Button::new(id).label(label).on_click(move |_, window, cx| {
+                    let text = text.clone();
+                    // The view outlives its dialogs.
+                    let _ = view.update(cx, |view, cx| {
+                        view.rewind(turn_count, restore_files, text, cx)
+                    });
+                    window.close_dialog(cx);
+                })
             };
-            dialog
-                .title("Rewind to before this message?")
-                .child(
-                    "The messages from here on leave the conversation, and this one goes back into the composer.",
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(DialogClose::new().trigger(|button| button.label("Cancel")))
-                        .when(files, |footer| {
-                            footer.child(choice(
-                                "rewind-files",
-                                "Rewind Conversation and Files",
-                                true,
-                            ))
-                        })
-                        .child(choice("rewind-conversation", "Rewind Conversation", false).primary()),
-                )
+            dialog.title(t.rewind_title).child(t.rewind_body).footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                    .when(files, |footer| {
+                        footer.child(choice(
+                            "rewind-files",
+                            t.rewind_conversation_and_files,
+                            true,
+                        ))
+                    })
+                    .child(choice("rewind-conversation", t.rewind_conversation, false).primary()),
+            )
         });
     }
 
@@ -77,7 +71,7 @@ impl ThreadView {
             return;
         };
         let Some(command) = rewind::rewind(thread, projection, turn_count, restore_files) else {
-            self.command_error = Some("There is nothing to rewind to here anymore.".into());
+            self.command_error = Some(t(cx).nothing_to_rewind.into());
             cx.notify();
             return;
         };

@@ -14,7 +14,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add".into()),
+            prompt: Some(t(cx).add_project_prompt.into()),
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -87,14 +87,13 @@ impl Workspace {
                 None => true,
             }
         });
+        let t = l10n::strings(self.locale);
         for outcome in ended {
             match outcome {
                 Outcome::Renamed => {}
-                Outcome::Kept => {
-                    self.notice = Some("Title kept: the current one already fits.".into())
-                }
+                Outcome::Kept => self.notice = Some(t.title_kept.into()),
                 Outcome::Failed(reason) => {
-                    self.error = Some(format!("Could not regenerate the title: {reason}").into())
+                    self.error = Some((t.title_failed)(reason.as_deref()).into())
                 }
             }
         }
@@ -216,10 +215,7 @@ impl Workspace {
         ) {
             Some(launch) => backend.launch(launch, images),
             None => self.thread_view.update(cx, |view, cx| {
-                view.command_failed(
-                    "no thread on this server names a model to start with yet".into(),
-                    cx,
-                )
+                view.command_failed(t(cx).no_model_to_start_with.into(), cx)
             }),
         }
     }
@@ -297,7 +293,7 @@ impl Workspace {
                 backend.launch(*launch, Vec::new());
             }
             None => {
-                self.error = Some("This server did not say which machine it is, so the thread cannot be referenced from another project.".into());
+                self.error = Some(t(cx).no_machine_to_reference.into());
             }
         }
         cx.notify();
@@ -335,7 +331,7 @@ impl Workspace {
                 .iter()
                 .find(|row| row.id == device)
                 .map(|row| row.name.clone())
-                .unwrap_or_else(|| "Device".into());
+                .unwrap_or_else(|| t(cx).device.into());
             let panel = cx.new(|_| DevicePanel::new(name));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
                 if let Some(backend) = &this.backend {

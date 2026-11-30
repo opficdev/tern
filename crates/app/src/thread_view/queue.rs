@@ -38,13 +38,14 @@ impl ThreadView {
                 field.focus_handle(cx).focus(window, cx);
             }
             let (view, field, run) = (view.clone(), field.clone(), run.clone());
+            let t = t(cx);
             dialog
-                .title("Edit queued message")
+                .title(t.edit_queued_message)
                 .child(Textarea::new(&field))
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|button| button.label("Cancel")))
-                        .child(Button::new("save-queued").primary().label("Save").on_click(
+                        .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                        .child(Button::new("save-queued").primary().label(t.save).on_click(
                             move |_, window, cx| {
                                 let text = field.read(cx).value();
                                 // The view outlives its dialogs.
@@ -120,7 +121,7 @@ impl ThreadView {
             return None;
         }
         let held = self.thread.queue_held();
-        let theme = cx.theme();
+        let (theme, t) = (cx.theme(), t(cx));
         Some(
             v_flex()
                 .gap_1()
@@ -139,9 +140,9 @@ impl ThreadView {
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
                                 .child(if held {
-                                    "Queued, paused after the stop"
+                                    t.queued_paused
                                 } else {
-                                    "Queued, sent when the run ends"
+                                    t.queued_waiting
                                 }),
                         )
                         .when(held, |this| {
@@ -149,8 +150,8 @@ impl ThreadView {
                                 Button::new("resume-queue")
                                     .xsmall()
                                     .outline()
-                                    .label("Resume")
-                                    .tooltip("Send the queued messages")
+                                    .label(t.resume)
+                                    .tooltip(t.resume_tooltip)
                                     .on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx))),
                             )
                         }),
@@ -178,8 +179,8 @@ impl ThreadView {
                                 Button::new(SharedString::from(format!("steer-{}", run.as_str())))
                                     .ghost()
                                     .xsmall()
-                                    .label("Send now")
-                                    .tooltip("Send this message into the run under way")
+                                    .label(t.send_now)
+                                    .tooltip(t.send_now_tooltip)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.steer_queued(&run, cx)
                                     })),
@@ -190,8 +191,8 @@ impl ThreadView {
                             Button::new(SharedString::from(format!("edit-{}", run.as_str())))
                                 .ghost()
                                 .xsmall()
-                                .label("Edit")
-                                .tooltip("Change this message before it is sent")
+                                .label(t.edit)
+                                .tooltip(t.edit_tooltip)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.edit_queued(run.clone(), window, cx)
                                 }))
@@ -200,8 +201,8 @@ impl ThreadView {
                             Button::new(SharedString::from(format!("cancel-{}", run.as_str())))
                                 .ghost()
                                 .xsmall()
-                                .label("Cancel")
-                                .tooltip("Drop this message before it is sent")
+                                .label(t.cancel)
+                                .tooltip(t.cancel_queued_tooltip)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.cancel_queued(run.clone(), cx)
                                 })),

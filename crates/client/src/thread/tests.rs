@@ -105,7 +105,7 @@ fn decisions(approval: &PendingApproval<'_>) -> Vec<ApprovalDecision> {
 #[test]
 fn offers_the_approval_the_provider_waits_on() {
     let thread = waiting_thread();
-    let approvals = thread.pending_approvals();
+    let approvals = thread.pending_approvals(Locale::English);
     assert_eq!(approvals.len(), 1);
     let approval = &approvals[0];
     assert_eq!(approval.kind, RuntimeRequestKind::FileChange);
@@ -132,10 +132,14 @@ fn an_answered_approval_is_no_longer_offered() {
         sequence,
         ThreadChange::RuntimeRequest(request)
     )));
-    assert!(thread.pending_approvals().is_empty());
+    assert!(thread.pending_approvals(Locale::English).is_empty());
 
     // The recording ends with every request answered.
-    assert!(recorded_thread().pending_approvals().is_empty());
+    assert!(
+        recorded_thread()
+            .pending_approvals(Locale::English)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -143,7 +147,7 @@ fn a_request_whose_provider_is_gone_cannot_be_answered() {
     let mut thread = waiting_thread();
     let projection = thread.projection.as_mut().unwrap();
     projection.runtime_requests[0].response_capability.kind = ResponseCapabilityKind::NotResumable;
-    assert!(!thread.pending_approvals()[0].can_respond);
+    assert!(!thread.pending_approvals(Locale::English)[0].can_respond);
 }
 
 #[test]
@@ -174,7 +178,7 @@ fn offers_the_providers_own_choices_it_knows() {
         option(ApprovalDecision::Decline, "No"),
     ]);
 
-    let approvals = thread.pending_approvals();
+    let approvals = thread.pending_approvals(Locale::English);
     assert_eq!(approvals[0].prompt, Some("rm -rf build"));
     assert_eq!(
         decisions(&approvals[0]),
@@ -189,7 +193,7 @@ fn a_request_without_its_item_is_still_offered() {
     projection
         .turn_items
         .retain(|item| !matches!(item.content, TurnItemContent::ApprovalRequest { .. }));
-    let approvals = thread.pending_approvals();
+    let approvals = thread.pending_approvals(Locale::English);
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0].prompt, None);
     assert_eq!(approvals[0].options.len(), 4);
@@ -204,7 +208,10 @@ fn questions_and_requests_the_user_does_not_answer_are_not_approvals() {
     ] {
         let mut thread = waiting_thread();
         thread.projection.as_mut().unwrap().runtime_requests[0].kind = kind;
-        assert!(thread.pending_approvals().is_empty(), "{kind:?}");
+        assert!(
+            thread.pending_approvals(Locale::English).is_empty(),
+            "{kind:?}"
+        );
     }
 }
 
@@ -233,7 +240,7 @@ fn offers_the_questions_the_provider_waits_on() {
     // None, then the question until it is answered, then none.
     assert_eq!(asked, [0, 1, 0]);
     // A question is not an approval.
-    assert!(thread.pending_approvals().is_empty());
+    assert!(thread.pending_approvals(Locale::English).is_empty());
 }
 
 #[test]

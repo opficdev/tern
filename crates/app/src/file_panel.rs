@@ -60,15 +60,15 @@ impl FilePanel {
         cx: &mut App,
     ) -> AnyElement {
         let editor = self.editor(window, cx);
-        let theme = cx.theme();
+        let (theme, t) = (cx.theme(), crate::l10n::t(cx));
         let name = Path::new(self.path.as_ref())
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.path.to_string());
         let detail = match (self.line, self.truncated) {
-            (Some(line), true) => format!("line {line}, cut short by the server"),
-            (Some(line), false) => format!("line {line}"),
-            (None, true) => "cut short by the server".into(),
+            (Some(line), true) => (t.file_line_cut_short)(line),
+            (Some(line), false) => (t.file_line)(line),
+            (None, true) => t.cut_short.into(),
             (None, false) => String::new(),
         };
         v_flex()
@@ -106,7 +106,7 @@ impl FilePanel {
                         Button::new("close-file")
                             .ghost()
                             .small()
-                            .label("Close")
+                            .label(t.close)
                             .on_click(move |_, window, cx| on_close(window, cx)),
                     ),
             )

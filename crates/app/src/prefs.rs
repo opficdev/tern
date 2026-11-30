@@ -17,6 +17,34 @@ pub struct Prefs {
     pub open_files_with: OpenWith,
     /// Light or dark.
     pub appearance: Appearance,
+    /// The language tern's own text is in.
+    pub language: Language,
+}
+
+/// The language tern's own text is in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    /// The first language macOS prefers that tern speaks, else English.
+    #[default]
+    System,
+    English,
+    Korean,
+}
+
+impl Language {
+    fn key(self) -> &'static str {
+        match self {
+            Language::System => "system",
+            Language::English => "en",
+            Language::Korean => "ko",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        [Language::System, Language::English, Language::Korean]
+            .into_iter()
+            .find(|language| language.key() == key)
+    }
 }
 
 /// Whether tern is drawn light or dark.
@@ -65,6 +93,10 @@ pub fn load() -> Prefs {
                 .get("appearance")
                 .and_then(|key| Appearance::from_key(key.as_str()?))
                 .unwrap_or_default(),
+            language: value
+                .get("language")
+                .and_then(|key| Language::from_key(key.as_str()?))
+                .unwrap_or_default(),
         })
     };
     read().unwrap_or_default()
@@ -78,6 +110,7 @@ fn save(prefs: Prefs) -> std::io::Result<()> {
     let text = json!({
         "openFilesWith": prefs.open_files_with.key(),
         "appearance": prefs.appearance.key(),
+        "language": prefs.language.key(),
     })
     .to_string();
     fs::write(path, text)
@@ -90,6 +123,11 @@ pub fn get(cx: &App) -> Prefs {
 /// Sets where files open, and keeps it for the next launch.
 pub fn set_open_files_with(choice: OpenWith, cx: &mut App) {
     update(cx, |prefs| prefs.open_files_with = choice);
+}
+
+/// Sets the language, and keeps it for the next launch.
+pub fn set_language(choice: Language, cx: &mut App) {
+    update(cx, |prefs| prefs.language = choice);
 }
 
 /// Sets light or dark, keeps it for the next launch, and redraws.

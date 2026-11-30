@@ -13,7 +13,7 @@ impl Workspace {
         let target = match pairing::parse(&server, &code) {
             Ok(target) => target,
             Err(error) => {
-                self.pair_error = Some(error.to_string().into());
+                self.pair_error = Some((t(cx).pairing_error)(&error).into());
                 cx.notify();
                 return;
             }
@@ -31,12 +31,12 @@ impl Workspace {
                 match result {
                     Ok(endpoint) => {
                         if let Err(error) = saved::save(&endpoint) {
-                            this.pair_error =
-                                Some(format!("Connected, but could not save it: {error}").into());
+                            let error = (t(cx).connected_but_unsaved)(&error.to_string());
+                            this.pair_error = Some(error.into());
                         }
                         this.connect(endpoint, cx);
                     }
-                    Err(error) => this.pair_error = Some(error.to_string().into()),
+                    Err(error) => this.pair_error = Some((t(cx).pairing_error)(&error).into()),
                 }
                 cx.notify();
             });
@@ -51,16 +51,16 @@ impl Workspace {
     }
 
     pub(super) fn render_connect(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let (theme, t) = (cx.theme(), t(cx));
         v_flex()
             .w(px(420.))
             .gap_3()
-            .child(div().text_lg().child("Connect to a server"))
+            .child(div().text_lg().child(t.connect_heading))
             .child(
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Run `t3 pair` on the machine the server runs on, then paste the pairing link it prints. A server address and a code work too."),
+                    .child(t.connect_help),
             )
             .child(Input::new(&self.pair_code))
             .child(Input::new(&self.pair_server))
@@ -71,7 +71,11 @@ impl Workspace {
                 h_flex().justify_end().child(
                     Button::new("pair")
                         .primary()
-                        .label(if self.pairing { "Connecting…" } else { "Connect" })
+                        .label(if self.pairing {
+                            t.connecting
+                        } else {
+                            t.connect
+                        })
                         .disabled(self.pairing)
                         .on_click(cx.listener(|this, _, _, cx| this.pair(cx))),
                 ),

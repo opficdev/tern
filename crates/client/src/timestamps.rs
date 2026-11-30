@@ -1,36 +1,52 @@
 //! Times as the conversation shows them.
 //!
 //! Ported from `formatDayAwareTimestamp` in
-//! `upstream/apps/web/src/timestampFormat.ts`, in its en-US form.
+//! `upstream/apps/web/src/timestampFormat.ts`, in its en-US form and a
+//! Korean one.
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+
+use crate::Locale;
+
+/// The time of day on a 12-hour clock: "2:04 PM", or "오후 2:04".
+pub fn clock(at: &ZonedDateTime, locale: Locale) -> String {
+    match locale {
+        Locale::English => at.strftime("%-I:%M %p").to_string(),
+        Locale::Korean => {
+            let half = if at.hour() < 12 { "오전" } else { "오후" };
+            format!("{half} {}", at.strftime("%-I:%M"))
+        }
+    }
+}
 
 /// `at`, an ISO 8601 time, as the time of day when it is today in `zone`,
 /// "yesterday at" that time, or the date and time before that. The year shows
 /// only when it is not this year's. `None` when `at` does not parse.
-pub fn day_aware(at: &str, now: Timestamp, zone: &TimeZone) -> Option<String> {
+pub fn day_aware(at: &str, now: Timestamp, zone: &TimeZone, locale: Locale) -> Option<String> {
     let at = at
         .parse::<Timestamp>()
         .ok()?
         .to_zoned_datetime(zone.clone());
     let now = now.to_zoned_datetime(zone.clone());
-    let time = at.strftime("%-I:%M %p").to_string();
+    let time = clock(&at, locale);
     let days = (now.date() - at.date()).get_days();
-    Some(if days <= 0 {
-        time
-    } else if days == 1 {
-        format!("yesterday at {time}")
-    } else if at.year() == now.year() {
-        format!("{}/{} {time}", at.month(), at.day())
-    } else {
-        format!("{}/{}/{} {time}", at.month(), at.day(), at.year())
+    let (month, day, year) = (at.month(), at.day(), at.year());
+    Some(match locale {
+        Locale::English if days <= 0 => time,
+        Locale::English if days == 1 => format!("yesterday at {time}"),
+        Locale::English if year == now.year() => format!("{month}/{day} {time}"),
+        Locale::English => format!("{month}/{day}/{year} {time}"),
+        Locale::Korean if days <= 0 => time,
+        Locale::Korean if days == 1 => format!("어제 {time}"),
+        Locale::Korean if year == now.year() => format!("{month}월 {day}일 {time}"),
+        Locale::Korean => format!("{year}년 {month}월 {day}일 {time}"),
     })
 }
 
 /// [`day_aware`] for now, in the system's time zone.
-pub fn day_aware_now(at: &str) -> Option<String> {
-    day_aware(at, Timestamp::now(), &TimeZone::system())
+pub fn day_aware_now(at: &str, locale: Locale) -> Option<String> {
+    day_aware(at, Timestamp::now(), &TimeZone::system(), locale)
 }
 
 #[cfg(test)]
@@ -39,7 +55,7 @@ mod tests {
 
     fn shown(at: &str, now: &str) -> Option<String> {
         let zone = TimeZone::get("Asia/Seoul").unwrap();
-        day_aware(at, now.parse().unwrap(), &zone)
+        day_aware(at, now.parse().unwrap(), &zone, Locale::English)
     }
 
     #[test]
@@ -68,6 +84,23 @@ mod tests {
         assert_eq!(
             shown("2025-12-31T05:04:00Z", "2026-11-30T03:00:00Z"),
             Some("12/31/2025 2:04 PM".into())
+        );
+    }
+
+    #[test]
+    fn korean_puts_the_half_of_the_day_first_and_names_the_units() {
+        let zone = TimeZone::get("Asia/Seoul").unwrap();
+        let now = "2026-11-30T03:00:00Z".parse().unwrap();
+        let shown = |at| day_aware(at, now, &zone, Locale::Korean);
+        assert_eq!(shown("2026-11-29T23:30:00Z"), Some("오전 8:30".into()));
+        assert_eq!(shown("2026-11-29T05:04:00Z"), Some("어제 오후 2:04".into()));
+        assert_eq!(
+            shown("2026-11-20T05:04:00Z"),
+            Some("11월 20일 오후 2:04".into())
+        );
+        assert_eq!(
+            shown("2025-12-31T05:04:00Z"),
+            Some("2025년 12월 31일 오후 2:04".into())
         );
     }
 

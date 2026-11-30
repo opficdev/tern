@@ -56,7 +56,7 @@ impl Thread {
             && dismissed != Some(&suggestion.run_id)
             && !suggestion.text.trim().is_empty();
         let waiting = self.is_working()
-            || !self.pending_approvals().is_empty()
+            || !self.pending_approvals(Locale::English).is_empty()
             || !self.pending_questions().is_empty();
         (current && !waiting).then_some(suggestion)
     }

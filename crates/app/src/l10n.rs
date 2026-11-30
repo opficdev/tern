@@ -1,0 +1,614 @@
+//! tern's own text, in English and Korean.
+//!
+//! Each language is one [`Strings`] table, so a string missing from either
+//! does not compile. A lookup reads a `&'static str` and copies nothing.
+//! Text from the server or the agent is shown as it came.
+
+use gpui_kit::{App, Global};
+use tern_client::Locale;
+use tern_client::attachments::AttachError;
+use tern_client::pairing::PairingError;
+
+use crate::prefs::{self, Language};
+
+/// The language macOS prefers for tern, read once at launch.
+pub struct SystemLocale(pub Locale);
+
+impl Global for SystemLocale {}
+
+/// Reads the user's preferred languages from macOS.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn system_locale() -> Locale {
+    use objc2_core_foundation::{CFArray, CFLocale, CFRetained, CFString};
+    let Some(languages) = CFLocale::preferred_languages() else {
+        return Locale::default();
+    };
+    // SAFETY: CFLocaleCopyPreferredLanguages returns an array of CFStrings.
+    let languages: CFRetained<CFArray<CFString>> = unsafe { CFRetained::cast_unchecked(languages) };
+    let tags: Vec<String> = languages.iter().map(|tag| tag.to_string()).collect();
+    Locale::resolve(tags.iter().map(String::as_str))
+}
+
+/// Reads the language from the environment, as other Unix programs do.
+#[cfg(not(target_os = "macos"))]
+pub fn system_locale() -> Locale {
+    let tags = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect::<Vec<_>>();
+    Locale::resolve(tags.iter().map(String::as_str))
+}
+
+/// The language tern shows now: the one chosen in View > Language, or the
+/// one macOS prefers.
+pub fn locale(cx: &App) -> Locale {
+    match prefs::get(cx).language {
+        Language::System => cx
+            .try_global::<SystemLocale>()
+            .map_or_else(Locale::default, |system| system.0),
+        Language::English => Locale::English,
+        Language::Korean => Locale::Korean,
+    }
+}
+
+/// tern's text in the language it shows now.
+pub fn t(cx: &App) -> &'static Strings {
+    strings(locale(cx))
+}
+
+pub fn strings(locale: Locale) -> &'static Strings {
+    match locale {
+        Locale::English => &EN,
+        Locale::Korean => &KO,
+    }
+}
+
+pub struct Strings {
+    // The menu bar.
+    pub menu_quit: &'static str,
+    pub menu_file: &'static str,
+    pub menu_new_thread: &'static str,
+    pub menu_edit: &'static str,
+    pub menu_find_thread: &'static str,
+    pub menu_view: &'static str,
+    pub toggle_sidebar: &'static str,
+    pub menu_appearance: &'static str,
+    pub appearance_system: &'static str,
+    pub appearance_light: &'static str,
+    pub appearance_dark: &'static str,
+    pub menu_language: &'static str,
+    pub language_system: &'static str,
+    pub menu_open_files: &'static str,
+    pub open_in_tern: &'static str,
+    pub open_with_their_app: &'static str,
+    pub open_in_finder: &'static str,
+    pub open_in_browser: &'static str,
+    pub menu_go: &'static str,
+    pub previous_thread: &'static str,
+    pub next_thread: &'static str,
+    pub menu_thread: &'static str,
+    pub pin_or_unpin: &'static str,
+    pub settle_or_unsettle: &'static str,
+    pub regenerate_title: &'static str,
+    pub send_next_queued: &'static str,
+    pub suggest_next_prompt: &'static str,
+
+    // The top bar.
+    pub new_thread_in: fn(&str) -> String,
+    pub add_project: &'static str,
+    pub add_project_prompt: &'static str,
+
+    // The connect form.
+    pub connect_heading: &'static str,
+    pub connect_help: &'static str,
+    pub server_placeholder: &'static str,
+    pub code_placeholder: &'static str,
+    pub connect: &'static str,
+    pub connecting: &'static str,
+    pub connected_but_unsaved: fn(&str) -> String,
+    pub session_rejected: &'static str,
+    pub pairing_error: fn(&PairingError) -> String,
+
+    // The sidebar.
+    pub search_placeholder: &'static str,
+    pub no_archived_threads: &'static str,
+    pub no_thread_matches: &'static str,
+    pub archived: &'static str,
+    pub archived_threads: &'static str,
+    pub back_to_threads: &'static str,
+    pub pinned: &'static str,
+    pub snoozed: &'static str,
+    pub settled: &'static str,
+    pub in_messages: &'static str,
+    pub show: &'static str,
+    pub hide: &'static str,
+    pub new_thread: &'static str,
+    pub not_connected: &'static str,
+    pub connected: &'static str,
+    pub loading_threads: &'static str,
+    pub disconnected_retrying: fn(&str) -> String,
+    pub disconnect: &'static str,
+    pub dismiss: &'static str,
+    pub could_not_do_that: fn(&str) -> String,
+    pub could_not_open: fn(&str, &str) -> String,
+    pub title_kept: &'static str,
+    pub title_failed: fn(Option<&str>) -> String,
+    pub no_model_to_start_with: &'static str,
+    pub no_machine_to_reference: &'static str,
+    pub device: &'static str,
+
+    // Thread and project menus.
+    pub pin: &'static str,
+    pub unpin: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    pub settle: &'static str,
+    pub unsettle: &'static str,
+    pub wake: &'static str,
+    pub snooze: &'static str,
+    pub move_to_project: &'static str,
+    pub mark_unread: &'static str,
+    pub rename: &'static str,
+    pub archive: &'static str,
+    pub restore: &'static str,
+    pub delete_ellipsis: &'static str,
+    pub remove_ellipsis: &'static str,
+
+    // Dialogs.
+    pub cancel: &'static str,
+    pub save: &'static str,
+    pub rename_thread: &'static str,
+    pub rename_project: &'static str,
+    pub remove_project_title: &'static str,
+    pub remove_project_body: fn(&str) -> String,
+    pub remove: &'static str,
+    pub delete_thread_title: &'static str,
+    pub delete_thread_body: fn(&str) -> String,
+    pub delete: &'static str,
+
+    // The main area.
+    pub add_a_project: &'static str,
+    pub no_threads_yet: &'static str,
+    pub select_a_thread: &'static str,
+
+    // The conversation.
+    pub composer_placeholder: &'static str,
+    pub start_thread_in: fn(&str) -> String,
+    pub thread_not_loaded: &'static str,
+    pub no_messages_yet: &'static str,
+    pub working: &'static str,
+    pub stopping: &'static str,
+    pub stop: &'static str,
+    pub attached: fn(&str) -> String,
+    pub rewind: &'static str,
+    pub rewind_tooltip: &'static str,
+    pub copy: &'static str,
+    pub copy_tooltip: &'static str,
+    pub fork: &'static str,
+    pub fork_tooltip: &'static str,
+    pub plan: &'static str,
+    pub loading_output: &'static str,
+    pub loading: &'static str,
+    pub stop_before_rewinding: &'static str,
+    pub rewind_title: &'static str,
+    pub rewind_body: &'static str,
+    pub rewind_conversation_and_files: &'static str,
+    pub rewind_conversation: &'static str,
+    pub nothing_to_rewind: &'static str,
+
+    // The composer.
+    pub attach: &'static str,
+    pub attach_tooltip: &'static str,
+    pub send: &'static str,
+    pub suggested: fn(&str) -> String,
+    pub suggestion_keys: &'static str,
+    pub could_not_send: fn(&str) -> String,
+    pub could_not_read: fn(&str, &str) -> String,
+    pub attach_error: fn(&AttachError) -> String,
+    pub model: &'static str,
+    pub choose_a_model: &'static str,
+    pub plan_tooltip: &'static str,
+
+    // The queue.
+    pub edit_queued_message: &'static str,
+    pub queued_paused: &'static str,
+    pub queued_waiting: &'static str,
+    pub resume: &'static str,
+    pub resume_tooltip: &'static str,
+    pub send_now: &'static str,
+    pub send_now_tooltip: &'static str,
+    pub edit: &'static str,
+    pub edit_tooltip: &'static str,
+    pub cancel_queued_tooltip: &'static str,
+
+    // What the provider waits on.
+    pub own_answer_placeholder: &'static str,
+    pub choose_any: fn(&str) -> String,
+    pub submit_answers: &'static str,
+    pub provider_gone: &'static str,
+    /// The heading and the line above the prompt, per kind of approval.
+    pub command_approval: (&'static str, &'static str),
+    pub file_change_approval: (&'static str, &'static str),
+    pub file_read_approval: (&'static str, &'static str),
+    pub permission_approval: (&'static str, &'static str),
+    pub app_access_approval: (&'static str, &'static str),
+    pub other_approval: (&'static str, &'static str),
+
+    // The file and device panels.
+    pub close: &'static str,
+    pub file_line: fn(u32) -> String,
+    pub file_line_cut_short: fn(u32) -> String,
+    pub cut_short: &'static str,
+    pub home: &'static str,
+    pub rotate: &'static str,
+}
+
+pub static EN: Strings = Strings {
+    menu_quit: "Quit tern",
+    menu_file: "File",
+    menu_new_thread: "New Thread",
+    menu_edit: "Edit",
+    menu_find_thread: "Find Thread",
+    menu_view: "View",
+    toggle_sidebar: "Toggle Sidebar",
+    menu_appearance: "Appearance",
+    appearance_system: "System",
+    appearance_light: "Light",
+    appearance_dark: "Dark",
+    menu_language: "Language",
+    language_system: "System",
+    menu_open_files: "Open Files",
+    open_in_tern: "In tern",
+    open_with_their_app: "With Their App",
+    open_in_finder: "In Finder",
+    open_in_browser: "In Browser",
+    menu_go: "Go",
+    previous_thread: "Previous Thread",
+    next_thread: "Next Thread",
+    menu_thread: "Thread",
+    pin_or_unpin: "Pin or Unpin",
+    settle_or_unsettle: "Settle or Unsettle",
+    regenerate_title: "Regenerate Title",
+    send_next_queued: "Send Next Queued Message Now",
+    suggest_next_prompt: "Suggest Next Prompt",
+
+    new_thread_in: |project| format!("New thread in {project}"),
+    add_project: "Add project",
+    add_project_prompt: "Add",
+
+    connect_heading: "Connect to a server",
+    connect_help: "Run `t3 pair` on the machine the server runs on, then paste the pairing link it prints. A server address and a code work too.",
+    server_placeholder: "Server, such as 127.0.0.1:3773",
+    code_placeholder: "Pairing link or code",
+    connect: "Connect",
+    connecting: "Connecting…",
+    connected_but_unsaved: |error| format!("Connected, but could not save it: {error}"),
+    session_rejected: "The server no longer accepts this session. Pair again.",
+    pairing_error: PairingError::to_string,
+
+    search_placeholder: "Search threads",
+    no_archived_threads: "No archived threads.",
+    no_thread_matches: "No thread matches.",
+    archived: "Archived",
+    archived_threads: "Archived threads",
+    back_to_threads: "Back to threads",
+    pinned: "Pinned",
+    snoozed: "Snoozed",
+    settled: "Settled",
+    in_messages: "In messages",
+    show: "Show",
+    hide: "Hide",
+    new_thread: "New thread",
+    not_connected: "Not connected",
+    connected: "Connected",
+    loading_threads: "Loading threads…",
+    disconnected_retrying: |reason| format!("Disconnected, retrying. {reason}"),
+    disconnect: "Disconnect",
+    dismiss: "Dismiss",
+    could_not_do_that: |error| format!("Could not do that: {error}"),
+    could_not_open: |path, error| format!("Could not open {path}: {error}"),
+    title_kept: "Title kept: the current one already fits.",
+    title_failed: |reason| {
+        format!(
+            "Could not regenerate the title: {}",
+            reason.unwrap_or("Title generation failed.")
+        )
+    },
+    no_model_to_start_with: "no thread on this server names a model to start with yet",
+    no_machine_to_reference: "This server did not say which machine it is, so the thread cannot be referenced from another project.",
+    device: "Device",
+
+    pin: "Pin",
+    unpin: "Unpin",
+    move_up: "Move Up",
+    move_down: "Move Down",
+    settle: "Settle",
+    unsettle: "Unsettle",
+    wake: "Wake",
+    snooze: "Snooze",
+    move_to_project: "Move to Project",
+    mark_unread: "Mark as unread",
+    rename: "Rename…",
+    archive: "Archive",
+    restore: "Restore",
+    delete_ellipsis: "Delete…",
+    remove_ellipsis: "Remove…",
+
+    cancel: "Cancel",
+    save: "Save",
+    rename_thread: "Rename thread",
+    rename_project: "Rename project",
+    remove_project_title: "Remove project?",
+    remove_project_body: |title| {
+        format!(
+            "“{title}” and its threads will be removed from the server. Its folder stays on disk."
+        )
+    },
+    remove: "Remove",
+    delete_thread_title: "Delete thread?",
+    delete_thread_body: |title| {
+        format!("“{title}” and its history will be deleted. This cannot be undone.")
+    },
+    delete: "Delete",
+
+    add_a_project: "Add a project to start a thread in it.",
+    no_threads_yet: "This server has no threads yet. Press + beside a project to start one.",
+    select_a_thread: "Select a thread.",
+
+    composer_placeholder: "Ask anything. Shift+Enter adds a line.",
+    start_thread_in: |project| format!("Send a message to start a thread in {project}."),
+    thread_not_loaded: "This thread could not be loaded.",
+    no_messages_yet: "No messages yet.",
+    working: "Working…",
+    stopping: "Stopping…",
+    stop: "Stop",
+    attached: |names| format!("Attached {names}"),
+    rewind: "Rewind",
+    rewind_tooltip: "Go back to before this message",
+    copy: "Copy",
+    copy_tooltip: "Copy this answer as Markdown",
+    fork: "Fork",
+    fork_tooltip: "Start a new thread from this answer",
+    plan: "Plan",
+    loading_output: "Loading output…",
+    loading: "Loading…",
+    stop_before_rewinding: "Stop the run before rewinding.",
+    rewind_title: "Rewind to before this message?",
+    rewind_body: "The messages from here on leave the conversation, and this one goes back into the composer.",
+    rewind_conversation_and_files: "Rewind Conversation and Files",
+    rewind_conversation: "Rewind Conversation",
+    nothing_to_rewind: "There is nothing to rewind to here anymore.",
+
+    attach: "Attach",
+    attach_tooltip: "Attach images or files",
+    send: "Send",
+    suggested: |text| format!("Suggested: {text}"),
+    suggestion_keys: "→ to use, Esc to dismiss",
+    could_not_send: |reason| format!("Could not send: {reason}"),
+    could_not_read: |name, error| format!("{name}: {error}"),
+    attach_error: AttachError::to_string,
+    model: "Model",
+    choose_a_model: "Choose a model",
+    plan_tooltip: "Plan before acting",
+
+    edit_queued_message: "Edit queued message",
+    queued_paused: "Queued, paused after the stop",
+    queued_waiting: "Queued, sent when the run ends",
+    resume: "Resume",
+    resume_tooltip: "Send the queued messages",
+    send_now: "Send now",
+    send_now_tooltip: "Send this message into the run under way",
+    edit: "Edit",
+    edit_tooltip: "Change this message before it is sent",
+    cancel_queued_tooltip: "Drop this message before it is sent",
+
+    own_answer_placeholder: "Or type your own answer",
+    choose_any: |header| format!("{header} · Choose any"),
+    submit_answers: "Submit answers",
+    provider_gone: "Provider process is gone. Interrupt or restart the run to respond.",
+    command_approval: ("Command approval", "Command"),
+    file_change_approval: ("File change approval", "File change"),
+    file_read_approval: ("File read approval", "File to read"),
+    permission_approval: ("App permission approval", "Permission request"),
+    app_access_approval: ("App access approval", "App access request"),
+    other_approval: ("Approval", "Request"),
+
+    close: "Close",
+    file_line: |line| format!("line {line}"),
+    file_line_cut_short: |line| format!("line {line}, cut short by the server"),
+    cut_short: "cut short by the server",
+    home: "Home",
+    rotate: "Rotate",
+};
+
+pub static KO: Strings = Strings {
+    menu_quit: "tern 종료",
+    menu_file: "파일",
+    menu_new_thread: "새 스레드",
+    menu_edit: "편집",
+    menu_find_thread: "스레드 찾기",
+    menu_view: "보기",
+    toggle_sidebar: "사이드바 보기 전환",
+    menu_appearance: "모양",
+    appearance_system: "시스템 설정",
+    appearance_light: "라이트",
+    appearance_dark: "다크",
+    menu_language: "언어",
+    language_system: "시스템 설정",
+    menu_open_files: "파일 열기",
+    open_in_tern: "tern에서",
+    open_with_their_app: "기본 앱으로",
+    open_in_finder: "Finder에서",
+    open_in_browser: "브라우저에서",
+    menu_go: "이동",
+    previous_thread: "이전 스레드",
+    next_thread: "다음 스레드",
+    menu_thread: "스레드",
+    pin_or_unpin: "고정 또는 고정 해제",
+    settle_or_unsettle: "완료 표시 또는 해제",
+    regenerate_title: "제목 다시 만들기",
+    send_next_queued: "대기 중인 다음 메시지 지금 보내기",
+    suggest_next_prompt: "다음 프롬프트 제안",
+
+    new_thread_in: |project| format!("{project}에 새 스레드"),
+    add_project: "프로젝트 추가",
+    add_project_prompt: "추가",
+
+    connect_heading: "서버에 연결",
+    connect_help: "서버가 실행 중인 컴퓨터에서 `t3 pair`를 실행하고, 출력된 페어링 링크를 붙여 넣으세요. 서버 주소와 코드로도 연결할 수 있어요.",
+    server_placeholder: "서버 (예: 127.0.0.1:3773)",
+    code_placeholder: "페어링 링크 또는 코드",
+    connect: "연결",
+    connecting: "연결 중…",
+    connected_but_unsaved: |error| format!("연결했지만 저장하지 못했어요: {error}"),
+    session_rejected: "서버가 더 이상 이 세션을 받지 않아요. 다시 페어링하세요.",
+    pairing_error: |error| match error {
+        PairingError::NoServer => "서버 주소를 입력하세요".to_owned(),
+        PairingError::NoCode => "페어링 코드나 링크를 입력하세요".to_owned(),
+        PairingError::BadServer(server) => format!("“{server}”은(는) 서버 주소가 아니에요"),
+        PairingError::Expired => {
+            "서버가 페어링 코드를 거부했어요: 틀렸거나, 이미 썼거나, 만료된 코드예요".to_owned()
+        }
+        PairingError::Refused(reason) => format!("서버가 페어링 코드를 거부했어요: {reason}"),
+        PairingError::Unreachable(reason) => format!("서버에 연결할 수 없어요: {reason}"),
+    },
+
+    search_placeholder: "스레드 검색",
+    no_archived_threads: "보관된 스레드가 없어요.",
+    no_thread_matches: "일치하는 스레드가 없어요.",
+    archived: "보관됨",
+    archived_threads: "보관된 스레드",
+    back_to_threads: "스레드로 돌아가기",
+    pinned: "고정됨",
+    snoozed: "미뤄 둠",
+    settled: "완료됨",
+    in_messages: "메시지에서 찾음",
+    show: "보기",
+    hide: "숨기기",
+    new_thread: "새 스레드",
+    not_connected: "연결 안 됨",
+    connected: "연결됨",
+    loading_threads: "스레드 불러오는 중…",
+    disconnected_retrying: |reason| format!("연결이 끊겨 다시 시도하는 중이에요. {reason}"),
+    disconnect: "연결 해제",
+    dismiss: "닫기",
+    could_not_do_that: |error| format!("실행하지 못했어요: {error}"),
+    could_not_open: |path, error| format!("{path}을(를) 열지 못했어요: {error}"),
+    title_kept: "제목을 유지했어요. 지금 제목이 이미 잘 맞아요.",
+    title_failed: |reason| match reason {
+        Some(reason) => format!("제목을 다시 만들지 못했어요: {reason}"),
+        None => "제목을 다시 만들지 못했어요.".to_owned(),
+    },
+    no_model_to_start_with: "이 서버에는 아직 시작할 모델을 정한 스레드가 없어요",
+    no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알려 주지 않아서, 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
+    device: "기기",
+
+    pin: "고정",
+    unpin: "고정 해제",
+    move_up: "위로 이동",
+    move_down: "아래로 이동",
+    settle: "완료로 표시",
+    unsettle: "완료 해제",
+    wake: "미루기 해제",
+    snooze: "미루기",
+    move_to_project: "프로젝트로 이동",
+    mark_unread: "읽지 않음으로 표시",
+    rename: "이름 변경…",
+    archive: "보관",
+    restore: "복원",
+    delete_ellipsis: "삭제…",
+    remove_ellipsis: "제거…",
+
+    cancel: "취소",
+    save: "저장",
+    rename_thread: "스레드 이름 변경",
+    rename_project: "프로젝트 이름 변경",
+    remove_project_title: "프로젝트를 제거할까요?",
+    remove_project_body: |title| {
+        format!(
+            "“{title}” 프로젝트와 그 스레드가 서버에서 제거돼요. 폴더는 디스크에 그대로 남아요."
+        )
+    },
+    remove: "제거",
+    delete_thread_title: "스레드를 삭제할까요?",
+    delete_thread_body: |title| format!("“{title}” 스레드와 그 기록이 삭제돼요. 되돌릴 수 없어요."),
+    delete: "삭제",
+
+    add_a_project: "프로젝트를 추가하면 그 안에서 스레드를 시작할 수 있어요.",
+    no_threads_yet: "이 서버에는 아직 스레드가 없어요. 프로젝트 옆의 +를 눌러 시작하세요.",
+    select_a_thread: "스레드를 선택하세요.",
+
+    composer_placeholder: "무엇이든 물어보세요. Shift+Enter로 줄을 바꿔요.",
+    start_thread_in: |project| format!("메시지를 보내 {project}에서 스레드를 시작하세요."),
+    thread_not_loaded: "이 스레드를 불러오지 못했어요.",
+    no_messages_yet: "아직 메시지가 없어요.",
+    working: "작업 중…",
+    stopping: "멈추는 중…",
+    stop: "중지",
+    attached: |names| format!("첨부: {names}"),
+    rewind: "되감기",
+    rewind_tooltip: "이 메시지 전으로 돌아가기",
+    copy: "복사",
+    copy_tooltip: "이 답변을 Markdown으로 복사",
+    fork: "분기",
+    fork_tooltip: "이 답변에서 새 스레드 시작",
+    plan: "계획",
+    loading_output: "출력 불러오는 중…",
+    loading: "불러오는 중…",
+    stop_before_rewinding: "되감기 전에 실행을 멈추세요.",
+    rewind_title: "이 메시지 전으로 되감을까요?",
+    rewind_body: "여기부터의 메시지는 대화에서 빠지고, 이 메시지는 입력창으로 돌아가요.",
+    rewind_conversation_and_files: "대화와 파일 되감기",
+    rewind_conversation: "대화 되감기",
+    nothing_to_rewind: "여기서는 더 이상 되감을 곳이 없어요.",
+
+    attach: "첨부",
+    attach_tooltip: "이미지나 파일 첨부",
+    send: "보내기",
+    suggested: |text| format!("제안: {text}"),
+    suggestion_keys: "→ 키로 사용, Esc로 닫기",
+    could_not_send: |reason| format!("보내지 못했어요: {reason}"),
+    could_not_read: |name, error| format!("{name}: {error}"),
+    attach_error: |error| match error {
+        AttachError::TooLarge(name) => {
+            format!("{name}은(는) 10 MiB보다 커요. 이미지는 10 MiB까지예요")
+        }
+        AttachError::FileTooLarge(name) => format!("{name}은(는) 50 MiB보다 커요"),
+        AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
+        AttachError::TooMany => "메시지 하나에 첨부는 100개까지예요".to_owned(),
+        AttachError::TooMuch => "메시지 하나에 이미지는 모두 합쳐 80 MiB까지예요".to_owned(),
+    },
+    model: "모델",
+    choose_a_model: "모델 선택",
+    plan_tooltip: "실행 전에 계획 세우기",
+
+    edit_queued_message: "대기 중인 메시지 편집",
+    queued_paused: "대기 중, 중지 후 멈춤",
+    queued_waiting: "대기 중, 실행이 끝나면 보내요",
+    resume: "재개",
+    resume_tooltip: "대기 중인 메시지 보내기",
+    send_now: "지금 보내기",
+    send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
+    edit: "편집",
+    edit_tooltip: "보내기 전에 이 메시지 바꾸기",
+    cancel_queued_tooltip: "보내기 전에 이 메시지 버리기",
+
+    own_answer_placeholder: "또는 직접 답을 입력하세요",
+    choose_any: |header| format!("{header} · 여러 개 선택 가능"),
+    submit_answers: "답변 제출",
+    provider_gone: "제공자 프로세스가 사라졌어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
+    command_approval: ("명령 승인", "명령"),
+    file_change_approval: ("파일 변경 승인", "파일 변경"),
+    file_read_approval: ("파일 읽기 승인", "읽을 파일"),
+    permission_approval: ("앱 권한 승인", "권한 요청"),
+    app_access_approval: ("앱 접근 승인", "앱 접근 요청"),
+    other_approval: ("승인", "요청"),
+
+    close: "닫기",
+    file_line: |line| format!("{line}행"),
+    file_line_cut_short: |line| format!("{line}행, 서버가 일부만 보냄"),
+    cut_short: "서버가 일부만 보냄",
+    home: "홈",
+    rotate: "회전",
+};
