@@ -14,6 +14,7 @@ use gpui_kit::*;
 use tern_client::Endpoint;
 use tern_client::file_links::OpenWith;
 
+use crate::prefs::{Appearance, Prefs};
 use crate::workspace::Workspace;
 
 gpui_kit::actions!(
@@ -67,6 +68,12 @@ gpui_kit::actions!(
         OpenFilesInFinder,
         /// Opens files named in the conversation in the default browser.
         OpenFilesInBrowser,
+        /// Draws tern light or dark as macOS is set.
+        AppearanceSystem,
+        /// Draws tern light.
+        AppearanceLight,
+        /// Draws tern dark.
+        AppearanceDark,
     ]
 );
 
@@ -84,7 +91,18 @@ fn endpoint() -> Option<Endpoint> {
 
 /// The menu bar, with the settings it shows checked as they are now.
 pub(crate) fn set_menus(cx: &mut App) {
-    let open_with = prefs::get(cx).open_files_with;
+    let Prefs {
+        open_files_with: open_with,
+        appearance,
+    } = prefs::get(cx);
+    let look =
+        |label: &'static str, action: Box<dyn Action>, choice: Appearance| MenuItem::Action {
+            name: label.into(),
+            action,
+            os_action: None,
+            checked: appearance == choice,
+            disabled: false,
+        };
     // Unknown until the server sends its settings.
     let suggestions = cx
         .try_global::<workspace::ServerSettingsShown>()
@@ -105,6 +123,11 @@ pub(crate) fn set_menus(cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Toggle Sidebar", ToggleSidebar),
             MenuItem::separator(),
+            MenuItem::submenu(Menu::new("Appearance").items([
+                look("System", Box::new(AppearanceSystem), Appearance::System),
+                look("Light", Box::new(AppearanceLight), Appearance::Light),
+                look("Dark", Box::new(AppearanceDark), Appearance::Dark),
+            ])),
             MenuItem::submenu(Menu::new("Open Files").items([
                 choice("In tern", Box::new(OpenFilesInTern), OpenWith::Tern),
                 choice(
@@ -182,6 +205,18 @@ fn main() {
             cx.on_action(move |_: &OpenFilesInFinder, cx| finder(cx));
             let browser = choose(OpenWith::Browser);
             cx.on_action(move |_: &OpenFilesInBrowser, cx| browser(cx));
+            let look = |choice: Appearance| {
+                move |cx: &mut App| {
+                    prefs::set_appearance(choice, cx);
+                    set_menus(cx);
+                }
+            };
+            let system = look(Appearance::System);
+            cx.on_action(move |_: &AppearanceSystem, cx| system(cx));
+            let light = look(Appearance::Light);
+            cx.on_action(move |_: &AppearanceLight, cx| light(cx));
+            let dark = look(Appearance::Dark);
+            cx.on_action(move |_: &AppearanceDark, cx| dark(cx));
             set_menus(cx);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
@@ -199,6 +234,15 @@ fn main() {
             };
             let endpoint = endpoint();
             gpui_kit::open_window(options, cx, |window, cx| {
+                prefs::apply_appearance(Some(window), cx);
+                // Follows macOS when it turns light or dark, if set to.
+                window
+                    .observe_window_appearance(|window, cx| {
+                        if prefs::get(cx).appearance == Appearance::System {
+                            prefs::apply_appearance(Some(window), cx);
+                        }
+                    })
+                    .detach();
                 let workspace = cx.new(|cx| Workspace::new(endpoint, window, cx));
                 cx.set_global(workspace::Links(workspace.downgrade()));
                 workspace

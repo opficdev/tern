@@ -6,7 +6,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui_kit::{App, Global};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Global, Window};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
 
@@ -14,6 +15,34 @@ use tern_client::file_links::OpenWith;
 pub struct Prefs {
     /// Where files named in the conversation open.
     pub open_files_with: OpenWith,
+    /// Light or dark.
+    pub appearance: Appearance,
+}
+
+/// Whether tern is drawn light or dark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Appearance {
+    /// As macOS is set, following it when it changes.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    fn key(self) -> &'static str {
+        match self {
+            Appearance::System => "system",
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        [Appearance::System, Appearance::Light, Appearance::Dark]
+            .into_iter()
+            .find(|appearance| appearance.key() == key)
+    }
 }
 
 impl Global for Prefs {}
@@ -32,6 +61,10 @@ pub fn load() -> Prefs {
                 .get("openFilesWith")
                 .and_then(|key| OpenWith::from_key(key.as_str()?))
                 .unwrap_or_default(),
+            appearance: value
+                .get("appearance")
+                .and_then(|key| Appearance::from_key(key.as_str()?))
+                .unwrap_or_default(),
         })
     };
     read().unwrap_or_default()
@@ -42,7 +75,11 @@ fn save(prefs: Prefs) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let text = json!({ "openFilesWith": prefs.open_files_with.key() }).to_string();
+    let text = json!({
+        "openFilesWith": prefs.open_files_with.key(),
+        "appearance": prefs.appearance.key(),
+    })
+    .to_string();
     fs::write(path, text)
 }
 
@@ -52,9 +89,28 @@ pub fn get(cx: &App) -> Prefs {
 
 /// Sets where files open, and keeps it for the next launch.
 pub fn set_open_files_with(choice: OpenWith, cx: &mut App) {
-    let prefs = Prefs {
-        open_files_with: choice,
-    };
+    update(cx, |prefs| prefs.open_files_with = choice);
+}
+
+/// Sets light or dark, keeps it for the next launch, and redraws.
+pub fn set_appearance(choice: Appearance, cx: &mut App) {
+    update(cx, |prefs| prefs.appearance = choice);
+    apply_appearance(None, cx);
+}
+
+/// Draws tern as the appearance setting says, reading macOS's appearance
+/// from `window` when one is at hand.
+pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
+    match get(cx).appearance {
+        Appearance::System => Theme::sync_system_appearance(window, cx),
+        Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
+        Appearance::Dark => Theme::change(ThemeMode::Dark, window, cx),
+    }
+}
+
+fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
+    let mut prefs = get(cx);
+    change(&mut prefs);
     cx.set_global(prefs);
     // A setting that cannot be saved still holds until the app quits.
     let _ = save(prefs);
