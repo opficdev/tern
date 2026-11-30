@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use tern_client::file_links::{self, OpenWith};
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
+use tern_client::notifications::Notifier;
 use tern_client::relocate::{self, Move};
 use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
@@ -50,7 +51,7 @@ use crate::{
     PreviousThread, RegenerateTitle, SteerQueued, ToggleModePicker, ToggleModelPicker, TogglePin,
     ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
 };
-use crate::{prefs, saved};
+use crate::{notifications, prefs, saved};
 
 mod connect;
 mod dialogs;
@@ -148,6 +149,12 @@ pub struct Workspace {
     /// The language drawn last, to see when the setting changes it.
     locale: Locale,
     _language_changes: Subscription,
+    /// Tells which thread changes to notify the user of.
+    notifier: Notifier,
+    /// Whether the window is the one the user works in, where they see
+    /// for themselves what notifications would say.
+    window_active: bool,
+    _window_activation: Subscription,
 }
 
 impl Workspace {
@@ -192,6 +199,12 @@ impl Workspace {
                 if let Some(backend) = &this.backend {
                     backend.get_turn_item(thread.clone(), item.clone());
                 }
+            }
+        });
+        let window_activation = cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+            if this.window_active {
+                notifications::clear();
             }
         });
         let mut this = Self {
@@ -249,6 +262,9 @@ impl Workspace {
             _thread_view_events: thread_view_events,
             locale,
             _language_changes: language_changes,
+            notifier: Notifier::default(),
+            window_active: window.is_window_active(),
+            _window_activation: window_activation,
         };
         if let Some(endpoint) = endpoint {
             this.connect(endpoint, cx);
@@ -305,6 +321,7 @@ impl Workspace {
         self._follow_backend = None;
         self.status = None;
         self.shell = Shell::default();
+        self.notifier.clear();
         self.undos.clear();
         self.models.clear();
         self.archive = None;
@@ -331,6 +348,14 @@ impl Workspace {
         self.follow_device(cx);
         self.sync_rewind(cx);
         cx.notify();
+    }
+
+    /// Opens `thread`, as a click on its notification asks, if it is still
+    /// listed.
+    pub fn open_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        if self.shell.threads.iter().any(|row| row.id == thread) {
+            self.select(Some(thread), cx);
+        }
     }
 
     /// Records on the server that the user sees the selected thread, as its

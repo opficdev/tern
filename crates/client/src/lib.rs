@@ -14,6 +14,7 @@ pub mod locale;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
+pub mod notifications;
 pub mod pairing;
 pub mod pin_order;
 pub mod project;

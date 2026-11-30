@@ -86,6 +86,7 @@ pub struct Strings {
     pub open_with_their_app: &'static str,
     pub open_in_finder: &'static str,
     pub open_in_browser: &'static str,
+    pub notify_menu: &'static str,
     pub menu_go: &'static str,
     pub previous_thread: &'static str,
     pub next_thread: &'static str,
@@ -249,6 +250,12 @@ pub struct Strings {
     pub cut_short: &'static str,
     pub home: &'static str,
     pub rotate: &'static str,
+
+    // Notifications.
+    pub thread_completed: &'static str,
+    pub approval_needed: &'static str,
+    pub input_needed: &'static str,
+    pub thread_failed: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -271,6 +278,7 @@ pub static EN: Strings = Strings {
     open_with_their_app: "With Their App",
     open_in_finder: "In Finder",
     open_in_browser: "In Browser",
+    notify_menu: "Notify When Threads Finish or Need You",
     menu_go: "Go",
     previous_thread: "Previous Thread",
     next_thread: "Next Thread",
@@ -441,6 +449,11 @@ pub static EN: Strings = Strings {
     cut_short: "cut short by the server",
     home: "Home",
     rotate: "Rotate",
+
+    thread_completed: "Thread completed",
+    approval_needed: "Approval needed",
+    input_needed: "Input needed",
+    thread_failed: "Thread failed",
 };
 
 pub static KO: Strings = Strings {
@@ -463,6 +476,7 @@ pub static KO: Strings = Strings {
     open_with_their_app: "기본 앱으로",
     open_in_finder: "Finder에서",
     open_in_browser: "브라우저에서",
+    notify_menu: "스레드가 끝나거나 응답이 필요하면 알림",
     menu_go: "이동",
     previous_thread: "이전 스레드",
     next_thread: "다음 스레드",
@@ -645,4 +659,9 @@ pub static KO: Strings = Strings {
     cut_short: "서버가 일부만 보냄",
     home: "홈",
     rotate: "회전",
+
+    thread_completed: "스레드 완료",
+    approval_needed: "승인 필요",
+    input_needed: "입력 필요",
+    thread_failed: "스레드 실패",
 };

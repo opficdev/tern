@@ -11,7 +11,7 @@ use gpui_kit::{App, Global, Window};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
     /// Where files named in the conversation open.
     pub open_files_with: OpenWith,
@@ -19,6 +19,20 @@ pub struct Prefs {
     pub appearance: Appearance,
     /// The language tern's own text is in.
     pub language: Language,
+    /// Whether macOS notifications say when a thread finishes or needs the user.
+    pub notifications: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            open_files_with: OpenWith::default(),
+            appearance: Appearance::default(),
+            language: Language::default(),
+            // macOS still asks the user before the first one shows.
+            notifications: true,
+        }
+    }
 }
 
 /// The language tern's own text is in.
@@ -97,6 +111,10 @@ pub fn load() -> Prefs {
                 .get("language")
                 .and_then(|key| Language::from_key(key.as_str()?))
                 .unwrap_or_default(),
+            notifications: value
+                .get("notifications")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
         })
     };
     read().unwrap_or_default()
@@ -111,6 +129,7 @@ fn save(prefs: Prefs) -> std::io::Result<()> {
         "openFilesWith": prefs.open_files_with.key(),
         "appearance": prefs.appearance.key(),
         "language": prefs.language.key(),
+        "notifications": prefs.notifications,
     })
     .to_string();
     fs::write(path, text)
@@ -128,6 +147,11 @@ pub fn set_open_files_with(choice: OpenWith, cx: &mut App) {
 /// Sets the language, and keeps it for the next launch.
 pub fn set_language(choice: Language, cx: &mut App) {
     update(cx, |prefs| prefs.language = choice);
+}
+
+/// Turns notifications on or off, and keeps it for the next launch.
+pub fn set_notifications(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.notifications = on);
 }
 
 /// Sets light or dark, keeps it for the next launch, and redraws.

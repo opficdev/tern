@@ -29,6 +29,8 @@ impl Workspace {
                 {
                     backend.get_archived();
                 }
+                let alerts = self.notifier.observe(&self.shell, Timestamp::now());
+                notifications::show(&alerts, self.window_active, cx);
                 self.open_launched(cx);
                 self.settle_regenerations();
                 self.track_visit(cx);

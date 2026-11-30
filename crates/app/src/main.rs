@@ -6,9 +6,12 @@ mod device_stream;
 mod device_video;
 mod file_panel;
 mod l10n;
+mod notifications;
 mod prefs;
 mod saved;
 mod thread_view;
+#[cfg(target_os = "macos")]
+mod user_notifications;
 mod window_state;
 mod workspace;
 
@@ -88,6 +91,8 @@ gpui_kit::actions!(
         LanguageEnglish,
         /// Shows tern in Korean.
         LanguageKorean,
+        /// Turns notifications of threads that finish or need the user on or off.
+        ToggleNotifications,
     ]
 );
 
@@ -109,6 +114,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         open_files_with: open_with,
         appearance,
         language,
+        notifications,
     } = prefs::get(cx);
     let t = l10n::t(cx);
     let look =
@@ -195,6 +201,14 @@ pub(crate) fn set_menus(cx: &mut App) {
                     OpenWith::Browser,
                 ),
             ])),
+            MenuItem::separator(),
+            MenuItem::Action {
+                name: t.notify_menu.into(),
+                action: Box::new(ToggleNotifications),
+                os_action: None,
+                checked: notifications,
+                disabled: false,
+            },
         ]),
         Menu::new(t.menu_go).items([
             MenuItem::action(t.previous_thread, PreviousThread),
@@ -218,6 +232,18 @@ pub(crate) fn set_menus(cx: &mut App) {
             },
         ]),
     ]);
+}
+
+/// Brings tern forward on the thread a clicked notification is about.
+fn open_clicked(thread: tern_protocol::ids::ThreadId, cx: &mut App) {
+    cx.activate(true);
+    if let Some(window) = cx.windows().first() {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+    }
+    if let Some(workspace::Links(workspace)) = cx.try_global::<workspace::Links>() {
+        let workspace = workspace.clone();
+        let _ = workspace.update(cx, |workspace, cx| workspace.open_thread(thread, cx));
+    }
 }
 
 fn main() {
@@ -293,6 +319,19 @@ fn main() {
             cx.on_action(move |_: &LanguageEnglish, cx| english(cx));
             let korean = speak(Language::Korean);
             cx.on_action(move |_: &LanguageKorean, cx| korean(cx));
+            cx.on_action(|_: &ToggleNotifications, cx| {
+                prefs::set_notifications(!prefs::get(cx).notifications, cx);
+                set_menus(cx);
+            });
+            // Set while the app launches, so the click that launched it is heard.
+            if let Some(mut clicks) = notifications::start() {
+                cx.spawn(async move |cx| {
+                    while let Some(thread) = clicks.recv().await {
+                        cx.update(|cx| open_clicked(thread, cx));
+                    }
+                })
+                .detach();
+            }
             set_menus(cx);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
