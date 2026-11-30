@@ -7,10 +7,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -54,8 +56,9 @@ use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     AddServer, FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4,
     JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread,
-    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleChanges, ToggleModePicker,
-    ToggleModelPicker, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
+    NextThread, PreviousThread, RegenerateTitle, SteerQueued, ToggleBranchPicker, ToggleChanges,
+    ToggleModePicker, ToggleModelPicker, TogglePin, ToggleSettle, ToggleSidebar, ToggleSuggestions,
+    ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
 };
 use crate::{notifications, prefs, saved};
 
@@ -64,6 +67,7 @@ mod connect;
 mod dialogs;
 mod events;
 mod folder_browser;
+mod git;
 mod menus;
 mod right_panel;
 mod settings;
@@ -121,6 +125,8 @@ pub struct Workspace {
     models: Vec<ModelChoice>,
     /// What the user chose for the new thread.
     draft_overrides: new_thread::Overrides,
+    /// The new thread's workspace and branch, and the branches to pick from.
+    git: git::DraftGit,
     /// The archived threads while the archive page shows in place of the
     /// conversation. Empty until they arrive.
     archive: Option<ArchivedShellSnapshot>,
@@ -220,6 +226,7 @@ impl Workspace {
         let pair_code =
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.code_placeholder));
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
+        let git = git::DraftGit::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let search =
@@ -303,6 +310,7 @@ impl Workspace {
             focus_before_archive: None,
             models: Vec::new(),
             draft_overrides: new_thread::Overrides::default(),
+            git,
             thread_view,
             sidebar_hidden: false,
             limits_refreshing: false,
@@ -424,6 +432,7 @@ impl Workspace {
                 input.set_placeholder(placeholder, window, cx)
             });
         }
+        self.git.relocalize(strings.search_branches, window, cx);
         self.thread_view
             .update(cx, |view, cx| view.relocalize(locale, window, cx));
         cx.notify();
@@ -489,6 +498,7 @@ impl Workspace {
         self.select(None, cx);
         self.picked.clear();
         self.draft = None;
+        self.git.reset();
         self.launched = None;
         self.moving_from = None;
         self.undos.clear();
@@ -789,10 +799,14 @@ impl Workspace {
                 .find(|project| &project.id == draft)
         }) {
             let _ = project;
-            return main.child(div().flex_1().min_h_0().child(self.thread_view.clone()));
+            return main
+                .child(div().flex_1().min_h_0().child(self.thread_view.clone()))
+                .children(self.render_git_line(cx).map(|line| in_column(line, cx)));
         }
         if self.selected_thread().is_some() {
-            return main.child(div().flex_1().min_h_0().child(self.thread_view.clone()));
+            return main
+                .child(div().flex_1().min_h_0().child(self.thread_view.clone()))
+                .children(self.render_git_line(cx).map(|line| in_column(line, cx)));
         }
         let t = t(cx);
         let shell = self.shell();
@@ -879,6 +893,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleModePicker, window, cx| {
                 this.toggle_picker(Picker::Mode, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ToggleWorkspacePicker, window, cx| {
+                this.toggle_picker(Picker::Workspace, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBranchPicker, window, cx| {
+                this.toggle_branch_picker(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &UsePreviousWorktree, _, cx| this.use_previous_worktree(cx)),
+            )
             .on_action(cx.listener(|this, _: &SteerQueued, _, cx| {
                 this.thread_view.update(cx, |view, cx| view.steer_next(cx))
             }))
@@ -991,6 +1014,8 @@ enum Picker {
     Model,
     /// The runtime mode, which upstream calls permissions.
     Mode,
+    /// Where a new thread works.
+    Workspace,
 }
 
 /// What the main view's pickers change.
@@ -999,6 +1024,11 @@ enum Target {
     Thread(ThreadId),
     /// The new thread about to start in this project.
     Draft(ProjectId),
+}
+
+/// `content` in the column the composer is in.
+fn in_column(content: AnyElement, cx: &App) -> Div {
+    crate::thread_view::in_column(content, crate::thread_view::column_width(cx))
 }
 
 fn dot(color: Hsla) -> impl IntoElement {

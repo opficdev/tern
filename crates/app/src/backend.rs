@@ -44,6 +44,10 @@ use tern_protocol::usage_limits::{
     CONSUME_RESET_CREDIT, ConsumeResetCreditInput, ConsumeResetCreditResult, REFRESH_PROVIDERS,
     RefreshProvidersInput,
 };
+use tern_protocol::vcs::{
+    CreateRefInput, CreateRefResult, LIST_REFS_MAX_LIMIT, ListRefsInput, ListRefsResult,
+    SwitchRefInput, SwitchRefResult, VCS_CREATE_REF, VCS_LIST_REFS, VCS_SWITCH_REF,
+};
 use tokio::sync::mpsc;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -130,6 +134,11 @@ pub enum Event {
         range: (u64, u64),
         result: Result<TurnDiff, String>,
     },
+    /// The branches of a folder, or why they could not be listed.
+    Refs(String, Result<ListRefsResult, String>),
+    /// The branch checked out after a switch or a new branch, or why it
+    /// failed. A switch the server does not name a branch for gives `None`.
+    CheckedOut(Result<Option<String>, String>),
     /// The page of a thread's conversation before a cursor, or why it did not
     /// load.
     OlderPage {
@@ -161,6 +170,15 @@ enum Request {
     },
     FollowOutput(ThreadId, TurnItemId),
     Browse(String),
+    ListRefs(String),
+    SwitchRef {
+        cwd: String,
+        ref_name: String,
+    },
+    CreateRef {
+        cwd: String,
+        ref_name: String,
+    },
     LoadOlder(ThreadId, String),
     TurnDiff(ThreadId, (u64, u64)),
 }
@@ -293,6 +311,24 @@ impl Backend {
     /// Lists the server's folders at `path`. They arrive as [`Event::Folders`].
     pub fn browse(&self, path: String) {
         let _ = self.requests.send(Request::Browse(path));
+    }
+
+    /// Lists the branches of the repository `cwd` is in. They arrive as
+    /// [`Event::Refs`].
+    pub fn list_refs(&self, cwd: String) {
+        let _ = self.requests.send(Request::ListRefs(cwd));
+    }
+
+    /// Checks `ref_name` out in `cwd`. The outcome arrives as
+    /// [`Event::CheckedOut`].
+    pub fn switch_ref(&self, cwd: String, ref_name: String) {
+        let _ = self.requests.send(Request::SwitchRef { cwd, ref_name });
+    }
+
+    /// Creates the branch `ref_name` in `cwd` and checks it out. The outcome
+    /// arrives as [`Event::CheckedOut`].
+    pub fn create_ref(&self, cwd: String, ref_name: String) {
+        let _ = self.requests.send(Request::CreateRef { cwd, ref_name });
     }
 
     /// Fetches the page of a thread's conversation before `cursor`. It
@@ -587,6 +623,50 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::Folders(path, result));
+                    });
+                }
+                Request::ListRefs(cwd) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = ListRefsInput {
+                            cwd: cwd.clone(),
+                            limit: Some(LIST_REFS_MAX_LIMIT),
+                        };
+                        let result = connection
+                            .call::<ListRefsResult>(VCS_LIST_REFS, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::Refs(cwd, result));
+                    });
+                }
+                Request::SwitchRef { cwd, ref_name } => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<SwitchRefResult>(VCS_SWITCH_REF, SwitchRefInput { cwd, ref_name })
+                            .await
+                            .map(|result| result.ref_name)
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::CheckedOut(result));
+                    });
+                }
+                Request::CreateRef { cwd, ref_name } => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = CreateRefInput {
+                            cwd,
+                            ref_name,
+                            switch_ref: true,
+                        };
+                        let result = connection
+                            .call::<CreateRefResult>(VCS_CREATE_REF, input)
+                            .await
+                            .map(|result| Some(result.ref_name))
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::CheckedOut(result));
                     });
                 }
                 Request::SearchThreads(query) => {

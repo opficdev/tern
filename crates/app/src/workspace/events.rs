@@ -213,6 +213,8 @@ impl Workspace {
                     .update(cx, |view, cx| view.fetched(&thread, *item, cx));
                 return;
             }
+            Event::Refs(cwd, result) => self.receive_refs(cwd, result),
+            Event::CheckedOut(result) => self.checked_out(result, cx),
             Event::Launched(thread) if self.moving_from.is_some() => {
                 // The work goes on in the new thread, so the old one is done.
                 if let (Some(source), Some(backend)) = (self.moving_from.take(), self.backend()) {

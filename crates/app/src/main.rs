@@ -1,3 +1,4 @@
+mod assets;
 mod backend;
 mod changes_panel;
 mod device_panel;
@@ -82,6 +83,12 @@ gpui_kit::actions!(
         ToggleModelPicker,
         /// Opens the permissions picker of the thread on screen, or closes it.
         ToggleModePicker,
+        /// Opens the workspace picker of the new thread on screen, or closes it.
+        ToggleWorkspacePicker,
+        /// Opens the branch picker of the new thread on screen, or closes it.
+        ToggleBranchPicker,
+        /// Starts the new thread on screen in the worktree of the project's latest thread.
+        UsePreviousWorktree,
         /// Turns the server's guesses at the next prompt on or off.
         ToggleSuggestions,
         /// Opens files named in the conversation in tern's viewer.
@@ -264,6 +271,9 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(t.choose_model, ToggleModelPicker),
             MenuItem::action(t.choose_permissions, ToggleModePicker),
+            MenuItem::action(t.choose_workspace, ToggleWorkspacePicker),
+            MenuItem::action(t.choose_branch, ToggleBranchPicker),
+            MenuItem::action(t.use_previous_worktree, UsePreviousWorktree),
             MenuItem::separator(),
             MenuItem::Action {
                 name: t.suggest_next_prompt.into(),
@@ -309,7 +319,7 @@ fn open_clicked(identifier: String, cx: &mut App) {
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(crate::assets::AppAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
@@ -345,6 +355,9 @@ fn main() {
                 KeyBinding::new("cmd-z", UndoThreadAction, Some(workspace::CONTEXT)),
                 KeyBinding::new("cmd-shift-m", ToggleModelPicker, None),
                 KeyBinding::new("cmd-shift-a", ToggleModePicker, None),
+                KeyBinding::new("cmd-shift-x", ToggleWorkspacePicker, None),
+                KeyBinding::new("cmd-shift-g", ToggleBranchPicker, None),
+                KeyBinding::new("cmd-shift-l", UsePreviousWorktree, None),
             ]);
             cx.set_global(prefs::load());
             cx.set_global(mutes::load());

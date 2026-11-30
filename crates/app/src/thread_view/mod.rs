@@ -218,14 +218,14 @@ pub struct ThreadView {
 
 /// The widest the conversation and the composer grow, as the chat width
 /// setting says, or `None` for the whole width.
-fn column_width(cx: &App) -> Option<Pixels> {
+pub(crate) fn column_width(cx: &App) -> Option<Pixels> {
     let prefs = prefs::get(cx);
     prefs.chat_width.max_width(prefs.text_size).map(px)
 }
 
 /// `content` centered in a column at most `width` wide, as upstream's chat
 /// lane, so lines stay short enough to read on a wide window.
-fn in_column(content: impl IntoElement, width: Option<Pixels>) -> Div {
+pub(crate) fn in_column(content: impl IntoElement, width: Option<Pixels>) -> Div {
     h_flex().w_full().justify_center().child(
         div()
             .w_full()

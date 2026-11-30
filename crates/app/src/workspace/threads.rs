@@ -1,5 +1,7 @@
 //! Actions on threads: starting, opening, moving, and the device a thread has open.
 
+use tern_client::branches;
+
 use super::*;
 
 impl Workspace {
@@ -200,6 +202,8 @@ impl Workspace {
         self.leave_archive();
         self.draft = Some(project);
         self.draft_overrides = new_thread::Overrides::default();
+        self.git.reset();
+        self.list_draft_refs();
         self.thread_view
             .update(cx, |view, cx| view.start_draft(title.into(), cx));
         cx.notify();
@@ -215,11 +219,17 @@ impl Workspace {
             return;
         };
         let has_images = !images.is_empty();
+        let Some(workspace) = branches::strategy(&self.git.choice, self.git.refs()) else {
+            self.thread_view.update(cx, |view, cx| {
+                view.command_failed(t(cx).no_base_branch.into(), cx)
+            });
+            return;
+        };
         match new_thread::launch(
             self.shell(),
             project,
             &self.draft_overrides,
-            tern_protocol::command::WorkspaceStrategy::Root { branch: None },
+            workspace,
             text,
             has_images,
         ) {
@@ -340,6 +350,7 @@ impl Workspace {
         let enabled = match picker {
             Picker::Model => !self.models.is_empty(),
             Picker::Mode => self.current_settings(&target).is_some(),
+            Picker::Workspace => self.draft_offers_git(),
         };
         if !enabled {
             return;
@@ -347,6 +358,7 @@ impl Workspace {
         let trigger = match picker {
             Picker::Model => &self.model_picker_focus,
             Picker::Mode => &self.mode_picker_focus,
+            Picker::Workspace => &self.git.workspace_focus,
         };
         // The picker's popover opens on Confirm from its trigger, as on Enter.
         self.focus_before_picker = window.focused(cx);

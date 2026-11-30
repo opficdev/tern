@@ -287,7 +287,7 @@ impl Workspace {
 
 /// Keeps which picker is open, so its shortcut closes it again, and puts
 /// focus back where it was once a picker a shortcut opened closes.
-fn picker_opened(
+pub(super) fn picker_opened(
     workspace: &WeakEntity<Workspace>,
     picker: Picker,
 ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
@@ -306,6 +306,7 @@ fn picker_opened(
             let trigger = match picker {
                 Picker::Model => &this.model_picker_focus,
                 Picker::Mode => &this.mode_picker_focus,
+                Picker::Workspace => &this.git.workspace_focus,
             };
             if let Some(before) = this.focus_before_picker.take()
                 && trigger.is_focused(window)
