@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::ids::{MessageId, NodeId, RunAttemptId, RunId, ThreadId, TurnItemId};
+use crate::ids::{MessageId, NodeId, RunAttemptId, RunId, RuntimeRequestId, ThreadId, TurnItemId};
 
 /// Streams [`ThreadStreamItem`]s: a snapshot first, then one item per change.
 pub const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
@@ -64,8 +64,11 @@ pub enum ThreadChange {
     Run(Run),
     /// `run-attempt.created` and `run-attempt.updated`.
     RunAttempt(RunAttempt),
-    /// `turn-item.updated`.
-    TurnItem(TurnItem),
+    /// `turn-item.updated`. Boxed because an item is far larger than the
+    /// other entities.
+    TurnItem(Box<TurnItem>),
+    /// `runtime-request.updated`.
+    RuntimeRequest(RuntimeRequest),
     /// An event tern does not act on, or one a newer server added.
     Other,
 }
@@ -93,6 +96,7 @@ impl<'de> Deserialize<'de> for ThreadEvent {
                 ThreadChange::RunAttempt(entity(raw.payload)?)
             }
             "turn-item.updated" => ThreadChange::TurnItem(entity(raw.payload)?),
+            "runtime-request.updated" => ThreadChange::RuntimeRequest(entity(raw.payload)?),
             _ => ThreadChange::Other,
         };
         Ok(Self {
@@ -108,6 +112,8 @@ pub struct ThreadProjection {
     pub thread: AppThread,
     pub runs: Vec<Run>,
     pub attempts: Vec<RunAttempt>,
+    /// What the provider asked the user, answered or not.
+    pub runtime_requests: Vec<RuntimeRequest>,
     /// Every item of this thread the client holds, shown or not.
     pub turn_items: Vec<TurnItem>,
     /// The conversation in display order. It can also hold items inherited
@@ -175,6 +181,91 @@ pub enum RunAttemptStatus {
     /// Every other status. tern only needs to tell a superseded attempt apart.
     #[serde(other)]
     Other,
+}
+
+/// Something the provider asked the user and waits on, such as an approval.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeRequest {
+    pub id: RuntimeRequestId,
+    pub kind: RuntimeRequestKind,
+    pub status: RuntimeRequestStatus,
+    pub response_capability: ResponseCapability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum RuntimeRequestKind {
+    #[serde(rename = "command")]
+    Command,
+    #[serde(rename = "file-read")]
+    FileRead,
+    #[serde(rename = "file-change")]
+    FileChange,
+    #[serde(rename = "mcp-elicitation")]
+    McpElicitation,
+    #[serde(rename = "permission")]
+    Permission,
+    #[serde(rename = "dynamic_tool_call")]
+    DynamicToolCall,
+    #[serde(rename = "user_input")]
+    UserInput,
+    #[serde(rename = "auth_refresh")]
+    AuthRefresh,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeRequestStatus {
+    Pending,
+    Resolved,
+    Expired,
+    Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+
+/// How the user's answer can reach the provider.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ResponseCapability {
+    #[serde(rename = "type")]
+    pub kind: ResponseCapabilityKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseCapabilityKind {
+    /// The provider process that asked is still there to take the answer.
+    Live,
+    /// The answer goes to the provider as a message.
+    Message,
+    /// The provider process is gone, so the request can no longer be answered.
+    NotResumable,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A choice the provider offers for an approval.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ApprovalOption {
+    pub decision: ApprovalDecision,
+    pub label: String,
+    #[serde(default)]
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovalDecision {
+    Accept,
+    AcceptForSession,
+    AcceptAlways,
+    Decline,
+    Cancel,
+    /// A decision a newer server offers. tern never sends it.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// A row of the conversation.
@@ -247,6 +338,21 @@ pub enum TurnItemContent {
         text: String,
         #[serde(default)]
         streaming: bool,
+    },
+    /// The provider asks to go ahead with something. The answer goes to the
+    /// [`RuntimeRequest`] with the same id.
+    #[serde(rename_all = "camelCase")]
+    ApprovalRequest {
+        request_id: RuntimeRequestId,
+        request_kind: RuntimeRequestKind,
+        /// What it asks to do, such as the command to run.
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        reason: Option<String>,
+        /// The choices to offer instead of the usual ones.
+        #[serde(default)]
+        options: Option<Vec<ApprovalOption>>,
     },
     RunInterruptRequest,
     RunInterruptResult,

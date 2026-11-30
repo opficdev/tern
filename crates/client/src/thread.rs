@@ -3,9 +3,10 @@
 //! Ported from `upstream/packages/client-runtime/src/state/orchestrationV2Projection.ts`
 //! and the visibility rules in `upstream/packages/shared/src/orchestrationV2Timeline.ts`.
 
-use tern_protocol::ids::{RunId, TurnItemId};
+use tern_protocol::ids::{RunId, RuntimeRequestId, TurnItemId};
 use tern_protocol::thread::{
-    ProjectedTurnItem, Run, RunAttempt, RunAttemptStatus, RunStatus, ThreadChange,
+    ApprovalDecision, ApprovalOption, ProjectedTurnItem, ResponseCapabilityKind, Run, RunAttempt,
+    RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus, ThreadChange,
     ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent, TurnItemStatus,
     TurnItemVisibility, UserMessageInputIntent,
 };
@@ -35,6 +36,43 @@ pub struct Message<'a> {
     pub text: &'a str,
     /// Whether more of the text is still on its way.
     pub streaming: bool,
+}
+
+/// An approval the provider waits on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingApproval<'a> {
+    pub request_id: &'a RuntimeRequestId,
+    pub kind: RuntimeRequestKind,
+    /// What it asks to do, such as the command to run.
+    pub prompt: Option<&'a str>,
+    pub reason: Option<&'a str>,
+    /// The choices to offer, in the order to show them.
+    pub options: Vec<ApprovalOption>,
+    /// Whether an answer can still reach the provider. When its process is
+    /// gone, only interrupting or restarting the run helps.
+    pub can_respond: bool,
+}
+
+impl PendingApproval<'_> {
+    /// The usual choices, for a request that brings none of its own.
+    fn default_options() -> Vec<ApprovalOption> {
+        [
+            (ApprovalDecision::Cancel, "Cancel"),
+            (ApprovalDecision::Decline, "Decline"),
+            (
+                ApprovalDecision::AcceptForSession,
+                "Always allow this session",
+            ),
+            (ApprovalDecision::Accept, "Approve"),
+        ]
+        .into_iter()
+        .map(|(decision, label)| ApprovalOption {
+            decision,
+            label: label.to_owned(),
+            warning: None,
+        })
+        .collect()
+    }
 }
 
 impl Thread {
@@ -76,6 +114,68 @@ impl Thread {
             .iter()
             .flat_map(|projection| &projection.runs)
             .any(|run| run.status.is_live())
+    }
+
+    /// The approvals the provider waits on, oldest first.
+    ///
+    /// Ported from `derivePendingThreadRequests` in
+    /// `upstream/packages/client-runtime/src/state/threadRequests.ts`.
+    pub fn pending_approvals(&self) -> Vec<PendingApproval<'_>> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        projection
+            .runtime_requests
+            .iter()
+            .filter(|request| request.status == RuntimeRequestStatus::Pending)
+            // Questions take answers, not a decision, and the other two are
+            // handled without the user.
+            .filter(|request| {
+                !matches!(
+                    request.kind,
+                    RuntimeRequestKind::UserInput
+                        | RuntimeRequestKind::AuthRefresh
+                        | RuntimeRequestKind::DynamicToolCall
+                )
+            })
+            .map(|request| {
+                // The item says what the request is about. Without it the
+                // request still waits, so it is still offered.
+                let item =
+                    projection
+                        .turn_items
+                        .iter()
+                        .rev()
+                        .find_map(|item| match &item.content {
+                            TurnItemContent::ApprovalRequest {
+                                request_id,
+                                prompt,
+                                reason,
+                                options,
+                                ..
+                            } if request_id == &request.id => Some((prompt, reason, options)),
+                            _ => None,
+                        });
+                let (prompt, reason, options) = item.unwrap_or((&None, &None, &None));
+                let options = match options {
+                    // A decision this client does not know cannot be sent.
+                    Some(options) => options
+                        .iter()
+                        .filter(|option| option.decision != ApprovalDecision::Unknown)
+                        .cloned()
+                        .collect(),
+                    None => PendingApproval::default_options(),
+                };
+                PendingApproval {
+                    request_id: &request.id,
+                    kind: request.kind,
+                    prompt: prompt.as_deref().filter(|prompt| !prompt.is_empty()),
+                    reason: reason.as_deref().filter(|reason| !reason.is_empty()),
+                    options,
+                    can_respond: request.response_capability.kind == ResponseCapabilityKind::Live,
+                }
+            })
+            .collect()
     }
 
     /// The messages of the conversation in display order.
@@ -128,6 +228,7 @@ fn apply_change(projection: &mut ThreadProjection, change: ThreadChange) -> bool
             true
         }
         ThreadChange::TurnItem(item) => {
+            let item = *item;
             // Streamed updates land on the newest items, so search from the end.
             let known = projection
                 .turn_items
@@ -148,6 +249,12 @@ fn apply_change(projection: &mut ThreadProjection, change: ThreadChange) -> bool
             } else {
                 hide(&mut projection.visible_turn_items, &item.id);
             }
+            true
+        }
+        ThreadChange::RuntimeRequest(request) => {
+            upsert(&mut projection.runtime_requests, request, |request| {
+                &request.id
+            });
             true
         }
         ThreadChange::Other => false,
@@ -399,6 +506,134 @@ mod tests {
         assert!(thread.synchronized);
     }
 
+    /// The thread as the second recorded snapshot holds it: the provider
+    /// waits for approval to change files.
+    fn waiting_thread() -> Thread {
+        let mut thread = Thread::default();
+        let snapshot = recorded_items()
+            .into_iter()
+            .filter(|item| matches!(item, ThreadStreamItem::Snapshot { .. }))
+            .nth(1)
+            .unwrap();
+        thread.apply(snapshot);
+        thread
+    }
+
+    fn decisions(approval: &PendingApproval<'_>) -> Vec<ApprovalDecision> {
+        approval
+            .options
+            .iter()
+            .map(|option| option.decision)
+            .collect()
+    }
+
+    #[test]
+    fn offers_the_approval_the_provider_waits_on() {
+        let thread = waiting_thread();
+        let approvals = thread.pending_approvals();
+        assert_eq!(approvals.len(), 1);
+        let approval = &approvals[0];
+        assert_eq!(approval.kind, RuntimeRequestKind::FileChange);
+        assert!(approval.can_respond);
+        assert_eq!(
+            decisions(approval),
+            [
+                ApprovalDecision::Cancel,
+                ApprovalDecision::Decline,
+                ApprovalDecision::AcceptForSession,
+                ApprovalDecision::Accept,
+            ],
+        );
+    }
+
+    #[test]
+    fn an_answered_approval_is_no_longer_offered() {
+        let mut thread = waiting_thread();
+        let mut request = projection(&thread).runtime_requests[0].clone();
+        request.status = RuntimeRequestStatus::Resolved;
+        let sequence = thread.sequence + 1;
+        assert!(thread.apply(event(
+            &thread,
+            sequence,
+            ThreadChange::RuntimeRequest(request)
+        )));
+        assert!(thread.pending_approvals().is_empty());
+
+        // The recording ends with every request answered.
+        assert!(recorded_thread().pending_approvals().is_empty());
+    }
+
+    #[test]
+    fn a_request_whose_provider_is_gone_cannot_be_answered() {
+        let mut thread = waiting_thread();
+        let projection = thread.projection.as_mut().unwrap();
+        projection.runtime_requests[0].response_capability.kind =
+            ResponseCapabilityKind::NotResumable;
+        assert!(!thread.pending_approvals()[0].can_respond);
+    }
+
+    #[test]
+    fn offers_the_providers_own_choices_it_knows() {
+        let mut thread = waiting_thread();
+        let projection = thread.projection.as_mut().unwrap();
+        let request_id = projection.runtime_requests[0].id.clone();
+        let item = projection
+            .turn_items
+            .iter_mut()
+            .find(|item| matches!(&item.content, TurnItemContent::ApprovalRequest { request_id: id, .. } if *id == request_id))
+            .unwrap();
+        let TurnItemContent::ApprovalRequest {
+            prompt, options, ..
+        } = &mut item.content
+        else {
+            unreachable!();
+        };
+        *prompt = Some("rm -rf build".into());
+        let option = |decision, label: &str| ApprovalOption {
+            decision,
+            label: label.into(),
+            warning: None,
+        };
+        *options = Some(vec![
+            option(ApprovalDecision::AcceptAlways, "Always"),
+            option(ApprovalDecision::Unknown, "Later"),
+            option(ApprovalDecision::Decline, "No"),
+        ]);
+
+        let approvals = thread.pending_approvals();
+        assert_eq!(approvals[0].prompt, Some("rm -rf build"));
+        assert_eq!(
+            decisions(&approvals[0]),
+            [ApprovalDecision::AcceptAlways, ApprovalDecision::Decline],
+        );
+    }
+
+    #[test]
+    fn a_request_without_its_item_is_still_offered() {
+        let mut thread = waiting_thread();
+        let projection = thread.projection.as_mut().unwrap();
+        projection
+            .turn_items
+            .retain(|item| !matches!(item.content, TurnItemContent::ApprovalRequest { .. }));
+        let approvals = thread.pending_approvals();
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0].prompt, None);
+        assert_eq!(approvals[0].options.len(), 4);
+    }
+
+    #[test]
+    fn questions_and_requests_the_user_does_not_answer_are_not_approvals() {
+        for kind in [
+            RuntimeRequestKind::UserInput,
+            RuntimeRequestKind::AuthRefresh,
+            RuntimeRequestKind::DynamicToolCall,
+        ] {
+            let mut thread = waiting_thread();
+            thread.projection.as_mut().unwrap().runtime_requests[0].kind = kind;
+            assert!(thread.pending_approvals().is_empty(), "{kind:?}");
+        }
+    }
+
     #[test]
     fn works_while_the_run_is_live() {
         let mut thread = Thread::default();
@@ -458,7 +693,11 @@ mod tests {
         let (mut item, _) = first_message(&thread);
         item.status = TurnItemStatus::Failed;
 
-        let stale = event(&thread, thread.sequence, ThreadChange::TurnItem(item));
+        let stale = event(
+            &thread,
+            thread.sequence,
+            ThreadChange::TurnItem(Box::new(item)),
+        );
         assert!(!thread.apply(stale));
         assert_eq!(thread, before);
     }
@@ -475,7 +714,7 @@ mod tests {
             sequence,
             event: ThreadEvent {
                 thread_id: tern_protocol::ids::ThreadId("another".into()),
-                change: ThreadChange::TurnItem(item),
+                change: ThreadChange::TurnItem(Box::new(item)),
             },
         };
         assert!(!thread.apply(foreign));
@@ -505,7 +744,11 @@ mod tests {
         item.ordinal = projection(&thread).visible_turn_items[1].item.ordinal;
 
         let sequence = thread.sequence + 1;
-        assert!(thread.apply(event(&thread, sequence, ThreadChange::TurnItem(item))));
+        assert!(thread.apply(event(
+            &thread,
+            sequence,
+            ThreadChange::TurnItem(Box::new(item))
+        )));
 
         let visible = &projection(&thread).visible_turn_items;
         assert_eq!(visible.len(), rows + 1);
@@ -561,13 +804,19 @@ mod tests {
         };
 
         // The run goes back to the queue: its input leaves the conversation.
-        assert!(next(&mut thread, ThreadChange::TurnItem(item.clone())));
+        assert!(next(
+            &mut thread,
+            ThreadChange::TurnItem(Box::new(item.clone()))
+        ));
         assert!(next(&mut thread, ThreadChange::Run(run.clone())));
         assert_eq!(projection(&thread).visible_turn_items.len(), rows - 1);
         assert_eq!(texts(&thread)[0].0, Author::Assistant);
 
         // An update to the hidden item does not bring it back.
-        assert!(next(&mut thread, ThreadChange::TurnItem(item.clone())));
+        assert!(next(
+            &mut thread,
+            ThreadChange::TurnItem(Box::new(item.clone()))
+        ));
         assert_eq!(projection(&thread).visible_turn_items.len(), rows - 1);
 
         // A run cancelled before it started never delivered its input.
@@ -595,7 +844,11 @@ mod tests {
         item.status = TurnItemStatus::Pending;
 
         let sequence = thread.sequence + 1;
-        assert!(thread.apply(event(&thread, sequence, ThreadChange::TurnItem(item))));
+        assert!(thread.apply(event(
+            &thread,
+            sequence,
+            ThreadChange::TurnItem(Box::new(item))
+        )));
         // The row is there, as on the server, but it is not shown as a message.
         assert_eq!(
             projection(&thread).visible_turn_items[0].item.status,
@@ -636,15 +889,18 @@ mod tests {
         };
 
         // The result of a plain steer: its attempt is superseded and nothing asked for it.
-        next(&mut thread, ThreadChange::TurnItem(result.clone()));
+        next(
+            &mut thread,
+            ThreadChange::TurnItem(Box::new(result.clone())),
+        );
         assert_eq!(projection(&thread).visible_turn_items.len(), rows + 1);
         next(&mut thread, ThreadChange::RunAttempt(attempt));
         assert_eq!(projection(&thread).visible_turn_items.len(), rows);
 
         // A stop-then-steer leaves a request, and then both show.
-        next(&mut thread, ThreadChange::TurnItem(request));
+        next(&mut thread, ThreadChange::TurnItem(Box::new(request)));
         assert_eq!(projection(&thread).visible_turn_items.len(), rows + 1);
-        next(&mut thread, ThreadChange::TurnItem(result));
+        next(&mut thread, ThreadChange::TurnItem(Box::new(result)));
         assert_eq!(projection(&thread).visible_turn_items.len(), rows + 2);
     }
 }

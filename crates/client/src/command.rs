@@ -4,7 +4,8 @@
 //! `upstream/packages/client-runtime/src/operations/commands.ts`.
 
 use tern_protocol::command::{Command, CreatedBy, CreationSource, DeliveryIntent, DispatchMode};
-use tern_protocol::ids::{CommandId, MessageId, ThreadId};
+use tern_protocol::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
+use tern_protocol::thread::ApprovalDecision;
 use uuid::Uuid;
 
 /// The command that sends `text` to `thread`, or `None` when there is nothing
@@ -27,6 +28,20 @@ pub fn send_message(thread: ThreadId, text: &str) -> Option<Command> {
         dispatch_mode: DispatchMode::StartImmediately,
         delivery_intent: DeliveryIntent::Auto,
     })
+}
+
+/// The command that answers an approval.
+pub fn respond_to_approval(
+    thread: ThreadId,
+    request: RuntimeRequestId,
+    decision: ApprovalDecision,
+) -> Command {
+    Command::RuntimeRequestRespond {
+        command_id: CommandId(Uuid::new_v4().to_string()),
+        thread_id: thread,
+        request_id: request,
+        decision,
+    }
 }
 
 #[cfg(test)]
@@ -60,7 +75,7 @@ mod tests {
                 message_id,
                 ..
             }) => (command_id, message_id),
-            None => panic!("expected a message"),
+            other => panic!("expected a message, got {other:?}"),
         };
         let (first_command, first_message) = ids(send_message(thread(), "hi"));
         let (second_command, second_message) = ids(send_message(thread(), "hi"));

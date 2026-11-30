@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{CommandId, MessageId, ThreadId};
+use crate::ids::{CommandId, MessageId, RuntimeRequestId, ThreadId};
+use crate::thread::ApprovalDecision;
 
 /// Takes a [`Command`] and returns a [`DispatchResult`].
 pub const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
@@ -29,6 +30,14 @@ pub enum Command {
         creation_source: CreationSource,
         dispatch_mode: DispatchMode,
         delivery_intent: DeliveryIntent,
+    },
+    /// Answers an approval the provider waits on.
+    #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
+    RuntimeRequestRespond {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        request_id: RuntimeRequestId,
+        decision: ApprovalDecision,
     },
 }
 

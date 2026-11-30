@@ -1,5 +1,6 @@
 //! The conversation of the open thread.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
@@ -13,10 +14,10 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::{Author, Thread, command};
+use tern_client::{Author, PendingApproval, Thread, command};
 use tern_protocol::command::Command;
-use tern_protocol::ids::ThreadId;
-use tern_protocol::thread::ThreadStreamItem;
+use tern_protocol::ids::{RuntimeRequestId, ThreadId};
+use tern_protocol::thread::{ApprovalDecision, RuntimeRequestKind, ThreadStreamItem};
 
 /// One message as the list draws it. The texts are shared strings, so a frame
 /// that draws them copies no text.
@@ -39,6 +40,9 @@ pub struct ThreadView {
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
     command_error: Option<SharedString>,
+    /// Approvals answered and not yet resolved. Their buttons stay disabled,
+    /// so a second click does not send a second answer.
+    responding: HashSet<RuntimeRequestId>,
     _composer_events: Subscription,
 }
 
@@ -75,6 +79,7 @@ impl ThreadView {
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             composer,
             command_error: None,
+            responding: HashSet::new(),
             _composer_events: composer_events,
         }
     }
@@ -96,9 +101,30 @@ impl ThreadView {
         cx.notify();
     }
 
+    fn respond(
+        &mut self,
+        request: RuntimeRequestId,
+        decision: ApprovalDecision,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        if !self.responding.insert(request.clone()) {
+            return;
+        }
+        self.command_error = None;
+        cx.emit(Dispatch(command::respond_to_approval(
+            thread, request, decision,
+        )));
+        cx.notify();
+    }
+
     /// Shows why the server refused the last command.
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
+        // The failed command may be an answer, so let the user answer again.
+        self.responding.clear();
         cx.notify();
     }
 
@@ -117,6 +143,7 @@ impl ThreadView {
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.thread = Thread::default();
         self.closed = None;
+        self.responding.clear();
         self.set_rows(cx);
         cx.notify();
     }
@@ -126,6 +153,13 @@ impl ThreadView {
             return;
         }
         self.thread.apply(item);
+        let pending: HashSet<&RuntimeRequestId> = self
+            .thread
+            .pending_approvals()
+            .into_iter()
+            .map(|approval| approval.request_id)
+            .collect();
+        self.responding.retain(|request| pending.contains(request));
         self.set_rows(cx);
         cx.notify();
     }
@@ -187,6 +221,88 @@ impl ThreadView {
         });
     }
 
+    /// Ported from `TimelinePendingApprovalRow` and
+    /// `ComposerPendingApprovalActions` in `upstream/apps/web`.
+    fn render_approval(
+        &self,
+        index: usize,
+        approval: PendingApproval<'_>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (label, detail_label) = approval_labels(approval.kind);
+        let responding = self.responding.contains(approval.request_id);
+        let theme = cx.theme();
+        let title = match approval.prompt {
+            Some(_) => detail_label,
+            None => label,
+        };
+        let buttons = approval
+            .options
+            .iter()
+            .enumerate()
+            .map(|(position, option)| {
+                let request = approval.request_id.clone();
+                let decision = option.decision;
+                let button = Button::new(("approval", index * 16 + position))
+                    .small()
+                    .label(option.label.clone())
+                    .disabled(responding || !approval.can_respond)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.respond(request.clone(), decision, cx)
+                    }));
+                match decision {
+                    ApprovalDecision::Accept => button.primary(),
+                    ApprovalDecision::Decline => button.outline(),
+                    _ => button.ghost(),
+                }
+            });
+
+        v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.warning)
+            .bg(theme.secondary)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(title),
+            )
+            .when_some(approval.prompt, |this, prompt| {
+                this.child(
+                    div()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_sm()
+                        .whitespace_normal()
+                        .child(prompt.to_owned()),
+                )
+            })
+            .when_some(approval.reason, |this, reason| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(reason.to_owned()),
+                )
+            })
+            .child(if approval.can_respond {
+                h_flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children(buttons)
+                    .into_any_element()
+            } else {
+                div()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child("Provider process is gone. Interrupt or restart the run to respond.")
+                    .into_any_element()
+            })
+    }
+
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.composer.read(cx).value().trim().is_empty();
         v_flex()
@@ -194,6 +310,14 @@ impl ThreadView {
             .gap_2()
             .px_4()
             .pb_4()
+            .children(
+                self.thread
+                    .pending_approvals()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, approval)| self.render_approval(index, approval, cx))
+                    .collect::<Vec<_>>(),
+            )
             .when_some(self.command_error.clone(), |this, reason| {
                 this.child(
                     div()
@@ -309,5 +433,17 @@ impl Render for ThreadView {
                 )
             })
             .child(self.render_composer(cx))
+    }
+}
+
+/// What an approval of each kind is called, and what its prompt names.
+fn approval_labels(kind: RuntimeRequestKind) -> (&'static str, &'static str) {
+    match kind {
+        RuntimeRequestKind::Command => ("Command approval", "Command"),
+        RuntimeRequestKind::FileChange => ("File change approval", "File change"),
+        RuntimeRequestKind::FileRead => ("File read approval", "File to read"),
+        RuntimeRequestKind::Permission => ("App permission approval", "Permission request"),
+        RuntimeRequestKind::McpElicitation => ("App access approval", "App access request"),
+        _ => ("Approval", "Request"),
     }
 }
