@@ -474,50 +474,19 @@ impl SettingsPage {
             }
             DockerCheck::NotFound => (t.docker_cli_none.into(), theme.warning),
         };
-        v_flex()
-            .w_full()
-            .gap_2()
-            .py_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                v_flex()
-                    .gap_0p5()
-                    .child(div().text_sm().font_medium().child(t.setting_docker_cli))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(t.setting_docker_cli_help),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.docker_path).small()),
-                    )
-                    .child(
-                        Button::new("choose-docker-cli")
-                            .outline()
-                            .small()
-                            .label(t.choose_ellipsis)
-                            .on_click(|_, _, cx| crate::docker_panel::choose_cli(cx)),
-                    )
-                    .child(
-                        Button::new("reset-docker-cli")
-                            .ghost()
-                            .small()
-                            .label(t.reset_to_automatic)
-                            .disabled(!chosen)
-                            .on_click(|_, _, cx| prefs::set_docker_cli(None, cx)),
-                    ),
-            )
-            .child(div().text_xs().text_color(color).child(status))
-            .into_any_element()
+        cli_path_setting(
+            CliPath {
+                id: "docker-cli",
+                label: t.setting_docker_cli,
+                help: t.setting_docker_cli_help,
+                input: &self.docker_path,
+                chosen,
+                choose: crate::docker_panel::choose_cli,
+                reset: |cx| prefs::set_docker_cli(None, cx),
+                status: (status, color),
+            },
+            cx,
+        )
     }
 
     /// Takes focus, so Esc reaches the page.
@@ -1011,6 +980,76 @@ impl Render for SettingsPage {
 
 /// The widest the settings column gets.
 const CONTENT_WIDTH: f32 = 760.;
+
+/// A setting that points tern at a tool: its path as typed, how to choose
+/// it or go back to finding it, and what checking it found.
+struct CliPath<'a> {
+    id: &'static str,
+    label: &'static str,
+    help: &'static str,
+    input: &'a Entity<InputState>,
+    /// Whether the user chose a path, which they can reset.
+    chosen: bool,
+    choose: fn(&mut App),
+    reset: fn(&mut App),
+    status: (SharedString, Hsla),
+}
+
+/// A tool's path setting: the label and help over a field, a picker and a
+/// reset, with what checking it found under them.
+fn cli_path_setting(setting: CliPath, cx: &App) -> AnyElement {
+    let t = t(cx);
+    let theme = cx.theme();
+    let CliPath {
+        id,
+        label,
+        help,
+        input,
+        chosen,
+        choose,
+        reset,
+        status: (status, color),
+    } = setting;
+    v_flex()
+        .w_full()
+        .gap_2()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(div().text_sm().font_medium().child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(help),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(Input::new(input).small()))
+                .child(
+                    Button::new(SharedString::from(format!("choose-{id}")))
+                        .outline()
+                        .small()
+                        .label(t.choose_ellipsis)
+                        .on_click(move |_, _, cx| choose(cx)),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("reset-{id}")))
+                        .ghost()
+                        .small()
+                        .label(t.reset_to_automatic)
+                        .disabled(!chosen)
+                        .on_click(move |_, _, cx| reset(cx)),
+                ),
+        )
+        .child(div().text_xs().text_color(color).child(status))
+        .into_any_element()
+}
 
 /// One setting: its label and what it does, with its control on the right.
 fn row(
