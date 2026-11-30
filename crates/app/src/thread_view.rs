@@ -26,8 +26,8 @@ use tern_protocol::attachments::ImageUpload;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
-    ApprovalDecision, CommandOutputFrame, RuntimeRequestKind, ThreadStreamItem, TurnItem,
-    UserInputQuestion,
+    ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadStreamItem,
+    TurnItem, UserInputQuestion,
 };
 
 /// One entry of the conversation as the list draws it. Texts are shared
@@ -128,6 +128,10 @@ pub struct ThreadView {
     drafts: Drafts<Place, ImageUpload>,
     /// Where the composer's draft belongs.
     place: Option<Place>,
+    /// The provider's guess at the next prompt for the open thread.
+    suggestion: Option<PromptSuggestion>,
+    /// The run whose suggestion the user put away.
+    dismissed_suggestion: Option<RunId>,
     /// Text to put in the composer at the next render, which has the window
     /// setting it needs.
     restore: Option<String>,
@@ -210,6 +214,8 @@ impl ThreadView {
             draft: None,
             drafts: Drafts::default(),
             place: None,
+            suggestion: None,
+            dismissed_suggestion: None,
             restore: None,
             thread: Thread::default(),
             closed: None,
@@ -711,6 +717,8 @@ impl ThreadView {
         self.open = thread;
         self.draft = None;
         self.command_error = None;
+        self.suggestion = None;
+        self.dismissed_suggestion = None;
         self.move_draft(cx);
         self.reset(cx);
     }
@@ -1011,14 +1019,90 @@ impl ThreadView {
         )
     }
 
+    /// Takes the provider's guess at the next prompt of `thread`.
+    pub fn set_suggestion(
+        &mut self,
+        thread: &ThreadId,
+        suggestion: Option<PromptSuggestion>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open.as_ref() == Some(thread) {
+            self.suggestion = suggestion;
+            cx.notify();
+        }
+    }
+
+    /// The suggestion to offer now: only while the composer is empty.
+    fn offered_suggestion(&self, cx: &App) -> Option<&PromptSuggestion> {
+        let empty = self.composer.read(cx).value().is_empty() && self.images.is_empty();
+        if !empty {
+            return None;
+        }
+        self.thread
+            .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
+    }
+
+    /// Takes the suggestion with Right Arrow, or puts it away with Escape,
+    /// before the composer sees the key. Tab stays for moving focus.
+    fn suggestion_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(suggestion) = self.offered_suggestion(cx).cloned() else {
+            return;
+        };
+        match keystroke.key.as_str() {
+            "right" => {
+                let end = suggestion.text.len();
+                self.composer.update(cx, |composer, cx| {
+                    composer.set_value(suggestion.text, window, cx);
+                    composer.set_selected_range(end..end, cx);
+                });
+            }
+            "escape" => self.dismissed_suggestion = Some(suggestion.run_id),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.composer.read(cx).value().trim().is_empty() && self.images.is_empty();
+        let suggestion = self.offered_suggestion(cx).map(|suggestion| {
+            let text = &suggestion.text;
+            h_flex()
+                .gap_2()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(SharedString::from(format!("Suggested: {text}"))),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("→ to use, Esc to dismiss"),
+                )
+        });
         v_flex()
             .flex_none()
             .gap_2()
             .px_4()
             .pb_4()
+            .capture_key_down(cx.listener(Self::suggestion_key))
             .children(self.render_queued(cx))
+            .children(suggestion)
             .when(!self.images.is_empty(), |this| {
                 this.child(h_flex().flex_wrap().gap_1().children(
                     self.images.iter().enumerate().map(|(index, image)| {

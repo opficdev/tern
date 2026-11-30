@@ -9,10 +9,10 @@ use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
 
 use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
-    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, ProviderSession,
-    ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus, RuntimeRequestKind,
-    RuntimeRequestStatus, ThreadChange, ThreadProjection, ThreadStreamItem, TurnItem,
-    TurnItemContent, TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
+    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
+    ProviderSession, ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus,
+    RuntimeRequestKind, RuntimeRequestStatus, ThreadChange, ThreadProjection, ThreadStreamItem,
+    TurnItem, TurnItemContent, TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -174,6 +174,31 @@ impl Thread {
             .collect();
         queued.sort_by_key(|(order, _)| *order);
         queued.into_iter().map(|(_, message)| message).collect()
+    }
+
+    /// The prompt to suggest the user sends next: `suggestion`, while it is
+    /// for the thread's latest run, that run completed, and nothing waits on
+    /// the user. `dismissed` names the run whose suggestion the user put away.
+    ///
+    /// Ported from `usePromptSuggestion` in
+    /// `upstream/apps/web/src/components/chat/usePromptSuggestion.ts` and the
+    /// checks around it in `ChatComposer.tsx`.
+    pub fn suggested_prompt<'a>(
+        &self,
+        suggestion: Option<&'a PromptSuggestion>,
+        dismissed: Option<&RunId>,
+    ) -> Option<&'a PromptSuggestion> {
+        let suggestion = suggestion?;
+        let projection = self.projection.as_ref()?;
+        let latest = projection.runs.iter().max_by_key(|run| run.ordinal)?;
+        let current = latest.id == suggestion.run_id
+            && latest.status == RunStatus::Completed
+            && dismissed != Some(&suggestion.run_id)
+            && !suggestion.text.trim().is_empty();
+        let waiting = self.is_working()
+            || !self.pending_approvals().is_empty()
+            || !self.pending_questions().is_empty();
+        (current && !waiting).then_some(suggestion)
     }
 
     /// Whether a run is under way or about to be. A held queue waits for the
@@ -1076,6 +1101,40 @@ mod tests {
             .unwrap();
         active.status = RunStatus::Running;
         assert_eq!(steer_into(&starting), None);
+    }
+
+    #[test]
+    fn suggests_the_next_prompt_only_after_the_latest_run_completed() {
+        let mut thread = recorded_thread();
+        let run = projection(&thread).runs[0].id.clone();
+        assert_eq!(projection(&thread).runs[0].status, RunStatus::Completed);
+        let suggestion = |run: &RunId, text: &str| PromptSuggestion {
+            run_id: run.clone(),
+            text: text.into(),
+        };
+        let current = suggestion(&run, "Add tests for clamp");
+        assert_eq!(
+            thread.suggested_prompt(Some(&current), None),
+            Some(&current)
+        );
+        // Put away for this run, it stays away.
+        assert_eq!(thread.suggested_prompt(Some(&current), Some(&run)), None);
+        assert_eq!(
+            thread.suggested_prompt(Some(&suggestion(&run, "  ")), None),
+            None
+        );
+        assert_eq!(thread.suggested_prompt(None, None), None);
+        // A suggestion for an older run is out of date.
+        let older = suggestion(&RunId("older".into()), "Old idea");
+        assert_eq!(thread.suggested_prompt(Some(&older), None), None);
+        // While a newer run works, there is nothing to suggest.
+        let projection = thread.projection.as_mut().unwrap();
+        let mut newer = projection.runs[0].clone();
+        newer.id = RunId("newer".into());
+        newer.ordinal += 1;
+        newer.status = RunStatus::Running;
+        projection.runs.push(newer);
+        assert_eq!(thread.suggested_prompt(Some(&current), None), None);
     }
 
     #[test]

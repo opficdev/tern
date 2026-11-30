@@ -30,6 +30,7 @@ use tern_protocol::ids::{ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
+use tern_protocol::server::{ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
@@ -38,6 +39,7 @@ use crate::file_panel::{self, FilePanel};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     FindThread, NewThread, NextThread, PreviousThread, SteerQueued, TogglePin, ToggleSidebar,
+    ToggleSuggestions,
 };
 use crate::{prefs, saved};
 
@@ -346,7 +348,15 @@ impl Workspace {
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
             }
-            Event::Config(config) => self.models = models::choices(&config),
+            Event::Config(config) => {
+                self.models = models::choices(&config);
+                self.show_settings(config.settings, cx);
+            }
+            Event::Settings(settings) => self.show_settings(settings, cx),
+            Event::PromptSuggestion(thread, suggestion) => {
+                self.thread_view
+                    .update(cx, |view, cx| view.set_suggestion(&thread, suggestion, cx));
+            }
             Event::FileRead { path, line, result } => match result {
                 Ok(file) => {
                     self.file_panel =
@@ -917,6 +927,26 @@ impl Workspace {
             command::unpin_thread(id)
         } else {
             command::pin_thread(id)
+        });
+    }
+
+    /// Keeps the server's settings where the menu bar reads them.
+    fn show_settings(&mut self, settings: ServerSettings, cx: &mut Context<Self>) {
+        cx.set_global(ServerSettingsShown(Some(settings)));
+        crate::set_menus(cx);
+    }
+
+    /// Turns the server's next-prompt suggestions on or off.
+    fn toggle_suggestions(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        let Some(ServerSettingsShown(Some(settings))) = cx.try_global::<ServerSettingsShown>()
+        else {
+            return;
+        };
+        backend.update_settings(SettingsPatch {
+            prompt_suggestions_enabled: Some(!settings.prompt_suggestions_enabled),
         });
     }
 
@@ -1534,6 +1564,9 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
+            .on_action(
+                cx.listener(|this, _: &ToggleSuggestions, _, cx| this.toggle_suggestions(cx)),
+            )
             .on_action(cx.listener(|this, _: &SteerQueued, _, cx| {
                 this.thread_view.update(cx, |view, cx| view.steer_next(cx))
             }))
@@ -1552,6 +1585,12 @@ impl Render for Workspace {
             .children(file_panel)
     }
 }
+
+/// The settings of the server tern follows, once it sent them.
+#[derive(Default)]
+pub struct ServerSettingsShown(pub Option<ServerSettings>);
+
+impl Global for ServerSettingsShown {}
 
 /// Lets a link clicked in the conversation reach the workspace, which knows
 /// the thread's folder and where files open.

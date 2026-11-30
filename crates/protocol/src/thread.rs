@@ -178,6 +178,25 @@ impl<'de> Deserialize<'de> for ThreadEvent {
     }
 }
 
+/// Streams the provider's guess at the user's next prompt for a thread: a
+/// [`PromptSuggestion`], or `null` when there is none. Takes a
+/// [`SubscribePromptSuggestionInput`].
+pub const SUBSCRIBE_PROMPT_SUGGESTION: &str = "orchestration.subscribePromptSuggestion";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribePromptSuggestionInput {
+    pub thread_id: ThreadId,
+}
+
+/// The prompt the provider guesses the user will send after `run`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptSuggestion {
+    pub run_id: RunId,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadProjection {

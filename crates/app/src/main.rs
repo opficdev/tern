@@ -30,6 +30,8 @@ gpui_kit::actions!(
         TogglePin,
         /// Sends the next queued message into the run under way.
         SteerQueued,
+        /// Turns the server's guesses at the next prompt on or off.
+        ToggleSuggestions,
         /// Opens files named in the conversation in tern's viewer.
         OpenFilesInTern,
         /// Opens files named in the conversation in the app macOS picks.
@@ -54,8 +56,13 @@ fn endpoint() -> Option<Endpoint> {
 }
 
 /// The menu bar, with the settings it shows checked as they are now.
-fn set_menus(cx: &mut App) {
+pub(crate) fn set_menus(cx: &mut App) {
     let open_with = prefs::get(cx).open_files_with;
+    // Unknown until the server sends its settings.
+    let suggestions = cx
+        .try_global::<workspace::ServerSettingsShown>()
+        .and_then(|shown| shown.0.as_ref())
+        .map(|settings| settings.prompt_suggestions_enabled);
     let choice =
         |label: &'static str, action: Box<dyn Action>, choice: OpenWith| MenuItem::Action {
             name: label.into(),
@@ -93,6 +100,14 @@ fn set_menus(cx: &mut App) {
         Menu::new("Thread").items([
             MenuItem::action("Pin or Unpin", TogglePin),
             MenuItem::action("Send Next Queued Message Now", SteerQueued),
+            MenuItem::separator(),
+            MenuItem::Action {
+                name: "Suggest Next Prompt".into(),
+                action: Box::new(ToggleSuggestions),
+                os_action: None,
+                checked: suggestions == Some(true),
+                disabled: suggestions.is_none(),
+            },
         ]),
     ]);
 }

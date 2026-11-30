@@ -3,7 +3,7 @@
 //! Ported from `ServerConfig` in `upstream/packages/contracts/src/server.ts`.
 //! Only the fields tern reads are here.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Returns a [`ServerConfig`].
 pub const GET_CONFIG: &str = "server.getConfig";
@@ -11,6 +11,35 @@ pub const GET_CONFIG: &str = "server.getConfig";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ServerConfig {
     pub providers: Vec<ServerProvider>,
+    #[serde(default)]
+    pub settings: ServerSettings,
+}
+
+/// The server's settings. Only the ones tern shows are here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerSettings {
+    /// Whether providers that can predict the user's next prompt do so after
+    /// each turn.
+    #[serde(default)]
+    pub prompt_suggestions_enabled: bool,
+}
+
+/// Takes an [`UpdateSettingsInput`] and returns the [`ServerSettings`] after
+/// the change.
+pub const UPDATE_SETTINGS: &str = "server.updateSettings";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateSettingsInput {
+    pub patch: SettingsPatch,
+}
+
+/// The settings to change. A field left `None` stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_suggestions_enabled: Option<bool>,
 }
 
 /// One provider instance, such as Codex or Claude.

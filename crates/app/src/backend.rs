@@ -19,14 +19,17 @@ use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
 use tern_protocol::search::{
     SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
 };
-use tern_protocol::server::{GET_CONFIG, ServerConfig};
+use tern_protocol::server::{
+    GET_CONFIG, ServerConfig, ServerSettings, SettingsPatch, UPDATE_SETTINGS, UpdateSettingsInput,
+};
 use tern_protocol::shell::{
     ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
     SubscribeShellInput,
 };
 use tern_protocol::thread::{
-    CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult,
-    SUBSCRIBE_COMMAND_OUTPUT, SUBSCRIBE_THREAD, SubscribeCommandOutputInput, SubscribeThreadInput,
+    CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult, PromptSuggestion,
+    SUBSCRIBE_COMMAND_OUTPUT, SUBSCRIBE_PROMPT_SUGGESTION, SUBSCRIBE_THREAD,
+    SubscribeCommandOutputInput, SubscribePromptSuggestionInput, SubscribeThreadInput,
     ThreadStreamItem, TurnItem,
 };
 use tokio::sync::mpsc;
@@ -60,6 +63,11 @@ pub enum Event {
     Launched(ThreadId),
     /// What the server can run, read once per connection.
     Config(ServerConfig),
+    /// The server's settings after tern changed them.
+    Settings(ServerSettings),
+    /// The provider's guess at the next prompt for a thread, or `None` when
+    /// it has none.
+    PromptSuggestion(ThreadId, Option<PromptSuggestion>),
     /// A turn item fetched whole, with the bodies the stream leaves out.
     TurnItem(ThreadId, Box<TurnItem>),
     /// The archived threads.
@@ -88,6 +96,7 @@ enum Request {
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
     SearchThreads(String),
+    UpdateSettings(SettingsPatch),
     ReadFile {
         cwd: String,
         path: String,
@@ -155,6 +164,12 @@ impl Backend {
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
     pub fn get_archived(&self) {
         let _ = self.requests.send(Request::GetArchived);
+    }
+
+    /// Changes the server's settings. The result arrives as
+    /// [`Event::Settings`], and a failure as [`Event::CommandFailed`].
+    pub fn update_settings(&self, patch: SettingsPatch) {
+        let _ = self.requests.send(Request::UpdateSettings(patch));
     }
 
     /// Reads a file from the server. It arrives as [`Event::FileRead`].
@@ -233,6 +248,8 @@ async fn session(
         Err(error) => return error.to_string(),
     };
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
+    // Dropped with the session, which ends its stream.
+    let mut _suggestions = follow_suggestions(&connection, events, open.as_ref());
     {
         // Beside the streams: the config is large and nothing waits on it.
         let (connection, events) = (connection.clone(), events.clone());
@@ -288,6 +305,7 @@ async fn session(
                         Ok(thread) => thread,
                         Err(error) => return error.to_string(),
                     };
+                    _suggestions = follow_suggestions(&connection, events, id.as_ref());
                     *open = id;
                 }
                 Request::FollowOutput(thread, item) => {
@@ -339,6 +357,20 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::FileRead { path, line, result });
+                    });
+                }
+                Request::UpdateSettings(patch) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<ServerSettings>(UPDATE_SETTINGS, UpdateSettingsInput { patch })
+                            .await;
+                        let event = match result {
+                            Ok(settings) => Event::Settings(settings),
+                            Err(error) => Event::CommandFailed(error.to_string()),
+                        };
+                        let _ = events.send(event);
                     });
                 }
                 Request::SearchThreads(query) => {
@@ -470,6 +502,38 @@ async fn persist(
     };
     let stored: PersistedAttachments = connection.call(PERSIST_CHAT_ATTACHMENTS, input).await?;
     Ok(stored.attachments)
+}
+
+/// Forwards the prompt suggestions of `thread` until the returned task is
+/// dropped. A server without suggestions ends the stream, which is fine.
+fn follow_suggestions(
+    connection: &Connection,
+    events: &mpsc::UnboundedSender<Event>,
+    thread: Option<&ThreadId>,
+) -> Option<AbortOnDrop> {
+    let thread = thread?.clone();
+    let input = SubscribePromptSuggestionInput {
+        thread_id: thread.clone(),
+    };
+    let mut stream = connection
+        .subscribe::<Option<PromptSuggestion>>(SUBSCRIBE_PROMPT_SUGGESTION, input)
+        .ok()?;
+    let events = events.clone();
+    let _ = events.send(Event::PromptSuggestion(thread.clone(), None));
+    Some(AbortOnDrop(tokio::spawn(async move {
+        while let Some(Ok(suggestion)) = stream.next().await {
+            let _ = events.send(Event::PromptSuggestion(thread.clone(), suggestion));
+        }
+    })))
+}
+
+/// A task that stops when its handle goes, so a stream it reads closes too.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn follow(
