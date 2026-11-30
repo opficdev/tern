@@ -13,6 +13,17 @@ pub struct ServerConfig {
     pub providers: Vec<ServerProvider>,
     #[serde(default)]
     pub settings: ServerSettings,
+    /// The machine the server runs on.
+    #[serde(default)]
+    pub environment: Option<EnvironmentDescriptor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentDescriptor {
+    /// Names the machine in references, such as a thread attached to a
+    /// message.
+    pub environment_id: String,
 }
 
 /// The server's settings. Only the ones tern shows are here.

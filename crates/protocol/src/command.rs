@@ -184,6 +184,13 @@ pub enum Command {
         thread_id: ThreadId,
         run_id: RunId,
     },
+    /// Moves a thread to a project rooted at the folder it already works in.
+    #[serde(rename = "thread.project.adopt-folder", rename_all = "camelCase")]
+    ThreadAdoptFolder {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        project_id: ProjectId,
+    },
     /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {
@@ -289,6 +296,36 @@ pub struct InitialMessage {
     pub text: String,
     /// Attachments the server already stored.
     pub attachments: Vec<Value>,
+    /// What the text's context links, such as `[title](t3-context://v1/thread/…)`,
+    /// refer to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<MessageContext>,
+}
+
+/// The records a message's context links name.
+///
+/// Ported from `OrchestrationMessageContext` in
+/// `upstream/packages/contracts/src/composerContext.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MessageContext {
+    /// Always 1.
+    pub version: u8,
+    pub records: Vec<ContextRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ContextRecord {
+    /// A thread the agent reads as reference material.
+    #[serde(rename_all = "camelCase")]
+    Thread {
+        version: u8,
+        context_id: String,
+        label: String,
+        environment_id: String,
+        thread_id: ThreadId,
+        title: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

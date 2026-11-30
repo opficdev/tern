@@ -18,6 +18,7 @@ use gpui_kit::*;
 use tern_client::attachments;
 use tern_client::drafts::{self, Drafts};
 use tern_client::questions::{self, Draft};
+use tern_client::relocate;
 use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
 use tern_client::timestamps;
@@ -1304,7 +1305,7 @@ fn row(old: Option<&Row>, entry: Entry<'_>) -> Row {
             Row::Message {
                 id: share(old.map(Row::id), message.id.as_str()),
                 author: message.author,
-                text: share(old_text, message.text),
+                text: share(old_text, &relocate::display_text(message.text)),
                 streaming: message.streaming,
                 attachments: (!message.attachments.is_empty())
                     .then(|| format!("Attached {}", message.attachments.join(", ")).into()),

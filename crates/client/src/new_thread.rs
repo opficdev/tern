@@ -131,6 +131,7 @@ pub fn launch(
             message_id: MessageId(Uuid::new_v4().to_string()),
             text: text.to_owned(),
             attachments: Vec::new(),
+            context: None,
         },
     })
 }

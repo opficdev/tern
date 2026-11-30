@@ -15,6 +15,7 @@ pub mod new_thread;
 pub mod pairing;
 pub mod project;
 pub mod questions;
+pub mod relocate;
 pub mod search;
 pub mod shell;
 pub mod snooze;

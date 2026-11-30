@@ -17,6 +17,7 @@ use jiff::Timestamp;
 use tern_client::file_links::{self, OpenWith};
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
+use tern_client::relocate::{self, Move};
 use tern_client::shell::Shelves;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
@@ -82,6 +83,10 @@ pub struct Workspace {
     shelves: Shelves,
     /// The file open beside the conversation.
     file_panel: Option<FilePanel>,
+    /// The id of the server's machine, which a thread reference names.
+    environment: Option<String>,
+    /// The thread whose work a new thread is starting to carry on.
+    moving_from: Option<ThreadId>,
     /// What the server found in messages, and the query it ran.
     message_search: Option<(String, Vec<ThreadSearchMatch>)>,
     /// Waits for typing to pause before searching messages.
@@ -167,6 +172,8 @@ impl Workspace {
             shelves: Shelves::default(),
             message_search: None,
             file_panel: None,
+            environment: None,
+            moving_from: None,
             _search_wait: None,
             token: None,
             _follow_backend: None,
@@ -350,6 +357,10 @@ impl Workspace {
             }
             Event::Config(config) => {
                 self.models = models::choices(&config);
+                self.environment = config
+                    .environment
+                    .as_ref()
+                    .map(|environment| environment.environment_id.clone());
                 self.show_settings(config.settings, cx);
             }
             Event::Settings(settings) => self.show_settings(settings, cx),
@@ -388,11 +399,21 @@ impl Workspace {
                     .update(cx, |view, cx| view.fetched(&thread, *item, cx));
                 return;
             }
+            Event::Launched(thread) if self.moving_from.is_some() => {
+                // The work goes on in the new thread, so the old one is done.
+                if let (Some(source), Some(backend)) = (self.moving_from.take(), &self.backend) {
+                    backend.dispatch(command::settle_thread(source));
+                }
+                self.launched = Some(thread);
+                self.open_launched(cx);
+            }
             Event::Launched(thread) => {
                 self.launched = Some(thread);
                 self.open_launched(cx);
             }
             Event::CommandFailed(reason) => {
+                // A move whose new thread failed to start leaves the old one as it was.
+                self.moving_from = None;
                 self.error = Some(reason.clone().into());
                 cx.notify();
                 self.thread_view
@@ -930,6 +951,26 @@ impl Workspace {
         });
     }
 
+    /// Moves `thread` to `project`: as it is when it already works in the
+    /// project's folder, else by a new thread there that reads it.
+    fn move_thread(&mut self, thread: ThreadId, project: ProjectId, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        self.error = None;
+        match relocate::move_thread(&self.shell, &thread, &project, self.environment.as_deref()) {
+            Some(Move::Adopt(adopt)) => backend.dispatch(adopt),
+            Some(Move::ContinueIn(launch)) => {
+                self.moving_from = Some(thread);
+                backend.launch(*launch, Vec::new());
+            }
+            None => {
+                self.error = Some("This server did not say which machine it is, so the thread cannot be referenced from another project.".into());
+            }
+        }
+        cx.notify();
+    }
+
     /// Keeps the server's settings where the menu bar reads them.
     fn show_settings(&mut self, settings: ServerSettings, cx: &mut Context<Self>) {
         cx.set_global(ServerSettingsShown(Some(settings)));
@@ -1075,6 +1116,16 @@ impl Workspace {
         let snoozable = !snoozed && snooze::can_snooze(thread);
         let snooze_id = thread.id.clone();
         let snooze_workspace = cx.weak_entity();
+        // The projects the thread can move to.
+        let destinations: Vec<(ProjectId, SharedString)> = self
+            .shell
+            .projects
+            .iter()
+            .filter(|project| project.id != thread.project_id)
+            .map(|project| (project.id.clone(), project.title.clone().into()))
+            .collect();
+        let move_id = thread.id.clone();
+        let move_workspace = cx.weak_entity();
         let item = SidebarMenuItem::new(thread.title.clone())
             .active(self.selected.as_ref() == Some(&thread.id))
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
@@ -1144,6 +1195,29 @@ impl Workspace {
                                 })
                         });
                         menu.item(PopupMenuItem::submenu("Snooze", presets))
+                    })
+                    .when(!destinations.is_empty(), |menu| {
+                        let (id, workspace, destinations) = (
+                            move_id.clone(),
+                            move_workspace.clone(),
+                            destinations.clone(),
+                        );
+                        let projects = PopupMenu::build(window, cx, move |menu, _, _| {
+                            destinations.iter().fold(menu, |menu, (project, title)| {
+                                let (id, project, workspace) =
+                                    (id.clone(), project.clone(), workspace.clone());
+                                menu.item(PopupMenuItem::new(title.clone()).on_click(
+                                    move |_, _, cx| {
+                                        let (id, project) = (id.clone(), project.clone());
+                                        // The workspace outlives its menus.
+                                        let _ = workspace.update(cx, |this, cx| {
+                                            this.move_thread(id, project, cx)
+                                        });
+                                    },
+                                ))
+                            })
+                        });
+                        menu.item(PopupMenuItem::submenu("Move to Project", projects))
                     })
                     .item(action("Mark as unread", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::mark_unread(id), cx)
