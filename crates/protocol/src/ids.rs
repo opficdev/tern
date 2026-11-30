@@ -25,4 +25,13 @@ macro_rules! string_id {
 	};
 }
 
-string_id!(ProjectId, ThreadId, MessageId, RuntimeRequestId);
+string_id!(
+    ProjectId,
+    ThreadId,
+    MessageId,
+    RuntimeRequestId,
+    RunId,
+    RunAttemptId,
+    NodeId,
+    TurnItemId,
+);

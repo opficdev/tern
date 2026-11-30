@@ -1,4 +1,5 @@
 mod backend;
+mod thread_view;
 mod workspace;
 
 use gpui_kit::*;

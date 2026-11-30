@@ -7,6 +7,7 @@
 pub mod ids;
 pub mod rpc;
 pub mod shell;
+pub mod thread;
 
 /// The orchestration protocol this client speaks. The server refuses a
 /// WebSocket upgrade that does not name it in `orchestrationProtocol`.

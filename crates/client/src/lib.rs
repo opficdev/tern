@@ -5,6 +5,8 @@
 
 mod connection;
 mod shell;
+mod thread;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use shell::{Shell, ThreadActivity};
+pub use thread::{Author, Message, Thread};

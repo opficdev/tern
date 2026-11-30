@@ -1,0 +1,268 @@
+//! One thread in full: its runs and the turn items that make up its conversation.
+//!
+//! Ported from `OrchestrationV2Thread*` and `OrchestrationV2TurnItem` in
+//! `upstream/packages/contracts/src/orchestrationV2.ts`. The structs keep only
+//! the fields tern reads. serde ignores the rest, so a newer server that adds
+//! fields still decodes.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+use crate::ids::{MessageId, NodeId, RunAttemptId, RunId, ThreadId, TurnItemId};
+
+/// Streams [`ThreadStreamItem`]s: a snapshot first, then one item per change.
+pub const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
+
+/// The `accept*` flags of the upstream input are left out on purpose. Each one
+/// opts in to a smaller encoding the client then has to undo, and without them
+/// the server sends plain ids and whole bodies.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeThreadInput {
+    pub thread_id: ThreadId,
+    /// Resume after this sequence instead of starting from a fresh snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_sequence: Option<u64>,
+    /// Ask for a [`ThreadStreamItem::Synchronized`] once the client has caught up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_completion_marker: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ThreadStreamItem {
+    /// Replaces everything the client holds about the thread.
+    #[serde(rename_all = "camelCase")]
+    Snapshot {
+        /// Pass as `after_sequence` to resume from this snapshot.
+        snapshot_sequence: u64,
+        /// Boxed because a projection is far larger than the other items.
+        projection: Box<ThreadProjection>,
+    },
+    /// One change. The server merges changes that land within 50 ms of each
+    /// other into one frame, but each still has its own sequence.
+    Event { sequence: u64, event: ThreadEvent },
+    /// The client now holds everything up to the moment it subscribed.
+    Synchronized,
+    /// An item kind this client does not know. Newer servers may add some.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadEvent {
+    pub thread_id: ThreadId,
+    pub change: ThreadChange,
+}
+
+/// What an event changed. The payload is always the whole entity, never a
+/// delta, so applying one means replacing the entity with the same id.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ThreadChange {
+    /// `run.created` and `run.updated`.
+    Run(Run),
+    /// `run-attempt.created` and `run-attempt.updated`.
+    RunAttempt(RunAttempt),
+    /// `turn-item.updated`.
+    TurnItem(TurnItem),
+    /// An event tern does not act on, or one a newer server added.
+    Other,
+}
+
+impl<'de> Deserialize<'de> for ThreadEvent {
+    // Written by hand because serde's `other` variant rejects a payload, and an
+    // event tern skips still carries one.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Raw {
+            thread_id: ThreadId,
+            r#type: String,
+            #[serde(default)]
+            payload: Value,
+        }
+        fn entity<T: DeserializeOwned, E: serde::de::Error>(payload: Value) -> Result<T, E> {
+            serde_json::from_value(payload).map_err(E::custom)
+        }
+
+        let raw = Raw::deserialize(deserializer)?;
+        let change = match raw.r#type.as_str() {
+            "run.created" | "run.updated" => ThreadChange::Run(entity(raw.payload)?),
+            "run-attempt.created" | "run-attempt.updated" => {
+                ThreadChange::RunAttempt(entity(raw.payload)?)
+            }
+            "turn-item.updated" => ThreadChange::TurnItem(entity(raw.payload)?),
+            _ => ThreadChange::Other,
+        };
+        Ok(Self {
+            thread_id: raw.thread_id,
+            change,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadProjection {
+    pub thread: AppThread,
+    pub runs: Vec<Run>,
+    pub attempts: Vec<RunAttempt>,
+    /// Every item of this thread the client holds, shown or not.
+    pub turn_items: Vec<TurnItem>,
+    /// The conversation in display order. It can also hold items inherited
+    /// from the thread this one was forked from.
+    pub visible_turn_items: Vec<ProjectedTurnItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AppThread {
+    pub id: ThreadId,
+}
+
+/// One turn: the work a user message starts.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: RunId,
+    pub status: RunStatus,
+    /// ISO 8601. `None` until the run leaves the queue and starts.
+    #[serde(default)]
+    pub started_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Preparing,
+    Queued,
+    Starting,
+    Running,
+    Waiting,
+    Completed,
+    Interrupted,
+    Failed,
+    Cancelled,
+    RolledBack,
+    #[serde(other)]
+    Unknown,
+}
+
+impl RunStatus {
+    /// Whether the run is under way or about to be.
+    pub fn is_live(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Preparing | Self::Starting | Self::Running | Self::Waiting
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunAttempt {
+    pub id: RunAttemptId,
+    pub run_id: RunId,
+    pub root_node_id: NodeId,
+    pub status: RunAttemptStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunAttemptStatus {
+    /// A steer replaced this attempt with a newer one.
+    Superseded,
+    /// Every other status. tern only needs to tell a superseded attempt apart.
+    #[serde(other)]
+    Other,
+}
+
+/// A row of the conversation.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectedTurnItem {
+    pub position: u32,
+    pub visibility: TurnItemVisibility,
+    pub source_thread_id: ThreadId,
+    pub source_item_id: TurnItemId,
+    pub item: TurnItem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnItemVisibility {
+    /// An item of this thread.
+    Local,
+    /// An item of the thread this one was forked from.
+    Inherited,
+    Synthetic,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One step of a turn: a message, a tool call, a request to the user, and so on.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnItem {
+    pub id: TurnItemId,
+    pub thread_id: ThreadId,
+    pub run_id: Option<RunId>,
+    pub node_id: Option<NodeId>,
+    /// Orders the items of a thread.
+    pub ordinal: u64,
+    pub status: TurnItemStatus,
+    #[serde(flatten)]
+    pub content: TurnItemContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnItemStatus {
+    Idle,
+    Pending,
+    Running,
+    Waiting,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TurnItemContent {
+    #[serde(rename_all = "camelCase")]
+    UserMessage {
+        message_id: MessageId,
+        text: String,
+        input_intent: UserMessageInputIntent,
+    },
+    /// While it streams, the item arrives again and again, each time with the
+    /// whole text so far.
+    #[serde(rename_all = "camelCase")]
+    AssistantMessage {
+        message_id: MessageId,
+        text: String,
+        #[serde(default)]
+        streaming: bool,
+    },
+    RunInterruptRequest,
+    RunInterruptResult,
+    /// An item type tern does not show yet, or one a newer server added.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserMessageInputIntent {
+    TurnStart,
+    /// Sent while a run was under way, to start the next one.
+    QueuedTurn,
+    Steer,
+    PromotedQueuedToSteer,
+    #[serde(other)]
+    Unknown,
+}
