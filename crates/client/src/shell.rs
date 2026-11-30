@@ -71,12 +71,12 @@ impl Shell {
                 self.threads = snapshot.threads;
                 true
             }
-            // An identity refresh changes only `repositoryIdentity`, which tern does
-            // not read yet. Its empty `threads` and its sequence are not rows to keep.
+            // An identity refresh changes only `repositoryIdentity`. Its empty
+            // `threads` and its sequence are not rows to keep.
             ShellStreamItem::Snapshot {
-                resolved_repository_identity_roots: Some(_),
-                ..
-            } => false,
+                snapshot,
+                resolved_repository_identity_roots: Some(roots),
+            } => self.refresh_identities(snapshot.projects, &roots),
             ShellStreamItem::Synchronized => {
                 self.synchronized = true;
                 false
@@ -276,6 +276,31 @@ impl Shell {
                     && !matches!(section(thread, now), Section::Settled | Section::Snoozed)
             })
             .map(|thread| thread.id.clone())
+    }
+
+    /// Takes in the repository identities a refresh resolved again: those
+    /// of the `roots` it lists as they are, even when none, and the others
+    /// only where the client had none yet.
+    ///
+    /// Ported from `mergeShellSnapshotProjects` in
+    /// `upstream/packages/client-runtime/src/state/shellReducer.ts`.
+    fn refresh_identities(&mut self, projects: Vec<ProjectShell>, roots: &[String]) -> bool {
+        let mut changed = false;
+        for candidate in projects {
+            let Some(project) = self.projects.iter_mut().find(|project| {
+                project.id == candidate.id && project.workspace_root == candidate.workspace_root
+            }) else {
+                continue;
+            };
+            let resolved = roots.contains(&project.workspace_root);
+            let fills =
+                project.repository_identity.is_none() && candidate.repository_identity.is_some();
+            if (resolved || fills) && project.repository_identity != candidate.repository_identity {
+                project.repository_identity = candidate.repository_identity;
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn remove_project(&mut self, id: &ProjectId) {
@@ -523,6 +548,47 @@ mod tests {
             .map(|thread| thread.title.as_str())
             .collect();
         assert_eq!(titles, ["Second thread", "Third thread", "First thread"]);
+    }
+
+    #[test]
+    fn a_refresh_takes_the_identities_it_resolved_again() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let identity = |key: &str| {
+            Some(tern_protocol::shell::RepositoryIdentity {
+                canonical_key: key.into(),
+                root_path: None,
+                display_name: None,
+                origin: None,
+            })
+        };
+        let root = shell.projects[0].workspace_root.clone();
+        let refresh = |shell: &Shell, key: Option<&str>, roots: Vec<String>| {
+            let mut projects = shell.projects.clone();
+            projects[0].repository_identity = key.and_then(identity);
+            ShellStreamItem::Snapshot {
+                snapshot: tern_protocol::shell::ShellSnapshot {
+                    schema_version: 1,
+                    snapshot_sequence: 0,
+                    projects,
+                    threads: Vec::new(),
+                },
+                resolved_repository_identity_roots: Some(roots),
+            }
+        };
+        let threads = shell.threads.clone();
+
+        // An identity the client lacked fills in from any refresh.
+        assert!(shell.apply(refresh(&shell, Some("a"), Vec::new())));
+        assert_eq!(shell.projects[0].repository_identity, identity("a"));
+        // One it has changes only when the refresh resolved its root.
+        assert!(!shell.apply(refresh(&shell, Some("b"), Vec::new())));
+        assert!(shell.apply(refresh(&shell, Some("b"), vec![root.clone()])));
+        assert_eq!(shell.projects[0].repository_identity, identity("b"));
+        // Resolved to none, it goes.
+        assert!(shell.apply(refresh(&shell, None, vec![root])));
+        assert_eq!(shell.projects[0].repository_identity, None);
+        assert_eq!(shell.threads, threads);
     }
 
     #[test]

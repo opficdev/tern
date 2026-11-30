@@ -1,0 +1,253 @@
+//! How the user set up the sidebar, kept with tern's other settings.
+//!
+//! The fields and their stored names follow upstream's client settings in
+//! `upstream/packages/contracts/src/settings.ts`, so a value reads the same
+//! in either app.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value, json};
+
+use super::row_layout::RowLayout;
+
+/// Which projects share a group in the sidebar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grouping {
+    /// Every checkout of one repository, wherever it is.
+    #[default]
+    Repository,
+    /// As [`Grouping::Repository`], but a project in a folder below the
+    /// repository's root keeps a group of its own.
+    RepositoryPath,
+    /// Each project on its own.
+    Separate,
+}
+
+impl Grouping {
+    pub const ALL: [Grouping; 3] = [
+        Grouping::Repository,
+        Grouping::RepositoryPath,
+        Grouping::Separate,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Grouping::Repository => "repository",
+            Grouping::RepositoryPath => "repository_path",
+            Grouping::Separate => "separate",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+}
+
+/// The order of the project groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProjectSort {
+    /// The group whose threads the user wrote in last comes first.
+    #[default]
+    UpdatedAt,
+    /// The group with the newest thread comes first.
+    CreatedAt,
+}
+
+impl ProjectSort {
+    pub const ALL: [ProjectSort; 2] = [ProjectSort::UpdatedAt, ProjectSort::CreatedAt];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ProjectSort::UpdatedAt => "updated_at",
+            ProjectSort::CreatedAt => "created_at",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|sort| sort.key() == key)
+    }
+}
+
+/// The order of the threads in a group.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThreadSort {
+    /// The thread the user wrote in last comes first.
+    #[default]
+    UpdatedAt,
+    /// The newest thread comes first.
+    CreatedAt,
+}
+
+impl ThreadSort {
+    pub const ALL: [ThreadSort; 2] = [ThreadSort::UpdatedAt, ThreadSort::CreatedAt];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ThreadSort::UpdatedAt => "updated_at",
+            ThreadSort::CreatedAt => "created_at",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|sort| sort.key() == key)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidebarSettings {
+    /// Which line of a thread row shows what.
+    pub row_layout: RowLayout,
+    /// Whether the threads at work leave their groups for cards at the top.
+    pub working_shelf: bool,
+    pub grouping: Grouping,
+    /// Groupings set for one project, by its folder, in place of
+    /// [`SidebarSettings::grouping`].
+    pub grouping_overrides: BTreeMap<String, Grouping>,
+    pub project_sort: ProjectSort,
+    pub thread_sort: ThreadSort,
+}
+
+impl Default for SidebarSettings {
+    fn default() -> Self {
+        Self {
+            row_layout: RowLayout::default(),
+            working_shelf: true,
+            grouping: Grouping::default(),
+            grouping_overrides: BTreeMap::new(),
+            project_sort: ProjectSort::default(),
+            thread_sort: ThreadSort::default(),
+        }
+    }
+}
+
+impl SidebarSettings {
+    /// The settings `object` holds. A field that is missing, or holds a
+    /// value tern does not know, takes its default.
+    pub fn read(object: &Map<String, Value>) -> Self {
+        let key = |name: &str| object.get(name).and_then(Value::as_str);
+        let defaults = Self::default();
+        Self {
+            row_layout: object
+                .get("sidebarRowLayout")
+                .and_then(Value::as_object)
+                .map_or_else(RowLayout::default, RowLayout::read),
+            working_shelf: object
+                .get("sidebarWorkingShelfEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.working_shelf),
+            grouping: key("sidebarProjectGroupingMode")
+                .and_then(Grouping::from_key)
+                .unwrap_or_default(),
+            grouping_overrides: object
+                .get("sidebarProjectGroupingOverrides")
+                .and_then(Value::as_object)
+                .map(|overrides| {
+                    overrides
+                        .iter()
+                        .filter(|(folder, _)| !folder.trim().is_empty())
+                        .filter_map(|(folder, mode)| {
+                            Some((folder.clone(), Grouping::from_key(mode.as_str()?)?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            project_sort: key("sidebarProjectSortOrder")
+                .and_then(ProjectSort::from_key)
+                .unwrap_or_default(),
+            thread_sort: key("sidebarThreadSortOrder")
+                .and_then(ThreadSort::from_key)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Writes the settings into `object`, leaving its other fields alone.
+    pub fn write(&self, object: &mut Map<String, Value>) {
+        let overrides: Map<String, Value> = self
+            .grouping_overrides
+            .iter()
+            .map(|(folder, mode)| (folder.clone(), json!(mode.key())))
+            .collect();
+        let fields = [
+            ("sidebarRowLayout", self.row_layout.stored()),
+            ("sidebarWorkingShelfEnabled", json!(self.working_shelf)),
+            ("sidebarProjectGroupingMode", json!(self.grouping.key())),
+            ("sidebarProjectGroupingOverrides", Value::Object(overrides)),
+            ("sidebarProjectSortOrder", json!(self.project_sort.key())),
+            ("sidebarThreadSortOrder", json!(self.thread_sort.key())),
+        ];
+        for (name, value) in fields {
+            object.insert(name.to_owned(), value);
+        }
+    }
+
+    /// The grouping that applies to the project in `folder`.
+    pub fn grouping_for(&self, folder: &str) -> Grouping {
+        self.grouping_overrides
+            .get(&super::groups::folder_key(folder))
+            .copied()
+            .unwrap_or(self.grouping)
+    }
+
+    /// Sets the grouping of the project in `folder`, or lets it follow the
+    /// global one again with `None`.
+    pub fn set_grouping_for(&mut self, folder: &str, grouping: Option<Grouping>) {
+        let key = super::groups::folder_key(folder);
+        match grouping {
+            Some(grouping) => {
+                self.grouping_overrides.insert(key, grouping);
+            }
+            None => {
+                self.grouping_overrides.remove(&key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(text: &str) -> Map<String, Value> {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn unknown_values_take_their_defaults() {
+        let settings = SidebarSettings::read(&object(
+            r#"{"sidebarWorkingShelfEnabled": "no", "sidebarProjectGroupingMode": "folder",
+                "sidebarProjectSortOrder": "manual", "sidebarThreadSortOrder": 3,
+                "sidebarProjectGroupingOverrides": {"/a": "nope", " ": "separate"}}"#,
+        ));
+        assert_eq!(settings, SidebarSettings::default());
+    }
+
+    #[test]
+    fn a_project_override_outranks_the_global_grouping() {
+        let mut settings = SidebarSettings::default();
+        settings.set_grouping_for("/work/tern/", Some(Grouping::Separate));
+        assert_eq!(settings.grouping_for("/work/tern"), Grouping::Separate);
+        assert_eq!(settings.grouping_for("/work/other"), Grouping::Repository);
+        settings.set_grouping_for("/work/tern", None);
+        assert_eq!(settings.grouping_for("/work/tern"), Grouping::Repository);
+    }
+
+    #[test]
+    fn what_is_written_reads_back() {
+        let mut settings = SidebarSettings {
+            working_shelf: false,
+            grouping: Grouping::RepositoryPath,
+            project_sort: ProjectSort::CreatedAt,
+            thread_sort: ThreadSort::CreatedAt,
+            ..SidebarSettings::default()
+        };
+        settings.set_grouping_for("/work/tern", Some(Grouping::Separate));
+        settings.row_layout.move_item(
+            super::super::row_layout::Item::Branch,
+            super::super::row_layout::Line::Bottom,
+        );
+        let mut object = object(r#"{"future": 1}"#);
+        settings.write(&mut object);
+        assert_eq!(object["future"], json!(1));
+        assert_eq!(SidebarSettings::read(&object), settings);
+    }
+}

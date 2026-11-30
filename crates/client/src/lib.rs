@@ -37,6 +37,7 @@ pub mod search;
 pub mod selection;
 pub mod servers;
 pub mod shell;
+pub mod sidebar;
 pub mod snooze;
 pub mod terminal;
 mod thread;

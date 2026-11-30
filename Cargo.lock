@@ -6675,6 +6675,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "unicode-properties",
+ "unicode-script",
  "unicode-width",
  "ureq",
  "url",
