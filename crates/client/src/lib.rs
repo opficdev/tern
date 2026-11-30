@@ -5,6 +5,7 @@
 
 pub mod command;
 mod connection;
+pub mod models;
 pub mod new_thread;
 pub mod project;
 pub mod questions;

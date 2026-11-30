@@ -65,13 +65,29 @@ pub fn title(text: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-/// The request that starts a thread in `project` with `text`, or `None` when
-/// there is nothing to send or no model to start with.
-pub fn launch(shell: &Shell, project: ProjectId, text: &str) -> Option<LaunchThread> {
+/// The request that starts a thread in `project` with `text`, on `model` when
+/// the user chose one, or `None` when there is nothing to send or no model to
+/// start with.
+pub fn launch(
+    shell: &Shell,
+    project: ProjectId,
+    model: Option<ModelSelection>,
+    text: &str,
+) -> Option<LaunchThread> {
     if text.trim().is_empty() {
         return None;
     }
-    let (model_selection, runtime_mode, interaction_mode) = settings(shell, &project)?;
+    let (model_selection, runtime_mode, interaction_mode) = match (settings(shell, &project), model)
+    {
+        (Some((_, runtime, interaction)), Some(model)) => (model, runtime, interaction),
+        (Some(settings), None) => settings,
+        (None, Some(model)) => (
+            model,
+            DEFAULT_RUNTIME_MODE.to_owned(),
+            DEFAULT_INTERACTION_MODE.to_owned(),
+        ),
+        (None, None) => return None,
+    };
     Some(LaunchThread {
         command_id: CommandId(Uuid::new_v4().to_string()),
         creation_source: CreationSource::Web,
@@ -164,14 +180,28 @@ mod tests {
         shell.threads.clear();
         let project = shell.projects[0].id.clone();
         assert_eq!(settings(&shell, &project), None);
-        assert_eq!(launch(&shell, project, "hi"), None);
+        assert_eq!(launch(&shell, project.clone(), None, "hi"), None);
+
+        // A model the user chose is enough, in the default modes.
+        let launch = launch(&shell, project, Some(model("chosen")), "hi").unwrap();
+        assert_eq!(launch.model_selection, model("chosen"));
+        assert_eq!(launch.runtime_mode, "full-access");
+    }
+
+    #[test]
+    fn a_chosen_model_keeps_the_latest_threads_modes() {
+        let shell = shell();
+        let project = shell.projects[0].id.clone();
+        let launch = launch(&shell, project, Some(model("chosen")), "hi").unwrap();
+        assert_eq!(launch.model_selection, model("chosen"));
+        assert_eq!(launch.runtime_mode, "approval-required");
     }
 
     #[test]
     fn blank_text_is_not_sent() {
         let shell = shell();
         let project = shell.projects[0].id.clone();
-        assert_eq!(launch(&shell, project, " \n "), None);
+        assert_eq!(launch(&shell, project, None, " \n "), None);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use tern_protocol::command::{
 };
 use tern_protocol::ids::ThreadId;
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
+use tern_protocol::server::{GET_CONFIG, ServerConfig};
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
 use tern_protocol::thread::{SUBSCRIBE_THREAD, SubscribeThreadInput, ThreadStreamItem};
 use tokio::sync::mpsc;
@@ -40,6 +41,8 @@ pub enum Event {
     CommandFailed(String),
     /// The server started this thread.
     Launched(ThreadId),
+    /// What the server can run, read once per connection.
+    Config(ServerConfig),
 }
 
 #[derive(Debug)]
@@ -151,6 +154,21 @@ async fn session(
         Err(error) => return error.to_string(),
     };
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
+    {
+        // Beside the streams: the config is large and nothing waits on it.
+        let (connection, events) = (connection.clone(), events.clone());
+        tokio::spawn(async move {
+            match connection
+                .call::<ServerConfig>(GET_CONFIG, serde_json::json!({}))
+                .await
+            {
+                Ok(config) => {
+                    let _ = events.send(Event::Config(config));
+                }
+                Err(error) => eprintln!("could not read the server config: {error}"),
+            }
+        });
+    }
 
     loop {
         tokio::select! {

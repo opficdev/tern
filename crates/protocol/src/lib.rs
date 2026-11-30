@@ -8,6 +8,7 @@ pub mod command;
 pub mod ids;
 pub mod project;
 pub mod rpc;
+pub mod server;
 pub mod shell;
 pub mod thread;
 

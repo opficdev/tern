@@ -13,10 +13,12 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_client::models::{self, ModelChoice};
 use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::project::ProjectMutation;
+use tern_protocol::shell::ModelSelection;
 use tern_protocol::shell::ThreadShell;
 
 use crate::backend::{Backend, ConnectionStatus, Event};
@@ -32,6 +34,10 @@ pub struct Workspace {
     /// A thread the server started for us that the shell has not listed yet.
     /// It opens once it is listed.
     launched: Option<ThreadId>,
+    /// The models the server can start a thread with.
+    models: Vec<ModelChoice>,
+    /// The model the user chose for the new thread, if they chose one.
+    draft_model: Option<ModelSelection>,
     /// Why the last change the server refused failed.
     error: Option<SharedString>,
     thread_view: Entity<ThreadView>,
@@ -75,6 +81,8 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            models: Vec::new(),
+            draft_model: None,
             thread_view,
             backend,
             _follow_backend: follow_backend,
@@ -115,6 +123,7 @@ impl Workspace {
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
             }
+            Event::Config(config) => self.models = models::choices(&config),
             Event::Launched(thread) => {
                 self.launched = Some(thread);
                 self.open_launched(cx);
@@ -142,6 +151,54 @@ impl Workspace {
             backend.open_thread(thread);
         }
         cx.notify();
+    }
+
+    /// The model a new thread in `project` would start with.
+    fn draft_selection(&self, project: &ProjectId) -> Option<ModelSelection> {
+        self.draft_model
+            .clone()
+            .or_else(|| new_thread::settings(&self.shell, project).map(|(model, _, _)| model))
+    }
+
+    fn render_model_picker(&self, project: &ProjectId, cx: &mut Context<Self>) -> impl IntoElement {
+        let selection = self.draft_selection(project);
+        let current = selection
+            .as_ref()
+            .and_then(|selection| self.models.iter().find(|choice| choice.is(selection)))
+            .cloned();
+        let label = match (&current, &selection) {
+            (Some(choice), _) => format!("{} · {}", choice.provider, choice.name),
+            // A model the server no longer lists, from an older thread.
+            (None, Some(selection)) => selection
+                .0
+                .get("model")
+                .and_then(|model| model.as_str())
+                .unwrap_or("Model")
+                .to_owned(),
+            (None, None) => "Choose a model".to_owned(),
+        };
+        let (models, workspace) = (self.models.clone(), cx.weak_entity());
+        Button::new("model-picker")
+            .ghost()
+            .small()
+            .label(format!("{label} ▾"))
+            .disabled(models.is_empty())
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                models.iter().fold(menu, |menu, choice| {
+                    let (selection, workspace) = (choice.selection(), workspace.clone());
+                    menu.item(
+                        PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
+                            .checked(current.as_ref() == Some(choice))
+                            .on_click(move |_, _, cx| {
+                                let selection = selection.clone();
+                                let _ = workspace.update(cx, |this, cx| {
+                                    this.draft_model = Some(selection);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+            })
     }
 
     /// Asks for a folder on this Mac and adds it as a project.
@@ -188,6 +245,7 @@ impl Workspace {
         };
         self.select(None, cx);
         self.draft = Some(project);
+        self.draft_model = None;
         self.thread_view
             .update(cx, |view, cx| view.start_draft(title.into(), cx));
         cx.notify();
@@ -197,7 +255,7 @@ impl Workspace {
         let (Some(project), Some(backend)) = (self.draft.clone(), &self.backend) else {
             return;
         };
-        match new_thread::launch(&self.shell, project, text) {
+        match new_thread::launch(&self.shell, project, self.draft_model.clone(), text) {
             Some(launch) => backend.launch(launch),
             None => self.thread_view.update(cx, |view, cx| {
                 view.command_failed(
@@ -410,7 +468,10 @@ impl Workspace {
                         .px_4()
                         .border_b_1()
                         .border_color(cx.theme().border)
-                        .child(Label::new(format!("New thread in {}", project.title)).truncate()),
+                        .justify_between()
+                        .gap_2()
+                        .child(Label::new(format!("New thread in {}", project.title)).truncate())
+                        .child(self.render_model_picker(&project.id, cx)),
                 )
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()));
         }
