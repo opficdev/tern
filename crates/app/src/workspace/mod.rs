@@ -204,6 +204,9 @@ pub struct Workspace {
     device: Option<(String, Entity<DevicePanel>, Subscription)>,
     /// A device whose tab the user closed while the thread keeps it open.
     closed_device: Option<String>,
+    /// The debug mirror of another Mac app's window, while its tab is open.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mac_app: Option<Entity<crate::mac_app_panel::MacAppPanel>>,
     /// The thread whose work a new thread is starting to carry on.
     moving_from: Option<ThreadId>,
     /// What the server found in messages, and the query it ran.
@@ -349,6 +352,8 @@ impl Workspace {
             files: Default::default(),
             changes: None,
             pull_request: None,
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            mac_app: None,
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
@@ -930,6 +935,15 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
+            .map(|this| {
+                #[cfg(all(target_os = "macos", debug_assertions))]
+                let this = this.on_action(cx.listener(
+                    |this, _: &crate::mac_app_panel::ToggleMacApp, window, cx| {
+                        this.toggle_mac_app(window, cx)
+                    },
+                ));
+                this
+            })
             .on_action(cx.listener(|this, _: &TogglePullRequest, window, cx| {
                 this.toggle_pull_request(window, cx)
             }))

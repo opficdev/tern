@@ -24,7 +24,7 @@ impl Workspace {
     pub(super) fn active_file(&self) -> Option<&FilePanel> {
         match self.panel_tabs.active()? {
             PanelTab::File(path) => self.files.get(path),
-            PanelTab::Tool(_) => None,
+            PanelTab::Tool(_) | PanelTab::MacApp => None,
         }
     }
 
@@ -60,12 +60,34 @@ impl Workspace {
                     backend.watch_device(None);
                 }
             }
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            PanelTab::MacApp => self.mac_app = None,
+            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            PanelTab::MacApp => {}
             PanelTab::Tool(ToolTab::Changes) => self.changes = None,
             PanelTab::Tool(ToolTab::PullRequest) => self.pull_request = None,
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => {}
         }
         self.panel_tabs.close(tab);
+        cx.notify();
+    }
+
+    /// Shows the debug mirror of another Mac app's window, or hides it when
+    /// it shows.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(super) fn toggle_mac_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = PanelTab::MacApp;
+        if self.panel_tabs.is_active(&tab) {
+            self.close_panel_tab(&tab, cx);
+            return;
+        }
+        let panel = self
+            .mac_app
+            .get_or_insert_with(|| cx.new(crate::mac_app_panel::MacAppPanel::new))
+            .clone();
+        self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
+        window.focus(&panel.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -184,8 +206,10 @@ impl Workspace {
             PanelTab::Tool(ToolTab::PullRequest) => {
                 self.pull_request.as_ref()?.0.clone().into_any_element()
             }
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            PanelTab::MacApp => self.mac_app.as_ref()?.clone().into_any_element(),
             // Later PRs fill the other tools.
-            PanelTab::Tool(_) => return None,
+            _ => return None,
         };
         let selected = self
             .panel_tabs
@@ -245,6 +269,10 @@ impl Workspace {
                     .get(path)
                     .map_or_else(|| path.clone().into(), FilePanel::name),
             ),
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            PanelTab::MacApp => (IconName::Frame.into(), t(cx).mac_app.tab.into()),
+            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            PanelTab::MacApp => (IconName::Frame.into(), SharedString::default()),
             PanelTab::Tool(ToolTab::Changes) => (IconName::FileText.into(), t(cx).changes.into()),
             PanelTab::Tool(ToolTab::PullRequest) => (
                 Icon::empty().path("icons/git-pull-request.svg"),

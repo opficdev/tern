@@ -87,6 +87,12 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             ..command(t.show_status_bar, t.menu_view, Box::new(ToggleStatusBar))
         },
     ];
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    commands.push(command(
+        t.mac_app.toggle,
+        t.menu_view,
+        Box::new(crate::mac_app_panel::ToggleMacApp),
+    ));
     let appearance = t.menu_appearance;
     commands.extend([
         choice(

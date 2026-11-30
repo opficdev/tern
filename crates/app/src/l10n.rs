@@ -57,6 +57,17 @@ pub fn locale(cx: &App) -> Locale {
 }
 
 /// tern's text in the language it shows now.
+/// The debug "Mac app" tab's text.
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub struct MacAppStrings {
+    pub tab: &'static str,
+    pub toggle: &'static str,
+    pub hint: &'static str,
+    pub no_windows: &'static str,
+    pub windows: &'static str,
+    pub refresh: &'static str,
+}
+
 pub fn t(cx: &App) -> &'static Strings {
     strings(locale(cx))
 }
@@ -559,6 +570,9 @@ pub struct Strings {
     pub menu_go_to_file: &'static str,
     pub toggle_changes: &'static str,
     pub toggle_pull_request: &'static str,
+    /// The debug tab that mirrors another app's window.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub mac_app: MacAppStrings,
     pub palette_placeholder: &'static str,
     pub palette_actions: &'static str,
     pub palette_recent_threads: &'static str,
@@ -1145,6 +1159,15 @@ pub static EN: Strings = Strings {
     menu_go_to_file: "Go to File…",
     toggle_changes: "Toggle Changes",
     toggle_pull_request: "Toggle Pull Request",
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mac_app: MacAppStrings {
+        tab: "Mac App",
+        toggle: "Toggle Mac App Mirror",
+        hint: "Pick a window to mirror. Clicks and keys go to that app alone, without moving the pointer or taking focus.",
+        no_windows: "No windows of other apps are on screen.",
+        windows: "Windows",
+        refresh: "Refresh",
+    },
     palette_placeholder: "Search commands, projects, and threads…",
     palette_actions: "Actions",
     palette_recent_threads: "Recent threads",
@@ -1729,6 +1752,15 @@ pub static KO: Strings = Strings {
     menu_go_to_file: "파일로 이동…",
     toggle_changes: "변경 사항 보기 전환",
     toggle_pull_request: "풀 리퀘스트 보기 전환",
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mac_app: MacAppStrings {
+        tab: "Mac 앱",
+        toggle: "Mac 앱 미러 보기 전환",
+        hint: "미러링할 창을 고르세요. 클릭과 키는 포인터를 옮기거나 포커스를 가져가지 않고 그 앱에만 전달돼요.",
+        no_windows: "화면에 다른 앱의 창이 없어요.",
+        windows: "창 목록",
+        refresh: "새로고침",
+    },
     palette_placeholder: "명령, 프로젝트, 스레드 검색…",
     palette_actions: "명령",
     palette_recent_threads: "최근 스레드",

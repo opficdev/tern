@@ -54,6 +54,8 @@ pub enum PanelTab {
     Tool(ToolTab),
     /// A file, by the path the server read it at.
     File(String),
+    /// A debug mirror of another Mac app's window.
+    MacApp,
 }
 
 /// The order of the panel's tools and which of them the user hid.

@@ -8,6 +8,10 @@ mod device_stream;
 mod device_video;
 mod file_panel;
 mod l10n;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod mac_app;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod mac_app_panel;
 mod mutes;
 mod notifications;
 mod prefs;
