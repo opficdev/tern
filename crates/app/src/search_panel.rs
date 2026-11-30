@@ -478,6 +478,7 @@ fn file_row(
     let menu_path = group.path.clone();
     h_flex()
         .id(("search-file", at))
+        .w_full()
         .h(px(ROW_HEIGHT))
         .px_2()
         .gap_1p5()
@@ -553,6 +554,7 @@ fn line_row(
     let (path, number) = (group.path.clone(), found.number);
     h_flex()
         .id(("search-line", at))
+        .w_full()
         .h(px(ROW_HEIGHT))
         .pl(px(30.))
         .pr_2()
