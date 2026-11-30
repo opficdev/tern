@@ -28,8 +28,12 @@ pub const RESULT_LIMIT: u32 = SEARCH_CONTENTS_MAX_LIMIT;
 /// the project's files for the first time.
 pub const SCAN_RETRY_MS: u64 = 30_000;
 
-/// The characters of a line a row shows before the first match, at most.
-pub const LEAD_CHARS: usize = 24;
+/// The characters before the first match past which a row starts later in
+/// the line. A row in the panel has room for about this many before a match.
+pub const LEAD_CHARS: usize = 64;
+
+/// The characters a row then shows before the first match.
+pub const CONTEXT_CHARS: usize = 32;
 
 /// The characters of a line a row shows, at most. A minified file has lines
 /// far longer than any row.
@@ -444,7 +448,7 @@ pub fn preview(line: &str, highlights: &[Range<usize>]) -> (String, Vec<Range<us
             start = line[..first]
                 .char_indices()
                 .rev()
-                .nth(LEAD_CHARS / 2 - 1)
+                .nth(CONTEXT_CHARS - 1)
                 .map_or(start, |(byte, _)| byte);
             lead = "…";
         }
@@ -660,7 +664,7 @@ mod tests {
 
     #[test]
     fn a_match_far_in_shows_with_a_little_before_it() {
-        let content = format!("{}가나다 needle end", "한".repeat(60));
+        let content = format!("{}가나다 needle end", "한".repeat(LEAD_CHARS));
         let start = content
             .encode_utf16()
             .position(|unit| unit == u16::from(b'n'))
@@ -671,9 +675,21 @@ mod tests {
         assert!(line.text.ends_with("가나다 needle end"));
         assert_eq!(
             line.text.chars().count(),
-            1 + LEAD_CHARS / 2 + "needle end".len()
+            1 + CONTEXT_CHARS + "needle end".len()
         );
         assert_eq!(marked(line), ["needle"]);
+    }
+
+    #[test]
+    fn a_match_a_row_has_room_for_keeps_the_line_whole() {
+        let content = format!("{}검색", "x".repeat(LEAD_CHARS));
+        let groups = group(vec![found(
+            "a.txt",
+            1,
+            &content,
+            &[(LEAD_CHARS, LEAD_CHARS + 2)],
+        )]);
+        assert_eq!(groups[0].lines[0].text, content);
     }
 
     #[test]
