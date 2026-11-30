@@ -5,10 +5,12 @@
 
 pub mod archive;
 pub mod attachments;
+pub mod changes;
 pub mod command;
 mod connection;
 pub mod context;
 pub mod device;
+pub mod diff;
 pub mod drafts;
 pub mod file_links;
 pub mod folders;

@@ -13,6 +13,8 @@ pub enum ToolTab {
     Explorer,
     /// The changes in the thread's folder.
     SourceControl,
+    /// What the thread's runs changed, as a diff.
+    Changes,
     /// The thread's pull request and its checks.
     PullRequest,
     /// The device the thread has open.
@@ -21,9 +23,10 @@ pub enum ToolTab {
 
 impl ToolTab {
     /// Every tool, in the order the panel starts with.
-    pub const ALL: [ToolTab; 4] = [
+    pub const ALL: [ToolTab; 5] = [
         ToolTab::Explorer,
         ToolTab::SourceControl,
+        ToolTab::Changes,
         ToolTab::PullRequest,
         ToolTab::Device,
     ];
@@ -33,6 +36,7 @@ impl ToolTab {
         match self {
             ToolTab::Explorer => "explorer",
             ToolTab::SourceControl => "source-control",
+            ToolTab::Changes => "changes",
             ToolTab::PullRequest => "pull-request",
             ToolTab::Device => "device",
         }
@@ -459,6 +463,7 @@ mod tests {
             [
                 ToolTab::SourceControl,
                 ToolTab::Explorer,
+                ToolTab::Changes,
                 ToolTab::PullRequest,
                 ToolTab::Device
             ]
@@ -480,6 +485,7 @@ mod tests {
                 ToolTab::Device,
                 ToolTab::Explorer,
                 ToolTab::SourceControl,
+                ToolTab::Changes,
                 ToolTab::PullRequest
             ]
         );
