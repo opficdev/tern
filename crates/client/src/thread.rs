@@ -9,10 +9,10 @@ use tern_protocol::ids::{RunId, RuntimeRequestId, TurnItemId};
 
 use crate::timeline::{self, Entry};
 use tern_protocol::thread::{
-    ApprovalDecision, ApprovalOption, ProjectedTurnItem, ResponseCapabilityKind, Run, RunAttempt,
-    RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus, ThreadChange,
-    ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent, TurnItemVisibility,
-    UserInputQuestion, UserMessageInputIntent,
+    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, ResponseCapabilityKind, Run,
+    RunAttempt, RunAttemptStatus, RunStatus, RuntimeRequestKind, RuntimeRequestStatus,
+    ThreadChange, ThreadProjection, ThreadStreamItem, TurnItem, TurnItemContent,
+    TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -119,6 +119,28 @@ impl Thread {
             }
             ThreadStreamItem::Unknown => false,
         }
+    }
+
+    /// The messages waiting in the queue for the run under way to end, oldest
+    /// first. They join the conversation when their run starts.
+    pub fn queued_messages(&self) -> Vec<&str> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        let mut queued: Vec<(u64, &str)> = projection
+            .messages
+            .iter()
+            .filter(|message| message.role == MessageRole::User)
+            .filter_map(|message| {
+                let run = projection
+                    .runs
+                    .iter()
+                    .find(|run| Some(&run.id) == message.run_id.as_ref())?;
+                (run.status == RunStatus::Queued).then_some((run.ordinal, message.text.as_str()))
+            })
+            .collect();
+        queued.sort_by_key(|(ordinal, _)| *ordinal);
+        queued.into_iter().map(|(_, text)| text).collect()
     }
 
     /// Whether a run is under way or about to be.
@@ -300,6 +322,10 @@ fn apply_change(projection: &mut ThreadProjection, change: ThreadChange) -> bool
             } else {
                 hide(&mut projection.visible_turn_items, &item.id);
             }
+            true
+        }
+        ThreadChange::Message(message) => {
+            upsert(&mut projection.messages, message, |message| &message.id);
             true
         }
         ThreadChange::RuntimeRequest(request) => {
@@ -728,6 +754,30 @@ mod tests {
             }
         }
         panic!("the question never waited");
+    }
+
+    #[test]
+    fn lists_messages_queued_behind_the_run() {
+        let mut thread = recorded_thread();
+        assert!(thread.queued_messages().is_empty());
+        let projection = thread.projection.as_mut().unwrap();
+        let mut message = |ordinal: u64, text: &str, status: RunStatus| {
+            let mut run = projection.runs[0].clone();
+            run.id = RunId(format!("run-{ordinal}"));
+            run.ordinal = ordinal;
+            run.status = status;
+            projection.runs.push(run);
+            let mut message = projection.messages[0].clone();
+            message.id = tern_protocol::ids::MessageId(format!("message-{ordinal}"));
+            message.run_id = Some(RunId(format!("run-{ordinal}")));
+            message.text = text.into();
+            projection.messages.push(message);
+        };
+        message(3, "third", RunStatus::Queued);
+        message(2, "second", RunStatus::Queued);
+        // A run that started took its message into the conversation.
+        message(4, "started", RunStatus::Running);
+        assert_eq!(thread.queued_messages(), ["second", "third"]);
     }
 
     #[test]

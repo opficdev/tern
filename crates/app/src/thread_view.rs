@@ -682,6 +682,36 @@ impl ThreadView {
             })
     }
 
+    /// The messages sent during the run, which wait for it to end.
+    fn render_queued(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let queued = self.thread.queued_messages();
+        if queued.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        Some(
+            v_flex()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .text_sm()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("Queued, sent when the run ends"),
+                )
+                .children(queued.into_iter().map(|text| {
+                    div().truncate().child(SharedString::from(
+                        text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    ))
+                })),
+        )
+    }
+
     fn render_composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.composer.read(cx).value().trim().is_empty();
         v_flex()
@@ -689,6 +719,7 @@ impl ThreadView {
             .gap_2()
             .px_4()
             .pb_4()
+            .children(self.render_queued(cx))
             .children(
                 self.thread
                     .pending_approvals()

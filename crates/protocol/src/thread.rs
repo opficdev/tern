@@ -116,6 +116,8 @@ pub enum ThreadChange {
     TurnItem(Box<TurnItem>),
     /// `runtime-request.updated`.
     RuntimeRequest(RuntimeRequest),
+    /// `message.updated`.
+    Message(ConversationMessage),
     /// An event tern does not act on, or one a newer server added.
     Other,
 }
@@ -144,6 +146,7 @@ impl<'de> Deserialize<'de> for ThreadEvent {
             }
             "turn-item.updated" => ThreadChange::TurnItem(entity(raw.payload)?),
             "runtime-request.updated" => ThreadChange::RuntimeRequest(entity(raw.payload)?),
+            "message.updated" => ThreadChange::Message(entity(raw.payload)?),
             _ => ThreadChange::Other,
         };
         Ok(Self {
@@ -161,6 +164,9 @@ pub struct ThreadProjection {
     pub attempts: Vec<RunAttempt>,
     /// What the provider asked the user, answered or not.
     pub runtime_requests: Vec<RuntimeRequest>,
+    /// The messages of the thread, including input that waits in the queue
+    /// before its run, and so its turn item, exists.
+    pub messages: Vec<ConversationMessage>,
     /// Every item of this thread the client holds, shown or not.
     pub turn_items: Vec<TurnItem>,
     /// The conversation in display order. It can also hold items inherited
@@ -178,6 +184,8 @@ pub struct AppThread {
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: RunId,
+    /// Orders the runs of a thread.
+    pub ordinal: u64,
     pub status: RunStatus,
     /// ISO 8601. `None` until the run leaves the queue and starts.
     #[serde(default)]
@@ -228,6 +236,25 @@ pub enum RunAttemptStatus {
     /// Every other status. tern only needs to tell a superseded attempt apart.
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMessage {
+    pub id: MessageId,
+    pub run_id: Option<RunId>,
+    pub role: MessageRole,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRole {
+    User,
+    Assistant,
+    System,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Something the provider asked the user and waits on, such as an approval.
