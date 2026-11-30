@@ -34,4 +34,5 @@ string_id!(
     RunAttemptId,
     NodeId,
     TurnItemId,
+    CommandId,
 );

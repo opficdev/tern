@@ -4,6 +4,7 @@
 //! client or server needs it, so the crate grows with the port instead of
 //! mirroring the whole TypeScript package up front.
 
+pub mod command;
 pub mod ids;
 pub mod rpc;
 pub mod shell;

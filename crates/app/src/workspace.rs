@@ -12,7 +12,7 @@ use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::ThreadShell;
 
 use crate::backend::{Backend, ConnectionStatus, Event};
-use crate::thread_view::ThreadView;
+use crate::thread_view::{Dispatch, ThreadView};
 
 pub struct Workspace {
     shell: Shell,
@@ -23,10 +23,11 @@ pub struct Workspace {
     /// `None` when no server is configured.
     backend: Option<Backend>,
     _follow_backend: Option<Task<()>>,
+    _thread_view_events: Subscription,
 }
 
 impl Workspace {
-    pub fn new(endpoint: Option<Endpoint>, cx: &mut Context<Self>) -> Self {
+    pub fn new(endpoint: Option<Endpoint>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let status = endpoint.as_ref().map(|_| ConnectionStatus::Connecting);
         let (backend, follow_backend) = endpoint
             .map(|endpoint| {
@@ -43,13 +44,20 @@ impl Workspace {
                 (backend, follow)
             })
             .unzip();
+        let thread_view = cx.new(|cx| ThreadView::new(window, cx));
+        let thread_view_events = cx.subscribe(&thread_view, |this, _, Dispatch(command), _| {
+            if let Some(backend) = &this.backend {
+                backend.dispatch(command.clone());
+            }
+        });
         Self {
             shell: Shell::default(),
             status,
             selected: None,
-            thread_view: cx.new(ThreadView::new),
+            thread_view,
             backend,
             _follow_backend: follow_backend,
+            _thread_view_events: thread_view_events,
         }
     }
 
@@ -83,6 +91,11 @@ impl Workspace {
             Event::ThreadClosed(thread, reason) => {
                 self.thread_view
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
+                return;
+            }
+            Event::CommandFailed(reason) => {
+                self.thread_view
+                    .update(cx, |view, cx| view.command_failed(reason, cx));
                 return;
             }
         }

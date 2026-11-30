@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use tern_client::{Connection, Endpoint, RpcError, Subscription};
+use tern_protocol::command::{Command, DISPATCH_COMMAND, DispatchResult};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
 use tern_protocol::thread::{SUBSCRIBE_THREAD, SubscribeThreadInput, ThreadStreamItem};
@@ -32,12 +33,15 @@ pub enum Event {
     /// The open thread's stream ended, with the reason, while the connection
     /// itself is still up.
     ThreadClosed(ThreadId, String),
+    /// The server refused a command, with the reason.
+    CommandFailed(String),
 }
 
 #[derive(Debug)]
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
+    Dispatch(Command),
 }
 
 /// The UI's handle to the backend thread. Dropping it and the event receiver
@@ -76,6 +80,13 @@ impl Backend {
     pub fn open_thread(&self, thread: Option<ThreadId>) {
         // A send fails only once the backend thread is gone, and it outlives the UI.
         let _ = self.requests.send(Request::Open(thread));
+    }
+
+    /// Sends `command` to the server. A failure arrives as
+    /// [`Event::CommandFailed`]. While the connection is down the command waits
+    /// for the next one.
+    pub fn dispatch(&self, command: Command) {
+        let _ = self.requests.send(Request::Dispatch(command));
     }
 }
 
@@ -163,6 +174,19 @@ async fn session(
                         Err(error) => return error.to_string(),
                     };
                     *open = id;
+                }
+                Request::Dispatch(command) => {
+                    // Run beside the streams, so a slow command holds up no update.
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<DispatchResult>(DISPATCH_COMMAND, command)
+                            .await;
+                        if let Err(error) = result {
+                            let _ = events.send(Event::CommandFailed(error.to_string()));
+                        }
+                    });
                 }
             },
         }

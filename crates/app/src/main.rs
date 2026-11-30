@@ -39,8 +39,8 @@ fn main() {
                 ..Default::default()
             };
             let endpoint = endpoint_from_env();
-            gpui_kit::open_window(options, cx, |_, cx| {
-                cx.new(|cx| Workspace::new(endpoint, cx))
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| Workspace::new(endpoint, window, cx))
             })
             .expect("failed to open the main window");
             cx.activate(true);
