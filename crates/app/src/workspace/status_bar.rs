@@ -311,7 +311,7 @@ pub(super) fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
         ),
         Some("claudeAgent") => (
             include_bytes!("../../assets/providers/claude.svg"),
-            rgb(0xd97757).into(),
+            crate::theme::claude_mark(),
         ),
         Some("cursor") => (
             include_bytes!("../../assets/providers/cursor.svg"),

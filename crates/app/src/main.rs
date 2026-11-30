@@ -21,6 +21,7 @@ mod pull_request_panel;
 mod saved;
 mod settings_page;
 mod surfaces;
+mod theme;
 mod thread_view;
 #[cfg(target_os = "macos")]
 mod user_notifications;

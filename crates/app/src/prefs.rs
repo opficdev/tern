@@ -513,6 +513,7 @@ pub fn set_appearance(choice: Appearance, cx: &mut App) {
 /// Draws tern as the appearance setting says, reading macOS's appearance
 /// from `window` when one is at hand.
 pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
+    crate::theme::install(cx);
     match get(cx).appearance {
         Appearance::System => Theme::sync_system_appearance(window, cx),
         Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
