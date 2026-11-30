@@ -1,10 +1,13 @@
 mod backend;
+mod file_panel;
+mod prefs;
 mod saved;
 mod thread_view;
 mod workspace;
 
 use gpui_kit::*;
 use tern_client::Endpoint;
+use tern_client::file_links::OpenWith;
 
 use crate::workspace::Workspace;
 
@@ -27,6 +30,14 @@ gpui_kit::actions!(
         TogglePin,
         /// Sends the next queued message into the run under way.
         SteerQueued,
+        /// Opens files named in the conversation in tern's viewer.
+        OpenFilesInTern,
+        /// Opens files named in the conversation in the app macOS picks.
+        OpenFilesWithDefaultApp,
+        /// Shows files named in the conversation in Finder.
+        OpenFilesInFinder,
+        /// Opens files named in the conversation in the default browser.
+        OpenFilesInBrowser,
     ]
 );
 
@@ -40,6 +51,50 @@ fn endpoint() -> Option<Endpoint> {
         })
     };
     from_env().or_else(saved::load)
+}
+
+/// The menu bar, with the settings it shows checked as they are now.
+fn set_menus(cx: &mut App) {
+    let open_with = prefs::get(cx).open_files_with;
+    let choice =
+        |label: &'static str, action: Box<dyn Action>, choice: OpenWith| MenuItem::Action {
+            name: label.into(),
+            action,
+            os_action: None,
+            checked: open_with == choice,
+            disabled: false,
+        };
+    cx.set_menus([
+        Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
+        Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
+        Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
+        Menu::new("View").items([
+            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::separator(),
+            MenuItem::submenu(Menu::new("Open Files").items([
+                choice("In tern", Box::new(OpenFilesInTern), OpenWith::Tern),
+                choice(
+                    "With Their App",
+                    Box::new(OpenFilesWithDefaultApp),
+                    OpenWith::DefaultApp,
+                ),
+                choice("In Finder", Box::new(OpenFilesInFinder), OpenWith::Finder),
+                choice(
+                    "In Browser",
+                    Box::new(OpenFilesInBrowser),
+                    OpenWith::Browser,
+                ),
+            ])),
+        ]),
+        Menu::new("Go").items([
+            MenuItem::action("Previous Thread", PreviousThread),
+            MenuItem::action("Next Thread", NextThread),
+        ]),
+        Menu::new("Thread").items([
+            MenuItem::action("Pin or Unpin", TogglePin),
+            MenuItem::action("Send Next Queued Message Now", SteerQueued),
+        ]),
+    ]);
 }
 
 fn main() {
@@ -58,20 +113,22 @@ fn main() {
                 KeyBinding::new("cmd-shift-p", TogglePin, None),
                 KeyBinding::new("cmd-shift-enter", SteerQueued, None),
             ]);
-            cx.set_menus([
-                Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
-                Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
-                Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
-                Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
-                Menu::new("Go").items([
-                    MenuItem::action("Previous Thread", PreviousThread),
-                    MenuItem::action("Next Thread", NextThread),
-                ]),
-                Menu::new("Thread").items([
-                    MenuItem::action("Pin or Unpin", TogglePin),
-                    MenuItem::action("Send Next Queued Message Now", SteerQueued),
-                ]),
-            ]);
+            cx.set_global(prefs::load());
+            let choose = |choice: OpenWith| {
+                move |cx: &mut App| {
+                    prefs::set_open_files_with(choice, cx);
+                    set_menus(cx);
+                }
+            };
+            let tern = choose(OpenWith::Tern);
+            cx.on_action(move |_: &OpenFilesInTern, cx| tern(cx));
+            let default_app = choose(OpenWith::DefaultApp);
+            cx.on_action(move |_: &OpenFilesWithDefaultApp, cx| default_app(cx));
+            let finder = choose(OpenWith::Finder);
+            cx.on_action(move |_: &OpenFilesInFinder, cx| finder(cx));
+            let browser = choose(OpenWith::Browser);
+            cx.on_action(move |_: &OpenFilesInBrowser, cx| browser(cx));
+            set_menus(cx);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -91,7 +148,9 @@ fn main() {
             };
             let endpoint = endpoint();
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Workspace::new(endpoint, window, cx))
+                let workspace = cx.new(|cx| Workspace::new(endpoint, window, cx));
+                cx.set_global(workspace::Links(workspace.downgrade()));
+                workspace
             })
             .expect("failed to open the main window");
             cx.activate(true);

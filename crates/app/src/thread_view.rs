@@ -1346,6 +1346,9 @@ fn render_row(
                             .with_variant(BubbleVariant::Ghost)
                             .child(
                                 TextView::markdown(id.clone(), text.clone())
+                                    .on_link_click(|href, _, _, cx| {
+                                        crate::workspace::open_link(href, cx)
+                                    })
                                     .selectable(true)
                                     .stream_fade(*streaming),
                             )

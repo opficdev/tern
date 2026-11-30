@@ -1,0 +1,213 @@
+//! Links in the conversation that name files, and where they point.
+//!
+//! Ported from `resolveMarkdownFileLink` in
+//! `upstream/packages/shared/src/markdownLinks.ts` and `splitFilePathPosition`
+//! in `upstream/packages/shared/src/fileLinks.ts`, for the POSIX paths a macOS
+//! client meets.
+
+/// A file a link names, with the line it points at, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLink {
+    /// Absolute, on the machine the server runs on.
+    pub path: String,
+    pub line: Option<u32>,
+}
+
+/// Where the user opens files from the conversation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenWith {
+    /// In tern's own viewer, from the server.
+    #[default]
+    Tern,
+    /// In the app macOS opens the file with.
+    DefaultApp,
+    /// Shown in Finder.
+    Finder,
+    /// In the default web browser.
+    Browser,
+}
+
+impl OpenWith {
+    pub const ALL: [OpenWith; 4] = [
+        OpenWith::Tern,
+        OpenWith::DefaultApp,
+        OpenWith::Finder,
+        OpenWith::Browser,
+    ];
+
+    /// The name settings store.
+    pub fn key(self) -> &'static str {
+        match self {
+            OpenWith::Tern => "tern",
+            OpenWith::DefaultApp => "default-app",
+            OpenWith::Finder => "finder",
+            OpenWith::Browser => "browser",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+
+    /// How to open a file under this choice. The other choices need the file
+    /// on this Mac; a file only the server has, as on a remote server, opens
+    /// in tern's viewer instead.
+    pub fn for_file(self, on_this_mac: bool) -> Self {
+        if on_this_mac { self } else { OpenWith::Tern }
+    }
+}
+
+/// The file `href` names, or `None` for a link to anything else, such as a
+/// web page. A relative path is read from `cwd`, the thread's folder.
+pub fn parse(href: &str, cwd: Option<&str>) -> Option<FileLink> {
+    let href = href.trim();
+    let (path, hash) = match href.strip_prefix("file://") {
+        Some(rest) => {
+            // `file://localhost/x` and `file:///x` both name `/x`.
+            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+            let (path, hash) = rest.split_once('#').unwrap_or((rest, ""));
+            (decode(path)?, hash)
+        }
+        None if has_scheme(href) => return None,
+        None => {
+            let (path, hash) = href.split_once('#').unwrap_or((href, ""));
+            (decode(path)?, hash)
+        }
+    };
+    if path.is_empty() {
+        return None;
+    }
+    let (path, line) = split_position(&path, hash);
+    let path = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        let cwd = cwd?;
+        let relative = path.strip_prefix("./").unwrap_or(path);
+        format!("{}/{relative}", cwd.trim_end_matches('/'))
+    };
+    Some(FileLink { path, line })
+}
+
+/// Whether `href` starts with a URL scheme, such as `https:`.
+fn has_scheme(href: &str) -> bool {
+    match href.split_once(':') {
+        Some((scheme, _)) => {
+            !scheme.is_empty()
+                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                // A path with a line, such as `src/main.rs:12`, is not a scheme.
+                && !scheme.contains('/')
+                && !scheme.contains('.')
+        }
+        None => false,
+    }
+}
+
+/// Splits `:12`, `:12:3` or `:12-20` off the path, or reads `#L12` from the
+/// hash.
+fn split_position<'a>(path: &'a str, hash: &str) -> (&'a str, Option<u32>) {
+    let mut parts = path.rsplitn(3, ':');
+    let last = parts.next().unwrap_or_default();
+    let line = |text: &str| {
+        let text = text.split('-').next().unwrap_or(text);
+        text.parse::<u32>().ok().filter(|line| *line > 0)
+    };
+    if let Some(number) = line(last) {
+        let rest = &path[..path.len() - last.len() - 1];
+        // `path:12:3`: the line is the number before the column.
+        if let Some((before, maybe_line)) = rest.rsplit_once(':')
+            && let Some(row) = line(maybe_line)
+            && !last.contains('-')
+        {
+            return (before, Some(row));
+        }
+        return (rest, Some(number));
+    }
+    let from_hash = hash
+        .strip_prefix('L')
+        .or_else(|| hash.strip_prefix('l'))
+        .and_then(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse::<u32>().ok()
+        })
+        .filter(|line| *line > 0);
+    (path, from_hash)
+}
+
+/// Undoes percent-encoding. `None` when it leaves something that is not text.
+fn decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut input = text.bytes();
+    while let Some(byte) = input.next() {
+        if byte == b'%' {
+            let high = input.next()?;
+            let low = input.next()?;
+            let hex = |b: u8| (b as char).to_digit(16);
+            bytes.push((hex(high)? * 16 + hex(low)?) as u8);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(path: &str, line: Option<u32>) -> Option<FileLink> {
+        Some(FileLink {
+            path: path.into(),
+            line,
+        })
+    }
+
+    #[test]
+    fn a_file_only_the_server_has_opens_in_tern() {
+        for choice in OpenWith::ALL {
+            assert_eq!(choice.for_file(true), choice);
+            assert_eq!(choice.for_file(false), OpenWith::Tern);
+            assert_eq!(OpenWith::from_key(choice.key()), Some(choice));
+        }
+        assert_eq!(OpenWith::from_key("vim"), None);
+    }
+
+    #[test]
+    fn web_links_are_not_files() {
+        assert_eq!(parse("https://example.com/a.rs", Some("/w")), None);
+        assert_eq!(parse("mailto:me@example.com", Some("/w")), None);
+    }
+
+    #[test]
+    fn absolute_paths_and_file_urls_name_files() {
+        assert_eq!(parse("/w/src/main.rs", None), link("/w/src/main.rs", None));
+        assert_eq!(
+            parse("file:///w/My%20App/a.rs", None),
+            link("/w/My App/a.rs", None)
+        );
+    }
+
+    #[test]
+    fn a_relative_path_is_read_from_the_thread_folder() {
+        assert_eq!(
+            parse("src/main.rs", Some("/w/")),
+            link("/w/src/main.rs", None)
+        );
+        assert_eq!(parse("./a.rs", Some("/w")), link("/w/a.rs", None));
+        assert_eq!(parse("src/main.rs", None), None);
+    }
+
+    #[test]
+    fn a_line_comes_from_the_suffix_or_the_hash() {
+        assert_eq!(parse("/w/a.rs:42", None), link("/w/a.rs", Some(42)));
+        assert_eq!(parse("/w/a.rs:42:7", None), link("/w/a.rs", Some(42)));
+        assert_eq!(parse("/w/a.rs:42-50", None), link("/w/a.rs", Some(42)));
+        assert_eq!(parse("/w/a.rs#L9", None), link("/w/a.rs", Some(9)));
+        assert_eq!(
+            parse("src/a.rs:3", Some("/w")),
+            link("/w/src/a.rs", Some(3))
+        );
+    }
+}

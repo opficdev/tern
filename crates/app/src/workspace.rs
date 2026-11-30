@@ -14,6 +14,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
+use tern_client::file_links::{self, OpenWith};
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::shell::Shelves;
@@ -33,11 +34,12 @@ use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
-use crate::saved;
+use crate::file_panel::{self, FilePanel};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     FindThread, NewThread, NextThread, PreviousThread, SteerQueued, TogglePin, ToggleSidebar,
 };
+use crate::{prefs, saved};
 
 pub struct Workspace {
     shell: Shell,
@@ -76,6 +78,8 @@ pub struct Workspace {
     sidebar_hidden: bool,
     /// Which shelves below the projects the user opened.
     shelves: Shelves,
+    /// The file open beside the conversation.
+    file_panel: Option<FilePanel>,
     /// What the server found in messages, and the query it ran.
     message_search: Option<(String, Vec<ThreadSearchMatch>)>,
     /// Waits for typing to pause before searching messages.
@@ -160,6 +164,7 @@ impl Workspace {
             sidebar_hidden: false,
             shelves: Shelves::default(),
             message_search: None,
+            file_panel: None,
             _search_wait: None,
             token: None,
             _follow_backend: None,
@@ -342,6 +347,13 @@ impl Workspace {
                 return;
             }
             Event::Config(config) => self.models = models::choices(&config),
+            Event::FileRead { path, line, result } => match result {
+                Ok(file) => {
+                    self.file_panel =
+                        Some(FilePanel::new(path, line, file.contents, file.truncated));
+                }
+                Err(error) => self.error = Some(format!("Could not open {path}: {error}").into()),
+            },
             Event::SearchResults(query, matches) => {
                 // A slower answer for an older query is out of date.
                 let current = search::server_query(&self.search.read(cx).value());
@@ -908,6 +920,42 @@ impl Workspace {
         });
     }
 
+    /// The folder the selected thread works in: its worktree, else its
+    /// project's folder.
+    fn thread_folder(&self) -> Option<String> {
+        let thread = self.selected_thread()?;
+        thread.worktree_path.clone().or_else(|| {
+            self.shell
+                .projects
+                .iter()
+                .find(|project| project.id == thread.project_id)
+                .map(|project| project.workspace_root.clone())
+        })
+    }
+
+    /// Opens a link from the conversation: a web page in the browser, a file
+    /// where the user chose to open files.
+    pub fn open_link(&mut self, href: &str, cx: &mut Context<Self>) {
+        let folder = self.thread_folder();
+        let Some(link) = file_links::parse(href, folder.as_deref()) else {
+            cx.open_url(href);
+            return;
+        };
+        let path = std::path::Path::new(&link.path);
+        match prefs::get(cx).open_files_with.for_file(path.exists()) {
+            OpenWith::Tern => {
+                if let Some(backend) = &self.backend {
+                    // A path that is already absolute needs no folder.
+                    let cwd = folder.unwrap_or_else(|| "/".into());
+                    backend.read_file(cwd, link.path, link.line);
+                }
+            }
+            OpenWith::DefaultApp => cx.open_with_system(path),
+            OpenWith::Finder => cx.reveal_path(path),
+            OpenWith::Browser => file_panel::open_in_browser(path),
+        }
+    }
+
     fn selected_thread(&self) -> Option<&ThreadShell> {
         let selected = self.selected.as_ref()?;
         self.shell
@@ -1461,7 +1509,21 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = cx.weak_entity();
+        let file_panel = self.file_panel.as_mut().map(|panel| {
+            panel.render(
+                move |_, cx| {
+                    // The workspace outlives its panels.
+                    let _ = workspace.update(cx, |this, cx| {
+                        this.file_panel = None;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            )
+        });
         h_flex()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
@@ -1487,7 +1549,24 @@ impl Render for Workspace {
                 this.child(self.render_sidebar(cx))
             })
             .child(self.render_main(cx))
+            .children(file_panel)
     }
+}
+
+/// Lets a link clicked in the conversation reach the workspace, which knows
+/// the thread's folder and where files open.
+pub struct Links(pub WeakEntity<Workspace>);
+
+impl Global for Links {}
+
+/// Opens a link clicked in the conversation.
+pub fn open_link(href: &str, cx: &mut App) {
+    let Some(Links(workspace)) = cx.try_global::<Links>() else {
+        cx.open_url(href);
+        return;
+    };
+    let workspace = workspace.clone();
+    let _ = workspace.update(cx, |workspace, cx| workspace.open_link(href, cx));
 }
 
 /// Sends `command` through the workspace's backend.

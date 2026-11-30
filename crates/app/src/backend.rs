@@ -15,6 +15,7 @@ use tern_protocol::command::{
 };
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
+use tern_protocol::project::{READ_FILE, ReadFileInput, ReadFileResult};
 use tern_protocol::search::{
     SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
 };
@@ -63,6 +64,13 @@ pub enum Event {
     TurnItem(ThreadId, Box<TurnItem>),
     /// The archived threads.
     Archived(ArchivedShellSnapshot),
+    /// A file the server read, with the line the link named, or why it could
+    /// not.
+    FileRead {
+        path: String,
+        line: Option<u32>,
+        result: Result<ReadFileResult, String>,
+    },
     /// What the server found for a message search, with the query it ran.
     /// A search that failed finds nothing.
     SearchResults(String, Vec<ThreadSearchMatch>),
@@ -80,6 +88,11 @@ enum Request {
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
     SearchThreads(String),
+    ReadFile {
+        cwd: String,
+        path: String,
+        line: Option<u32>,
+    },
     FollowOutput(ThreadId, TurnItemId),
 }
 
@@ -142,6 +155,11 @@ impl Backend {
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
     pub fn get_archived(&self) {
         let _ = self.requests.send(Request::GetArchived);
+    }
+
+    /// Reads a file from the server. It arrives as [`Event::FileRead`].
+    pub fn read_file(&self, cwd: String, path: String, line: Option<u32>) {
+        let _ = self.requests.send(Request::ReadFile { cwd, path, line });
     }
 
     /// Searches the threads' messages for `query`. The matches arrive as
@@ -306,6 +324,21 @@ async fn session(
                             Err(error) => Event::CommandFailed(error.to_string()),
                         };
                         let _ = events.send(event);
+                    });
+                }
+                Request::ReadFile { cwd, path, line } => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let input = ReadFileInput {
+                            cwd,
+                            relative_path: path.clone(),
+                        };
+                        let result = connection
+                            .call::<ReadFileResult>(READ_FILE, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::FileRead { path, line, result });
                     });
                 }
                 Request::SearchThreads(query) => {

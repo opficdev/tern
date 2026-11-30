@@ -3,9 +3,30 @@
 //! Ported from `ProjectMutation` in `upstream/packages/contracts/src/project.ts`.
 //! Only the mutations and fields tern sends are here.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ids::{CommandId, ProjectId};
+
+/// Takes a [`ReadFileInput`] and returns a [`ReadFileResult`].
+pub const READ_FILE: &str = "projects.readFile";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFileInput {
+    /// The folder a relative path is read from.
+    pub cwd: String,
+    /// A path relative to `cwd`, or an absolute path on the server.
+    pub relative_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadFileResult {
+    pub relative_path: String,
+    pub contents: String,
+    /// Whether the server cut the contents short.
+    pub truncated: bool,
+}
 
 /// Takes a [`ProjectMutation`]. tern reads nothing from the reply: the change
 /// arrives on the shell stream.

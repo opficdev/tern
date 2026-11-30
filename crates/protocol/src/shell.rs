@@ -140,6 +140,10 @@ pub struct ThreadShell {
     /// Orders pinned threads that were arranged by hand.
     #[serde(default)]
     pub pin_order_key: Option<String>,
+    /// The worktree the thread works in, when it has its own rather than its
+    /// project's folder.
+    #[serde(default)]
+    pub worktree_path: Option<String>,
     /// Whether the thread was settled or kept active by hand or by a rule,
     /// rather than left to the default.
     #[serde(default)]

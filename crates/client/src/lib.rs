@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod command;
 mod connection;
 pub mod drafts;
+pub mod file_links;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
