@@ -8,6 +8,28 @@ impl Workspace {
     /// view shows, with its settings.
     pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = t(cx);
+        // The settings page has a column of its own below, and no thread.
+        if self.settings.is_some() {
+            return TitleBar::new()
+                .child(
+                    h_flex()
+                        .size_full()
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .w(px(280. - 80.))
+                                .child(div().text_sm().font_semibold().child("tern")),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .h_full()
+                                .border_l_1()
+                                .border_color(cx.theme().border),
+                        ),
+                )
+                .into_any_element();
+        }
         let (title, settings) = match (self.draft.as_ref(), self.selected_thread()) {
             (Some(draft), _) => {
                 let project = self

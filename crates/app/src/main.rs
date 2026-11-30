@@ -10,6 +10,7 @@ mod mutes;
 mod notifications;
 mod prefs;
 mod saved;
+mod settings_page;
 mod thread_view;
 #[cfg(target_os = "macos")]
 mod user_notifications;
@@ -28,6 +29,10 @@ gpui_kit::actions!(
     [
         /// Ends the app.
         Quit,
+        /// Shows the settings in place of the workspace.
+        OpenSettings,
+        /// Leaves the settings for the workspace.
+        CloseSettings,
         /// Opens a new thread in the project on screen.
         NewThread,
         /// Shows the connect form to pair with one more server.
@@ -127,6 +132,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         appearance,
         language,
         notifications,
+        ..
     } = prefs::get(cx);
     let t = l10n::t(cx);
     let look =
@@ -158,7 +164,11 @@ pub(crate) fn set_menus(cx: &mut App) {
             disabled: false,
         };
     cx.set_menus([
-        Menu::new("tern").items([MenuItem::action(t.menu_quit, Quit)]),
+        Menu::new("tern").items([
+            MenuItem::action(t.menu_settings, OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action(t.menu_quit, Quit),
+        ]),
         Menu::new(t.menu_file).items([
             MenuItem::action(t.menu_new_thread, NewThread),
             MenuItem::separator(),
@@ -250,6 +260,25 @@ pub(crate) fn set_menus(cx: &mut App) {
     ]);
 }
 
+/// The window with the workspace in it, where the settings open.
+struct MainWindow(AnyWindowHandle);
+
+impl Global for MainWindow {}
+
+/// Shows the settings in the main window, unless they are already shown.
+fn open_settings(cx: &mut App) {
+    let (Some(MainWindow(window)), Some(workspace::Links(workspace))) = (
+        cx.try_global::<MainWindow>(),
+        cx.try_global::<workspace::Links>(),
+    ) else {
+        return;
+    };
+    let (window, workspace) = (*window, workspace.clone());
+    let _ = window.update(cx, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.open_settings(window, cx))
+    });
+}
+
 /// Brings tern forward on the thread a clicked notification is about.
 fn open_clicked(identifier: String, cx: &mut App) {
     cx.activate(true);
@@ -268,8 +297,13 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
+            // Heard wherever focus is. Deferred, because a shortcut runs while
+            // its window is borrowed, and the settings open in that window.
+            cx.on_action(|_: &OpenSettings, cx| cx.defer(open_settings));
             cx.bind_keys([
                 KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-,", OpenSettings, None),
+                KeyBinding::new("escape", CloseSettings, Some(settings_page::CONTEXT)),
                 KeyBinding::new("cmd-n", NewThread, None),
                 KeyBinding::new("cmd-f", FindThread, None),
                 KeyBinding::new("cmd-shift-[", PreviousThread, None),
@@ -368,7 +402,7 @@ fn main() {
                 ..gpui_kit::component::TitleBar::window_options()
             };
             let servers = servers();
-            gpui_kit::open_window(options, cx, |window, cx| {
+            let (main_window, _) = gpui_kit::open_window(options, cx, |window, cx| {
                 prefs::apply_appearance(Some(window), cx);
                 // Follows macOS when it turns light or dark, if set to.
                 window
@@ -384,6 +418,7 @@ fn main() {
                 workspace
             })
             .expect("failed to open the main window");
+            cx.set_global(MainWindow(main_window));
             cx.activate(true);
         });
 }

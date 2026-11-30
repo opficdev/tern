@@ -152,12 +152,17 @@ impl ThreadView {
         let rows = self.rows.clone();
         let expanded = self.expanded.clone();
         let view = cx.weak_entity();
+        let width = column_width(cx);
         // The list asks only for rows it was told about, and `set_rows` tells it
-        // in the same update that replaces `rows`.
+        // in the same update that replaces `rows`. The list spans the main
+        // area, so its scrollbar sits at the edge, and each row is centered.
         let scroller = MessageScroller::new(
             "conversation",
             self.scroller.clone(),
-            move |index, _, cx| render_row(index, &rows[index], &expanded, &view, cx),
+            move |index, _, cx| {
+                in_column(render_row(index, &rows[index], &expanded, &view, cx), width)
+                    .into_any_element()
+            },
         )
         .size_full();
         div()

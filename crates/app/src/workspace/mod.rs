@@ -46,6 +46,7 @@ use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
+use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     AddServer, FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4,
@@ -147,6 +148,10 @@ pub struct Workspace {
     thread_view: Entity<ThreadView>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
+    /// The settings, while they show in place of the sidebar and the thread.
+    settings: Option<(Entity<SettingsPage>, Subscription)>,
+    /// Where focus was before the settings opened, to go back to.
+    focus_before_settings: Option<FocusHandle>,
     /// Which shelves below the projects the user opened.
     shelves: Shelves,
     /// The file open beside the conversation.
@@ -266,6 +271,8 @@ impl Workspace {
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
             sidebar_hidden: false,
+            settings: None,
+            focus_before_settings: None,
             shelves: Shelves::default(),
             message_search: None,
             file_panel: None,
@@ -557,6 +564,8 @@ impl Workspace {
             .get(&thread.server)
             .is_some_and(|server| server.shell.threads.iter().any(|row| row.id == thread.id));
         if listed {
+            // The settings make way for it.
+            self.settings = None;
             self.select_on(thread, cx);
         }
     }
@@ -571,6 +580,32 @@ impl Workspace {
         self.servers
             .active_key()
             .map_or(folders::Picker::Finder, |key| folders::picker(key.origin()))
+    }
+
+    /// Shows the settings in place of the sidebar and the thread, unless
+    /// they are already shown.
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            return;
+        }
+        let page = cx.new(|cx| SettingsPage::new(window, cx));
+        let closes = cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
+            SettingsEvent::Close => this.close_settings(window, cx),
+        });
+        self.focus_before_settings = window.focused(cx);
+        page.update(cx, |page, cx| page.focus(window, cx));
+        self.settings = Some((page, closes));
+        cx.notify();
+    }
+
+    /// Goes back from the settings to where the user was.
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = None;
+        match self.focus_before_settings.take() {
+            Some(before) => before.focus(window, cx),
+            None => self.focus_handle.focus(window, cx),
+        }
+        cx.notify();
     }
 
     /// Records on the server that the user sees the selected thread, as its
@@ -616,16 +651,21 @@ impl Workspace {
 
     /// Turns the server's next-prompt suggestions on or off.
     fn toggle_suggestions(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend() else {
-            return;
-        };
         let Some(ServerSettingsShown(Some(settings))) = cx.try_global::<ServerSettingsShown>()
         else {
             return;
         };
-        backend.update_settings(SettingsPatch {
-            prompt_suggestions_enabled: Some(!settings.prompt_suggestions_enabled),
-        });
+        self.set_suggestions(!settings.prompt_suggestions_enabled);
+    }
+
+    /// Asks the server to turn its next-prompt suggestions on or off. The
+    /// menu and the settings page show it once the server confirms.
+    fn set_suggestions(&mut self, on: bool) {
+        if let Some(backend) = self.backend() {
+            backend.update_settings(SettingsPatch {
+                prompt_suggestions_enabled: Some(on),
+            });
+        }
     }
 
     /// The folder the selected thread works in: its worktree, else its
@@ -776,17 +816,20 @@ impl Render for Workspace {
             .size_full()
             .bg(cx.theme().background)
             .child(title_bar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .when(!self.sidebar_hidden, |this| {
-                        this.child(self.render_sidebar(cx))
-                    })
-                    .child(self.render_main(cx))
-                    .children(self.device.as_ref().map(|(_, panel, _)| panel.clone()))
-                    .children(file_panel),
-            )
+            .map(|this| match &self.settings {
+                Some((page, _)) => this.child(div().flex_1().min_h_0().child(page.clone())),
+                None => this.child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .when(!self.sidebar_hidden, |this| {
+                            this.child(self.render_sidebar(cx))
+                        })
+                        .child(self.render_main(cx))
+                        .children(self.device.as_ref().map(|(_, panel, _)| panel.clone()))
+                        .children(file_panel),
+                ),
+            })
     }
 }
 
@@ -801,6 +844,16 @@ impl Global for ServerSettingsShown {}
 pub struct Links(pub WeakEntity<Workspace>);
 
 impl Global for Links {}
+
+/// Turns the server's next-prompt suggestions on or off, from outside the
+/// main window.
+pub fn set_suggestions(on: bool, cx: &mut App) {
+    let Some(Links(workspace)) = cx.try_global::<Links>() else {
+        return;
+    };
+    let workspace = workspace.clone();
+    let _ = workspace.update(cx, |workspace, _| workspace.set_suggestions(on));
+}
 
 /// Opens a link clicked in the conversation.
 pub fn open_link(href: &str, cx: &mut App) {

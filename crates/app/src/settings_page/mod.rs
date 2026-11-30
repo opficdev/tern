@@ -1,0 +1,659 @@
+//! The settings, as a page in place of the workspace, as Orca shows them: a
+//! column of sections with a search on the left, and the chosen section's
+//! settings on the right.
+//!
+//! Every control reads the setting as it is now and writes it through the
+//! same calls the menu items use, so the page and the menus stay in step
+//! whichever one the user changes.
+
+mod search;
+
+use std::any::TypeId;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tern_client::file_links::OpenWith;
+
+use crate::l10n::{Strings, t};
+use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
+use crate::workspace::{self, ServerSettingsShown};
+use search::Searchable;
+
+/// The page's key context, where Esc goes back to the app.
+pub const CONTEXT: &str = "Settings";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Appearance,
+    Files,
+    Notifications,
+    Ai,
+    Shortcuts,
+}
+
+/// One setting, or one row of the shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Theme,
+    Language,
+    ChatWidth,
+    TextSize,
+    OpenFiles,
+    Notifications,
+    Suggestions,
+    /// The shortcut at this index of [`shortcuts`].
+    Shortcut(usize),
+}
+
+impl Section {
+    const ALL: [Section; 5] = [
+        Section::Appearance,
+        Section::Files,
+        Section::Notifications,
+        Section::Ai,
+        Section::Shortcuts,
+    ];
+
+    fn title(self, t: &Strings) -> &'static str {
+        match self {
+            Section::Appearance => t.section_appearance,
+            Section::Files => t.section_files,
+            Section::Notifications => t.section_notifications,
+            Section::Ai => t.section_ai,
+            Section::Shortcuts => t.section_shortcuts,
+        }
+    }
+
+    fn help(self, t: &Strings) -> &'static str {
+        match self {
+            Section::Appearance => t.section_appearance_help,
+            Section::Files => t.section_files_help,
+            Section::Notifications => t.section_notifications_help,
+            Section::Ai => t.section_ai_help,
+            Section::Shortcuts => t.section_shortcuts_help,
+        }
+    }
+
+    fn items(self, shortcuts: usize) -> Vec<Item> {
+        match self {
+            Section::Appearance => {
+                vec![Item::Theme, Item::Language, Item::ChatWidth, Item::TextSize]
+            }
+            Section::Files => vec![Item::OpenFiles],
+            Section::Notifications => vec![Item::Notifications],
+            Section::Ai => vec![Item::Suggestions],
+            Section::Shortcuts => (0..shortcuts).map(Item::Shortcut).collect(),
+        }
+    }
+}
+
+/// The sections under their headings, as the list shows them.
+fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
+    [
+        (
+            t.group_general,
+            &[Section::Appearance, Section::Files, Section::Notifications],
+        ),
+        (t.group_server, &[Section::Ai]),
+        (t.group_help, &[Section::Shortcuts]),
+    ]
+}
+
+/// A label, what the setting does, and words it is also found by.
+fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
+    match item {
+        Item::Theme => [
+            t.setting_theme,
+            t.setting_theme_help,
+            t.setting_theme_keywords,
+        ],
+        Item::Language => [
+            t.setting_language,
+            t.setting_language_help,
+            t.setting_language_keywords,
+        ],
+        Item::ChatWidth => [
+            t.setting_chat_width,
+            t.setting_chat_width_help,
+            t.setting_chat_width_keywords,
+        ],
+        Item::TextSize => [
+            t.setting_text_size,
+            t.setting_text_size_help,
+            t.setting_text_size_keywords,
+        ],
+        Item::OpenFiles => [
+            t.setting_open_files,
+            t.setting_open_files_help,
+            t.setting_open_files_keywords,
+        ],
+        Item::Notifications => [
+            t.setting_notifications,
+            t.setting_notifications_help,
+            t.setting_notifications_keywords,
+        ],
+        Item::Suggestions => [
+            t.setting_suggestions,
+            t.setting_suggestions_help,
+            t.setting_suggestions_keywords,
+        ],
+        Item::Shortcut(_) => ["", "", ""],
+    }
+}
+
+/// A key binding tern makes, as the shortcuts section lists it.
+struct Shortcut {
+    label: &'static str,
+    keys: SharedString,
+}
+
+/// The shortcuts tern binds, in the order `main` binds them, read from the
+/// keymap so the list cannot drift from it. The nine that open a thread of
+/// the list show as one.
+fn shortcuts(t: &Strings, cx: &App) -> Vec<Shortcut> {
+    use crate::*;
+    let labels = [
+        (TypeId::of::<Quit>(), t.menu_quit),
+        (TypeId::of::<OpenSettings>(), t.settings_title),
+        (TypeId::of::<CloseSettings>(), t.back_to_app),
+        (TypeId::of::<NewThread>(), t.menu_new_thread),
+        (TypeId::of::<FindThread>(), t.menu_find_thread),
+        (TypeId::of::<PreviousThread>(), t.previous_thread),
+        (TypeId::of::<NextThread>(), t.next_thread),
+        (TypeId::of::<ToggleSidebar>(), t.toggle_sidebar),
+        (TypeId::of::<TogglePin>(), t.pin_or_unpin),
+        (TypeId::of::<ToggleSettle>(), t.settle_or_unsettle),
+        (TypeId::of::<JumpToThread1>(), t.jump_to_thread),
+        (TypeId::of::<SteerQueued>(), t.send_next_queued),
+        (TypeId::of::<UndoThreadAction>(), t.undo_thread_action),
+        (TypeId::of::<ToggleModelPicker>(), t.choose_model),
+        (TypeId::of::<ToggleModePicker>(), t.choose_permissions),
+    ];
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let keys = |binding: &KeyBinding| {
+        binding
+            .keystrokes()
+            .iter()
+            .map(|keystroke| keystroke.display(OperatingSystem::Mac).to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let last_jump = keymap
+        .bindings()
+        .find(|binding| binding.action().as_any().type_id() == TypeId::of::<JumpToThread9>())
+        .map(keys);
+    keymap
+        .bindings()
+        .filter_map(|binding| {
+            let action = binding.action().as_any().type_id();
+            let (_, label) = labels.iter().find(|(id, _)| *id == action)?;
+            let mut keys = keys(binding);
+            if action == TypeId::of::<JumpToThread1>()
+                && let Some(last) = &last_jump
+            {
+                keys = format!("{keys}–{last}");
+            }
+            Some(Shortcut {
+                label,
+                keys: keys.into(),
+            })
+        })
+        .collect()
+}
+
+/// What the page asks of the workspace.
+pub enum SettingsEvent {
+    /// Back to the app.
+    Close,
+}
+
+pub struct SettingsPage {
+    focus_handle: FocusHandle,
+    search: Entity<InputState>,
+    /// The section the user chose, shown while the search finds it.
+    chosen: Section,
+    _changes: [Subscription; 3],
+}
+
+impl EventEmitter<SettingsEvent> for SettingsPage {}
+
+impl SettingsPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t(cx).settings_search));
+        let typing = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
+        // A setting changed from a menu shows here at once, in its language.
+        let prefs = cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            let placeholder = t(cx).settings_search;
+            this.search.update(cx, |search, cx| {
+                search.set_placeholder(placeholder, window, cx)
+            });
+            cx.notify();
+        });
+        let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
+        Self {
+            focus_handle: cx.focus_handle(),
+            search,
+            chosen: Section::Appearance,
+            _changes: [typing, prefs, server],
+        }
+    }
+
+    /// Takes focus, so Esc reaches the page.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus_handle.focus(window, cx);
+    }
+
+    /// Esc leaves the search field first, then the page.
+    fn escape(&mut self, _: &crate::CloseSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.focus_handle(cx).is_focused(window) {
+            self.focus_handle.focus(window, cx);
+            return;
+        }
+        cx.emit(SettingsEvent::Close);
+    }
+
+    fn render_sections(
+        &self,
+        found: &[(Section, Vec<Item>)],
+        shown: Option<Section>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let headings = groups(t).into_iter().filter_map(|(heading, sections)| {
+            let listed: Vec<Section> = sections
+                .iter()
+                .copied()
+                .filter(|section| found.iter().any(|(found, _)| found == section))
+                .collect();
+            (!listed.is_empty()).then(|| {
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .px_2()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(heading),
+                    )
+                    .children(listed.into_iter().map(|section| {
+                        let current = shown == Some(section);
+                        v_flex()
+                            .id(section.title(t))
+                            .px_2()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(current, |this| {
+                                this.bg(theme.sidebar_accent)
+                                    .text_color(theme.sidebar_accent_foreground)
+                            })
+                            .when(!current, |this| {
+                                this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.chosen = section;
+                                cx.notify();
+                            }))
+                            .child(div().text_sm().font_medium().child(section.title(t)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .truncate()
+                                    .child(section.help(t)),
+                            )
+                    }))
+            })
+        });
+        v_flex()
+            .w(px(280.))
+            .flex_none()
+            .h_full()
+            .bg(theme.sidebar)
+            .text_color(theme.sidebar_foreground)
+            .border_r_1()
+            .border_color(theme.sidebar_border)
+            .p_3()
+            .gap_3()
+            .child(
+                h_flex().child(
+                    Button::new("back-to-app")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ArrowLeft)
+                        .label(t.back_to_app)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
+                ),
+            )
+            .child(Input::new(&self.search).small().cleanable(true))
+            .child(
+                v_flex()
+                    .id("settings-sections")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap_3()
+                    .children(headings),
+            )
+            .into_any_element()
+    }
+
+    fn render_item(&self, item: Item, shortcuts: &[Shortcut], cx: &App) -> AnyElement {
+        let t = t(cx);
+        let prefs = prefs::get(cx);
+        let [label, help, _] = item_texts(item, t);
+        let control = match item {
+            Item::Theme => choices(
+                "theme",
+                [
+                    (Appearance::System, t.appearance_system),
+                    (Appearance::Light, t.appearance_light),
+                    (Appearance::Dark, t.appearance_dark),
+                ],
+                prefs.appearance,
+                |choice, cx| {
+                    prefs::set_appearance(choice, cx);
+                    crate::set_menus(cx);
+                },
+            ),
+            Item::Language => picker(
+                "language",
+                // Each language goes by its own name, so it reads in any language.
+                vec![
+                    (Language::System, t.language_system.into()),
+                    (Language::English, "English".into()),
+                    (Language::Korean, "한국어".into()),
+                ],
+                prefs.language,
+                |choice, cx| {
+                    prefs::set_language(choice, cx);
+                    crate::set_menus(cx);
+                },
+            ),
+            Item::ChatWidth => choices(
+                "chat-width",
+                ChatWidth::ALL.map(|width| {
+                    let label = match width {
+                        ChatWidth::Comfortable => t.chat_width_comfortable,
+                        ChatWidth::Wide => t.chat_width_wide,
+                        ChatWidth::Full => t.chat_width_full,
+                    };
+                    (width, label)
+                }),
+                prefs.chat_width,
+                prefs::set_chat_width,
+            ),
+            Item::TextSize => picker(
+                "text-size",
+                TextSize::all()
+                    .map(|size| {
+                        let label = (t.text_size_choice)(size.get(), size == TextSize::DEFAULT);
+                        (size, label.into())
+                    })
+                    .collect(),
+                prefs.text_size,
+                prefs::set_text_size,
+            ),
+            Item::OpenFiles => picker(
+                "open-files",
+                vec![
+                    (OpenWith::Tern, t.open_in_tern.into()),
+                    (OpenWith::DefaultApp, t.open_with_their_app.into()),
+                    (OpenWith::Finder, t.open_in_finder.into()),
+                    (OpenWith::Browser, t.open_in_browser.into()),
+                ],
+                prefs.open_files_with,
+                |choice, cx| {
+                    prefs::set_open_files_with(choice, cx);
+                    crate::set_menus(cx);
+                },
+            ),
+            Item::Notifications => Switch::new("notifications")
+                .checked(prefs.notifications)
+                .on_change(|on, _, cx| {
+                    prefs::set_notifications(*on, cx);
+                    crate::set_menus(cx);
+                })
+                .into_any_element(),
+            Item::Suggestions => {
+                // Unknown until the server sends its settings.
+                let on = cx
+                    .try_global::<ServerSettingsShown>()
+                    .and_then(|shown| shown.0.as_ref())
+                    .map(|settings| settings.prompt_suggestions_enabled);
+                let help = if on.is_some() {
+                    help
+                } else {
+                    t.setting_suggestions_unknown
+                };
+                return row(
+                    label,
+                    Some(help),
+                    Switch::new("suggestions")
+                        .checked(on == Some(true))
+                        .disabled(on.is_none())
+                        // The switch shows the change once the server confirms it.
+                        .on_change(|on, _, cx| workspace::set_suggestions(*on, cx))
+                        .into_any_element(),
+                    cx,
+                );
+            }
+            Item::Shortcut(index) => {
+                let Some(shortcut) = shortcuts.get(index) else {
+                    return div().into_any_element();
+                };
+                return row(
+                    shortcut.label,
+                    None,
+                    div()
+                        .px_1p5()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(shortcut.keys.clone())
+                        .into_any_element(),
+                    cx,
+                );
+            }
+        };
+        row(label, Some(help), control, cx)
+    }
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = t(cx);
+        let query = self.search.read(cx).value().to_string();
+        let shortcuts = shortcuts(t, cx);
+        let searchable: Vec<Searchable<Section, Item>> = Section::ALL
+            .into_iter()
+            .map(|section| Searchable {
+                section,
+                texts: vec![section.title(t), section.help(t)],
+                items: section
+                    .items(shortcuts.len())
+                    .into_iter()
+                    .map(|item| {
+                        let texts = match item {
+                            Item::Shortcut(index) => {
+                                let shortcut = &shortcuts[index];
+                                vec![shortcut.label, shortcut.keys.as_ref()]
+                            }
+                            _ => item_texts(item, t).to_vec(),
+                        };
+                        (item, texts)
+                    })
+                    .collect(),
+            })
+            .collect();
+        let found = search::find(&query, &searchable);
+        let shown = search::shown(self.chosen, &found);
+        let sections = self.render_sections(&found, shown, cx);
+        let theme = cx.theme();
+
+        let (title, content) = match shown {
+            Some(section) => {
+                let items = found
+                    .iter()
+                    .find(|(found, _)| *found == section)
+                    .map(|(_, items)| items.clone())
+                    .unwrap_or_default();
+                (
+                    section.title(t),
+                    v_flex()
+                        .w_full()
+                        .max_w(px(760.))
+                        .px_6()
+                        .py_2()
+                        .children(
+                            items
+                                .into_iter()
+                                .map(|item| self.render_item(item, &shortcuts, cx)),
+                        )
+                        .into_any_element(),
+                )
+            }
+            None => (
+                t.settings_title,
+                div()
+                    .w_full()
+                    .px_6()
+                    .py_8()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child((t.no_settings_found)(query.trim()))
+                    .into_any_element(),
+            ),
+        };
+
+        h_flex()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::escape))
+            .size_full()
+            .min_h_0()
+            .bg(theme.background)
+            .child(sections)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .h(px(48.))
+                            .px_6()
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .text_sm()
+                            .font_semibold()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("settings-content")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(content),
+                    ),
+            )
+    }
+}
+
+/// One setting: its label and what it does, with its control on the right.
+fn row(
+    label: &'static str,
+    help: Option<&'static str>,
+    control: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .gap_6()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(div().text_sm().font_medium().child(label))
+                .children(help.map(|help| {
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(help)
+                })),
+        )
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+/// Radio buttons for `options`, with `current` chosen, that call `choose`
+/// with the one the user picks.
+fn choices<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    options: [(T, &'static str); N],
+    current: T,
+    choose: fn(T, &mut App),
+) -> AnyElement {
+    let selected = options.iter().position(|(value, _)| *value == current);
+    RadioGroup::horizontal(id)
+        .children(options.map(|(_, label)| Radio::new(label).label(label)))
+        .selected_index(selected)
+        .on_change(move |index, _, cx| {
+            if let Some((value, _)) = options.get(*index) {
+                choose(*value, cx);
+            }
+        })
+        .into_any_element()
+}
+
+/// A dropdown of `options`, showing `current`, that calls `choose` with the
+/// one the user picks.
+fn picker<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: Vec<(T, SharedString)>,
+    current: T,
+    choose: fn(T, &mut App),
+) -> AnyElement {
+    let label = options
+        .iter()
+        .find(|(value, _)| *value == current)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_default();
+    Button::new(id)
+        .outline()
+        .small()
+        .label(format!("{label} ▾"))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            options.iter().fold(menu, |menu, (value, label)| {
+                let value = *value;
+                menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(value == current)
+                        .on_click(move |_, _, cx| choose(value, cx)),
+                )
+            })
+        })
+        .into_any_element()
+}

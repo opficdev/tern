@@ -32,6 +32,7 @@ use tern_protocol::thread::{
 };
 
 use crate::l10n::{self, t};
+use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
 mod composer;
 mod queue;
@@ -163,6 +164,29 @@ pub struct ThreadView {
     _scrolling: Subscription,
     /// The language the rows were built in.
     locale: Locale,
+    /// The chat width and text size the rows were measured at.
+    column: (ChatWidth, TextSize),
+    /// Remeasures the rows when the column changes.
+    _prefs: Subscription,
+}
+
+/// The widest the conversation and the composer grow, as the chat width
+/// setting says, or `None` for the whole width.
+fn column_width(cx: &App) -> Option<Pixels> {
+    let prefs = prefs::get(cx);
+    prefs.chat_width.max_width(prefs.text_size).map(px)
+}
+
+/// `content` centered in a column at most `width` wide, as upstream's chat
+/// lane, so lines stay short enough to read on a wide window.
+fn in_column(content: impl IntoElement, width: Option<Pixels>) -> Div {
+    h_flex().w_full().justify_center().child(
+        div()
+            .w_full()
+            .min_w_0()
+            .when_some(width, |this, width| this.max_w(width))
+            .child(content),
+    )
 }
 
 struct QuestionInput {
@@ -233,6 +257,17 @@ impl ThreadView {
         // The scroller tells its observers of every scroll, which is the
         // moment to see whether the top is near.
         let scrolling = cx.observe(&scroller, |this, _, cx| this.load_older_near_top(cx));
+        let column_of = |prefs: Prefs| (prefs.chat_width, prefs.text_size);
+        let prefs_changes = cx.observe_global::<Prefs>(move |this: &mut Self, cx| {
+            let column = column_of(prefs::get(cx));
+            if column != this.column {
+                this.column = column;
+                // The rows wrap anew at another width or text size.
+                this.scroller
+                    .update(cx, |scroller, cx| scroller.remeasure(cx));
+                cx.notify();
+            }
+        });
         Self {
             open: None,
             draft: None,
@@ -260,6 +295,8 @@ impl ThreadView {
             _composer_events: composer_events,
             _scrolling: scrolling,
             locale,
+            column: column_of(prefs::get(cx)),
+            _prefs: prefs_changes,
         }
     }
 
@@ -410,12 +447,13 @@ impl Render for ThreadView {
             self.render_conversation(cx)
         };
 
+        let width = column_width(cx);
         v_flex()
             .size_full()
             .min_h_0()
             .child(div().flex_1().min_h_0().child(body))
             .when(self.thread.is_working(), |this| {
-                this.child(
+                this.child(in_column(
                     h_flex()
                         .flex_none()
                         .gap_2()
@@ -437,10 +475,11 @@ impl Render for ThreadView {
                                 .disabled(self.stopping)
                                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                         ),
-                )
+                    width,
+                ))
             })
             .when_some(self.closed.clone(), |this, reason| {
-                this.child(
+                this.child(in_column(
                     div()
                         .flex_none()
                         .px_4()
@@ -448,8 +487,9 @@ impl Render for ThreadView {
                         .text_xs()
                         .text_color(cx.theme().danger)
                         .child(reason),
-                )
+                    width,
+                ))
             })
-            .child(self.render_composer(cx))
+            .child(in_column(self.render_composer(cx), width).flex_none())
     }
 }

@@ -6,8 +6,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global, Window};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
 
@@ -21,6 +21,10 @@ pub struct Prefs {
     pub language: Language,
     /// Whether macOS notifications say when a thread finishes or needs the user.
     pub notifications: bool,
+    /// How wide the conversation and the composer grow.
+    pub chat_width: ChatWidth,
+    /// The size of tern's text, which everything measured in rems follows.
+    pub text_size: TextSize,
 }
 
 impl Default for Prefs {
@@ -31,7 +35,88 @@ impl Default for Prefs {
             language: Language::default(),
             // macOS still asks the user before the first one shows.
             notifications: true,
+            chat_width: ChatWidth::default(),
+            text_size: TextSize::default(),
         }
+    }
+}
+
+/// How wide the conversation and the composer grow on a wide window, as
+/// upstream's chat width setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChatWidth {
+    /// A column about as wide as is easy to read.
+    #[default]
+    Comfortable,
+    Wide,
+    /// The whole width of the main area.
+    Full,
+}
+
+impl ChatWidth {
+    pub const ALL: [ChatWidth; 3] = [ChatWidth::Comfortable, ChatWidth::Wide, ChatWidth::Full];
+
+    fn key(self) -> &'static str {
+        match self {
+            ChatWidth::Comfortable => "comfortable",
+            ChatWidth::Wide => "wide",
+            ChatWidth::Full => "full",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|width| width.key() == key)
+    }
+
+    /// The widest the column grows, in pixels, at `text_size`; `None` for no
+    /// limit. Upstream measures it in rems (46rem and 72rem), so a larger
+    /// text size widens it and a line holds as many words.
+    pub fn max_width(self, text_size: TextSize) -> Option<f32> {
+        let rems = match self {
+            ChatWidth::Comfortable => 46.,
+            ChatWidth::Wide => 72.,
+            ChatWidth::Full => return None,
+        };
+        Some(rems * text_size.pixels())
+    }
+}
+
+/// The size of tern's text in pixels, which is also the size of a rem.
+/// Upstream's interface font size takes the same range and default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextSize(u8);
+
+impl TextSize {
+    pub const MIN: u8 = 12;
+    pub const MAX: u8 = 20;
+    pub const DEFAULT: TextSize = TextSize(16);
+
+    /// Every size there is to choose, smallest first.
+    pub fn all() -> impl Iterator<Item = TextSize> {
+        (Self::MIN..=Self::MAX).map(TextSize)
+    }
+
+    /// The size of `pixels`, if it is a size there is to choose.
+    pub fn new(pixels: u64) -> Option<Self> {
+        let pixels = u8::try_from(pixels).ok()?;
+        (Self::MIN..=Self::MAX)
+            .contains(&pixels)
+            .then_some(TextSize(pixels))
+    }
+
+    /// The size in whole pixels.
+    pub fn get(self) -> u8 {
+        self.0
+    }
+
+    pub fn pixels(self) -> f32 {
+        f32::from(self.0)
+    }
+}
+
+impl Default for TextSize {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -95,29 +180,66 @@ fn path() -> Option<PathBuf> {
 }
 
 pub fn load() -> Prefs {
-    let read = || -> Option<Prefs> {
-        let text = fs::read_to_string(path()?).ok()?;
-        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-        Some(Prefs {
-            open_files_with: value
-                .get("openFilesWith")
-                .and_then(|key| OpenWith::from_key(key.as_str()?))
-                .unwrap_or_default(),
-            appearance: value
-                .get("appearance")
-                .and_then(|key| Appearance::from_key(key.as_str()?))
-                .unwrap_or_default(),
-            language: value
-                .get("language")
-                .and_then(|key| Language::from_key(key.as_str()?))
-                .unwrap_or_default(),
-            notifications: value
-                .get("notifications")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
-        })
+    path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map_or_else(Prefs::default, |text| parse(&text))
+}
+
+/// The settings `text` holds. A setting that is missing, or holds a value
+/// tern does not know, such as one a later version wrote, takes its default.
+fn parse(text: &str) -> Prefs {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Prefs::default();
     };
-    read().unwrap_or_default()
+    let key = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
+    Prefs {
+        open_files_with: key("openFilesWith")
+            .and_then(OpenWith::from_key)
+            .unwrap_or_default(),
+        appearance: key("appearance")
+            .and_then(Appearance::from_key)
+            .unwrap_or_default(),
+        language: key("language")
+            .and_then(Language::from_key)
+            .unwrap_or_default(),
+        notifications: value
+            .get("notifications")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        chat_width: key("chatWidth")
+            .and_then(ChatWidth::from_key)
+            .unwrap_or_default(),
+        text_size: value
+            .get("textSize")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(TextSize::new)
+            .unwrap_or_default(),
+    }
+}
+
+/// `existing`, the file as it was, with `prefs` written over it. Fields tern
+/// does not know stay as they were, so a setting another version keeps there
+/// is not lost.
+fn merged(existing: Option<&str>, prefs: Prefs) -> String {
+    let mut object = existing
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|value| match value {
+            serde_json::Value::Object(object) => Some(object),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let fields = [
+        ("openFilesWith", json!(prefs.open_files_with.key())),
+        ("appearance", json!(prefs.appearance.key())),
+        ("language", json!(prefs.language.key())),
+        ("notifications", json!(prefs.notifications)),
+        ("chatWidth", json!(prefs.chat_width.key())),
+        ("textSize", json!(prefs.text_size.get())),
+    ];
+    for (name, value) in fields {
+        object.insert(name.to_owned(), value);
+    }
+    serde_json::Value::Object(object).to_string()
 }
 
 fn save(prefs: Prefs) -> std::io::Result<()> {
@@ -125,14 +247,8 @@ fn save(prefs: Prefs) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let text = json!({
-        "openFilesWith": prefs.open_files_with.key(),
-        "appearance": prefs.appearance.key(),
-        "language": prefs.language.key(),
-        "notifications": prefs.notifications,
-    })
-    .to_string();
-    fs::write(path, text)
+    let existing = fs::read_to_string(&path).ok();
+    fs::write(path, merged(existing.as_deref(), prefs))
 }
 
 pub fn get(cx: &App) -> Prefs {
@@ -154,6 +270,26 @@ pub fn set_notifications(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.notifications = on);
 }
 
+/// Sets how wide the conversation grows, and keeps it for the next launch.
+pub fn set_chat_width(choice: ChatWidth, cx: &mut App) {
+    update(cx, |prefs| prefs.chat_width = choice);
+}
+
+/// Sets the size of tern's text, keeps it for the next launch, and redraws.
+pub fn set_text_size(choice: TextSize, cx: &mut App) {
+    update(cx, |prefs| prefs.text_size = choice);
+    apply_text_size(cx);
+}
+
+/// Sizes tern's text as the setting says. The windows take it as their rem
+/// size, so spacing measured in rems follows it.
+pub fn apply_text_size(cx: &mut App) {
+    let size = px(get(cx).text_size.pixels());
+    if cx.theme().font_size != size {
+        Theme::update(cx, |theme| theme.font_size = size);
+    }
+}
+
 /// Sets light or dark, keeps it for the next launch, and redraws.
 pub fn set_appearance(choice: Appearance, cx: &mut App) {
     update(cx, |prefs| prefs.appearance = choice);
@@ -168,6 +304,8 @@ pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
         Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
         Appearance::Dark => Theme::change(ThemeMode::Dark, window, cx),
     }
+    // A theme may carry a text size of its own.
+    apply_text_size(cx);
 }
 
 fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
@@ -176,4 +314,79 @@ fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     cx.set_global(prefs);
     // A setting that cannot be saved still holds until the app quits.
     let _ = save(prefs);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_width_follows_the_text_size() {
+        let default = TextSize::DEFAULT;
+        assert_eq!(ChatWidth::Comfortable.max_width(default), Some(736.));
+        assert_eq!(ChatWidth::Wide.max_width(default), Some(1152.));
+        assert_eq!(ChatWidth::Full.max_width(default), None);
+        let large = TextSize::new(20).unwrap();
+        assert_eq!(ChatWidth::Comfortable.max_width(large), Some(920.));
+        assert_eq!(ChatWidth::Full.max_width(large), None);
+    }
+
+    #[test]
+    fn text_sizes_stay_in_range() {
+        assert_eq!(TextSize::default().pixels(), 16.);
+        assert_eq!(TextSize::new(12).map(TextSize::pixels), Some(12.));
+        assert_eq!(TextSize::new(20).map(TextSize::pixels), Some(20.));
+        assert_eq!(TextSize::new(11), None);
+        assert_eq!(TextSize::new(21), None);
+        assert_eq!(TextSize::new(300), None);
+        let all: Vec<f32> = TextSize::all().map(TextSize::pixels).collect();
+        assert_eq!(all.first(), Some(&12.));
+        assert_eq!(all.last(), Some(&20.));
+        assert_eq!(all.len(), 9);
+    }
+
+    #[test]
+    fn missing_settings_take_their_defaults() {
+        assert_eq!(parse("{}"), Prefs::default());
+        assert_eq!(parse("not json"), Prefs::default());
+        assert_eq!(parse("[1, 2]"), Prefs::default());
+        let some = parse(r#"{"appearance": "dark", "chatWidth": "wide"}"#);
+        assert_eq!(
+            some,
+            Prefs {
+                appearance: Appearance::Dark,
+                chat_width: ChatWidth::Wide,
+                ..Prefs::default()
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_values_take_their_defaults() {
+        let prefs = parse(
+            r#"{"openFilesWith": "vim", "appearance": "sepia", "language": "fr",
+                "notifications": "yes", "chatWidth": "huge", "textSize": 40}"#,
+        );
+        assert_eq!(prefs, Prefs::default());
+        assert_eq!(parse(r#"{"textSize": 15.5}"#).text_size, TextSize::DEFAULT);
+        assert_eq!(parse(r#"{"textSize": -1}"#).text_size, TextSize::DEFAULT);
+        assert_eq!(parse(r#"{"textSize": "18"}"#).text_size, TextSize::DEFAULT);
+    }
+
+    #[test]
+    fn saving_keeps_fields_tern_does_not_know() {
+        let prefs = Prefs {
+            chat_width: ChatWidth::Full,
+            text_size: TextSize::new(18).unwrap(),
+            notifications: false,
+            ..Prefs::default()
+        };
+        let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), prefs);
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["future"], json!([1]));
+        assert_eq!(parse(&text), prefs);
+        // A file that is not an object is replaced.
+        assert_eq!(parse(&merged(Some("[]"), prefs)), prefs);
+        assert_eq!(parse(&merged(None, prefs)), prefs);
+    }
 }
