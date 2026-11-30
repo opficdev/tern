@@ -1,0 +1,25 @@
+{
+  "id": "a85ace2f-c8a3-493e-97a3-a13f18058df6",
+  "credential": "EWFTQ3P7U4CN",
+  "label": "tern",
+  "scopes": [
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "source-control:write",
+    "filesystem:read",
+    "filesystem:write",
+    "relay:read",
+    "access:read",
+    "access:write",
+    "relay:write"
+  ],
+  "expiresAt": "2026-11-30T15:52:25.676Z"
+}
+
