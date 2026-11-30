@@ -13,6 +13,7 @@ pub mod context;
 pub mod device;
 pub mod device_frame;
 pub mod diff;
+pub mod docker;
 pub mod drafts;
 pub mod file_links;
 pub mod file_picker;

@@ -1,0 +1,74 @@
+[
+    {
+        "Id": "4f1c2b3a9d8e7f60112233445566778899aabbccddeeff001122334455667788",
+        "Created": "2026-11-30T01:00:00.000000000Z",
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 4321,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-11-30T01:00:01.123456789Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "unhealthy",
+                "FailingStreak": 3,
+                "Log": []
+            }
+        },
+        "Name": "/tern-docker-check-sleeper-1",
+        "Config": {
+            "Image": "alpine:3.20",
+            "Labels": {
+                "com.docker.compose.project": "tern-docker-check",
+                "com.docker.compose.project.config_files": "/scratch/compose.yaml,/scratch/compose.override.yaml",
+                "com.docker.compose.project.environment_file": "/scratch/.env",
+                "com.docker.compose.project.working_dir": "/scratch",
+                "com.docker.compose.service": "sleeper"
+            }
+        },
+        "NetworkSettings": {
+            "Ports": {
+                "80/tcp": [
+                    { "HostIp": "0.0.0.0", "HostPort": "18080" },
+                    { "HostIp": "::", "HostPort": "18080" }
+                ],
+                "9000/tcp": null,
+                "53/udp": [
+                    { "HostIp": "127.0.0.1", "HostPort": "15353" }
+                ]
+            }
+        }
+    },
+    {
+        "Id": "9a8b7c6d5e4f00112233445566778899aabbccddeeff00112233445566778899",
+        "Created": "2026-11-30T00:00:00.000000000Z",
+        "State": {
+            "Status": "exited",
+            "Running": false,
+            "ExitCode": 137,
+            "StartedAt": "2026-11-30T00:00:01Z",
+            "FinishedAt": "2026-11-30T00:10:00Z"
+        },
+        "Name": "/loose",
+        "Config": {
+            "Image": "alpine:3.20",
+            "Labels": {}
+        },
+        "NetworkSettings": {
+            "Ports": {}
+        }
+    },
+    {
+        "Id": "created0",
+        "State": { "Status": "created", "ExitCode": 0, "StartedAt": "0001-01-01T00:00:00Z" },
+        "Name": "/fresh",
+        "Config": { "Image": "alpine:3.20", "Labels": null },
+        "NetworkSettings": { "Ports": null }
+    },
+    { "Id": "broken" }
+]

@@ -46,6 +46,20 @@ impl CommandOutput {
         output
     }
 
+    /// Output that keeps at most `max_units` UTF-16 units, dropping the
+    /// oldest past that.
+    pub fn with_limit(max_units: usize) -> Self {
+        Self {
+            screen: Screen::with_limit(max_units),
+            running: false,
+        }
+    }
+
+    /// Feeds one chunk of output as it arrives.
+    pub fn push(&mut self, text: &str) {
+        self.screen.feed(text);
+    }
+
     pub fn apply(&mut self, frame: &CommandOutputFrame) {
         if frame.kind == OutputFrameKind::Replace {
             self.screen = Screen::default();
@@ -62,6 +76,11 @@ impl CommandOutput {
 
     pub fn lines(&self) -> impl Iterator<Item = &Line> {
         self.screen.lines()
+    }
+
+    /// How many lines [`Self::lines`] gives.
+    pub fn line_count(&self) -> usize {
+        self.screen.line_count()
     }
 
     /// The output to draw.

@@ -153,6 +153,11 @@ impl Screen {
         self.settled.iter().chain(&self.lines)
     }
 
+    /// How many lines [`Self::lines`] gives.
+    pub(super) fn line_count(&self) -> usize {
+        self.settled.len() + self.lines.len()
+    }
+
     /// Applies one chunk of output.
     pub(super) fn feed(&mut self, chunk: &str) {
         let input = std::mem::take(&mut self.pending) + chunk;

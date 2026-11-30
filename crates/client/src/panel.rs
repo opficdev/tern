@@ -19,16 +19,19 @@ pub enum ToolTab {
     PullRequest,
     /// The device the thread has open.
     Device,
+    /// The containers of the Docker engine on this Mac.
+    Docker,
 }
 
 impl ToolTab {
     /// Every tool, in the order the panel starts with.
-    pub const ALL: [ToolTab; 5] = [
+    pub const ALL: [ToolTab; 6] = [
         ToolTab::Explorer,
         ToolTab::SourceControl,
         ToolTab::Changes,
         ToolTab::PullRequest,
         ToolTab::Device,
+        ToolTab::Docker,
     ];
 
     /// The name settings store.
@@ -39,6 +42,7 @@ impl ToolTab {
             ToolTab::Changes => "changes",
             ToolTab::PullRequest => "pull-request",
             ToolTab::Device => "device",
+            ToolTab::Docker => "docker",
         }
     }
 
@@ -457,7 +461,7 @@ mod tests {
         let mut layout = ToolLayout::default();
         layout.move_left(ToolTab::Explorer);
         assert_eq!(layout.order(), ToolTab::ALL);
-        layout.move_right(ToolTab::Device);
+        layout.move_right(ToolTab::Docker);
         assert_eq!(layout.order(), ToolTab::ALL);
         layout.move_right(ToolTab::Explorer);
         assert_eq!(
@@ -467,7 +471,8 @@ mod tests {
                 ToolTab::Explorer,
                 ToolTab::Changes,
                 ToolTab::PullRequest,
-                ToolTab::Device
+                ToolTab::Device,
+                ToolTab::Docker
             ]
         );
         layout.hide(ToolTab::Device);
@@ -488,7 +493,8 @@ mod tests {
                 ToolTab::Explorer,
                 ToolTab::SourceControl,
                 ToolTab::Changes,
-                ToolTab::PullRequest
+                ToolTab::PullRequest,
+                ToolTab::Docker
             ]
         );
         assert_eq!(layout.hidden().collect::<Vec<_>>(), [ToolTab::PullRequest]);
