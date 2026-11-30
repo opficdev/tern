@@ -45,6 +45,7 @@ gpui_kit::assets::icon_assets!(
         ShieldCheck,
         Smartphone,
         SquarePen,
+        SquareSlash,
         Trash,
         UnfoldHorizontal,
         UserCheck,

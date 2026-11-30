@@ -134,7 +134,13 @@ impl Workspace {
             // The file picker asked the server it opened for.
             Event::Entries { cwd, query, result } => {
                 if let Some(picker) = self.file_picker.upgrade() {
+                    let (cwd, query, result) = (cwd.clone(), query.clone(), result.clone());
                     picker.update(cx, |picker, cx| picker.receive(cwd, query, result, cx));
+                }
+                // The composer's `@` menu asked for the folder on screen.
+                if active && self.composer_folder().as_ref() == Some(&cwd) {
+                    self.thread_view
+                        .update(cx, |view, cx| view.receive_files(query, result, cx));
                 }
                 return;
             }

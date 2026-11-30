@@ -8,6 +8,7 @@ use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_client::context::{self, ContextUsage, Part};
 
+use super::composer_menu;
 use super::*;
 
 impl ThreadView {
@@ -316,6 +317,7 @@ impl ThreadView {
                 div().px_1p5().pt_1().child(
                     Textarea::new(&self.composer)
                         .appearance(false)
+                        .token(composer_menu::mention_chip)
                         .context_menu(move |menu, _, cx| {
                             let selected = !composer.read(cx).selected_range().is_empty();
                             menus::composer_menu(menu, selected, cx)
@@ -337,13 +339,16 @@ impl ThreadView {
                     .children(self.render_context_meter(cx))
                     .child(send),
             );
-        v_flex()
+        let menu = self.render_mention_menu(window, cx);
+        let card = div().relative().child(card).children(menu);
+        let column = v_flex()
             .flex_none()
             .gap_2()
             .px_4()
             .pt_2()
             .pb_4()
-            .capture_key_down(cx.listener(Self::suggestion_key))
+            .capture_key_down(cx.listener(Self::suggestion_key));
+        self.menu_keys(column, cx)
             .children(self.render_queued(cx))
             .children(
                 self.thread

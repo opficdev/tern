@@ -864,25 +864,35 @@ impl Workspace {
         open_picker(palette, Some(state), window, cx);
     }
 
+    /// The project of the thread or new thread on screen.
+    fn screen_project(&self) -> Option<&tern_protocol::shell::ProjectShell> {
+        let id = self
+            .selected_thread()
+            .map(|thread| &thread.project_id)
+            .or(self.draft.as_ref())?;
+        self.shell()
+            .projects
+            .iter()
+            .find(|project| &project.id == id)
+    }
+
+    /// The folder the thread on screen works in, or the project's folder of
+    /// the new thread, where the composer finds files to mention.
+    pub(super) fn composer_folder(&self) -> Option<String> {
+        self.thread_folder().or_else(|| {
+            self.screen_project()
+                .map(|project| project.workspace_root.clone())
+        })
+    }
+
     /// Opens the file picker on the folder the thread on screen works in, or
     /// the project of the new thread.
     pub(super) fn open_file_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = self.backend().cloned() else {
             return;
         };
-        let project = self
-            .selected_thread()
-            .map(|thread| &thread.project_id)
-            .or(self.draft.as_ref())
-            .and_then(|id| {
-                self.shell()
-                    .projects
-                    .iter()
-                    .find(|project| &project.id == id)
-            });
-        let cwd = self
-            .thread_folder()
-            .or_else(|| project.map(|project| project.workspace_root.clone()));
+        let project = self.screen_project();
+        let cwd = self.composer_folder();
         let target = cwd.map(|cwd| PickerTarget {
             name: project.map_or_else(|| cwd.clone(), |project| project.title.clone()),
             cwd,

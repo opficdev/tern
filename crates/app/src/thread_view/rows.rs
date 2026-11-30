@@ -488,7 +488,7 @@ pub(super) fn render_row(
                         .text_sm()
                         .line_height(relative(1.625))
                         .when(!text.is_empty(), |this| {
-                            this.child(div().whitespace_normal().child(text.clone()))
+                            this.child(div().whitespace_normal().child(user_text(text, cx)))
                         })
                         .when_some(attachments.clone(), |this, attachments| {
                             this.child(
@@ -921,4 +921,21 @@ fn styled_output(output: &CommandText, cx: &App) -> StyledText {
         cx,
     );
     StyledText::new(output.text.clone()).with_highlights(highlights)
+}
+
+/// The user's words as typed, with each file mention shown by its file's
+/// name on a chip-like fill, as upstream draws it.
+fn user_text(text: &SharedString, cx: &App) -> AnyElement {
+    let (shown, names) = tern_client::composer_menu::show_mentions(text);
+    if names.is_empty() {
+        return text.clone().into_any_element();
+    }
+    let style = HighlightStyle {
+        font_weight: Some(FontWeight::MEDIUM),
+        background_color: Some(cx.theme().input),
+        ..Default::default()
+    };
+    StyledText::new(shown)
+        .with_highlights(names.into_iter().map(|range| (range, style)))
+        .into_any_element()
 }

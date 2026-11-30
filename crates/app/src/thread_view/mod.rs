@@ -35,7 +35,10 @@ use crate::l10n::{self, t};
 use crate::look::{self, Lucide};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
+pub use composer_menu::{CatalogSource, CommandCatalog};
+
 mod composer;
+mod composer_menu;
 mod menus;
 mod queue;
 mod requests;
@@ -211,6 +214,10 @@ pub struct ThreadView {
     /// Draws the composer's mode and model controls, which the workspace
     /// keeps.
     composer_controls: Option<ComposerControls>,
+    /// Reads the provider's commands for the `/` menu.
+    command_catalog: Option<CatalogSource>,
+    /// The `@` and `/` menu over the composer.
+    mention_menu: composer_menu::MenuState,
     /// The right-click menu open over the conversation, where it opened.
     menu: Option<(
         Entity<gpui_kit::component::menu::PopupMenu>,
@@ -283,6 +290,9 @@ pub enum ThreadViewEvent {
     /// The changes of a turn, by its turn count, to show beside the
     /// conversation.
     ShowChanges(u64),
+    /// The files of the folder on screen that match a query, for the `@`
+    /// menu.
+    SearchFiles(String),
 }
 
 /// What opening a step asks of the server.
@@ -363,6 +373,8 @@ impl ThreadView {
             column: column_of(prefs::get(cx)),
             _prefs: prefs_changes,
             composer_controls: None,
+            command_catalog: None,
+            mention_menu: composer_menu::MenuState::default(),
             menu: None,
         }
     }
@@ -391,6 +403,7 @@ impl ThreadView {
     /// `project`.
     pub fn start_draft(&mut self, project: SharedString, cx: &mut Context<Self>) {
         self.open(None, cx);
+        self.reset_menu();
         self.draft = Some(project);
         self.move_draft(cx);
         cx.notify();
@@ -429,6 +442,7 @@ impl ThreadView {
         self.command_error = None;
         self.suggestion = None;
         self.dismissed_suggestion = None;
+        self.reset_menu();
         self.move_draft(cx);
         self.reset(cx);
     }
@@ -500,9 +514,11 @@ impl ThreadView {
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(text) = self.restore.take() {
-            self.composer
-                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+            self.composer.update(cx, |composer, cx| {
+                composer.set_value(composer_menu::with_mention_chips(text), window, cx)
+            });
         }
+        self.sync_menu(window, cx);
         self.prepare_questions(window, cx);
         let t = t(cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {

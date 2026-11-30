@@ -184,6 +184,29 @@ impl Workspace {
         Some(control.into_any_element())
     }
 
+    /// The commands and skills of the provider the composer sends to, for
+    /// its `/` menu.
+    pub(crate) fn command_catalog(&self) -> CommandCatalog {
+        let provider = self.settings_target().and_then(|target| {
+            let (selection, _, _) = self.current_settings(&target)?;
+            let instance = selection.0.get("instanceId")?.as_str()?.to_owned();
+            let config = self.servers.active()?.config.as_ref()?;
+            config
+                .providers
+                .iter()
+                .find(|provider| provider.instance_id == instance)
+        });
+        let Some(provider) = provider else {
+            return CommandCatalog::default();
+        };
+        let folder = self.composer_folder();
+        let catalog = tern_client::composer_menu::catalog(provider, folder.as_deref());
+        CommandCatalog {
+            commands: catalog.commands.to_vec(),
+            skills: catalog.skills.to_vec(),
+        }
+    }
+
     /// The model control in the composer: the model and its first choice (such as the reasoning effort) in muted text.
     /// It opens one menu with the models and the current model's options.
     pub(crate) fn render_model_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -49,7 +49,7 @@ use crate::file_panel::{self, FilePanel};
 use crate::l10n::{self, t};
 use crate::look::{self, Lucide};
 use crate::settings_page::{SettingsEvent, SettingsPage};
-use crate::thread_view::{ComposerParts, ThreadView, ThreadViewEvent};
+use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
     AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
     JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
@@ -260,6 +260,7 @@ impl Workspace {
         // The composer shows the mode and model controls, which the
         // workspace keeps.
         let workspace = cx.weak_entity();
+        let catalog_workspace = workspace.clone();
         thread_view.update(cx, |view, _| {
             view.set_composer_controls(std::rc::Rc::new(move |cx: &mut App| {
                 workspace
@@ -268,7 +269,13 @@ impl Workspace {
                         model: this.render_model_control(cx),
                     })
                     .unwrap_or_default()
-            }))
+            }));
+            view.set_command_catalog(std::rc::Rc::new(move |cx: &mut App| {
+                catalog_workspace
+                    .upgrade()
+                    .map(|workspace| workspace.read(cx).command_catalog())
+                    .unwrap_or_default()
+            }));
         });
         let git = git::DraftGit::new(window, cx);
         let focus_handle = cx.focus_handle();
@@ -315,6 +322,11 @@ impl Workspace {
             }
             ThreadViewEvent::ShowChanges(turn_count) => {
                 this.open_changes(Some(Scope::Turn(*turn_count)), cx)
+            }
+            ThreadViewEvent::SearchFiles(query) => {
+                if let (Some(backend), Some(cwd)) = (this.backend(), this.composer_folder()) {
+                    backend.search_entries(cwd, query.clone());
+                }
             }
         });
         let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));

@@ -295,6 +295,11 @@ pub struct Strings {
 
     // The conversation.
     pub composer_placeholder: &'static str,
+    /// What `/model` in the composer's command menu does.
+    pub model_command: &'static str,
+    /// What a provider's command does, when it does not say.
+    pub provider_command: &'static str,
+    pub no_matching_commands: &'static str,
     pub start_thread_in: fn(&str) -> String,
     pub thread_not_loaded: &'static str,
     pub no_messages_yet: &'static str,
@@ -942,6 +947,9 @@ pub static EN: Strings = Strings {
     select_a_thread: "Select a thread.",
 
     composer_placeholder: "Ask anything.",
+    model_command: "Switch the model for this thread",
+    provider_command: "Run the provider's command",
+    no_matching_commands: "No matching commands.",
     start_thread_in: |project| format!("Send a message to start a thread in {project}."),
     thread_not_loaded: "This thread could not be loaded.",
     no_messages_yet: "No messages yet.",
@@ -1689,6 +1697,9 @@ pub static KO: Strings = Strings {
     select_a_thread: "스레드를 선택하세요.",
 
     composer_placeholder: "무엇이든 물어보세요.",
+    model_command: "이 스레드의 모델 바꾸기",
+    provider_command: "에이전트 명령 실행",
+    no_matching_commands: "일치하는 명령이 없어요.",
     start_thread_in: |project| format!("메시지를 보내면 {project}에서 새 스레드가 시작돼요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",
     no_messages_yet: "아직 메시지가 없어요.",
