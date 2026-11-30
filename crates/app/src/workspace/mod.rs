@@ -1,5 +1,6 @@
 //! The main window: the thread list beside the selected thread.
 
+use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -20,6 +21,7 @@ use tern_client::modes;
 use tern_client::relocate::{self, Move};
 use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
+use tern_client::undo::{self, Undos};
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Locale, Shell, ThreadActivity, archive, command, is_settled, matches_query,
@@ -45,8 +47,8 @@ use crate::thread_view::{ThreadView, ThreadViewEvent};
 use crate::{
     FindThread, JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5,
     JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9, NewThread, NextThread,
-    PreviousThread, RegenerateTitle, SteerQueued, TogglePin, ToggleSettle, ToggleSidebar,
-    ToggleSuggestions,
+    PreviousThread, RegenerateTitle, SteerQueued, ToggleModePicker, ToggleModelPicker, TogglePin,
+    ToggleSettle, ToggleSidebar, ToggleSuggestions, UndoThreadAction,
 };
 use crate::{prefs, saved};
 
@@ -59,6 +61,9 @@ mod threads;
 mod title_bar;
 
 use dialogs::*;
+
+/// The workspace's key context, for shortcuts a focused field should win.
+pub const CONTEXT: &str = "Workspace";
 
 pub struct Workspace {
     shell: Shell,
@@ -94,6 +99,18 @@ pub struct Workspace {
     notice: Option<SharedString>,
     /// The title generations asked for and not yet ended.
     regenerating: Vec<(ThreadId, CommandId)>,
+    /// The thread actions that can still be undone.
+    undos: Undos,
+    /// Ends the undo notice a while after the latest action.
+    _undo_expiry: Option<Task<()>>,
+    /// The top bar's model and permissions pickers, which shortcuts open.
+    model_picker_focus: FocusHandle,
+    mode_picker_focus: FocusHandle,
+    /// The picker open now, if any.
+    open_picker: Option<Picker>,
+    /// Where focus was before a shortcut opened a picker, to go back to
+    /// once it closes.
+    focus_before_picker: Option<FocusHandle>,
     thread_view: Entity<ThreadView>,
     /// `None` when no server is configured.
     backend: Option<Backend>,
@@ -156,11 +173,7 @@ impl Workspace {
             }
         });
         let thread_view_events = cx.subscribe(&thread_view, |this, _, event, cx| match event {
-            ThreadViewEvent::Dispatch(command) => {
-                if let Some(backend) = &this.backend {
-                    backend.dispatch(command.clone());
-                }
-            }
+            ThreadViewEvent::Dispatch(command) => this.send(command.clone(), cx),
             ThreadViewEvent::Send(command, images) => {
                 if let Some(backend) = &this.backend {
                     backend.dispatch_with(command.clone(), images.clone());
@@ -194,6 +207,12 @@ impl Workspace {
             error: None,
             notice: None,
             regenerating: Vec::new(),
+            undos: Undos::default(),
+            _undo_expiry: None,
+            model_picker_focus: cx.focus_handle(),
+            mode_picker_focus: cx.focus_handle(),
+            open_picker: None,
+            focus_before_picker: None,
             focus_handle,
             search,
             _search_changes: search_changes,
@@ -286,6 +305,7 @@ impl Workspace {
         self._follow_backend = None;
         self.status = None;
         self.shell = Shell::default();
+        self.undos.clear();
         self.models.clear();
         self.archive = None;
         self.error = None;
@@ -480,6 +500,7 @@ impl Render for Workspace {
         });
         let title_bar = self.render_title_bar(cx);
         v_flex()
+            .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
             .on_action(cx.listener(|this, _: &PreviousThread, _, cx| this.step_thread(-1, cx)))
@@ -488,7 +509,7 @@ impl Render for Workspace {
                 this.sidebar_hidden = !this.sidebar_hidden;
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &TogglePin, _, _| this.toggle_pin()))
+            .on_action(cx.listener(|this, _: &TogglePin, _, cx| this.toggle_pin(cx)))
             .on_action(cx.listener(|this, _: &RegenerateTitle, _, cx| {
                 if let Some(thread) = this.selected.clone() {
                     this.regenerate_title(thread, cx);
@@ -507,6 +528,13 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ToggleSuggestions, _, cx| this.toggle_suggestions(cx)),
             )
+            .on_action(cx.listener(|this, _: &UndoThreadAction, _, cx| this.undo_thread_action(cx)))
+            .on_action(cx.listener(|this, _: &ToggleModelPicker, window, cx| {
+                this.toggle_picker(Picker::Model, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleModePicker, window, cx| {
+                this.toggle_picker(Picker::Mode, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SteerQueued, _, cx| {
                 this.thread_view.update(cx, |view, cx| view.steer_next(cx))
             }))
@@ -559,13 +587,21 @@ pub fn open_link(href: &str, cx: &mut App) {
 fn dispatch(workspace: &WeakEntity<Workspace>, command: Command, cx: &mut App) {
     // The workspace outlives its sidebar and dialogs.
     let _ = workspace.update(cx, |workspace, cx| {
-        if let Some(backend) = &workspace.backend {
+        if workspace.backend.is_some() {
             // The error shown is about an earlier command.
             workspace.error = None;
-            backend.dispatch(command);
+            workspace.send(command, cx);
             cx.notify();
         }
     });
+}
+
+/// A picker in the top bar that a shortcut opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picker {
+    Model,
+    /// The runtime mode, which upstream calls permissions.
+    Mode,
 }
 
 /// What the main view's pickers change.

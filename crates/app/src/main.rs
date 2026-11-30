@@ -59,6 +59,12 @@ gpui_kit::actions!(
         JumpToThread9,
         /// Sends the next queued message into the run under way.
         SteerQueued,
+        /// Undoes the latest settle, snooze, unpin or archive.
+        UndoThreadAction,
+        /// Opens the model picker of the thread on screen, or closes it.
+        ToggleModelPicker,
+        /// Opens the permissions picker of the thread on screen, or closes it.
+        ToggleModePicker,
         /// Turns the server's guesses at the next prompt on or off.
         ToggleSuggestions,
         /// Opens files named in the conversation in tern's viewer.
@@ -135,7 +141,11 @@ pub(crate) fn set_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new("tern").items([MenuItem::action(t.menu_quit, Quit)]),
         Menu::new(t.menu_file).items([MenuItem::action(t.menu_new_thread, NewThread)]),
-        Menu::new(t.menu_edit).items([MenuItem::action(t.menu_find_thread, FindThread)]),
+        Menu::new(t.menu_edit).items([
+            MenuItem::action(t.undo_thread_action, UndoThreadAction),
+            MenuItem::separator(),
+            MenuItem::action(t.menu_find_thread, FindThread),
+        ]),
         Menu::new(t.menu_view).items([
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
             MenuItem::separator(),
@@ -195,6 +205,9 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.regenerate_title, RegenerateTitle),
             MenuItem::action(t.send_next_queued, SteerQueued),
             MenuItem::separator(),
+            MenuItem::action(t.choose_model, ToggleModelPicker),
+            MenuItem::action(t.choose_permissions, ToggleModePicker),
+            MenuItem::separator(),
             MenuItem::Action {
                 name: t.suggest_next_prompt.into(),
                 action: Box::new(ToggleSuggestions),
@@ -231,6 +244,12 @@ fn main() {
                 KeyBinding::new("cmd-8", JumpToThread8, None),
                 KeyBinding::new("cmd-9", JumpToThread9, None),
                 KeyBinding::new("cmd-shift-enter", SteerQueued, None),
+                // A binding with no context counts as the deepest, so this one
+                // names the workspace's, and a text field's own cmd-z, bound
+                // deeper, keeps undoing typing there.
+                KeyBinding::new("cmd-z", UndoThreadAction, Some(workspace::CONTEXT)),
+                KeyBinding::new("cmd-shift-m", ToggleModelPicker, None),
+                KeyBinding::new("cmd-shift-a", ToggleModePicker, None),
             ]);
             cx.set_global(prefs::load());
             cx.set_global(l10n::SystemLocale(l10n::system_locale()));

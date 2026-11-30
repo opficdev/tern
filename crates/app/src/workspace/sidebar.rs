@@ -380,6 +380,24 @@ impl Workspace {
                                     .on_click(cx.listener(|this, _, _, cx| this.forget_server(cx))),
                             )
                         })
+                        .when_some(self.undos.notice(), |this, (action, count)| {
+                            this.child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .justify_between()
+                                    .child(div().min_w_0().child((t.undo_notice)(action, count)))
+                                    .child(
+                                        Button::new("undo-thread-action")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(t.undo_with_shortcut)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.undo_thread_action(cx)
+                                            })),
+                                    ),
+                            )
+                        })
                         .when_some(self.notice.clone(), |this, notice| {
                             this.child(div().text_color(cx.theme().muted_foreground).child(notice))
                                 .child(

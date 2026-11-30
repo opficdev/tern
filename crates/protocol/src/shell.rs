@@ -151,6 +151,12 @@ pub struct ThreadShell {
     /// When it was settled, if it is.
     #[serde(default)]
     pub settled_at: Option<String>,
+    /// When it last came back from Settled, which anchors it in the active list.
+    #[serde(default)]
+    pub unsettled_at: Option<String>,
+    /// Where it was moved by hand in the active list, if it was.
+    #[serde(default)]
+    pub active_order_key: Option<String>,
     /// When a snooze ends, if the thread is snoozed. A thread may wake before.
     #[serde(default)]
     pub snoozed_until: Option<String>,

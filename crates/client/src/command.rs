@@ -89,6 +89,14 @@ pub fn reorder_pin(thread: ThreadId, order_key: String) -> Command {
     }
 }
 
+pub fn reorder_active(thread: ThreadId, order_key: String) -> Command {
+    Command::ThreadActiveReorder {
+        command_id: new_id(),
+        thread_id: thread,
+        order_key,
+    }
+}
+
 pub fn unpin_thread(thread: ThreadId) -> Command {
     Command::ThreadUnpin {
         command_id: new_id(),
@@ -124,6 +132,18 @@ pub fn unsettle_thread(thread: ThreadId) -> Command {
         command_id: new_id(),
         thread_id: thread,
         reason: tern_protocol::command::UnsettleReason::User,
+        restore_unsettled_at: None,
+    }
+}
+
+/// Brings a settled thread back as undoing its settle does: at the active
+/// anchor `unsettled_at` it had, or none, instead of at the top.
+pub fn restore_unsettled(thread: ThreadId, unsettled_at: Option<String>) -> Command {
+    Command::ThreadUnsettle {
+        command_id: new_id(),
+        thread_id: thread,
+        reason: tern_protocol::command::UnsettleReason::User,
+        restore_unsettled_at: Some(unsettled_at),
     }
 }
 

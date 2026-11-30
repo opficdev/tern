@@ -73,6 +73,13 @@ pub enum Command {
         thread_id: ThreadId,
         order_key: String,
     },
+    /// Moves a thread to `order_key` in the active list.
+    #[serde(rename = "thread.active.reorder", rename_all = "camelCase")]
+    ThreadActiveReorder {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        order_key: String,
+    },
     #[serde(rename = "thread.unpin", rename_all = "camelCase")]
     ThreadUnpin {
         command_id: CommandId,
@@ -157,6 +164,10 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
         reason: UnsettleReason,
+        /// Undoing a settle puts back the active anchor it cleared, `None`
+        /// inside for none, instead of moving the thread to the top.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restore_unsettled_at: Option<Option<String>>,
     },
     /// Hides a thread until `snoozed_until`, or until it needs the user.
     #[serde(rename = "thread.snooze", rename_all = "camelCase")]

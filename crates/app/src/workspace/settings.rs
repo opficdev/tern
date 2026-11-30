@@ -134,6 +134,7 @@ impl Workspace {
             _ => Vec::new(),
         };
 
+        let opened = workspace.clone();
         let model_picker = {
             let (models, workspace, target) =
                 (self.models.clone(), workspace.clone(), target.clone());
@@ -142,6 +143,7 @@ impl Workspace {
                 .small()
                 .label(format!("{model_label} ▾"))
                 .disabled(models.is_empty())
+                .track_focus(&self.model_picker_focus)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     models.iter().fold(menu, |menu, choice| {
                         let (selection, workspace, target) =
@@ -158,6 +160,7 @@ impl Workspace {
                         )
                     })
                 })
+                .on_open_change(picker_opened(&opened, Picker::Model))
         };
         let mode_picker = {
             let (workspace, target, runtime) = (workspace.clone(), target.clone(), runtime.clone());
@@ -166,6 +169,7 @@ impl Workspace {
                 .small()
                 .label(format!("{} ▾", modes::runtime_mode_label(&runtime, locale)))
                 .disabled(settings.is_none())
+                .track_focus(&self.mode_picker_focus)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     runtime_modes.iter().fold(menu, |menu, mode| {
                         let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
@@ -181,6 +185,7 @@ impl Workspace {
                         )
                     })
                 })
+                .on_open_change(picker_opened(&opened, Picker::Mode))
         };
         let plan_toggle = plan_mode.then(|| {
             let (workspace, target) = (workspace.clone(), target.clone());
@@ -277,5 +282,36 @@ impl Workspace {
                 if on { button.primary() } else { button.ghost() }.into_any_element()
             }
         }
+    }
+}
+
+/// Keeps which picker is open, so its shortcut closes it again, and puts
+/// focus back where it was once a picker a shortcut opened closes.
+fn picker_opened(
+    workspace: &WeakEntity<Workspace>,
+    picker: Picker,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let workspace = workspace.clone();
+    move |open, window, cx| {
+        // The workspace outlives its pickers.
+        let _ = workspace.update(cx, |this, cx| {
+            if *open {
+                this.open_picker = Some(picker);
+                return;
+            }
+            if this.open_picker == Some(picker) {
+                this.open_picker = None;
+            }
+            // A shortcut left focus on the trigger; give it back.
+            let trigger = match picker {
+                Picker::Model => &this.model_picker_focus,
+                Picker::Mode => &this.mode_picker_focus,
+            };
+            if let Some(before) = this.focus_before_picker.take()
+                && trigger.is_focused(window)
+            {
+                before.focus(window, cx);
+            }
+        });
     }
 }

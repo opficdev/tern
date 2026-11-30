@@ -8,6 +8,7 @@ use gpui_kit::{App, Global};
 use tern_client::Locale;
 use tern_client::attachments::AttachError;
 use tern_client::pairing::PairingError;
+use tern_client::undo::Action;
 
 use crate::prefs::{self, Language};
 
@@ -71,6 +72,7 @@ pub struct Strings {
     pub menu_new_thread: &'static str,
     pub menu_edit: &'static str,
     pub menu_find_thread: &'static str,
+    pub undo_thread_action: &'static str,
     pub menu_view: &'static str,
     pub toggle_sidebar: &'static str,
     pub menu_appearance: &'static str,
@@ -92,6 +94,8 @@ pub struct Strings {
     pub settle_or_unsettle: &'static str,
     pub regenerate_title: &'static str,
     pub send_next_queued: &'static str,
+    pub choose_model: &'static str,
+    pub choose_permissions: &'static str,
     pub suggest_next_prompt: &'static str,
 
     // The top bar.
@@ -134,6 +138,9 @@ pub struct Strings {
     pub could_not_open: fn(&str, &str) -> String,
     pub title_kept: &'static str,
     pub title_failed: fn(Option<&str>) -> String,
+    /// What the undo notice says was done, to how many threads.
+    pub undo_notice: fn(Action, usize) -> String,
+    pub undo_with_shortcut: &'static str,
     pub no_model_to_start_with: &'static str,
     pub no_machine_to_reference: &'static str,
     pub device: &'static str,
@@ -250,6 +257,7 @@ pub static EN: Strings = Strings {
     menu_new_thread: "New Thread",
     menu_edit: "Edit",
     menu_find_thread: "Find Thread",
+    undo_thread_action: "Undo Thread Action",
     menu_view: "View",
     toggle_sidebar: "Toggle Sidebar",
     menu_appearance: "Appearance",
@@ -271,6 +279,8 @@ pub static EN: Strings = Strings {
     settle_or_unsettle: "Settle or Unsettle",
     regenerate_title: "Regenerate Title",
     send_next_queued: "Send Next Queued Message Now",
+    choose_model: "Choose Model",
+    choose_permissions: "Choose Permissions",
     suggest_next_prompt: "Suggest Next Prompt",
 
     new_thread_in: |project| format!("New thread in {project}"),
@@ -315,6 +325,17 @@ pub static EN: Strings = Strings {
             reason.unwrap_or("Title generation failed.")
         )
     },
+    undo_notice: |action, count| {
+        let done = match action {
+            Action::Settled => "Settled",
+            Action::Snoozed => "Snoozed",
+            Action::Unpinned => "Unpinned",
+            Action::Archived => "Archived",
+        };
+        let threads = if count == 1 { "thread" } else { "threads" };
+        format!("{done} {count} {threads}")
+    },
+    undo_with_shortcut: "⌘Z to undo",
     no_model_to_start_with: "no thread on this server names a model to start with yet",
     no_machine_to_reference: "This server did not say which machine it is, so the thread cannot be referenced from another project.",
     device: "Device",
@@ -428,6 +449,7 @@ pub static KO: Strings = Strings {
     menu_new_thread: "새 스레드",
     menu_edit: "편집",
     menu_find_thread: "스레드 찾기",
+    undo_thread_action: "스레드 작업 실행 취소",
     menu_view: "보기",
     toggle_sidebar: "사이드바 보기 전환",
     menu_appearance: "모양",
@@ -449,6 +471,8 @@ pub static KO: Strings = Strings {
     settle_or_unsettle: "완료 표시 또는 해제",
     regenerate_title: "제목 다시 만들기",
     send_next_queued: "대기 중인 다음 메시지 지금 보내기",
+    choose_model: "모델 선택",
+    choose_permissions: "권한 선택",
     suggest_next_prompt: "다음 프롬프트 제안",
 
     new_thread_in: |project| format!("{project}에 새 스레드"),
@@ -500,6 +524,16 @@ pub static KO: Strings = Strings {
         Some(reason) => format!("제목을 다시 만들지 못했어요: {reason}"),
         None => "제목을 다시 만들지 못했어요.".to_owned(),
     },
+    undo_notice: |action, count| {
+        let done = match action {
+            Action::Settled => "완료로 표시했어요",
+            Action::Snoozed => "미뤘어요",
+            Action::Unpinned => "고정 해제했어요",
+            Action::Archived => "보관했어요",
+        };
+        format!("스레드 {count}개를 {done}")
+    },
+    undo_with_shortcut: "⌘Z로 실행 취소",
     no_model_to_start_with: "이 서버에는 아직 시작할 모델을 정한 스레드가 없어요",
     no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알려 주지 않아서, 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
     device: "기기",

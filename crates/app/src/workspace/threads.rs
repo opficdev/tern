@@ -120,10 +120,8 @@ impl Workspace {
         };
         let id = thread.id.clone();
         if is_settled(thread) {
-            if let Some(backend) = &self.backend {
-                self.error = None;
-                backend.dispatch(command::unsettle_thread(id));
-            }
+            self.error = None;
+            self.send(command::unsettle_thread(id), cx);
         } else {
             self.settle(id, cx);
         }
@@ -132,11 +130,11 @@ impl Workspace {
     /// Settles `thread`. When it is on screen, opens the next thread still
     /// open, or a new thread in its project when there is none.
     pub(super) fn settle(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
+        if self.backend.is_none() {
             return;
-        };
+        }
         self.error = None;
-        backend.dispatch(command::settle_thread(thread.clone()));
+        self.send(command::settle_thread(thread.clone()), cx);
         if self.selected.as_ref() == Some(&thread) {
             let query = self.search.read(cx).value();
             let shown = self.shelves_shown(&query);
@@ -250,26 +248,100 @@ impl Workspace {
     }
 
     /// Pins the thread on screen, or unpins it.
-    pub(super) fn toggle_pin(&self) {
-        let (Some(thread), Some(backend)) = (self.selected_thread(), &self.backend) else {
+    pub(super) fn toggle_pin(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.selected_thread() else {
             return;
         };
         let id = thread.id.clone();
-        backend.dispatch(if thread.pinned_at.is_some() {
+        let command = if thread.pinned_at.is_some() {
             command::unpin_thread(id)
         } else {
             command::pin_thread(id, pin_order::top_key(&self.shell))
-        });
+        };
+        self.send(command, cx);
+    }
+
+    /// Sends `command`, noting it first for undo.
+    pub(super) fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        let joined = self
+            .undos
+            .record(&command, &self.shell, self.selected.as_ref());
+        backend.dispatch(command);
+        if joined {
+            self._undo_expiry = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(undo::NOTICE_FOR).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.undos.clear();
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Undoes the latest thread actions the notice names.
+    pub(super) fn undo_thread_action(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        let Some(undo) = self.undos.take(&self.shell, Timestamp::now()) else {
+            return;
+        };
+        self.error = None;
+        for command in undo.commands {
+            backend.dispatch(command);
+        }
+        if undo.reopen.is_some() {
+            // It opens once the shell lists it again.
+            self.launched = undo.reopen;
+            self.open_launched(cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens a picker of the thread or new thread on screen, or closes it
+    /// when it is open.
+    pub(super) fn toggle_picker(
+        &mut self,
+        picker: Picker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open_picker == Some(picker) {
+            // Focus is in its menu, which Escape closes.
+            window.dispatch_action(Box::new(Cancel), cx);
+            return;
+        }
+        let target = match (self.draft.clone(), self.selected.clone()) {
+            (Some(project), _) => Target::Draft(project),
+            (None, Some(thread)) => Target::Thread(thread),
+            (None, None) => return,
+        };
+        let enabled = match picker {
+            Picker::Model => !self.models.is_empty(),
+            Picker::Mode => self.current_settings(&target).is_some(),
+        };
+        if !enabled {
+            return;
+        }
+        let trigger = match picker {
+            Picker::Model => &self.model_picker_focus,
+            Picker::Mode => &self.mode_picker_focus,
+        };
+        // The picker's popover opens on Confirm from its trigger, as on Enter.
+        self.focus_before_picker = window.focused(cx);
+        trigger.focus(window, cx);
+        window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
     }
 
     /// Moves pinned `thread` one place up or down the pinned list.
     pub(super) fn move_pin(&mut self, thread: &ThreadId, up: bool, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else {
-            return;
-        };
         self.error = None;
         for (id, key) in pin_order::move_in(&self.shell, thread, up, Timestamp::now()) {
-            backend.dispatch(command::reorder_pin(id, key));
+            self.send(command::reorder_pin(id, key), cx);
         }
         cx.notify();
     }

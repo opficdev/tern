@@ -28,6 +28,7 @@ mod thread;
 pub mod timeline;
 pub mod timestamps;
 pub mod title;
+pub mod undo;
 pub mod visits;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
