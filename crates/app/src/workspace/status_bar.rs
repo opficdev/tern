@@ -66,10 +66,11 @@ impl Workspace {
         let theme = cx.theme();
         let bar = h_flex()
             .id("status-bar")
+            // Orca's: 24px, its items 11px text, a little room between.
             .h(px(24.))
             .flex_shrink_0()
             .px_2()
-            .gap_1()
+            .gap_3()
             .overflow_hidden()
             .border_t_1()
             .border_color(theme.border)
@@ -374,8 +375,14 @@ fn bar_item(
     };
     let mut children = vec![icon.into_any_element()];
     children.extend(beside.map(muted));
-    children.push(meter(headline.used_percent, px(30.), cx).into_any_element());
-    children.push(percent_text(headline.used_percent, cx).into_any_element());
+    children.push(meter(headline.used_percent, px(28.), cx).into_any_element());
+    // The bar's text is 11px, as Orca's, smaller than the card's.
+    children.push(
+        percent_text(headline.used_percent, cx)
+            .w(px(30.))
+            .text_size(px(11.))
+            .into_any_element(),
+    );
     children
 }
 

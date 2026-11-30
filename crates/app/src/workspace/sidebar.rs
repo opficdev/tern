@@ -489,7 +489,7 @@ impl Workspace {
         let settled_open = self.shelves.settled;
         let has_pull_request = self.thread_pull_request().is_some();
         let icon = |id: &'static str, icon: Icon, tooltip: &'static str| {
-            Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
+            look::icon_button(id, icon, tooltip)
         };
         let notes = v_flex()
             .w_full()
@@ -498,45 +498,52 @@ impl Workspace {
             .px_2()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .when(self.servers.len() < 2, |this| {
-                this.child(self.status_text(cx))
-            })
-            .when(!self.servers.is_empty(), |this| {
+            // The connection, with a dot in its color, and the server
+            // buttons on one line. With more servers, each server's row says
+            // how it is, so the line keeps only the buttons.
+            .child({
+                let workspace = cx.weak_entity();
                 let active = self
                     .server_names()
                     .into_iter()
                     .find(|(key, _)| self.servers.is_active(key));
-                let workspace = cx.weak_entity();
-                this.child(
-                    h_flex()
-                        .gap_1()
-                        .child(
-                            Button::new("add-server")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Plus)
-                                .tooltip(t.add_server)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.add_server(window, cx)),
-                                ),
+                let lone = self.servers.len() < 2;
+                h_flex()
+                    .w_full()
+                    .min_h(px(24.))
+                    .gap_1p5()
+                    .when(lone, |this| {
+                        this.children(
+                            self.servers
+                                .active()
+                                .map(|server| dot(status_color(server, cx)).into_any_element()),
+                        )
+                        .child(div().min_w_0().truncate().child(self.status_text(cx)))
+                    })
+                    .child(div().flex_1())
+                    .when(!self.servers.is_empty(), |this| {
+                        this.child(
+                            look::icon_button("add-server", IconName::Plus, t.add_server).on_click(
+                                cx.listener(|this, _, window, cx| this.add_server(window, cx)),
+                            ),
                         )
                         .children(active.map(|(key, name)| {
-                            Button::new("remove-server")
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::empty().path("icons/server-off.svg"))
-                                .tooltip(t.remove_server)
-                                .on_click(move |_, window, cx| {
-                                    remove_server_dialog(
-                                        key.clone(),
-                                        name.clone().into(),
-                                        workspace.clone(),
-                                        window,
-                                        cx,
-                                    )
-                                })
-                        })),
-                )
+                            look::icon_button(
+                                "remove-server",
+                                Icon::empty().path("icons/server-off.svg"),
+                                t.remove_server,
+                            )
+                            .on_click(move |_, window, cx| {
+                                remove_server_dialog(
+                                    key.clone(),
+                                    name.clone().into(),
+                                    workspace.clone(),
+                                    window,
+                                    cx,
+                                )
+                            })
+                        }))
+                    })
             })
             .when_some(self.undos.notice(), |this, (action, count)| {
                 this.child(
