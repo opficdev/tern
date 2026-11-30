@@ -30,6 +30,9 @@ pub struct Prefs {
     pub panel_width: PanelWidth,
     /// The order of the panel's tools, and which the user hid.
     pub panel_tools: ToolLayout,
+    /// Whether the bar along the bottom of the window shows, with the
+    /// providers' usage limits.
+    pub status_bar: bool,
 }
 
 impl Default for Prefs {
@@ -44,6 +47,7 @@ impl Default for Prefs {
             text_size: TextSize::default(),
             panel_width: PanelWidth::default(),
             panel_tools: ToolLayout::default(),
+            status_bar: true,
         }
     }
 }
@@ -268,6 +272,10 @@ fn parse(text: &str) -> Prefs {
             strings(value.get("panelToolOrder")),
             strings(value.get("panelToolsHidden")),
         ),
+        status_bar: value
+            .get("statusBar")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
     }
 }
 
@@ -320,6 +328,7 @@ fn merged(existing: Option<&str>, prefs: Prefs) -> String {
                     .collect::<Vec<_>>()
             ),
         ),
+        ("statusBar", json!(prefs.status_bar)),
     ];
     for (name, value) in fields {
         object.insert(name.to_owned(), value);
@@ -353,6 +362,11 @@ pub fn set_language(choice: Language, cx: &mut App) {
 /// Turns notifications on or off, and keeps it for the next launch.
 pub fn set_notifications(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.notifications = on);
+}
+
+/// Shows or hides the status bar, and keeps it for the next launch.
+pub fn set_status_bar(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.status_bar = on);
 }
 
 /// Sets how wide the conversation grows, and keeps it for the next launch.
@@ -471,7 +485,7 @@ mod tests {
         let prefs = parse(
             r#"{"openFilesWith": "vim", "appearance": "sepia", "language": "fr",
                 "notifications": "yes", "chatWidth": "huge", "textSize": 40,
-                "panelWidth": 20}"#,
+                "panelWidth": 20, "statusBar": "no"}"#,
         );
         assert_eq!(prefs, Prefs::default());
         assert_eq!(parse(r#"{"textSize": 15.5}"#).text_size, TextSize::DEFAULT);
@@ -487,6 +501,7 @@ mod tests {
             notifications: false,
             panel_width: PanelWidth::clamped(640.),
             panel_tools: ToolLayout::from_keys(["device"], ["explorer"]),
+            status_bar: false,
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), prefs);

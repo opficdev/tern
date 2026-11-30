@@ -25,7 +25,8 @@ use tern_protocol::search::{
     SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
 };
 use tern_protocol::server::{
-    GET_CONFIG, ServerConfig, ServerSettings, SettingsPatch, UPDATE_SETTINGS, UpdateSettingsInput,
+    ConfigStreamEvent, SUBSCRIBE_SERVER_CONFIG, ServerConfig, ServerProvider, ServerSettings,
+    SettingsPatch, UPDATE_SETTINGS, UpdateSettingsInput,
 };
 use tern_protocol::shell::{
     ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
@@ -37,6 +38,10 @@ use tern_protocol::thread::{
     SUBSCRIBE_PROMPT_SUGGESTION, SUBSCRIBE_THREAD, SubscribeCommandOutputInput,
     SubscribePromptSuggestionInput, SubscribeThreadInput, THREAD_HISTORY_PATH, ThreadHistoryPage,
     ThreadStreamItem, TurnItem,
+};
+use tern_protocol::usage_limits::{
+    CONSUME_RESET_CREDIT, ConsumeResetCreditInput, ConsumeResetCreditResult, REFRESH_PROVIDERS,
+    RefreshProvidersInput,
 };
 use tokio::sync::mpsc;
 
@@ -72,8 +77,16 @@ pub enum Event {
     CommandFailed(String),
     /// The server started this thread.
     Launched(ThreadId),
-    /// What the server can run, read once per connection.
+    /// What the server can run, sent first on each connection.
     Config(ServerConfig),
+    /// The server's providers, as it checked them again, with their usage
+    /// limits.
+    Providers(Vec<ServerProvider>),
+    /// A refresh of the usage limits ended, or why it failed. The limits
+    /// themselves arrive as [`Event::Providers`].
+    LimitsRefreshed(Result<(), String>),
+    /// What redeeming a reset credit did, or why it failed.
+    ResetCreditUsed(Result<ConsumeResetCreditResult, String>),
     /// The server's settings after tern changed them.
     Settings(ServerSettings),
     /// The provider's guess at the next prompt for a thread, or `None` when
@@ -130,7 +143,9 @@ enum Request {
     SearchThreads(String),
     WatchDevice(Option<String>),
     DeviceInput(Vec<u8>),
-    UpdateSettings(SettingsPatch),
+    UpdateSettings(UpdateSettingsInput),
+    RefreshLimits,
+    ConsumeResetCredit(ConsumeResetCreditInput),
     ReadFile {
         cwd: String,
         path: String,
@@ -205,7 +220,37 @@ impl Backend {
     /// Changes the server's settings. The result arrives as
     /// [`Event::Settings`], and a failure as [`Event::CommandFailed`].
     pub fn update_settings(&self, patch: SettingsPatch) {
-        let _ = self.requests.send(Request::UpdateSettings(patch));
+        let input = UpdateSettingsInput::patch(patch);
+        let _ = self.requests.send(Request::UpdateSettings(input));
+    }
+
+    /// Lets the server read a provider's sign-in to show its usage limits.
+    /// The settings arrive as [`Event::Settings`], and a failure as
+    /// [`Event::CommandFailed`].
+    pub fn allow_usage_access(
+        &self,
+        instance: &str,
+        driver: &str,
+        saved: Option<&serde_json::Value>,
+    ) {
+        let input = UpdateSettingsInput::allow_usage_access(instance, driver, saved);
+        let _ = self.requests.send(Request::UpdateSettings(input));
+    }
+
+    /// Asks the server to read every provider's usage limits again. The end
+    /// arrives as [`Event::LimitsRefreshed`].
+    pub fn refresh_limits(&self) {
+        let _ = self.requests.send(Request::RefreshLimits);
+    }
+
+    /// Redeems a banked reset of a provider's limits. What it did arrives as
+    /// [`Event::ResetCreditUsed`].
+    pub fn consume_reset_credit(&self, instance_id: String, credit_id: Option<String>) {
+        let input = ConsumeResetCreditInput {
+            instance_id,
+            credit_id,
+        };
+        let _ = self.requests.send(Request::ConsumeResetCredit(input));
     }
 
     /// Reads a file from the server. It arrives as [`Event::FileRead`].
@@ -325,21 +370,11 @@ async fn session(
     let mut device_states = connection
         .subscribe::<DeviceServiceState>(SUBSCRIBE_DEVICE_STATE, serde_json::json!({}))
         .ok();
-    {
-        // Beside the streams: the config is large and nothing waits on it.
-        let (connection, events) = (connection.clone(), events.clone());
-        tokio::spawn(async move {
-            match connection
-                .call::<ServerConfig>(GET_CONFIG, serde_json::json!({}))
-                .await
-            {
-                Ok(config) => {
-                    let _ = events.send(Event::Config(config));
-                }
-                Err(error) => eprintln!("could not read the server config: {error}"),
-            }
-        });
-    }
+    // The config comes first, then each change to the providers and their
+    // usage limits.
+    let mut config = connection
+        .subscribe::<ConfigStreamEvent>(SUBSCRIBE_SERVER_CONFIG, serde_json::json!({}))
+        .ok();
 
     loop {
         tokio::select! {
@@ -382,6 +417,24 @@ async fn session(
                 }
                 // A server without devices refuses the stream; nothing else depends on it.
                 Err(_) => device_states = None,
+            },
+            Some(event) = next_config(&mut config) => match event {
+                Ok(ConfigStreamEvent::Snapshot { config }) => {
+                    let _ = events.send(Event::Config(*config));
+                }
+                Ok(ConfigStreamEvent::ProviderStatuses { payload }) => {
+                    let _ = events.send(Event::Providers(payload.providers));
+                }
+                Ok(ConfigStreamEvent::SettingsUpdated { payload }) => {
+                    let _ = events.send(Event::Settings(payload.settings));
+                }
+                Ok(ConfigStreamEvent::Other) => {}
+                Err(RpcError::Decode(error)) => eprintln!("skipped a config item: {error}"),
+                // The rest of the session does not depend on it.
+                Err(error) => {
+                    eprintln!("the config stream ended: {error}");
+                    config = None;
+                }
             },
             Some(request) = requests.recv() => match request {
                 Request::WatchDevice(id) => device.watch(endpoint, id, events),
@@ -454,12 +507,35 @@ async fn session(
                         let _ = events.send(Event::FileRead { path, line, result });
                     });
                 }
-                Request::UpdateSettings(patch) => {
+                Request::RefreshLimits => {
                     let connection = connection.clone();
                     let events = events.clone();
                     tokio::spawn(async move {
                         let result = connection
-                            .call::<ServerSettings>(UPDATE_SETTINGS, UpdateSettingsInput { patch })
+                            .call::<serde_json::Value>(REFRESH_PROVIDERS, RefreshProvidersInput::limits())
+                            .await
+                            .map(drop)
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::LimitsRefreshed(result));
+                    });
+                }
+                Request::ConsumeResetCredit(input) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<ConsumeResetCreditResult>(CONSUME_RESET_CREDIT, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = events.send(Event::ResetCreditUsed(result));
+                    });
+                }
+                Request::UpdateSettings(input) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<ServerSettings>(UPDATE_SETTINGS, input)
                             .await;
                         let event = match result {
                             Ok(settings) => Event::Settings(settings),
@@ -759,6 +835,20 @@ fn follow_suggestions(
             let _ = events.send(Event::PromptSuggestion(thread.clone(), suggestion));
         }
     })))
+}
+
+/// The next item of the config stream, or forever none when there is none.
+async fn next_config(
+    config: &mut Option<Subscription<ConfigStreamEvent>>,
+) -> Option<Result<ConfigStreamEvent, RpcError>> {
+    if let Some(stream) = config {
+        if let Some(item) = stream.next().await {
+            return Some(item);
+        }
+        // An ended stream answers no more; wait on the others.
+        *config = None;
+    }
+    std::future::pending().await
 }
 
 /// The next device state, or forever none when there is no stream.

@@ -66,6 +66,7 @@ mod menus;
 mod right_panel;
 mod settings;
 mod sidebar;
+mod status_bar;
 mod threads;
 mod title_bar;
 
@@ -157,6 +158,8 @@ pub struct Workspace {
     thread_view: Entity<ThreadView>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
+    /// Whether the active server is reading its usage limits again.
+    limits_refreshing: bool,
     /// The settings, while they show in place of the sidebar and the thread.
     settings: Option<(Entity<SettingsPage>, Subscription)>,
     /// Where focus was before the settings opened, to go back to.
@@ -214,7 +217,9 @@ impl Workspace {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
-            this.relocalize(window, cx)
+            this.relocalize(window, cx);
+            // Such as the status bar turned on or off.
+            cx.notify();
         });
         let search_changes = cx.subscribe(&search, |this, _, event, cx| {
             if let InputEvent::Change = event {
@@ -288,6 +293,7 @@ impl Workspace {
             draft_overrides: new_thread::Overrides::default(),
             thread_view,
             sidebar_hidden: false,
+            limits_refreshing: false,
             settings: None,
             focus_before_settings: None,
             shelves: Shelves::default(),
@@ -478,6 +484,7 @@ impl Workspace {
         self.message_search = None;
         self._search_wait = None;
         self.close_files();
+        self.limits_refreshing = false;
         self.thread_view.update(cx, ThreadView::reset);
     }
 
@@ -490,20 +497,15 @@ impl Workspace {
 
     /// Takes in what the active server can run.
     fn apply_config(&mut self, cx: &mut Context<Self>) {
-        let config = self
+        let settings = self
             .servers
             .active()
-            .and_then(|server| server.config.clone());
-        match config {
-            Some(config) => {
-                self.models = models::choices(&config);
-                self.no_rewind = config
-                    .providers
-                    .iter()
-                    .filter(|provider| provider.supports_conversation_rollback == Some(false))
-                    .map(|provider| provider.instance_id.clone())
-                    .collect();
-                self.show_settings(config.settings, cx);
+            .and_then(|server| server.config.as_ref())
+            .map(|config| config.settings.clone());
+        match settings {
+            Some(settings) => {
+                self.apply_providers(cx);
+                self.show_settings(settings, cx);
             }
             None => {
                 self.models.clear();
@@ -512,6 +514,26 @@ impl Workspace {
                 crate::set_menus(cx);
             }
         }
+        self.sync_rewind(cx);
+    }
+
+    /// Takes in the active server's providers: the models they offer and
+    /// whether they can rewind.
+    fn apply_providers(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = self
+            .servers
+            .active()
+            .and_then(|server| server.config.as_ref())
+        else {
+            return;
+        };
+        self.models = models::choices(config);
+        self.no_rewind = config
+            .providers
+            .iter()
+            .filter(|provider| provider.supports_conversation_rollback == Some(false))
+            .map(|provider| provider.instance_id.clone())
+            .collect();
         self.sync_rewind(cx);
     }
 
@@ -782,6 +804,7 @@ impl Render for Workspace {
             None => self.render_right_panel(window, cx),
         };
         let title_bar = self.render_title_bar(cx);
+        let status_bar = self.render_status_bar(cx);
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -877,6 +900,8 @@ impl Render for Workspace {
                         ),
                 ),
             })
+            // Under the workspace only: the settings page has none, as in Orca.
+            .when(self.settings.is_none(), |this| this.children(status_bar))
     }
 }
 

@@ -5,8 +5,41 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::usage_limits::{self, UsageLimits};
+
 /// Returns a [`ServerConfig`].
 pub const GET_CONFIG: &str = "server.getConfig";
+
+/// Streams [`ConfigStreamEvent`]s, starting with the whole config.
+pub const SUBSCRIBE_SERVER_CONFIG: &str = "subscribeServerConfig";
+
+/// One item of the config stream. Kinds tern does not read are skipped.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ConfigStreamEvent {
+    Snapshot {
+        config: Box<ServerConfig>,
+    },
+    /// Every provider, as the server checked them again.
+    ProviderStatuses {
+        payload: ProvidersPayload,
+    },
+    SettingsUpdated {
+        payload: SettingsPayload,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProvidersPayload {
+    pub providers: Vec<ServerProvider>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SettingsPayload {
+    pub settings: ServerSettings,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ServerConfig {
@@ -37,6 +70,10 @@ pub struct ServerSettings {
     /// each turn.
     #[serde(default)]
     pub prompt_suggestions_enabled: bool,
+    /// Each provider instance's saved settings, by instance id, kept whole
+    /// so a change to one field can send the rest back as they were.
+    #[serde(default)]
+    pub provider_instances: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Takes an [`UpdateSettingsInput`] and returns the [`ServerSettings`] after
@@ -44,8 +81,43 @@ pub struct ServerSettings {
 pub const UPDATE_SETTINGS: &str = "server.updateSettings";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateSettingsInput {
     pub patch: SettingsPatch,
+    /// Replaces one provider instance's saved settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_instance_mutation: Option<serde_json::Value>,
+}
+
+impl UpdateSettingsInput {
+    pub fn patch(patch: SettingsPatch) -> Self {
+        Self {
+            patch,
+            provider_instance_mutation: None,
+        }
+    }
+
+    /// Lets the server read `instance`'s sign-in and usage files to show its
+    /// limits, keeping the rest of its saved settings as `saved` holds them.
+    pub fn allow_usage_access(
+        instance: &str,
+        driver: &str,
+        saved: Option<&serde_json::Value>,
+    ) -> Self {
+        let mut config = match saved {
+            Some(serde_json::Value::Object(config)) => config.clone(),
+            _ => serde_json::Map::from_iter([("driver".to_owned(), driver.into())]),
+        };
+        config.insert("usageAccess".to_owned(), "allowed".into());
+        Self {
+            patch: SettingsPatch::default(),
+            provider_instance_mutation: Some(serde_json::json!({
+                "operation": "upsert",
+                "instanceId": instance,
+                "instance": config,
+            })),
+        }
+    }
 }
 
 /// The settings to change. A field left `None` stays as it is.
@@ -61,11 +133,22 @@ pub struct SettingsPatch {
 #[serde(rename_all = "camelCase")]
 pub struct ServerProvider {
     pub instance_id: String,
+    /// The kind of provider, such as `claudeAgent` or `codex`.
+    #[serde(default)]
+    pub driver: Option<String>,
     #[serde(default)]
     pub display_name: Option<String>,
     pub enabled: bool,
     pub installed: bool,
     pub status: ProviderStatus,
+    #[serde(default)]
+    pub auth: Option<ProviderAuth>,
+    /// `Some("unavailable")` when the provider cannot run here at all.
+    #[serde(default)]
+    pub availability: Option<String>,
+    /// How much of its plan is used, for providers that report it.
+    #[serde(default, deserialize_with = "usage_limits::lenient")]
+    pub usage_limits: Option<UsageLimits>,
     pub models: Vec<ProviderModel>,
     /// The runtime modes the provider can run in. `None` or empty means all.
     #[serde(default)]
@@ -76,6 +159,20 @@ pub struct ServerProvider {
     /// `Some(false)` when the provider cannot rewind a conversation.
     #[serde(default)]
     pub supports_conversation_rollback: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProviderAuth {
+    pub status: AuthStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthStatus {
+    Authenticated,
+    Unauthenticated,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

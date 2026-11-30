@@ -1,0 +1,561 @@
+//! Provider usage limits as the status bar shows them: which providers get an
+//! item, in what order their windows go, when one warns, and the times beside
+//! them.
+//!
+//! The rules follow `upstream/packages/shared/src/usageLimits.ts` and
+//! `usageLimitsCopy.ts`, in English and Korean.
+
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+use tern_protocol::server::{AuthStatus, ServerProvider};
+use tern_protocol::usage_limits::{UnavailableReason, UsageLimits, UsageWindow, WindowKind};
+
+use crate::{Locale, timestamps};
+
+/// The share of a window used at which it turns to the warning color.
+pub const WARNING_PERCENT: f64 = 90.;
+
+const MINUTE: i64 = 60;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+/// A provider the status bar has an item for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderLimits<'a> {
+    pub instance_id: &'a str,
+    pub driver: Option<&'a str>,
+    pub name: &'a str,
+    pub state: LimitsState<'a>,
+    /// The whole report, when the provider sent one.
+    pub limits: Option<&'a UsageLimits>,
+}
+
+/// What a provider's item says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LimitsState<'a> {
+    /// The provider is not signed in, so it has no limits to read.
+    SignedOut,
+    /// The server may not read the provider's sign-in yet.
+    NeedsAccess,
+    /// The limits could not be read, with the provider's reason if it gave one.
+    Unavailable(Option<&'a str>),
+    /// The provider reported no windows.
+    Empty,
+    /// Its windows, in the order they show.
+    Windows(Vec<&'a UsageWindow>),
+}
+
+/// The providers that get an item, in the server's order: those that can run
+/// here and either reported limits or are signed out. An account without
+/// limits, such as one on an API key, gets none unless it has a usage page of
+/// its own to link to.
+pub fn providers(providers: &[ServerProvider]) -> Vec<ProviderLimits<'_>> {
+    providers
+        .iter()
+        .filter(|provider| {
+            provider.enabled
+                && provider.installed
+                && provider.availability.as_deref() != Some("unavailable")
+        })
+        .filter_map(|provider| {
+            let signed_out = provider
+                .auth
+                .as_ref()
+                .is_some_and(|auth| auth.status == AuthStatus::Unauthenticated);
+            let limits = provider.usage_limits.as_ref();
+            let state = if signed_out {
+                LimitsState::SignedOut
+            } else {
+                state(limits?)?
+            };
+            Some(ProviderLimits {
+                instance_id: &provider.instance_id,
+                driver: provider.driver.as_deref(),
+                name: provider
+                    .display_name
+                    .as_deref()
+                    .unwrap_or(&provider.instance_id),
+                state,
+                limits,
+            })
+        })
+        .collect()
+}
+
+/// What `limits` say, or `None` for an account that has none to show.
+fn state(limits: &UsageLimits) -> Option<LimitsState<'_>> {
+    if limits.needs_usage_access == Some(true) {
+        return Some(LimitsState::NeedsAccess);
+    }
+    if let Some(unavailable) = &limits.unavailable {
+        if unavailable.reason == UnavailableReason::Unsupported && limits.external_usage.is_none() {
+            return None;
+        }
+        // A failed check keeps the last windows it read; those still show.
+        if limits.windows.is_empty() || unavailable.reason == UnavailableReason::Unsupported {
+            return Some(LimitsState::Unavailable(unavailable.message.as_deref()));
+        }
+    }
+    if limits.windows.is_empty() {
+        return Some(LimitsState::Empty);
+    }
+    Some(LimitsState::Windows(ordered(&limits.windows)))
+}
+
+/// `windows` in the order they show: the provider-wide ones first, session,
+/// weekly, monthly, then any other, and after them those for some models
+/// only, in the same order. Windows alike keep the server's order.
+pub fn ordered(windows: &[UsageWindow]) -> Vec<&UsageWindow> {
+    let mut ordered: Vec<&UsageWindow> = windows.iter().collect();
+    ordered.sort_by_key(|window| (scope(window).is_some(), kind_rank(window.kind)));
+    ordered
+}
+
+fn kind_rank(kind: WindowKind) -> u8 {
+    match kind {
+        WindowKind::Session => 0,
+        WindowKind::Weekly => 1,
+        WindowKind::Monthly => 2,
+        WindowKind::Other => 3,
+    }
+}
+
+/// The models a window is for, when not all of them: the part of its label
+/// after " · ", as Claude names its Fable allowance "Weekly · Fable", else the
+/// model ids it lists.
+pub fn scope(window: &UsageWindow) -> Option<String> {
+    if let Some((_, scope)) = window.label.split_once(" · ") {
+        return Some(scope.trim().to_owned());
+    }
+    match &window.model_ids {
+        Some(models) if !models.is_empty() => Some(models.join(", ")),
+        _ => None,
+    }
+}
+
+/// Whether a window used this much warns.
+pub fn is_warning(used_percent: f64) -> bool {
+    used_percent >= WARNING_PERCENT
+}
+
+/// The share used as a whole percent from 0 to 100.
+pub fn percent(used_percent: f64) -> u8 {
+    if used_percent.is_nan() {
+        return 0;
+    }
+    // Clamped first, so the cast cannot overflow.
+    used_percent.clamp(0., 100.).round() as u8
+}
+
+fn kind_name(kind: WindowKind, locale: Locale) -> Option<&'static str> {
+    Some(match (kind, locale) {
+        (WindowKind::Session, Locale::English) => "Session",
+        (WindowKind::Session, Locale::Korean) => "세션",
+        (WindowKind::Weekly, Locale::English) => "Weekly",
+        (WindowKind::Weekly, Locale::Korean) => "주간",
+        (WindowKind::Monthly, Locale::English) => "Monthly",
+        (WindowKind::Monthly, Locale::Korean) => "월간",
+        (WindowKind::Other, _) => return None,
+    })
+}
+
+/// A window's name in the popover: "Weekly · Fable", or the provider's own
+/// label for a kind tern does not name.
+pub fn label(window: &UsageWindow, locale: Locale) -> String {
+    match (kind_name(window.kind, locale), scope(window)) {
+        (Some(kind), Some(scope)) => format!("{kind} · {scope}"),
+        (Some(kind), None) => kind.to_owned(),
+        (None, _) => window.label.clone(),
+    }
+}
+
+/// A window's name in the status bar, short: the models it is for, else its
+/// kind.
+pub fn short_label(window: &UsageWindow, locale: Locale) -> String {
+    scope(window)
+        .or_else(|| kind_name(window.kind, locale).map(str::to_owned))
+        .unwrap_or_else(|| window.label.clone())
+}
+
+/// A length of time to the minute: "3d 4h", "2h 10m", "2h", "45m".
+pub fn duration(seconds: i64, locale: Locale) -> String {
+    let seconds = seconds.max(0);
+    let (days, hours, minutes) = (seconds / DAY, seconds % DAY / HOUR, seconds % HOUR / MINUTE);
+    let (d, h, m) = match locale {
+        Locale::English => ("d", "h", "m"),
+        Locale::Korean => ("일", "시간", "분"),
+    };
+    if days > 0 {
+        if hours > 0 {
+            format!("{days}{d} {hours}{h}")
+        } else {
+            format!("{days}{d}")
+        }
+    } else if hours > 0 {
+        if minutes > 0 {
+            format!("{hours}{h} {minutes}{m}")
+        } else {
+            format!("{hours}{h}")
+        }
+    } else {
+        format!("{minutes}{m}")
+    }
+}
+
+/// When a window resets, from `now` in `zone`: "resets in 2h 10m" within a
+/// day, "resets Mon 09:00" within a week, "resets 12/7 09:00" after that.
+/// `None` when `resets_at` does not parse.
+pub fn resets(resets_at: &str, now: Timestamp, zone: &TimeZone, locale: Locale) -> Option<String> {
+    let at = resets_at.parse::<Timestamp>().ok()?;
+    let left = at.as_second() - now.as_second();
+    let zoned = at.to_zoned_datetime(zone.clone());
+    Some(match locale {
+        Locale::English if left <= 0 => "resets now".to_owned(),
+        Locale::English if left < MINUTE => "resets momentarily".to_owned(),
+        Locale::English if left < DAY => format!("resets in {}", duration(left, locale)),
+        Locale::English if left < 7 * DAY => {
+            format!("resets {}", zoned.strftime("%a %H:%M"))
+        }
+        Locale::English => format!("resets {}", zoned.strftime("%-m/%-d %H:%M")),
+        Locale::Korean if left <= 0 => "지금 재설정".to_owned(),
+        Locale::Korean if left < MINUTE => "곧 재설정".to_owned(),
+        Locale::Korean if left < DAY => format!("{} 후 재설정", duration(left, locale)),
+        Locale::Korean if left < 7 * DAY => {
+            format!("{} {} 재설정", weekday_ko(&zoned), zoned.strftime("%H:%M"))
+        }
+        Locale::Korean => format!(
+            "{}월 {}일 {} 재설정",
+            zoned.month(),
+            zoned.day(),
+            zoned.strftime("%H:%M")
+        ),
+    })
+}
+
+fn weekday_ko(at: &ZonedDateTime) -> &'static str {
+    use jiff::civil::Weekday;
+    match at.weekday() {
+        Weekday::Monday => "월요일",
+        Weekday::Tuesday => "화요일",
+        Weekday::Wednesday => "수요일",
+        Weekday::Thursday => "목요일",
+        Weekday::Friday => "금요일",
+        Weekday::Saturday => "토요일",
+        Weekday::Sunday => "일요일",
+    }
+}
+
+/// When the limits were last read: "checked just now", "checked 5m ago",
+/// "checked 2h ago", then the day and time. `None` when `checked_at` does not
+/// parse.
+pub fn checked(
+    checked_at: &str,
+    now: Timestamp,
+    zone: &TimeZone,
+    locale: Locale,
+) -> Option<String> {
+    let at = checked_at.parse::<Timestamp>().ok()?;
+    let ago = now.as_second() - at.as_second();
+    Some(match locale {
+        Locale::English if ago < MINUTE => "Checked just now".to_owned(),
+        Locale::English if ago < DAY => format!("Checked {} ago", duration(ago, locale)),
+        Locale::Korean if ago < MINUTE => "방금 확인".to_owned(),
+        Locale::Korean if ago < DAY => format!("{} 전 확인", duration(ago, locale)),
+        _ => {
+            let when = timestamps::day_aware(checked_at, now, zone, locale)?;
+            match locale {
+                Locale::English => format!("Checked {when}"),
+                Locale::Korean => format!("{when} 확인"),
+            }
+        }
+    })
+}
+
+/// [`resets`] for now, in the system's time zone.
+pub fn resets_now(resets_at: &str, locale: Locale) -> Option<String> {
+    resets(resets_at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
+/// [`checked`] for now, in the system's time zone.
+pub fn checked_now(checked_at: &str, locale: Locale) -> Option<String> {
+    checked(checked_at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
+/// The time left until `at`, as [`duration`] spells it, or `None` when `at`
+/// does not parse.
+pub fn until_now(at: &str, locale: Locale) -> Option<String> {
+    let at = at.parse::<Timestamp>().ok()?;
+    Some(duration(
+        at.as_second() - Timestamp::now().as_second(),
+        locale,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn window(id: &str, kind: &str, label: &str) -> UsageWindow {
+        serde_json::from_value(json!({
+            "id": id, "kind": kind, "label": label, "usedPercent": 10,
+        }))
+        .unwrap()
+    }
+
+    fn ids<'a>(windows: &[&'a UsageWindow]) -> Vec<&'a str> {
+        windows.iter().map(|window| window.id.as_str()).collect()
+    }
+
+    #[test]
+    fn windows_go_session_weekly_then_model_specific() {
+        let fable = window("seven_day_fable", "weekly", "Weekly · Fable");
+        let mut scoped = window("gpt", "session", "Session");
+        scoped.model_ids = Some(vec!["gpt-5".into()]);
+        let windows = [
+            fable,
+            window("monthly", "monthly", "Monthly spend"),
+            window("seven_day", "weekly", "Weekly"),
+            scoped,
+            window("credits", "later-kind", "Credits"),
+            window("five_hour", "session", "Session"),
+        ];
+        assert_eq!(
+            ids(&ordered(&windows)),
+            [
+                "five_hour",
+                "seven_day",
+                "monthly",
+                "credits",
+                "gpt",
+                "seven_day_fable"
+            ],
+        );
+    }
+
+    #[test]
+    fn windows_alike_keep_the_servers_order() {
+        let windows = [
+            window("b", "weekly", "Weekly"),
+            window("a", "weekly", "Weekly"),
+        ];
+        assert_eq!(ids(&ordered(&windows)), ["b", "a"]);
+    }
+
+    #[test]
+    fn labels_name_the_kind_and_the_models() {
+        let fable = window("seven_day_fable", "weekly", "Weekly · Fable");
+        assert_eq!(label(&fable, Locale::English), "Weekly · Fable");
+        assert_eq!(label(&fable, Locale::Korean), "주간 · Fable");
+        assert_eq!(short_label(&fable, Locale::Korean), "Fable");
+        let session = window("five_hour", "session", "Session");
+        assert_eq!(short_label(&session, Locale::Korean), "세션");
+        let other = window("credits", "other", "Credits");
+        assert_eq!(label(&other, Locale::Korean), "Credits");
+    }
+
+    #[test]
+    fn a_window_warns_from_ninety_percent() {
+        assert!(!is_warning(89.9));
+        assert!(is_warning(90.));
+        assert!(is_warning(100.));
+        assert_eq!(percent(89.6), 90);
+        assert_eq!(percent(-3.), 0);
+        assert_eq!(percent(130.), 100);
+        assert_eq!(percent(f64::NAN), 0);
+    }
+
+    fn reset(at: &str, locale: Locale) -> Option<String> {
+        let zone = TimeZone::get("Asia/Seoul").unwrap();
+        // Monday 30 November 2026, 12:00 in Seoul.
+        let now = "2026-11-30T03:00:00Z".parse().unwrap();
+        resets(at, now, &zone, locale)
+    }
+
+    #[test]
+    fn resets_count_minutes_and_hours_within_a_day() {
+        let en = |at| reset(at, Locale::English);
+        assert_eq!(en("2026-11-30T03:45:30Z").as_deref(), Some("resets in 45m"));
+        assert_eq!(
+            en("2026-11-30T05:10:00Z").as_deref(),
+            Some("resets in 2h 10m")
+        );
+        assert_eq!(en("2026-11-30T05:00:00Z").as_deref(), Some("resets in 2h"));
+        assert_eq!(
+            en("2026-12-01T02:59:00Z").as_deref(),
+            Some("resets in 23h 59m")
+        );
+        let ko = |at| reset(at, Locale::Korean);
+        assert_eq!(
+            ko("2026-11-30T05:10:00Z").as_deref(),
+            Some("2시간 10분 후 재설정")
+        );
+    }
+
+    #[test]
+    fn resets_name_the_day_within_a_week_and_the_date_after() {
+        let en = |at| reset(at, Locale::English);
+        // Thursday 09:00 in Seoul.
+        assert_eq!(
+            en("2026-12-03T00:00:00Z").as_deref(),
+            Some("resets Thu 09:00")
+        );
+        assert_eq!(
+            en("2026-12-14T00:00:00Z").as_deref(),
+            Some("resets 12/14 09:00")
+        );
+        let ko = |at| reset(at, Locale::Korean);
+        assert_eq!(
+            ko("2026-12-03T00:00:00Z").as_deref(),
+            Some("목요일 09:00 재설정")
+        );
+        assert_eq!(
+            ko("2026-12-14T00:00:00Z").as_deref(),
+            Some("12월 14일 09:00 재설정")
+        );
+    }
+
+    #[test]
+    fn a_reset_that_passed_or_is_seconds_away_says_so() {
+        assert_eq!(
+            reset("2026-11-30T02:00:00Z", Locale::English).as_deref(),
+            Some("resets now")
+        );
+        assert_eq!(
+            reset("2026-11-30T03:00:00Z", Locale::Korean).as_deref(),
+            Some("지금 재설정")
+        );
+        assert_eq!(
+            reset("2026-11-30T03:00:30Z", Locale::English).as_deref(),
+            Some("resets momentarily")
+        );
+        assert_eq!(reset("soon", Locale::English), None);
+    }
+
+    #[test]
+    fn durations_drop_the_smaller_unit_past_a_day() {
+        assert_eq!(
+            duration(3 * DAY + 4 * HOUR + 59 * MINUTE, Locale::English),
+            "3d 4h"
+        );
+        assert_eq!(duration(2 * DAY, Locale::Korean), "2일");
+        assert_eq!(duration(-5, Locale::English), "0m");
+    }
+
+    #[test]
+    fn checks_read_as_a_while_ago_then_as_a_time() {
+        let zone = TimeZone::get("Asia/Seoul").unwrap();
+        let now = "2026-11-30T03:00:00Z".parse().unwrap();
+        let shown = |at, locale| checked(at, now, &zone, locale);
+        assert_eq!(
+            shown("2026-11-30T02:59:30Z", Locale::English).as_deref(),
+            Some("Checked just now")
+        );
+        assert_eq!(
+            shown("2026-11-30T02:55:00Z", Locale::Korean).as_deref(),
+            Some("5분 전 확인")
+        );
+        assert_eq!(
+            shown("2026-11-28T05:04:00Z", Locale::English).as_deref(),
+            Some("Checked 11/28 2:04 PM")
+        );
+    }
+
+    fn provider(value: serde_json::Value) -> ServerProvider {
+        let mut base = json!({
+            "instanceId": "claudeAgent",
+            "driver": "claudeAgent",
+            "displayName": "Claude",
+            "enabled": true,
+            "installed": true,
+            "status": "ready",
+            "auth": { "status": "authenticated" },
+            "models": [],
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn states(list: &[ServerProvider]) -> Vec<LimitsState<'_>> {
+        providers(list).into_iter().map(|item| item.state).collect()
+    }
+
+    #[test]
+    fn only_providers_with_limits_or_signed_out_get_an_item() {
+        let with = provider(json!({
+            "usageLimits": { "checkedAt": "2026-11-30T03:00:00Z", "windows": [
+                { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 95 },
+                { "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 30 },
+            ]},
+        }));
+        let without = provider(json!({ "instanceId": "codex" }));
+        let signed_out = provider(json!({
+            "instanceId": "codex",
+            "auth": { "status": "unauthenticated" },
+        }));
+        let disabled = provider(json!({ "enabled": false, "usageLimits": {
+            "checkedAt": "2026-11-30T03:00:00Z", "windows": [] } }));
+        let list = [with, without, signed_out, disabled];
+        let shown = providers(&list);
+        assert_eq!(shown.len(), 2);
+        let LimitsState::Windows(windows) = &shown[0].state else {
+            panic!("expected windows, got {:?}", shown[0].state);
+        };
+        assert_eq!(ids(windows), ["five_hour", "seven_day"]);
+        assert_eq!(shown[1].state, LimitsState::SignedOut);
+    }
+
+    #[test]
+    fn an_account_without_limits_gets_no_item_unless_it_links_a_usage_page() {
+        let unsupported = |external: serde_json::Value| {
+            let mut limits = json!({
+                "checkedAt": "2026-11-30T03:00:00Z",
+                "windows": [],
+                "unavailable": { "reason": "unsupported", "message": "API key" },
+            });
+            if !external.is_null() {
+                limits["externalUsage"] = external;
+            }
+            provider(json!({ "usageLimits": limits }))
+        };
+        assert_eq!(states(&[unsupported(json!(null))]), []);
+        assert_eq!(
+            states(&[unsupported(
+                json!({ "label": "Console", "url": "https://example.com" })
+            )]),
+            [LimitsState::Unavailable(Some("API key"))],
+        );
+    }
+
+    #[test]
+    fn access_failures_and_empty_reports_say_why() {
+        let limits = |extra: serde_json::Value| {
+            let mut limits = json!({ "checkedAt": "2026-11-30T03:00:00Z", "windows": [] });
+            limits
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            provider(json!({ "usageLimits": limits }))
+        };
+        assert_eq!(
+            states(&[limits(json!({ "needsUsageAccess": true }))]),
+            [LimitsState::NeedsAccess]
+        );
+        assert_eq!(
+            states(&[limits(
+                json!({ "unavailable": { "reason": "probeFailed" } })
+            )]),
+            [LimitsState::Unavailable(None)]
+        );
+        assert_eq!(states(&[limits(json!({}))]), [LimitsState::Empty]);
+        // A failed check that kept its last windows still shows them.
+        let kept = limits(json!({
+            "unavailable": { "reason": "probeFailed" },
+            "windows": [{ "id": "w", "kind": "weekly", "label": "Weekly", "usedPercent": 5 }],
+        }));
+        assert!(matches!(states(&[kept])[..], [LimitsState::Windows(_)]));
+    }
+}

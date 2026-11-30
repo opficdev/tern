@@ -88,6 +88,7 @@ pub struct Strings {
     pub open_in_finder: &'static str,
     pub open_in_browser: &'static str,
     pub notify_menu: &'static str,
+    pub show_status_bar: &'static str,
     pub menu_go: &'static str,
     pub previous_thread: &'static str,
     pub next_thread: &'static str,
@@ -338,6 +339,9 @@ pub struct Strings {
     pub setting_text_size_help: &'static str,
     pub setting_text_size_keywords: &'static str,
     pub text_size_choice: fn(u8, bool) -> String,
+    pub setting_status_bar: &'static str,
+    pub setting_status_bar_help: &'static str,
+    pub setting_status_bar_keywords: &'static str,
     pub setting_open_files: &'static str,
     pub setting_open_files_help: &'static str,
     pub setting_open_files_keywords: &'static str,
@@ -364,6 +368,33 @@ pub struct Strings {
     pub approval_needed: &'static str,
     pub input_needed: &'static str,
     pub thread_failed: &'static str,
+
+    // The status bar's usage limits.
+    pub usage_of: fn(&str) -> String,
+    pub usage_sign_in: &'static str,
+    pub usage_sign_in_short: &'static str,
+    pub usage_needs_access: &'static str,
+    pub usage_set_up: &'static str,
+    pub usage_unavailable: &'static str,
+    pub usage_none: &'static str,
+    pub refresh_usage: &'static str,
+    pub allow_usage_access: &'static str,
+    pub allow_usage_access_title: &'static str,
+    pub allow_usage_access_body: fn(&str) -> String,
+    pub allow: &'static str,
+    /// Banked resets, and when the next expires.
+    pub reset_credits: fn(u64, Option<&str>) -> String,
+    /// One kind of banked reset, how many are left, and when they expire.
+    pub reset_option: fn(&str, u64, Option<&str>) -> String,
+    pub use_reset: &'static str,
+    pub use_reset_title: &'static str,
+    pub use_reset_body: &'static str,
+    pub use_reset_option_body: fn(&str, &str) -> String,
+    pub reset_done: &'static str,
+    pub reset_nothing: &'static str,
+    pub reset_no_credit: &'static str,
+    pub reset_already_used: &'static str,
+    pub reset_answered: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -388,6 +419,7 @@ pub static EN: Strings = Strings {
     open_in_finder: "In Finder",
     open_in_browser: "In Browser",
     notify_menu: "Notify When Threads Finish or Need You",
+    show_status_bar: "Show Status Bar",
     menu_go: "Go",
     previous_thread: "Previous Thread",
     next_thread: "Next Thread",
@@ -654,6 +686,9 @@ pub static EN: Strings = Strings {
             format!("{pixels} px")
         }
     },
+    setting_status_bar: "Status bar",
+    setting_status_bar_help: "Show each provider's usage limits along the bottom of the window.",
+    setting_status_bar_keywords: "usage limits quota bottom bar",
     setting_open_files: "Open files",
     setting_open_files_help: "Where files named in the conversation open.",
     setting_open_files_keywords: "viewer finder browser app",
@@ -677,6 +712,50 @@ pub static EN: Strings = Strings {
     approval_needed: "Approval needed",
     input_needed: "Input needed",
     thread_failed: "Thread failed",
+
+    usage_of: |name| format!("{name} usage"),
+    usage_sign_in: "Sign in to see usage.",
+    usage_sign_in_short: "Sign in",
+    usage_needs_access: "Allow usage access to show this provider's limits.",
+    usage_set_up: "Set up",
+    usage_unavailable: "Could not read limits.",
+    usage_none: "No limits reported.",
+    refresh_usage: "Refresh Usage Limits",
+    allow_usage_access: "Allow Usage Access",
+    allow_usage_access_title: "Allow usage access?",
+    allow_usage_access_body: |name| {
+        format!(
+            "The server will read {name}'s sign-in and local usage files to show its limits. This is saved on the server."
+        )
+    },
+    allow: "Allow",
+    reset_credits: |count, expires| {
+        let credits = if count == 1 {
+            "reset credit"
+        } else {
+            "reset credits"
+        };
+        match (count, expires) {
+            (0, _) => "No reset credits banked".to_owned(),
+            (_, Some(expires)) => format!("{count} {credits} banked, next expires in {expires}"),
+            (_, None) => format!("{count} {credits} banked"),
+        }
+    },
+    reset_option: |label, count, expires| match expires {
+        Some(expires) => format!("{label}, {count} left, expires in {expires}"),
+        None => format!("{label}, {count} left"),
+    },
+    use_reset: "Reset Now",
+    use_reset_title: "Use a reset credit?",
+    use_reset_body: "This redeems one credit on your account and clears the current limit windows. It cannot be undone.",
+    use_reset_option_body: |label, description| {
+        format!("{label}: {description} This cannot be undone.")
+    },
+    reset_done: "Limits reset.",
+    reset_nothing: "There was nothing to reset.",
+    reset_no_credit: "No reset credit was left.",
+    reset_already_used: "That credit was already used.",
+    reset_answered: "The server answered the reset.",
 };
 
 pub static KO: Strings = Strings {
@@ -701,6 +780,7 @@ pub static KO: Strings = Strings {
     open_in_finder: "Finder에서",
     open_in_browser: "브라우저에서",
     notify_menu: "스레드가 끝나거나 응답이 필요하면 알림",
+    show_status_bar: "상태 표시줄 표시",
     menu_go: "이동",
     previous_thread: "이전 스레드",
     next_thread: "다음 스레드",
@@ -979,6 +1059,9 @@ pub static KO: Strings = Strings {
             format!("{pixels}px")
         }
     },
+    setting_status_bar: "상태 표시줄",
+    setting_status_bar_help: "창 아래쪽에 프로바이더별 사용량 한도를 보여 줘요.",
+    setting_status_bar_keywords: "사용량 한도 usage limit",
     setting_open_files: "파일 열기",
     setting_open_files_help: "대화에 나온 파일을 여는 곳이에요.",
     setting_open_files_keywords: "뷰어 Finder 브라우저 앱",
@@ -1002,6 +1085,41 @@ pub static KO: Strings = Strings {
     approval_needed: "승인 필요",
     input_needed: "입력 필요",
     thread_failed: "스레드 실패",
+
+    usage_of: |name| format!("{name} 사용량"),
+    usage_sign_in: "사용량을 보려면 로그인하세요.",
+    usage_sign_in_short: "로그인 필요",
+    usage_needs_access: "이 프로바이더의 한도를 보려면 사용량 접근을 허용하세요.",
+    usage_set_up: "설정 필요",
+    usage_unavailable: "한도를 읽지 못했어요.",
+    usage_none: "보고된 한도가 없어요.",
+    refresh_usage: "사용량 한도 새로고침",
+    allow_usage_access: "사용량 접근 허용",
+    allow_usage_access_title: "사용량 접근을 허용할까요?",
+    allow_usage_access_body: |name| {
+        format!(
+            "서버가 {name}의 로그인 정보와 로컬 사용량 파일을 읽어 한도를 보여 줘요. 이 설정은 서버에 저장돼요."
+        )
+    },
+    allow: "허용",
+    reset_credits: |count, expires| match (count, expires) {
+        (0, _) => "모아 둔 재설정 크레딧이 없어요".to_owned(),
+        (_, Some(expires)) => format!("재설정 크레딧 {count}개, 다음 크레딧은 {expires} 후 만료"),
+        (_, None) => format!("재설정 크레딧 {count}개"),
+    },
+    reset_option: |label, count, expires| match expires {
+        Some(expires) => format!("{label}, {count}개 남음, {expires} 후 만료"),
+        None => format!("{label}, {count}개 남음"),
+    },
+    use_reset: "지금 재설정",
+    use_reset_title: "재설정 크레딧을 사용할까요?",
+    use_reset_body: "계정의 크레딧 하나를 사용해 지금의 한도 창을 비워요. 되돌릴 수 없어요.",
+    use_reset_option_body: |label, description| format!("{label}: {description} 되돌릴 수 없어요."),
+    reset_done: "한도를 재설정했어요.",
+    reset_nothing: "재설정할 사용량이 없었어요.",
+    reset_no_credit: "남은 재설정 크레딧이 없어요.",
+    reset_already_used: "이미 사용한 크레딧이에요.",
+    reset_answered: "서버가 재설정 요청에 답했어요.",
 };
 
 /// Minutes as "3m", or "1h 5m" from an hour on.

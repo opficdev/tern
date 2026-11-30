@@ -72,13 +72,38 @@ impl Workspace {
                 cx.notify();
                 return;
             }
-            Event::Config(config) => {
+            #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+            Event::Config(mut config) => {
+                #[cfg(debug_assertions)]
+                status_bar::add_debug_limits(&mut config.providers);
                 server.config = Some(config);
                 if active {
                     self.apply_config(cx);
                 }
                 // The server's name may have come with it.
                 cx.notify();
+                return;
+            }
+            #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+            Event::Providers(mut providers) => {
+                #[cfg(debug_assertions)]
+                status_bar::add_debug_limits(&mut providers);
+                if let Some(config) = &mut server.config {
+                    config.providers = providers;
+                    if active {
+                        self.apply_providers(cx);
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            Event::Settings(settings) => {
+                if let Some(config) = &mut server.config {
+                    config.settings = settings.clone();
+                }
+                if active {
+                    self.show_settings(settings, cx);
+                }
                 return;
             }
             Event::DeviceState(state) => {
@@ -112,7 +137,8 @@ impl Workspace {
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
             }
-            Event::Settings(settings) => self.show_settings(settings, cx),
+            Event::LimitsRefreshed(result) => self.limits_refreshed(result, cx),
+            Event::ResetCreditUsed(result) => self.reset_credit_used(result, cx),
             Event::PromptSuggestion(thread, suggestion) => {
                 self.thread_view
                     .update(cx, |view, cx| view.set_suggestion(&thread, suggestion, cx));
@@ -193,6 +219,8 @@ impl Workspace {
             Event::Status(_)
             | Event::Shell(_)
             | Event::Config(_)
+            | Event::Providers(_)
+            | Event::Settings(_)
             | Event::DeviceState(_)
             | Event::Folders(..) => {
                 return;

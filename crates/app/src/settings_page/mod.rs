@@ -44,6 +44,7 @@ enum Item {
     Language,
     ChatWidth,
     TextSize,
+    StatusBar,
     OpenFiles,
     Notifications,
     Suggestions,
@@ -83,7 +84,13 @@ impl Section {
     fn items(self, shortcuts: usize) -> Vec<Item> {
         match self {
             Section::Appearance => {
-                vec![Item::Theme, Item::Language, Item::ChatWidth, Item::TextSize]
+                vec![
+                    Item::Theme,
+                    Item::Language,
+                    Item::ChatWidth,
+                    Item::TextSize,
+                    Item::StatusBar,
+                ]
             }
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
@@ -127,6 +134,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_text_size,
             t.setting_text_size_help,
             t.setting_text_size_keywords,
+        ],
+        Item::StatusBar => [
+            t.setting_status_bar,
+            t.setting_status_bar_help,
+            t.setting_status_bar_keywords,
         ],
         Item::OpenFiles => [
             t.setting_open_files,
@@ -421,6 +433,13 @@ impl SettingsPage {
                     crate::set_menus(cx);
                 },
             ),
+            Item::StatusBar => Switch::new("status-bar")
+                .checked(prefs.status_bar)
+                .on_change(|on, _, cx| {
+                    prefs::set_status_bar(*on, cx);
+                    crate::set_menus(cx);
+                })
+                .into_any_element(),
             Item::Notifications => Switch::new("notifications")
                 .checked(prefs.notifications)
                 .on_change(|on, _, cx| {

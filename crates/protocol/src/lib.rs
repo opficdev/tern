@@ -15,6 +15,7 @@ pub mod search;
 pub mod server;
 pub mod shell;
 pub mod thread;
+pub mod usage_limits;
 
 /// The orchestration protocol this client speaks. The server refuses a
 /// WebSocket upgrade that does not name it in `orchestrationProtocol`.

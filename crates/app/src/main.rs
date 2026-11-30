@@ -103,6 +103,8 @@ gpui_kit::actions!(
         LanguageKorean,
         /// Turns notifications of threads that finish or need the user on or off.
         ToggleNotifications,
+        /// Shows or hides the status bar with the providers' usage limits.
+        ToggleStatusBar,
     ]
 );
 
@@ -134,6 +136,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         appearance,
         language,
         notifications,
+        status_bar,
         ..
     } = prefs::get(cx);
     let t = l10n::t(cx);
@@ -183,6 +186,13 @@ pub(crate) fn set_menus(cx: &mut App) {
         ]),
         Menu::new(t.menu_view).items([
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
+            MenuItem::Action {
+                name: t.show_status_bar.into(),
+                action: Box::new(ToggleStatusBar),
+                os_action: None,
+                checked: status_bar,
+                disabled: false,
+            },
             MenuItem::separator(),
             MenuItem::submenu(Menu::new(t.menu_appearance).items([
                 look(
@@ -375,6 +385,10 @@ fn main() {
             cx.on_action(move |_: &LanguageKorean, cx| korean(cx));
             cx.on_action(|_: &ToggleNotifications, cx| {
                 prefs::set_notifications(!prefs::get(cx).notifications, cx);
+                set_menus(cx);
+            });
+            cx.on_action(|_: &ToggleStatusBar, cx| {
+                prefs::set_status_bar(!prefs::get(cx).status_bar, cx);
                 set_menus(cx);
             });
             // Set while the app launches, so the click that launched it is heard.
