@@ -7,6 +7,18 @@ use tern_client::Endpoint;
 
 use crate::workspace::Workspace;
 
+gpui_kit::actions!(
+    tern,
+    [
+        /// Ends the app.
+        Quit,
+        /// Opens a new thread in the project on screen.
+        NewThread,
+        /// Moves focus to the thread search.
+        FindThread,
+    ]
+);
+
 /// The server to connect to. Until tern starts and pairs with a server itself,
 /// it reads one from the environment.
 fn endpoint_from_env() -> Option<Endpoint> {
@@ -21,6 +33,17 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-n", NewThread, None),
+                KeyBinding::new("cmd-f", FindThread, None),
+            ]);
+            cx.set_menus([
+                Menu::new("tern").items([MenuItem::action("Quit tern", Quit)]),
+                Menu::new("File").items([MenuItem::action("New Thread", NewThread)]),
+                Menu::new("Edit").items([MenuItem::action("Find Thread", FindThread)]),
+            ]);
             // Closing the only window ends the app, as on other desktop clients.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

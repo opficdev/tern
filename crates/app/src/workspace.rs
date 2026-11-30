@@ -28,6 +28,7 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
 use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::thread_view::{ThreadView, ThreadViewEvent};
+use crate::{FindThread, NewThread};
 
 pub struct Workspace {
     shell: Shell,
@@ -50,6 +51,8 @@ pub struct Workspace {
     visits: VisitTracker,
     /// A visit held back by the throttle.
     _pending_visit: Option<Task<()>>,
+    /// Holds focus when no field does, so shortcuts still reach the workspace.
+    focus_handle: FocusHandle,
     /// Filters the thread list by title.
     search: Entity<InputState>,
     _search_changes: Subscription,
@@ -81,6 +84,8 @@ impl Workspace {
             })
             .unzip();
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search threads"));
         let search_changes = cx.subscribe(&search, |_, _, event, cx| {
             if let InputEvent::Change = event {
@@ -112,6 +117,7 @@ impl Workspace {
             draft: None,
             launched: None,
             error: None,
+            focus_handle,
             search,
             _search_changes: search_changes,
             visits: VisitTracker::default(),
@@ -585,6 +591,27 @@ impl Workspace {
         }
     }
 
+    /// Opens a new thread in the project on screen: the new thread's, the
+    /// selected thread's, or else the first.
+    fn new_thread_here(&mut self, cx: &mut Context<Self>) {
+        let project = self
+            .draft
+            .clone()
+            .or_else(|| {
+                self.selected_thread()
+                    .map(|thread| thread.project_id.clone())
+            })
+            .or_else(|| {
+                self.shell
+                    .projects
+                    .first()
+                    .map(|project| project.id.clone())
+            });
+        if let Some(project) = project {
+            self.new_thread(project, cx);
+        }
+    }
+
     /// Shows an empty thread in `project` that its first message starts.
     fn new_thread(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let Some(title) = self
@@ -966,6 +993,13 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
+            .on_action(cx.listener(|this, _: &FindThread, window, cx| {
+                this.archive = None;
+                this.search.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            }))
             .size_full()
             .bg(cx.theme().background)
             .child(self.render_sidebar(cx))
