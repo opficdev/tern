@@ -140,6 +140,20 @@ pub enum Command {
         thread_id: ThreadId,
         reason: UnsettleReason,
     },
+    /// Hides a thread until `snoozed_until`, or until it needs the user.
+    #[serde(rename = "thread.snooze", rename_all = "camelCase")]
+    ThreadSnooze {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        snoozed_until: String,
+    },
+    /// Wakes a snoozed thread early.
+    #[serde(rename = "thread.unsnooze", rename_all = "camelCase")]
+    ThreadUnsnooze {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        reason: UnsettleReason,
+    },
     /// Lets a queue held after a stop go on.
     #[serde(rename = "queue.resume", rename_all = "camelCase")]
     QueueResume {
@@ -176,7 +190,7 @@ pub enum Command {
     },
 }
 
-/// Who brought a thread back from Settled.
+/// Who brought a thread back from Settled, or woke it from a snooze.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnsettleReason {

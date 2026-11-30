@@ -5,7 +5,7 @@ use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
@@ -13,8 +13,11 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use jiff::Timestamp;
 use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
+use tern_client::shell::Shelves;
+use tern_client::snooze;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Shell, ThreadActivity, archive, command, is_settled, matches_query, new_thread,
@@ -68,11 +71,13 @@ pub struct Workspace {
     backend: Option<Backend>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
-    /// Whether the sidebar lists the settled threads.
-    show_settled: bool,
+    /// Which shelves below the projects the user opened.
+    shelves: Shelves,
     /// The session token of the server followed, if any.
     token: Option<String>,
     _follow_backend: Option<Task<()>>,
+    /// Redraws now and then, so a snooze that ends puts its thread back.
+    _clock: Task<()>,
     /// The connect form, shown while no server is connected.
     pair_server: Entity<InputState>,
     pair_code: Entity<InputState>,
@@ -145,9 +150,19 @@ impl Workspace {
             thread_view,
             backend: None,
             sidebar_hidden: false,
-            show_settled: false,
+            shelves: Shelves::default(),
             token: None,
             _follow_backend: None,
+            _clock: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(30))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }),
             _thread_view_events: thread_view_events,
         };
         if let Some(endpoint) = endpoint {
@@ -632,8 +647,16 @@ impl Workspace {
         }
         let query = self.search.read(cx).value();
         let searching = !query.trim().is_empty();
-        (searching && self.shell.sidebar_order(&query, true).is_empty())
-            .then_some("No thread matches.")
+        let every = Shelves {
+            snoozed: true,
+            settled: true,
+        };
+        (searching
+            && self
+                .shell
+                .sidebar_order(&query, every, Timestamp::now())
+                .is_empty())
+        .then_some("No thread matches.")
     }
 
     /// Switches the sidebar between the thread list and the archive.
@@ -751,11 +774,14 @@ impl Workspace {
     /// Opens the thread `step` places from the selected one in the sidebar.
     fn step_thread(&mut self, step: isize, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
-        let settled = self.settled_shown(&query);
-        if let Some(thread) = self
-            .shell
-            .step_thread(self.selected.as_ref(), step, &query, settled)
-        {
+        let shown = self.shelves_shown(&query);
+        if let Some(thread) = self.shell.step_thread(
+            self.selected.as_ref(),
+            step,
+            &query,
+            shown,
+            Timestamp::now(),
+        ) {
             self.select(Some(thread), cx);
         }
     }
@@ -885,10 +911,18 @@ impl Workspace {
         }
     }
 
-    /// Whether the sidebar lists the settled threads: when the user opened
-    /// them, or while searching, since settled threads stay searchable.
-    fn settled_shown(&self, query: &str) -> bool {
-        self.show_settled || !query.trim().is_empty()
+    /// Which shelves below the projects the sidebar lists: those the user
+    /// opened, or every one while searching, since their threads stay
+    /// searchable.
+    fn shelves_shown(&self, query: &str) -> Shelves {
+        if query.trim().is_empty() {
+            self.shelves
+        } else {
+            Shelves {
+                snoozed: true,
+                settled: true,
+            }
+        }
     }
 
     fn thread_item(&self, thread: &ThreadShell, cx: &mut Context<Self>) -> SidebarMenuItem {
@@ -898,12 +932,17 @@ impl Workspace {
             SharedString::from(thread.title.clone()),
             cx.weak_entity(),
         );
+        let now = Timestamp::now();
         let pinned = thread.pinned_at.is_some();
         let settled = is_settled(thread);
+        let snoozed = snooze::is_snoozed(thread, now);
+        let snoozable = !snoozed && snooze::can_snooze(thread);
+        let snooze_id = thread.id.clone();
+        let snooze_workspace = cx.weak_entity();
         let item = SidebarMenuItem::new(thread.title.clone())
             .active(self.selected.as_ref() == Some(&thread.id))
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, window, cx| {
                 let action = |label: &'static str,
                               act: fn(
                     ThreadId,
@@ -936,8 +975,40 @@ impl Workspace {
                         dispatch(&workspace, command::settle_thread(id), cx)
                     })
                 };
+                let wake = action("Wake", |id, _, workspace, _, cx| {
+                    dispatch(&workspace, command::wake_thread(id), cx)
+                });
+                let (snooze_id, snooze_workspace) = (snooze_id.clone(), snooze_workspace.clone());
                 menu.when(!settled, |menu| menu.item(pin))
                     .item(settle)
+                    .when(snoozed, |menu| menu.item(wake))
+                    .when(snoozable, |menu| {
+                        let presets = PopupMenu::build(window, cx, move |menu, _, _| {
+                            let now = jiff::ZonedDateTime::now();
+                            snooze::presets(&now)
+                                .into_iter()
+                                .fold(menu, |menu, preset| {
+                                    let (id, workspace) =
+                                        (snooze_id.clone(), snooze_workspace.clone());
+                                    let label = if preset.when.is_empty() {
+                                        preset.label
+                                    } else {
+                                        format!("{}  {}", preset.label, preset.when)
+                                    };
+                                    menu.item(PopupMenuItem::new(label).on_click(
+                                        move |_, _, cx| {
+                                            let until = preset.until.clone();
+                                            dispatch(
+                                                &workspace,
+                                                command::snooze_thread(id.clone(), until),
+                                                cx,
+                                            )
+                                        },
+                                    ))
+                                })
+                        });
+                        menu.item(PopupMenuItem::submenu("Snooze", presets))
+                    })
                     .item(action("Mark as unread", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::mark_unread(id), cx)
                     }))
@@ -1086,7 +1157,7 @@ impl Workspace {
         let query = self.search.read(cx).value();
         let pinned: Vec<_> = self
             .shell
-            .pinned_threads()
+            .pinned_threads(Timestamp::now())
             .into_iter()
             .filter(|thread| matches_query(&thread.title, &query))
             .collect();
@@ -1099,24 +1170,40 @@ impl Workspace {
                 ),
             )
         });
-        let settled = self.settled_group(&query, cx);
+        let now = Timestamp::now();
+        let snoozed = self.shelf_group(
+            "Snoozed",
+            self.shell.snoozed_threads(now),
+            &query,
+            |shelves| &mut shelves.snoozed,
+            cx,
+        );
+        let settled = self.shelf_group(
+            "Settled",
+            self.shell.settled_threads(now),
+            &query,
+            |shelves| &mut shelves.settled,
+            cx,
+        );
         pinned
             .into_iter()
             .chain(self.project_groups(cx))
+            .chain(snoozed)
             .chain(settled)
             .collect()
     }
 
-    /// The settled threads, below the projects. They stay out of the way
-    /// until the user opens them, or a search matches them.
-    fn settled_group(
+    /// A shelf below the projects, such as the settled threads. Its threads
+    /// stay out of the way until the user opens it, or a search matches them.
+    fn shelf_group(
         &self,
+        name: &str,
+        threads: Vec<&ThreadShell>,
         query: &str,
+        open: fn(&mut Shelves) -> &mut bool,
         cx: &mut Context<Self>,
     ) -> Option<SidebarGroup<SidebarMenu>> {
-        let threads: Vec<_> = self
-            .shell
-            .settled_threads()
+        let threads: Vec<_> = threads
             .into_iter()
             .filter(|thread| matches_query(&thread.title, query))
             .collect();
@@ -1124,22 +1211,24 @@ impl Workspace {
             return None;
         }
         let searching = !query.trim().is_empty();
-        let shown = self.settled_shown(query);
+        let shown = *open(&mut self.shelves_shown(query));
         let count = threads.len();
         let workspace = cx.weak_entity();
-        let mut group = SidebarGroup::new(format!("Settled ({count})"));
+        let toggle = SharedString::from(format!("toggle-{name}"));
+        let mut group = SidebarGroup::new(format!("{name} ({count})"));
         // While searching, matches always show, so there is nothing to toggle.
         if !searching {
             group = group.suffix(move |_, _| {
                 let workspace = workspace.clone();
-                Button::new("toggle-settled")
+                Button::new(toggle.clone())
                     .ghost()
                     .xsmall()
                     .label(if shown { "Hide" } else { "Show" })
                     .on_click(move |_, _, cx| {
                         // The workspace outlives its sidebar.
                         let _ = workspace.update(cx, |this, cx| {
-                            this.show_settled = !this.show_settled;
+                            let open = open(&mut this.shelves);
+                            *open = !*open;
                             cx.notify();
                         });
                     })
@@ -1164,7 +1253,7 @@ impl Workspace {
             .filter_map(|project| {
                 let threads: Vec<_> = self
                     .shell
-                    .listed_threads(&project.id)
+                    .listed_threads(&project.id, Timestamp::now())
                     .into_iter()
                     .filter(|thread| matches_query(&thread.title, &query))
                     .collect();

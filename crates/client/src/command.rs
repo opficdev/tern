@@ -118,6 +118,22 @@ pub fn unsettle_thread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn snooze_thread(thread: ThreadId, until: String) -> Command {
+    Command::ThreadSnooze {
+        command_id: new_id(),
+        thread_id: thread,
+        snoozed_until: until,
+    }
+}
+
+pub fn wake_thread(thread: ThreadId) -> Command {
+    Command::ThreadUnsnooze {
+        command_id: new_id(),
+        thread_id: thread,
+        reason: tern_protocol::command::UnsettleReason::User,
+    }
+}
+
 pub fn unarchive_thread(thread: ThreadId) -> Command {
     Command::ThreadUnarchive {
         command_id: new_id(),

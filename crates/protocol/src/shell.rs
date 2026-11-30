@@ -147,6 +147,12 @@ pub struct ThreadShell {
     /// When it was settled, if it is.
     #[serde(default)]
     pub settled_at: Option<String>,
+    /// When a snooze ends, if the thread is snoozed. A thread may wake before.
+    #[serde(default)]
+    pub snoozed_until: Option<String>,
+    /// When it was snoozed.
+    #[serde(default)]
+    pub snoozed_at: Option<String>,
     /// When the latest run ended, if it has.
     #[serde(default)]
     pub latest_run_completed_at: Option<String>,
