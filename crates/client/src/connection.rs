@@ -132,7 +132,9 @@ impl Connection {
         }
     }
 
-    /// Calls a method that returns one value.
+    /// Calls a method that returns one value. Dropping the call before it
+    /// answers interrupts it on the server, as a newer search replaces an
+    /// older one.
     pub async fn call<T: DeserializeOwned>(
         &self,
         tag: &str,
@@ -147,10 +149,14 @@ impl Connection {
             payload,
             reply,
         })?;
-        let value = response
-            .await
-            .map_err(|_| closed("the connection task stopped"))??;
-        decode(value)
+        let mut waiting = InterruptOnDrop {
+            id,
+            commands: &self.commands,
+            armed: true,
+        };
+        let value = response.await;
+        waiting.armed = false;
+        decode(value.map_err(|_| closed("the connection task stopped"))??)
     }
 
     /// Calls a method that returns a stream. Dropping the subscription
@@ -223,6 +229,22 @@ impl<T: DeserializeOwned> Subscription<T> {
 impl<T> Drop for Subscription<T> {
     fn drop(&mut self) {
         if !self.finished {
+            // The task may be gone already, and then there is nothing to cancel.
+            let _ = self.commands.send(Command::Cancel { id: self.id });
+        }
+    }
+}
+
+/// Interrupts a call that is dropped while it waits for its answer.
+struct InterruptOnDrop<'a> {
+    id: RequestId,
+    commands: &'a mpsc::UnboundedSender<Command>,
+    armed: bool,
+}
+
+impl Drop for InterruptOnDrop<'_> {
+    fn drop(&mut self) {
+        if self.armed {
             // The task may be gone already, and then there is nothing to cancel.
             let _ = self.commands.send(Command::Cancel { id: self.id });
         }
@@ -348,7 +370,7 @@ fn start(command: Command, pending: &mut HashMap<RequestId, Pending>) -> Option<
             items,
         } => (id, tag, payload, Pending::Stream(items)),
         Command::Cancel { id } => {
-            // A stream the server already ended has nothing left to interrupt.
+            // A call or stream the server already ended has nothing left to interrupt.
             return pending
                 .remove(&id)
                 .map(|_| ClientMessage::Interrupt { request_id: id });
@@ -472,5 +494,25 @@ mod tests {
             error.to_string(),
             r#"the server failed while handling the request: {"_tag":"Oops","message":" "}"#
         );
+    }
+
+    #[test]
+    fn a_cancelled_call_is_interrupted_once() {
+        let mut pending = HashMap::new();
+        let (reply, _response) = oneshot::channel();
+        let id = RequestId(7);
+        start(
+            Command::Call {
+                id,
+                tag: "projects.searchContents".to_owned(),
+                payload: json!({}),
+                reply,
+            },
+            &mut pending,
+        );
+        let first = start(Command::Cancel { id }, &mut pending);
+        assert!(matches!(first, Some(ClientMessage::Interrupt { request_id }) if request_id == id));
+        // An answer that came first leaves nothing to interrupt.
+        assert!(start(Command::Cancel { id }, &mut pending).is_none());
     }
 }
