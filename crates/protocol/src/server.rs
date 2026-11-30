@@ -51,4 +51,44 @@ pub struct ProviderModel {
     pub name: String,
     #[serde(default)]
     pub is_default: Option<bool>,
+    #[serde(default)]
+    pub capabilities: Option<ModelCapabilities>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCapabilities {
+    /// The options a model selection may set for this model, such as the
+    /// reasoning effort.
+    #[serde(default)]
+    pub option_descriptors: Vec<OptionDescriptor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OptionDescriptor {
+    pub id: String,
+    pub label: String,
+    #[serde(flatten)]
+    pub kind: OptionKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OptionKind {
+    /// One of several choices.
+    Select { options: Vec<OptionChoice> },
+    /// On or off.
+    Boolean,
+    /// A kind a newer server added. tern does not offer it.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionChoice {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub is_default: Option<bool>,
 }

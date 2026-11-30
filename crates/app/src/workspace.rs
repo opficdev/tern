@@ -13,12 +13,13 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::models::{self, ModelChoice};
+use tern_client::models::{self, ModelChoice, OptionValue};
 use tern_client::modes;
 use tern_client::{Endpoint, Shell, ThreadActivity, archive, command, new_thread, project};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::project::ProjectMutation;
+use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
@@ -284,6 +285,14 @@ impl Workspace {
         );
         let plan_mode = current.as_ref().is_some_and(|choice| choice.plan_mode);
         let workspace = cx.weak_entity();
+        let option_controls: Vec<AnyElement> = match (&current, &settings) {
+            (Some(choice), Some((selection, _, _))) => choice
+                .options
+                .iter()
+                .map(|option| self.render_option(&target, selection, option, cx))
+                .collect(),
+            _ => Vec::new(),
+        };
 
         let model_picker = {
             let (models, workspace, target) =
@@ -361,6 +370,73 @@ impl Workspace {
             .children(plan_toggle)
             .child(mode_picker)
             .child(model_picker)
+            .children(option_controls)
+    }
+
+    /// A control for one option of the current model: a dropdown for a
+    /// choice, a toggle for a flag.
+    fn render_option(
+        &self,
+        target: &Target,
+        selection: &ModelSelection,
+        option: &OptionDescriptor,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let value = models::option_value(selection, option);
+        let workspace = cx.weak_entity();
+        let id = SharedString::from(format!("option-{}", option.id));
+        match (&option.kind, value) {
+            (OptionKind::Select { options }, OptionValue::Choice(current)) => {
+                let label = options
+                    .iter()
+                    .find(|choice| choice.id == current)
+                    .map_or(current.as_str(), |choice| choice.label.as_str());
+                let (options, option_id, selection, target) = (
+                    options.clone(),
+                    option.id.clone(),
+                    selection.clone(),
+                    target.clone(),
+                );
+                Button::new(id)
+                    .ghost()
+                    .small()
+                    .label(format!("{}: {label} ▾", option.label))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        options.iter().fold(menu, |menu, choice| {
+                            let next = models::with_option(
+                                &selection,
+                                &option_id,
+                                OptionValue::Choice(choice.id.clone()),
+                            );
+                            let (workspace, target) = (workspace.clone(), target.clone());
+                            menu.item(
+                                PopupMenuItem::new(choice.label.clone())
+                                    .checked(choice.id == current)
+                                    .on_click(move |_, _, cx| {
+                                        let (next, target) = (next.clone(), target.clone());
+                                        let _ = workspace.update(cx, |this, cx| {
+                                            this.set_model(target, next, cx)
+                                        });
+                                    }),
+                            )
+                        })
+                    })
+                    .into_any_element()
+            }
+            (_, value) => {
+                let on = value == OptionValue::Flag(true);
+                let next = models::with_option(selection, &option.id, OptionValue::Flag(!on));
+                let target = target.clone();
+                let button = Button::new(id)
+                    .small()
+                    .label(option.label.clone())
+                    .on_click(move |_, _, cx| {
+                        let (next, target) = (next.clone(), target.clone());
+                        let _ = workspace.update(cx, |this, cx| this.set_model(target, next, cx));
+                    });
+                if on { button.primary() } else { button.ghost() }.into_any_element()
+            }
+        }
     }
 
     /// Switches the sidebar between the thread list and the archive.
