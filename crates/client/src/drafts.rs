@@ -1,0 +1,110 @@
+//! What the user has typed and attached but not sent, kept per thread.
+//!
+//! Upstream keeps a composer draft for each thread and for each new thread it
+//! is about to start (`upstream/apps/web/src/composerDraftStore.ts`), so
+//! moving between threads neither loses a draft nor sends it to the wrong one.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+
+/// One draft: its text and what goes with it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Draft<A> {
+    pub text: String,
+    pub attachments: Vec<A>,
+}
+
+impl<A> Draft<A> {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.attachments.is_empty()
+    }
+}
+
+/// The drafts of the places the composer is not on.
+#[derive(Debug)]
+pub struct Drafts<K, A> {
+    kept: HashMap<K, Draft<A>>,
+}
+
+impl<K, A> Default for Drafts<K, A> {
+    fn default() -> Self {
+        Self {
+            kept: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Eq + Hash, A> Drafts<K, A> {
+    /// Keeps `current`, the draft of `from`, and returns the draft kept for
+    /// `to`, empty when there is none. A draft with nothing in it is not kept.
+    pub fn switch(&mut self, from: Option<K>, current: Draft<A>, to: Option<&K>) -> Draft<A> {
+        if let Some(from) = from {
+            if current.is_empty() {
+                self.kept.remove(&from);
+            } else {
+                self.kept.insert(from, current);
+            }
+        }
+        to.and_then(|to| self.kept.remove(to)).unwrap_or(Draft {
+            text: String::new(),
+            attachments: Vec::new(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(text: &str) -> Draft<u8> {
+        Draft {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn each_place_keeps_its_own_draft() {
+        let mut drafts = Drafts::default();
+        assert_eq!(
+            drafts.switch(Some("a"), draft("for a"), Some(&"b")),
+            draft("")
+        );
+        assert_eq!(
+            drafts.switch(Some("b"), draft("for b"), Some(&"a")),
+            draft("for a")
+        );
+        assert_eq!(
+            drafts.switch(Some("a"), draft("for a, more"), Some(&"b")),
+            draft("for b")
+        );
+        assert_eq!(
+            drafts.switch(Some("b"), draft(""), Some(&"a")),
+            draft("for a, more")
+        );
+    }
+
+    #[test]
+    fn a_sent_or_cleared_draft_is_forgotten() {
+        let mut drafts = Drafts::default();
+        drafts.switch(Some("a"), draft("typed"), Some(&"b"));
+        assert_eq!(
+            drafts.switch(Some("b"), draft(""), Some(&"a")),
+            draft("typed")
+        );
+        // Coming back after the draft was sent leaves nothing behind.
+        drafts.switch(Some("a"), draft("  \n"), Some(&"b"));
+        assert_eq!(drafts.switch(Some("b"), draft(""), Some(&"a")), draft(""));
+    }
+
+    #[test]
+    fn attachments_alone_are_a_draft() {
+        let mut drafts = Drafts::default();
+        let images = Draft {
+            text: String::new(),
+            attachments: vec![1],
+        };
+        drafts.switch(Some("a"), images.clone(), None);
+        assert_eq!(drafts.switch(None, draft("ignored"), Some(&"a")), images);
+    }
+}

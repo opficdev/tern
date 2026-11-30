@@ -7,6 +7,7 @@ pub mod archive;
 pub mod attachments;
 pub mod command;
 mod connection;
+pub mod drafts;
 pub mod models;
 pub mod modes;
 pub mod new_thread;

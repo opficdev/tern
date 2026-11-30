@@ -16,6 +16,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::attachments;
+use tern_client::drafts::{self, Drafts};
 use tern_client::questions::{self, Draft};
 use tern_client::terminal::CommandOutput;
 use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
@@ -123,6 +124,13 @@ pub struct ThreadView {
     command_error: Option<SharedString>,
     /// Images to send with the next message.
     images: Vec<ImageUpload>,
+    /// The drafts of the threads, and new threads, not on screen.
+    drafts: Drafts<Place, ImageUpload>,
+    /// Where the composer's draft belongs.
+    place: Option<Place>,
+    /// Text to put in the composer at the next render, which has the window
+    /// setting it needs.
+    restore: Option<String>,
     /// Approvals answered and not yet resolved. Their buttons stay disabled,
     /// so a second click does not send a second answer.
     responding: HashSet<RuntimeRequestId>,
@@ -139,6 +147,14 @@ pub struct ThreadView {
 struct QuestionInput {
     state: Entity<InputState>,
     _changes: Subscription,
+}
+
+/// Where a draft belongs: a thread, or the new thread a project is about to
+/// start.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Place {
+    Thread(ThreadId),
+    New(SharedString),
 }
 
 /// What the view asks of the workspace.
@@ -192,6 +208,9 @@ impl ThreadView {
         Self {
             open: None,
             draft: None,
+            drafts: Drafts::default(),
+            place: None,
+            restore: None,
             thread: Thread::default(),
             closed: None,
             rows: Rc::from([]),
@@ -238,6 +257,7 @@ impl ThreadView {
     pub fn start_draft(&mut self, project: SharedString, cx: &mut Context<Self>) {
         self.open(None, cx);
         self.draft = Some(project);
+        self.move_draft(cx);
         cx.notify();
     }
 
@@ -663,7 +683,37 @@ impl ThreadView {
         self.open = thread;
         self.draft = None;
         self.command_error = None;
+        self.move_draft(cx);
         self.reset(cx);
+    }
+
+    /// Keeps the composer's draft for where it was, and brings back the one
+    /// kept for where it is now.
+    fn move_draft(&mut self, cx: &mut Context<Self>) {
+        let place = match (&self.open, &self.draft) {
+            (Some(thread), _) => Some(Place::Thread(thread.clone())),
+            (None, Some(project)) => Some(Place::New(project.clone())),
+            (None, None) => None,
+        };
+        if place == self.place {
+            return;
+        }
+        // A restore still waiting for a render is what the composer holds.
+        let text = self
+            .restore
+            .take()
+            .unwrap_or_else(|| self.composer.read(cx).value().to_string());
+        let current = drafts::Draft {
+            text,
+            attachments: std::mem::take(&mut self.images),
+        };
+        let kept = self
+            .drafts
+            .switch(self.place.take(), current, place.as_ref());
+        self.place = place;
+        self.images = kept.attachments;
+        self.restore = Some(kept.text);
+        cx.notify();
     }
 
     /// Forgets what the thread held. After a reconnect the server sends a new
@@ -1507,6 +1557,10 @@ fn render_step(
 
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(text) = self.restore.take() {
+            self.composer
+                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+        }
         self.prepare_questions(window, cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {
             v_flex()
