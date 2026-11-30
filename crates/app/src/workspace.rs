@@ -610,6 +610,7 @@ impl Workspace {
             SharedString::from(thread.title.clone()),
             cx.weak_entity(),
         );
+        let pinned = thread.pinned_at.is_some();
         let item = SidebarMenuItem::new(thread.title.clone())
             .active(self.selected.as_ref() == Some(&thread.id))
             .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
@@ -628,7 +629,17 @@ impl Workspace {
                         act(id.clone(), title.clone(), workspace.clone(), window, cx)
                     })
                 };
-                menu.item(action("Rename…", rename_thread_dialog))
+                let pin = if pinned {
+                    action("Unpin", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::unpin_thread(id), cx)
+                    })
+                } else {
+                    action("Pin", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::pin_thread(id), cx)
+                    })
+                };
+                menu.item(pin)
+                    .item(action("Rename…", rename_thread_dialog))
                     .item(action("Archive", |id, _, workspace, _, cx| {
                         dispatch(&workspace, command::archive_thread(id), cx)
                     }))
@@ -731,6 +742,20 @@ impl Workspace {
     }
 
     fn thread_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
+        let pinned = self.shell.pinned_threads();
+        let pinned = (!pinned.is_empty()).then(|| {
+            SidebarGroup::new("Pinned").child(
+                SidebarMenu::new().children(
+                    pinned
+                        .into_iter()
+                        .map(|thread| self.thread_item(thread, cx)),
+                ),
+            )
+        });
+        pinned.into_iter().chain(self.project_groups(cx)).collect()
+    }
+
+    fn project_groups(&self, cx: &mut Context<Self>) -> Vec<SidebarGroup<SidebarMenu>> {
         self.shell
             .projects
             .iter()

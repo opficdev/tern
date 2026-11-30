@@ -47,6 +47,17 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Pins a thread above the project lists.
+    #[serde(rename = "thread.pin", rename_all = "camelCase")]
+    ThreadPin {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
+    #[serde(rename = "thread.unpin", rename_all = "camelCase")]
+    ThreadUnpin {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
     /// Moves an archived thread back into the thread list.
     #[serde(rename = "thread.unarchive", rename_all = "camelCase")]
     ThreadUnarchive {

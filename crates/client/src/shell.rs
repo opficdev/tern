@@ -85,15 +85,42 @@ impl Shell {
     }
 
     /// The threads to list under a project, most recently updated first.
+    /// Pinned threads are listed above the projects instead.
     pub fn listed_threads(&self, project: &ProjectId) -> Vec<&ThreadShell> {
         let mut threads: Vec<&ThreadShell> = self
             .threads
             .iter()
-            .filter(|thread| &thread.project_id == project && thread.lineage.is_listed())
+            .filter(|thread| {
+                &thread.project_id == project
+                    && thread.lineage.is_listed()
+                    && thread.pinned_at.is_none()
+            })
             .collect();
         // The timestamps are UTC in one fixed-width format, so text order is time order.
         threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         threads
+    }
+
+    /// The pinned threads of every project: those arranged by hand in their
+    /// order, then the rest, most recently created first.
+    ///
+    /// Ported from `sortPinnedThreadsByOrderKey` in
+    /// `upstream/packages/client-runtime/src/state/threadSort.ts`.
+    pub fn pinned_threads(&self) -> Vec<&ThreadShell> {
+        let (mut keyed, mut keyless): (Vec<&ThreadShell>, Vec<&ThreadShell>) = self
+            .threads
+            .iter()
+            .filter(|thread| thread.lineage.is_listed() && thread.pinned_at.is_some())
+            .partition(|thread| thread.pin_order_key.is_some());
+        keyed.sort_by(|a, b| (&a.pin_order_key, &a.id).cmp(&(&b.pin_order_key, &b.id)));
+        // The timestamps are UTC in one fixed-width format, so text order is time order.
+        keyless.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        keyed.extend(keyless);
+        keyed
     }
 
     fn remove_project(&mut self, id: &ProjectId) {
@@ -233,6 +260,48 @@ mod tests {
             Some(tern_protocol::shell::RelationshipToParent::Subagent);
         shell.threads[0].project_id = ProjectId("another".into());
         assert!(shell.listed_threads(&project).is_empty());
+    }
+
+    #[test]
+    fn pinned_threads_leave_their_project_for_the_pinned_list() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let project = shell.projects[0].id.clone();
+        assert!(shell.pinned_threads().is_empty());
+
+        shell.threads[0].pinned_at = Some("2026-11-30T01:00:00.000Z".into());
+        let titles = |threads: Vec<&ThreadShell>| {
+            threads
+                .into_iter()
+                .map(|thread| thread.title.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(shell.pinned_threads()), ["First thread"]);
+        assert_eq!(titles(shell.listed_threads(&project)), ["Second thread"]);
+    }
+
+    #[test]
+    fn arranged_pins_come_first_then_the_newest() {
+        let mut shell = Shell::default();
+        shell.apply(recorded_items().remove(0));
+        let mut third = shell.threads[0].clone();
+        third.id = ThreadId("third".into());
+        third.title = "Third thread".into();
+        shell.threads.push(third);
+        for thread in &mut shell.threads {
+            thread.pinned_at = Some("2026-11-30T01:00:00.000Z".into());
+        }
+        shell.threads[0].created_at = "2026-11-30T01:00:00.000Z".into();
+        shell.threads[2].created_at = "2026-11-30T02:00:00.000Z".into();
+        // Only the second thread was arranged by hand.
+        shell.threads[1].pin_order_key = Some("m".into());
+
+        let titles: Vec<&str> = shell
+            .pinned_threads()
+            .into_iter()
+            .map(|thread| thread.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Second thread", "Third thread", "First thread"]);
     }
 
     #[test]

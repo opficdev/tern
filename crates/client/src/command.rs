@@ -71,6 +71,20 @@ pub fn archive_thread(thread: ThreadId) -> Command {
     }
 }
 
+pub fn pin_thread(thread: ThreadId) -> Command {
+    Command::ThreadPin {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
+pub fn unpin_thread(thread: ThreadId) -> Command {
+    Command::ThreadUnpin {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
 pub fn unarchive_thread(thread: ThreadId) -> Command {
     Command::ThreadUnarchive {
         command_id: new_id(),

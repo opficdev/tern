@@ -134,6 +134,12 @@ pub struct ThreadShell {
     pub updated_at: String,
     pub archived_at: Option<String>,
     pub deleted_at: Option<String>,
+    /// When the user pinned it, if it is pinned.
+    #[serde(default)]
+    pub pinned_at: Option<String>,
+    /// Orders pinned threads that were arranged by hand.
+    #[serde(default)]
+    pub pin_order_key: Option<String>,
 }
 
 /// A provider instance and a model, with the provider's options for it.
