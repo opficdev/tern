@@ -18,6 +18,7 @@ pub mod file_picker;
 pub mod folders;
 pub mod git_actions;
 pub mod locale;
+pub mod mac_app;
 pub mod markdown;
 pub mod menus;
 pub mod models;
