@@ -19,7 +19,8 @@ crates/
 	app/        GPUI 데스크톱 앱 (바이너리 이름: tern)
 	protocol/   클라이언트와 서버가 공유하는 와이어 타입 (upstream packages/contracts 포팅)
 	server/     upstream apps/server의 Rust 포팅
-upstream/      opficdev/t3code submodule, 포팅 기준점
+UPSTREAM_REF   포팅 기준점인 opficdev/t3code 커밋 SHA
+upstream/      기준점 커밋의 체크아웃 (gitignore, scripts/fetch-upstream.sh로 받음)
 ```
 
 ## 실행
@@ -27,22 +28,25 @@ upstream/      opficdev/t3code submodule, 포팅 기준점
 macOS와 Xcode(Metal 셰이더 컴파일러 포함)가 필요해요. Rust 버전은 `rust-toolchain.toml`을 따라 rustup이 맞춰 줘요.
 
 ```sh
-git clone --recurse-submodules https://github.com/opficdev/tern.git
+git clone https://github.com/opficdev/tern.git
 cd tern
 cargo run -p tern
 ```
 
-빌드에는 submodule이 필요 없어요. 포팅할 때 upstream 코드를 참고하려면 `--recurse-submodules`로 받아 주세요.
+빌드에는 upstream 코드가 필요 없어요. 포팅할 때 참고하려면 `./scripts/fetch-upstream.sh`로 받아 주세요.
 
 ## upstream 기준점
 
-`upstream/` submodule이 가리키는 커밋이 "upstream의 어느 커밋까지 따라왔는지"를 나타내요. upstream 변경을 반영할 때는 기준점을 올리는 커밋을 따로 만들어요.
+`UPSTREAM_REF`에 적힌 커밋이 "upstream의 어느 커밋까지 따라왔는지"를 나타내요. `./scripts/fetch-upstream.sh`는 그 커밋을 `upstream/`에 shallow로 받아요. `upstream/`은 gitignore돼 있어요.
+
+upstream 변경을 반영할 때는 기준점을 올리는 커밋을 따로 만들어요.
 
 ```sh
-git submodule update --remote --depth 1 upstream
-git -C upstream log -1 --format=%h
-git commit -am "chore(upstream): bump to <sha>"
+./scripts/fetch-upstream.sh --bump
+git commit -am "chore(upstream): bump to $(git -C upstream rev-parse --short HEAD)"
 ```
+
+submodule을 쓰지 않는 이유는, upstream에 `.gitmodules` 항목이 없는 gitlink가 있어서 재귀 submodule clone이 실패하기 때문이에요.
 
 ## 기여 규칙
 

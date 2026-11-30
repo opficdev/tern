@@ -7,7 +7,8 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/app`: the GPUI app (binary `tern`). UI comes from `gpui-kit`, which bundles a Zed GPUI snapshot and `gpui-component`.
 - `crates/protocol`: wire types shared by client and server, ported from `upstream/packages/contracts`.
 - `crates/server`: the Rust port of `upstream/apps/server`.
-- `upstream/`: shallow submodule of `opficdev/t3code`. Its pinned commit is the porting baseline.
+- `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
+- `upstream/`: gitignored shallow checkout of that commit. Fetch it with `./scripts/fetch-upstream.sh`. It is not a submodule, because upstream carries gitlinks without `.gitmodules` entries and a recursive submodule clone fails.
 
 ## Porting
 
@@ -15,7 +16,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - Until a server feature is ported, the client talks to the upstream Node server. Replace server features one at a time without breaking the client.
 - Port a type or feature only when tern needs it. Do not mirror whole upstream packages up front.
 - Never run an upstream server against `~/.t3/userdata`. It is the developer's live T3 Code database. Use a separate base dir for test data.
-- Bump the baseline in its own commit: `git submodule update --remote --depth 1 upstream`, then `chore(upstream): bump to <sha>`.
+- Bump the baseline in its own commit: `./scripts/fetch-upstream.sh --bump`, then `chore(upstream): bump to <sha>`.
 
 ## Commands
 
