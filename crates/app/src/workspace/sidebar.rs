@@ -303,7 +303,10 @@ impl Workspace {
             if several {
                 rows.push(Row::Server(server_key.clone()));
             }
-            if !matches!(server.status, ConnectionStatus::Connected) || !server.shell.synchronized {
+            // With one server, the footer already says how its connection is.
+            let waiting =
+                !matches!(server.status, ConnectionStatus::Connected) || !server.shell.synchronized;
+            if several && waiting {
                 rows.push(Row::ServerNote(server_key.clone()));
             }
             let listing = server.shell.sidebar(&View {
