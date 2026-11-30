@@ -1,0 +1,912 @@
+//! The containers of the Docker engine on this Mac, in a tab of the panel
+//! beside the conversation: grouped by compose project with the thread's
+//! own first, with their state, uptime and ports, actions on a container or
+//! a project, and the selected container's log as it streams.
+//!
+//! The tab runs the `docker` CLI through [`crate::docker`], so it shows what
+//! the agents' own `docker` commands see.
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use jiff::Timestamp;
+use tern_client::docker::{
+    self, ComposeAction, Container, ContainerAction, Group, LogBuffer, Port, Project, Status,
+};
+
+use crate::docker::{Docker, Event, Status as CliStatus, Target};
+use crate::l10n::{Strings, t};
+use crate::{prefs, pull_request_panel};
+
+/// Where Docker's own page says how to install Docker Desktop on a Mac.
+const INSTALL_URL: &str = "https://docs.docker.com/desktop/setup/install/mac-install/";
+/// How often uptimes are drawn again.
+const CLOCK: Duration = Duration::from_secs(30);
+
+pub struct DockerPanel {
+    docker: Docker,
+    _follow: Task<()>,
+    /// The CLI path the runtime was started with, to restart it when the
+    /// setting changes.
+    chosen: Option<String>,
+    status: CliStatus,
+    containers: Vec<Container>,
+    /// The thread's worktree and its project's folder, whose compose
+    /// projects come first.
+    folders: Vec<String>,
+    /// The container whose log shows, by id.
+    selected: Option<String>,
+    log: LogBuffer,
+    /// Whether the log stopped, as its container did.
+    log_ended: bool,
+    /// The longest line of the log, which sets how wide its list scrolls.
+    widest: Option<usize>,
+    log_scroll: UniformListScrollHandle,
+    /// The containers and projects an action is running on.
+    busy: HashSet<Target>,
+    /// What the CLI said when an action failed.
+    error: Option<SharedString>,
+    _clock: Task<()>,
+    _prefs: Subscription,
+}
+
+impl DockerPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let chosen = prefs::get(cx).docker_cli;
+        let (docker, follow) = start(chosen.clone(), cx);
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        let prefs = cx.observe_global::<prefs::Prefs>(|this, cx| {
+            let chosen = prefs::get(cx).docker_cli;
+            if chosen != this.chosen {
+                this.restart(chosen, cx);
+            }
+        });
+        Self {
+            docker,
+            _follow: follow,
+            chosen,
+            status: CliStatus::Looking,
+            containers: Vec::new(),
+            folders: Vec::new(),
+            selected: None,
+            log: LogBuffer::default(),
+            log_ended: false,
+            widest: None,
+            log_scroll: UniformListScrollHandle::new(),
+            busy: HashSet::new(),
+            error: None,
+            _clock: clock,
+            _prefs: prefs,
+        }
+    }
+
+    /// Starts over with the CLI at `chosen`, or one found automatically.
+    fn restart(&mut self, chosen: Option<String>, cx: &mut Context<Self>) {
+        // Dropping the old runtime's events stops it and its processes.
+        let (docker, follow) = start(chosen.clone(), cx);
+        self.docker = docker;
+        self._follow = follow;
+        self.chosen = chosen;
+        self.status = CliStatus::Looking;
+        self.busy.clear();
+        self.error = None;
+        if let Some(id) = self.selected.clone() {
+            self.show_log(Some(id), cx);
+        }
+        cx.notify();
+    }
+
+    /// Tells the tab the thread's folders: its worktree, then its project's
+    /// folder.
+    pub fn set_folders(&mut self, folders: Vec<String>, cx: &mut Context<Self>) {
+        if folders != self.folders {
+            self.folders = folders;
+            cx.notify();
+        }
+    }
+
+    fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Status(status) => {
+                if !matches!(status, CliStatus::Ready(_)) {
+                    self.containers.clear();
+                }
+                self.status = status;
+            }
+            Event::Containers(containers) => {
+                self.containers = containers;
+                let gone = self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|id| !self.containers.iter().any(|c| &c.id == id));
+                if gone {
+                    self.show_log(None, cx);
+                }
+            }
+            Event::Log(id, bytes) => {
+                if self.selected.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                let following = self.log_scroll.is_scrolled_to_end().unwrap_or(true);
+                self.log.push(&bytes);
+                self.log_ended = false;
+                self.widest = widest_line(&self.log);
+                if following {
+                    self.log_scroll.scroll_to_bottom();
+                }
+            }
+            Event::LogEnded(id) => {
+                if self.selected.as_deref() == Some(id.as_str()) {
+                    self.log_ended = true;
+                }
+            }
+            Event::ActionEnded(target, error) => {
+                self.busy.remove(&target);
+                if let Some(error) = error {
+                    self.error = Some(error.into());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows the log of the container `id`, or of none.
+    fn show_log(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.selected = id.clone();
+        self.log = LogBuffer::default();
+        self.log_ended = false;
+        self.widest = None;
+        self.log_scroll = UniformListScrollHandle::new();
+        self.docker.follow_logs(id);
+        cx.notify();
+    }
+
+    fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = (self.selected.as_deref() != Some(id)).then(|| id.to_owned());
+        self.show_log(id, cx);
+    }
+
+    fn act(&mut self, action: ContainerAction, id: String, cx: &mut Context<Self>) {
+        self.error = None;
+        self.busy.insert(Target::Container(id.clone()));
+        self.docker.container(action, id);
+        cx.notify();
+    }
+
+    fn compose(&mut self, action: ComposeAction, project: Project, cx: &mut Context<Self>) {
+        self.error = None;
+        self.busy.insert(Target::Project(project.name.clone()));
+        self.docker.compose(action, project);
+        cx.notify();
+    }
+
+    /// Asks before removing a container, then removes it.
+    fn confirm_remove(
+        &mut self,
+        container: &Container,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (panel, id, name) = (
+            cx.weak_entity(),
+            container.id.clone(),
+            container.name.clone(),
+        );
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (panel, id, t) = (panel.clone(), id.clone(), t(cx));
+            crate::surfaces::alert(alert, cx)
+                .title(t.docker_remove_title)
+                .description((t.docker_remove_body)(&name))
+                .ok_text(t.remove)
+                .cancel_text(t.cancel)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.act(ContainerAction::Remove, id.clone(), cx)
+                    });
+                    true
+                })
+        });
+    }
+
+    /// Asks before taking a compose project down, then takes it down.
+    fn confirm_down(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (panel, project, t) = (panel.clone(), project.clone(), t(cx));
+            crate::surfaces::alert(alert, cx)
+                .title(t.docker_down_title)
+                .description((t.docker_down_body)(&project.name))
+                .ok_text(t.docker_take_down)
+                .cancel_text(t.cancel)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    let project = project.clone();
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.compose(ComposeAction::Down, project, cx)
+                    });
+                    true
+                })
+        });
+    }
+
+    fn render_note(
+        &self,
+        title: &'static str,
+        body: SharedString,
+        detail: Option<SharedString>,
+        buttons: Vec<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        v_flex()
+            .p_4()
+            .gap_2()
+            .items_start()
+            .child(
+                Icon::new(gpui_kit::assets::IconName::Container)
+                    .size_5()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(div().text_sm().font_semibold().child(title))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(body),
+            )
+            .when_some(detail, |this, detail| {
+                this.child(
+                    div()
+                        .w_full()
+                        .p_2()
+                        .rounded_md()
+                        .bg(theme.secondary)
+                        .text_xs()
+                        .font_family(theme.mono_font_family.clone())
+                        .text_color(theme.muted_foreground)
+                        .child(detail),
+                )
+            })
+            .child(h_flex().gap_2().flex_wrap().children(buttons))
+            .into_any_element()
+    }
+
+    fn retry_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("docker-retry")
+            .small()
+            .outline()
+            .icon(IconName::RefreshCw)
+            .label(t(cx).docker_retry)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.status = CliStatus::Looking;
+                this.docker.retry();
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn render_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = t(cx);
+        Some(match &self.status {
+            CliStatus::Ready(_) => return None,
+            CliStatus::Looking => h_flex()
+                .p_4()
+                .gap_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(Spinner::new().small())
+                .child(t.docker_looking)
+                .into_any_element(),
+            CliStatus::NotFound => {
+                let buttons = vec![
+                    Button::new("docker-choose-cli")
+                        .small()
+                        .primary()
+                        .label(t.docker_choose_path)
+                        .on_click(|_, _, cx| choose_cli(cx))
+                        .into_any_element(),
+                    Button::new("docker-install")
+                        .small()
+                        .outline()
+                        .icon(IconName::ExternalLink)
+                        .label(t.docker_get)
+                        .on_click(|_, _, cx| cx.open_url(INSTALL_URL))
+                        .into_any_element(),
+                    self.retry_button(cx),
+                ];
+                self.render_note(
+                    t.docker_not_found,
+                    t.docker_not_found_body.into(),
+                    None,
+                    buttons,
+                    cx,
+                )
+            }
+            CliStatus::NotRunning(error) => {
+                let buttons = vec![self.retry_button(cx)];
+                let detail = (!error.is_empty()).then(|| SharedString::from(error.clone()));
+                self.render_note(
+                    t.docker_not_running,
+                    t.docker_not_running_body.into(),
+                    detail,
+                    buttons,
+                    cx,
+                )
+            }
+        })
+    }
+
+    fn render_list(&self, now: Timestamp, cx: &mut Context<Self>) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme().clone();
+        if self.containers.is_empty() {
+            return self.render_note(
+                t.docker_no_containers,
+                t.docker_no_containers_body.into(),
+                None,
+                Vec::new(),
+                cx,
+            );
+        }
+        let folders: Vec<&str> = self.folders.iter().map(String::as_str).collect();
+        let groups = docker::group(&self.containers, &folders);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, group) in groups.iter().enumerate() {
+            rows.push(self.render_group_header(index, group, cx));
+            for container in &group.containers {
+                rows.push(self.render_container(container, now, cx));
+            }
+        }
+        v_flex()
+            .id("docker-containers")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_0p5()
+            .when_some(self.error.clone(), |this, error| {
+                this.child(
+                    h_flex()
+                        .mb_1()
+                        .p_2()
+                        .gap_2()
+                        .items_start()
+                        .rounded_md()
+                        .bg(theme.danger.opacity(0.1))
+                        .text_xs()
+                        .text_color(theme.danger)
+                        .child(div().flex_1().min_w_0().child(error))
+                        .child(
+                            Button::new("docker-dismiss-error")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip(t.close)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.error = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_group_header(
+        &self,
+        index: usize,
+        group: &Group,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme().clone();
+        let project = group.compose_project();
+        let busy = group
+            .project
+            .is_some_and(|name| self.busy.contains(&Target::Project(name.to_owned())));
+        let any_up = group.containers.iter().any(|c| c.state.is_up());
+        let all_up = group.containers.iter().all(|c| c.state.is_up());
+        let title: SharedString = group.project.map_or_else(
+            || t.docker_other_containers.into(),
+            |name| name.to_owned().into(),
+        );
+        let actions = project.filter(|_| !busy).map(|project| {
+            let button = |id: &'static str, icon: Icon, tooltip: &'static str| {
+                Button::new((id, index))
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(tooltip)
+            };
+            let (up, stop, down) = (project.clone(), project.clone(), project);
+            h_flex()
+                .flex_none()
+                .when(!all_up, |this| {
+                    this.child(
+                        button("project-up", IconName::Play.into(), t.docker_project_up).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.compose(ComposeAction::Up, up.clone(), cx)
+                            }),
+                        ),
+                    )
+                })
+                .when(any_up, |this| {
+                    this.child(
+                        button(
+                            "project-stop",
+                            IconName::Square.into(),
+                            t.docker_project_stop,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.compose(ComposeAction::Stop, stop.clone(), cx)
+                        })),
+                    )
+                })
+                .child(
+                    button(
+                        "project-down",
+                        gpui_kit::assets::IconName::Trash.into(),
+                        t.docker_project_down,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_down(down.clone(), window, cx)
+                    })),
+                )
+        });
+        let folder = group
+            .containers
+            .first()
+            .and_then(|container| container.working_dir.clone())
+            .filter(|_| group.project.is_some());
+        h_flex()
+            .id(("docker-group", index))
+            .mt_2()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .rounded_md()
+            .when(group.here, |this| this.bg(theme.accent))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .child(title),
+                            )
+                            .when(group.here, |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .px_1p5()
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(theme.primary.opacity(0.5))
+                                        .text_xs()
+                                        .text_color(theme.primary)
+                                        .child(t.docker_this_thread),
+                                )
+                            }),
+                    )
+                    .when_some(folder, |this, folder| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(folder),
+                        )
+                    }),
+            )
+            .when(busy, |this| this.child(Spinner::new().xsmall()))
+            .children(actions)
+            .into_any_element()
+    }
+
+    fn render_container(
+        &self,
+        container: &Container,
+        now: Timestamp,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme().clone();
+        let status = container.status();
+        let color = pull_request_panel::tone_color(status.tone(), cx);
+        let selected = self.selected.as_deref() == Some(container.id.as_str());
+        let busy = self.busy.contains(&Target::Container(container.id.clone()));
+        let mut state = status_label(status, t);
+        if let Some(uptime) = container.uptime(now) {
+            state = format!("{state}, {}", (t.docker_uptime)(uptime));
+        }
+        let id = container.id.clone();
+        let button = |name: &'static str, icon: Icon, tooltip: &'static str| {
+            Button::new(SharedString::from(format!("{name}-{id}")))
+                .ghost()
+                .xsmall()
+                .icon(icon)
+                .tooltip(tooltip)
+        };
+        let actions = h_flex()
+            .flex_none()
+            .when(busy, |this| this.child(Spinner::new().xsmall()))
+            .when(!busy, |this| {
+                let (start, stop, restart) = (id.clone(), id.clone(), id.clone());
+                let removed = container.clone();
+                this.when(!container.state.is_up(), |this| {
+                    this.child(
+                        button("start", IconName::Play.into(), t.docker_start).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.act(ContainerAction::Start, start.clone(), cx)
+                            }),
+                        ),
+                    )
+                })
+                .when(container.state.is_up(), |this| {
+                    this.child(
+                        button("stop", IconName::Square.into(), t.docker_stop).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.act(ContainerAction::Stop, stop.clone(), cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        button("restart", IconName::RotateCw.into(), t.docker_restart).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.act(ContainerAction::Restart, restart.clone(), cx)
+                            }),
+                        ),
+                    )
+                })
+                .child(
+                    button(
+                        "remove",
+                        gpui_kit::assets::IconName::Trash.into(),
+                        t.docker_remove,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.confirm_remove(&removed, window, cx)
+                    })),
+                )
+            });
+        let ports = h_flex().gap_1().flex_wrap().children(
+            container
+                .ports
+                .iter()
+                .map(|port| port_chip(&container.id, port, cx)),
+        );
+        let select = container.id.clone();
+        let (menu_id, menu_name) = (container.id.clone(), container.name.clone());
+        let urls: Vec<String> = container.ports.iter().filter_map(Port::url).collect();
+        h_flex()
+            .id(SharedString::from(format!("container-{}", container.id)))
+            .px_2()
+            .py_1p5()
+            .gap_2()
+            .items_start()
+            .rounded_md()
+            .cursor_pointer()
+            .when(selected, |this| this.bg(theme.accent))
+            .when(!selected, |this| {
+                this.hover(|style| style.bg(theme.accent.opacity(0.5)))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.select(&select, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .mt(px(6.))
+                    .size_2()
+                    .rounded_full()
+                    .bg(color),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_medium()
+                            .child(container.name.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .text_xs()
+                            .child(div().flex_none().text_color(color).child(state))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted_foreground)
+                                    .child(container.image.clone()),
+                            ),
+                    )
+                    .when(!container.ports.is_empty(), |this| this.child(ports)),
+            )
+            .child(actions)
+            .context_menu(move |menu, _, cx| {
+                let t = crate::l10n::t(cx);
+                let copy = |text: String| {
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                    }
+                };
+                let menu = menu
+                    .item(PopupMenuItem::new(t.docker_copy_id).on_click(copy(menu_id.clone())))
+                    .item(PopupMenuItem::new(t.docker_copy_name).on_click(copy(menu_name.clone())));
+                urls.iter().fold(menu, |menu, url| {
+                    menu.item(
+                        PopupMenuItem::new((t.docker_copy_url)(url)).on_click(copy(url.clone())),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    fn render_log(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.selected.as_ref()?;
+        let container = self.containers.iter().find(|c| &c.id == id)?;
+        let t = t(cx);
+        let theme = cx.theme().clone();
+        let count = self.log.line_count();
+        let note = if self.log_ended {
+            Some((t.docker_log_stopped, theme.muted_foreground))
+        } else if self.log.truncated() {
+            Some((t.docker_log_cut, theme.muted_foreground))
+        } else {
+            None
+        };
+        let body = if count == 0 {
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(t.docker_log_empty)
+                .into_any_element()
+        } else {
+            uniform_list(
+                "docker-log",
+                count,
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    let background = cx.theme().secondary;
+                    this.log
+                        .lines()
+                        .skip(range.start)
+                        .take(range.len())
+                        .map(|line| log_line(line, background, cx))
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.log_scroll)
+            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+            .with_width_from_item(self.widest)
+            .size_full()
+            .into_any_element()
+        };
+        Some(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .px_3()
+                        .py_1()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .font_semibold()
+                                .child((t.docker_logs_of)(&container.name)),
+                        )
+                        .child(
+                            Button::new("docker-close-log")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip(t.docker_close_logs)
+                                .on_click(cx.listener(|this, _, _, cx| this.show_log(None, cx))),
+                        ),
+                )
+                .when_some(note, |this, (note, color)| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .text_color(color)
+                            .child(note),
+                    )
+                })
+                .child(div().flex_1().min_h_0().bg(theme.secondary).child(body))
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for DockerPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(status) = self.render_status(cx) {
+            return v_flex().size_full().child(status);
+        }
+        let list = self.render_list(Timestamp::now(), cx);
+        let log = self.render_log(cx);
+        v_flex()
+            .size_full()
+            .child(v_flex().flex_1().min_h_0().child(list))
+            .children(log)
+    }
+}
+
+/// Starts the CLI's runtime at `chosen` and feeds what it reports to the
+/// panel.
+fn start(chosen: Option<String>, cx: &mut Context<DockerPanel>) -> (Docker, Task<()>) {
+    let (docker, mut events) = Docker::start(chosen);
+    let follow = cx.spawn(async move |this, cx| {
+        while let Some(event) = events.recv().await {
+            if this.update(cx, |this, cx| this.receive(event, cx)).is_err() {
+                // The panel is gone. Dropping `events` stops the runtime.
+                break;
+            }
+        }
+    });
+    (docker, follow)
+}
+
+/// Asks for the `docker` CLI with a file picker and keeps it in the
+/// settings, which the tab and the settings page follow.
+pub fn choose_cli(cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t(cx).docker_choose_prompt.into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        if let Some(path) = paths.first() {
+            let path = path.to_string_lossy().into_owned();
+            cx.update(|cx| prefs::set_docker_cli(Some(path), cx));
+        }
+    })
+    .detach();
+}
+
+/// A state as the tab names it.
+pub fn status_label(status: Status, t: &Strings) -> String {
+    match status {
+        Status::Running => t.docker_running.into(),
+        Status::Starting => t.docker_starting.into(),
+        Status::Unhealthy => t.docker_unhealthy.into(),
+        Status::Restarting => t.docker_restarting.into(),
+        Status::Paused => t.docker_paused.into(),
+        Status::Created => t.docker_created.into(),
+        Status::Exited(code) => (t.docker_exited)(code),
+        Status::Dead => t.docker_dead.into(),
+        Status::Removing => t.docker_removing.into(),
+    }
+}
+
+/// A published port: one that opens in the browser, or its number alone
+/// for one that does not.
+fn port_chip(id: &str, port: &Port, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let label = if port.host_port == port.container_port {
+        port.host_port.to_string()
+    } else {
+        format!("{}→{}", port.host_port, port.container_port)
+    };
+    let chip = h_flex()
+        .id(SharedString::from(format!(
+            "port-{id}-{}-{:?}",
+            port.host_port, port.protocol
+        )))
+        .px_1p5()
+        .rounded_sm()
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .font_family(theme.mono_font_family.clone());
+    match port.url() {
+        Some(url) => {
+            let (hover, tooltip) = (theme.accent, url.clone());
+            chip.cursor_pointer()
+                .text_color(theme.link)
+                .hover(move |style| style.bg(hover))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&url)
+                })
+                .child(label)
+                .into_any_element()
+        }
+        None => chip
+            .text_color(theme.muted_foreground)
+            .child(format!("{label}/{}", protocol_name(port)))
+            .into_any_element(),
+    }
+}
+
+fn protocol_name(port: &Port) -> &'static str {
+    match port.protocol {
+        docker::Protocol::Tcp => "tcp",
+        docker::Protocol::Udp => "udp",
+        docker::Protocol::Sctp => "sctp",
+    }
+}
+
+/// The place in the log of its longest line.
+fn widest_line(log: &LogBuffer) -> Option<usize> {
+    log.lines()
+        .map(|line| line.runs().iter().map(|run| run.text.len()).sum::<usize>())
+        .enumerate()
+        .max_by_key(|(_, len)| *len)
+        .map(|(index, _)| index)
+}
+
+/// One line of a log in its colors.
+fn log_line(line: &tern_client::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let mut text = String::new();
+    let mut spans = Vec::with_capacity(line.runs().len());
+    for run in line.runs() {
+        // A tab draws as nothing, so it takes a space's place.
+        text.push_str(&run.text.replace('\t', " "));
+        spans.push((run.text.len(), run.pen));
+    }
+    let highlights = crate::command_output::highlights(spans, background, cx);
+    div()
+        .px_3()
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .whitespace_nowrap()
+        .child(StyledText::new(text).with_highlights(highlights))
+        .into_any_element()
+}

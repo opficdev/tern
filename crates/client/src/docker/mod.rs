@@ -1141,7 +1141,7 @@ mod tests {
         assert_eq!(
             parse_version(include_str!("fixtures/version-no-server.json")),
             Some(Version {
-                client: "29.1.2".into(),
+                client: "29.10.1".into(),
                 server: None
             })
         );

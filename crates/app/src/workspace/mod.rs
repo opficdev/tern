@@ -53,15 +53,17 @@ use crate::{
     AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
     JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
     NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread, RegenerateTitle,
-    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette, ToggleFilePicker,
-    ToggleModePicker, ToggleModelPicker, TogglePin, TogglePullRequest, ToggleSettle, ToggleSidebar,
-    ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
+    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette, ToggleDocker,
+    ToggleFilePicker, ToggleModePicker, ToggleModelPicker, TogglePin, TogglePullRequest,
+    ToggleSettle, ToggleSidebar, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
+    UsePreviousWorktree,
 };
 use crate::{notifications, prefs, saved};
 
 mod archive_page;
 mod connect;
 mod dialogs;
+mod docker;
 mod events;
 mod folder_browser;
 mod git;
@@ -196,6 +198,8 @@ pub struct Workspace {
         Entity<crate::pull_request_panel::PullRequestPanel>,
         Subscription,
     )>,
+    /// The Docker engine's containers, while their tab is open.
+    docker: Option<Entity<crate::docker_panel::DockerPanel>>,
     /// The panel's width while its edge is dragged, until the drag ends.
     dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
@@ -354,6 +358,7 @@ impl Workspace {
             pull_request: None,
             #[cfg(all(target_os = "macos", debug_assertions))]
             mac_app: None,
+            docker: None,
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
@@ -568,6 +573,7 @@ impl Workspace {
     /// Shows what the active server sent.
     fn enter_server(&mut self, cx: &mut Context<Self>) {
         self.apply_config(cx);
+        self.sync_docker(cx);
         self.search_messages(cx);
         cx.notify();
     }
@@ -670,6 +676,7 @@ impl Workspace {
         self.follow_device(cx);
         self.sync_rewind(cx);
         self.sync_pull_request(cx);
+        self.sync_docker(cx);
         self.sync_git();
         cx.notify();
     }
@@ -945,6 +952,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &TogglePullRequest, window, cx| {
                 this.toggle_pull_request(window, cx)
             }))
+            .on_action(cx.listener(|this, _: &ToggleDocker, _, cx| this.toggle_docker(cx)))
             .on_action(cx.listener(|this, _: &CopyPullRequestNumber, _, cx| {
                 this.copy_pull_request_number(cx)
             }))

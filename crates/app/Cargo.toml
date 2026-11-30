@@ -12,7 +12,8 @@ jiff.workspace = true
 serde_json.workspace = true
 tern-client.workspace = true
 tern-protocol.workspace = true
-tokio.workspace = true
+# The Docker tab runs the docker CLI and reads its output as it streams.
+tokio = { workspace = true, features = ["io-util", "process"] }
 ureq.workspace = true
 
 [lints]

@@ -62,6 +62,7 @@ impl Workspace {
                     self.settle_regenerations();
                     self.track_visit(cx);
                     self.sync_pull_request(cx);
+                    self.sync_docker(cx);
                     self.sync_git();
                     if let Some(selected) = &self.selected
                         && !self

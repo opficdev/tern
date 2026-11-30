@@ -1,0 +1,70 @@
+//! The Docker tab: shown only for a server on this Mac, whose containers the
+//! local `docker` CLI sees, with the thread's folders to put its own compose
+//! project first.
+
+use tern_client::panel::{PanelTab, ToolTab};
+
+use super::*;
+use crate::docker_panel::DockerPanel;
+
+impl Workspace {
+    /// Shows the Docker tab, or hides it when it shows. A server on another
+    /// machine has its own containers, which the local CLI cannot see.
+    pub(super) fn toggle_docker(&mut self, cx: &mut Context<Self>) {
+        let tab = PanelTab::Tool(ToolTab::Docker);
+        if self.panel_tabs.is_active(&tab) {
+            self.close_panel_tab(&tab, cx);
+            return;
+        }
+        if !self.on_this_mac() {
+            return;
+        }
+        if self.docker.is_none() {
+            self.docker = Some(cx.new(DockerPanel::new));
+        }
+        self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
+        self.sync_docker(cx);
+        cx.notify();
+    }
+
+    /// Tells the Docker tab, if open, the thread's folders, and closes it
+    /// when the server on screen is not on this Mac.
+    pub(super) fn sync_docker(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.docker.clone() else {
+            return;
+        };
+        if !self.on_this_mac() {
+            self.close_panel_tab(&PanelTab::Tool(ToolTab::Docker), cx);
+            return;
+        }
+        let folders = self.docker_folders();
+        panel.update(cx, |panel, cx| panel.set_folders(folders, cx));
+    }
+
+    /// The thread's worktree, then its project's folder, or the folder of
+    /// the project a new thread would start in.
+    fn docker_folders(&self) -> Vec<String> {
+        let project = self.draft.clone().or_else(|| {
+            self.selected_thread()
+                .map(|thread| thread.project_id.clone())
+        });
+        let mut folders: Vec<String> = Vec::new();
+        if let Some(worktree) = self
+            .selected_thread()
+            .and_then(|thread| thread.worktree_path.clone())
+        {
+            folders.push(worktree);
+        }
+        if let Some(root) = project.and_then(|id| {
+            self.shell()
+                .projects
+                .iter()
+                .find(|project| project.id == id)
+                .map(|project| project.workspace_root.clone())
+        }) && !folders.contains(&root)
+        {
+            folders.push(root);
+        }
+        folders
+    }
+}

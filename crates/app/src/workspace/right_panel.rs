@@ -66,6 +66,8 @@ impl Workspace {
             PanelTab::MacApp => {}
             PanelTab::Tool(ToolTab::Changes) => self.changes = None,
             PanelTab::Tool(ToolTab::PullRequest) => self.pull_request = None,
+            // Dropping the tab stops the CLI it runs.
+            PanelTab::Tool(ToolTab::Docker) => self.docker = None,
             // Later PRs fill the other tools.
             PanelTab::Tool(_) => {}
         }
@@ -208,6 +210,7 @@ impl Workspace {
             }
             #[cfg(all(target_os = "macos", debug_assertions))]
             PanelTab::MacApp => self.mac_app.as_ref()?.clone().into_any_element(),
+            PanelTab::Tool(ToolTab::Docker) => self.docker.clone()?.into_any_element(),
             // Later PRs fill the other tools.
             _ => return None,
         };
@@ -277,6 +280,10 @@ impl Workspace {
             PanelTab::Tool(ToolTab::PullRequest) => (
                 Icon::empty().path("icons/git-pull-request.svg"),
                 t(cx).pull_request.into(),
+            ),
+            PanelTab::Tool(ToolTab::Docker) => (
+                Icon::new(gpui_kit::assets::IconName::Container),
+                t(cx).docker.into(),
             ),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {

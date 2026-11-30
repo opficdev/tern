@@ -50,6 +50,9 @@ pub struct Prefs {
     /// The Xcode app the user chose to read simulator art from; `None` finds
     /// it as `xcrun` does.
     pub xcode_path: Option<String>,
+    /// The `docker` CLI the user pointed tern at, tried before tern looks
+    /// for one itself.
+    pub docker_cli: Option<String>,
 }
 
 impl Default for Prefs {
@@ -71,6 +74,7 @@ impl Default for Prefs {
             sidebar_width: width::DEFAULT as u16,
             device_frame: true,
             xcode_path: None,
+            docker_cli: None,
         }
     }
 }
@@ -323,6 +327,10 @@ fn parse(text: &str) -> Prefs {
         xcode_path: key("xcodePath")
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
+        docker_cli: key("dockerCliPath")
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
     }
 }
 
@@ -382,6 +390,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
             json!(prefs.usage_providers.hidden()),
         ),
         ("deviceFrame", json!(prefs.device_frame)),
+        ("dockerCliPath", json!(prefs.docker_cli)),
     ];
     for (name, value) in fields {
         object.insert(name.to_owned(), value);
@@ -524,6 +533,17 @@ pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
     crate::surfaces::apply_backdrop(cx);
 }
 
+/// Points tern at a `docker` CLI, or lets it look for one itself with
+/// `None`, and keeps it for the next launch.
+pub fn set_docker_cli(path: Option<String>, cx: &mut App) {
+    let path = path
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty());
+    if get(cx).docker_cli != path {
+        update(cx, |prefs| prefs.docker_cli = path);
+    }
+}
+
 fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     let mut prefs = get(cx);
     change(&mut prefs);
@@ -617,6 +637,7 @@ mod tests {
             sidebar_width: 320,
             device_frame: false,
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
+            docker_cli: Some("/opt/docker/bin/docker".into()),
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), &prefs);
