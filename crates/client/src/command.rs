@@ -49,6 +49,38 @@ pub fn respond_to_approval(
     }
 }
 
+/// The command that renames a thread, or `None` when the new title is blank
+/// or the same as the current one. Titles are trimmed, as the server requires.
+pub fn rename_thread(thread: ThreadId, current: &str, title: &str) -> Option<Command> {
+    let title = title.trim();
+    if title.is_empty() || title == current.trim() {
+        return None;
+    }
+    Some(Command::ThreadRename {
+        command_id: new_id(),
+        thread_id: thread,
+        title: title.to_owned(),
+    })
+}
+
+pub fn archive_thread(thread: ThreadId) -> Command {
+    Command::ThreadArchive {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
+pub fn delete_thread(thread: ThreadId) -> Command {
+    Command::ThreadDelete {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
+fn new_id() -> CommandId {
+    CommandId(Uuid::new_v4().to_string())
+}
+
 /// The command that stops what a thread is doing.
 ///
 /// The web client sends this when it names no run, on a server that offers it,
@@ -81,6 +113,17 @@ mod tests {
 
     fn thread() -> ThreadId {
         ThreadId("thread".into())
+    }
+
+    #[test]
+    fn a_rename_needs_a_new_title() {
+        assert_eq!(rename_thread(thread(), "Old", "  "), None);
+        assert_eq!(rename_thread(thread(), "Old", " Old "), None);
+        let Some(Command::ThreadRename { title, .. }) = rename_thread(thread(), "Old", "  New  ")
+        else {
+            panic!("expected a rename");
+        };
+        assert_eq!(title, "New");
     }
 
     #[test]

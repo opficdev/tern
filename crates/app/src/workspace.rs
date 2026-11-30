@@ -1,14 +1,18 @@
 //! The main window: the thread list beside the selected thread.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogClose, DialogFooter};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::*;
 use gpui_kit::*;
-use tern_client::{Endpoint, Shell, ThreadActivity, new_thread};
+use tern_client::{Endpoint, Shell, ThreadActivity, command, new_thread};
+use tern_protocol::command::Command;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::shell::ThreadShell;
 
@@ -198,9 +202,36 @@ impl Workspace {
 
     fn thread_item(&self, thread: &ThreadShell, cx: &mut Context<Self>) -> SidebarMenuItem {
         let id = thread.id.clone();
+        let (menu_id, title, workspace) = (
+            thread.id.clone(),
+            SharedString::from(thread.title.clone()),
+            cx.weak_entity(),
+        );
         let item = SidebarMenuItem::new(thread.title.clone())
             .active(self.selected.as_ref() == Some(&thread.id))
-            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
+            .context_menu(move |menu, _, _| {
+                let action = |label: &'static str,
+                              act: fn(
+                    ThreadId,
+                    SharedString,
+                    WeakEntity<Workspace>,
+                    &mut Window,
+                    &mut App,
+                )| {
+                    let (id, title, workspace) =
+                        (menu_id.clone(), title.clone(), workspace.clone());
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        act(id.clone(), title.clone(), workspace.clone(), window, cx)
+                    })
+                };
+                menu.item(action("Rename…", rename_dialog))
+                    .item(action("Archive", |id, _, workspace, _, cx| {
+                        dispatch(&workspace, command::archive_thread(id), cx)
+                    }))
+                    .separator()
+                    .item(action("Delete…", delete_dialog))
+            });
         match ThreadActivity::from(thread) {
             ThreadActivity::Working => item.suffix(|_, _| Spinner::new()),
             ThreadActivity::NeedsUser => item.suffix(|_, cx| dot(cx.theme().warning)),
@@ -314,6 +345,91 @@ impl Render for Workspace {
             .child(self.render_sidebar(cx))
             .child(self.render_main(cx))
     }
+}
+
+/// Sends `command` through the workspace's backend.
+fn dispatch(workspace: &WeakEntity<Workspace>, command: Command, cx: &mut App) {
+    // The workspace outlives its sidebar and dialogs.
+    let _ = workspace.update(cx, |workspace, _| {
+        if let Some(backend) = &workspace.backend {
+            backend.dispatch(command);
+        }
+    });
+}
+
+fn rename_dialog(
+    thread: ThreadId,
+    title: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
+    let focus = std::cell::Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if focus.replace(false) {
+            input.focus_handle(cx).focus(window, cx);
+            // Typing replaces the old title, as in other rename fields.
+            input.update(cx, |input, cx| input.select_all(window, cx));
+        }
+        let (input, thread, title, workspace) = (
+            input.clone(),
+            thread.clone(),
+            title.clone(),
+            workspace.clone(),
+        );
+        let field = Input::new(&input);
+        let rename = move |window: &mut Window, cx: &mut App| {
+            let value = input.read(cx).value();
+            if let Some(command) = command::rename_thread(thread.clone(), &title, &value) {
+                dispatch(&workspace, command, cx);
+            }
+            window.close_dialog(cx);
+        };
+        let save = rename.clone();
+        dialog
+            .title("Rename thread")
+            .child(field)
+            // A plain dialog draws no buttons of its own, but Enter confirms it.
+            .on_ok(move |_, window, cx| {
+                rename(window, cx);
+                false
+            })
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|button| button.label("Cancel")))
+                    .child(
+                        Button::new("rename")
+                            .primary()
+                            .label("Save")
+                            .on_click(move |_, window, cx| save(window, cx)),
+                    ),
+            )
+    });
+}
+
+fn delete_dialog(
+    thread: ThreadId,
+    title: SharedString,
+    workspace: WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (thread, workspace) = (thread.clone(), workspace.clone());
+        alert
+            .title("Delete thread?")
+            .description(format!(
+                "“{title}” and its history will be deleted. This cannot be undone."
+            ))
+            .ok_text("Delete")
+            .ok_variant(ButtonVariant::Danger)
+            .show_cancel(true)
+            .on_ok(move |_, _, cx| {
+                dispatch(&workspace, command::delete_thread(thread.clone()), cx);
+                true
+            })
+    });
 }
 
 fn dot(color: Hsla) -> impl IntoElement {

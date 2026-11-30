@@ -34,6 +34,24 @@ pub enum Command {
         dispatch_mode: DispatchMode,
         delivery_intent: DeliveryIntent,
     },
+    /// Renames a thread.
+    #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]
+    ThreadRename {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        title: String,
+    },
+    /// Moves a thread out of the thread list, to the archive.
+    #[serde(rename = "thread.archive", rename_all = "camelCase")]
+    ThreadArchive {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
+    #[serde(rename = "thread.delete", rename_all = "camelCase")]
+    ThreadDelete {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
     /// Stops every run of a thread, and the tasks it delegated.
     #[serde(rename = "thread.stop", rename_all = "camelCase")]
     ThreadStop {
