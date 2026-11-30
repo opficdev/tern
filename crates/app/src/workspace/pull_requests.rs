@@ -175,9 +175,7 @@ impl Workspace {
             let ready = state.found().is_some() && state.preparing.is_none();
             let preparing = state.preparing;
             let (local, worktree, confirm) = (dialog.clone(), dialog.clone(), dialog.clone());
-            modal
-                .centered()
-                .w(px(520.))
+            crate::surfaces::dialog(modal, cx)
                 .title(t.checkout_pull_request_title)
                 .child(dialog.clone())
                 .on_ok(move |_, window, cx| {

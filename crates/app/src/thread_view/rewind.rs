@@ -45,8 +45,7 @@ impl ThreadView {
                     window.close_dialog(cx);
                 })
             };
-            dialog
-                .centered()
+            crate::surfaces::dialog(dialog, cx)
                 .title(t.rewind_title)
                 .child(t.rewind_body)
                 .footer(

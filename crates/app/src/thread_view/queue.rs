@@ -39,8 +39,7 @@ impl ThreadView {
             }
             let (view, field, run) = (view.clone(), field.clone(), run.clone());
             let t = t(cx);
-            dialog
-                .centered()
+            crate::surfaces::dialog(dialog, cx)
                 .title(t.edit_queued_message)
                 .child(Textarea::new(&field))
                 .footer(

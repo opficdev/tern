@@ -212,10 +212,8 @@ pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
         }
         let can_add = browser.read(cx).chosen(cx).is_some();
         let (on_ok, on_button) = (browser.clone(), browser.clone());
-        dialog
-            .centered()
+        crate::surfaces::dialog(dialog, cx)
             .title(t(cx).add_project)
-            .w(px(560.))
             .child(browser.clone())
             .on_ok(move |_, window, cx| {
                 if add(&on_ok, cx) {

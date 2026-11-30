@@ -762,7 +762,7 @@ fn use_reset_dialog(
         let t = t(cx);
         let (workspace, instance, credit_id) =
             (workspace.clone(), instance.clone(), credit_id.clone());
-        alert
+        crate::surfaces::alert(alert, cx)
             .title(t.use_reset_title)
             .description(body.clone())
             .ok_text(t.use_reset)
@@ -798,7 +798,7 @@ fn allow_access_dialog(
             driver.clone(),
             saved.clone(),
         );
-        alert
+        crate::surfaces::alert(alert, cx)
             .title(t.allow_usage_access_title)
             .description((t.allow_usage_access_body)(&name))
             .ok_text(t.allow)

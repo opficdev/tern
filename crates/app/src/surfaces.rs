@@ -5,10 +5,14 @@
 //! `dialog-styles.ts` beside it. Both are placed against the whole window,
 //! fade in over a dimmed backdrop, and close when it is clicked.
 
-use gpui_kit::component::dialog::{Dialog, DialogEntrance};
+use gpui_kit::component::dialog::{AlertDialog, Dialog, DialogEntrance};
 use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, Theme};
 use gpui_kit::*;
 
+/// The corners of palettes and dialogs, `rounded-2xl`.
+const RADIUS: f32 = 16.;
+/// A dialog's widest, `max-w-lg`.
+const DIALOG_WIDTH: f32 = 512.;
 /// A palette's widest, `max-w-xl`.
 const PALETTE_WIDTH: f32 = 576.;
 /// A palette's tallest, `max-h-105`, its field and list together.
@@ -37,7 +41,7 @@ pub fn palette(dialog: Dialog, window: &Window, cx: &App) -> Dialog {
         .close_button(false)
         .p_0()
         .min_h(px(0.))
-        .rounded(px(16.))
+        .rounded(px(RADIUS))
         .bg(cx.theme().popover)
 }
 
@@ -52,6 +56,26 @@ pub fn palette_list_height(window: &Window, footer: bool) -> Pixels {
         px(0.)
     };
     (room - px(PALETTE_FIELD_HEIGHT) - footer).max(px(80.))
+}
+
+/// `dialog` centered on the window both ways, fading in.
+pub fn dialog(dialog: Dialog, cx: &App) -> Dialog {
+    dialog
+        .centered()
+        .w(px(DIALOG_WIDTH))
+        .entrance(DialogEntrance::Fade)
+        .rounded(px(RADIUS))
+        .bg(cx.theme().popover)
+}
+
+/// `alert` placed and shown as [`dialog`] does.
+pub fn alert(alert: AlertDialog, cx: &App) -> AlertDialog {
+    alert
+        .centered()
+        .width(px(DIALOG_WIDTH))
+        .entrance(DialogEntrance::Fade)
+        .rounded(px(RADIUS))
+        .bg(cx.theme().popover)
 }
 
 /// Dims the window behind palettes and dialogs with its own background, as

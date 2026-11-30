@@ -2,7 +2,6 @@
 //! a control in the top bar, as upstream's Git actions control does.
 
 use gpui_kit::component::button::DropdownButton;
-use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use tern_client::git_actions::{
     self, Label as ActionLabel, MenuItem, Outcome, Progress, Reason, Request, Summary,
@@ -11,11 +10,6 @@ use tern_protocol::git::{ActionPhase, ActionProgressEvent, StackedAction};
 use tern_protocol::vcs::VcsStatus;
 
 use super::*;
-
-/// The widest a dialog here gets, and its corners, as upstream's
-/// `max-w-lg` and `rounded-2xl`.
-const DIALOG_WIDTH: Pixels = px(512.);
-const DIALOG_RADIUS: Pixels = px(16.);
 
 /// How long the line that reports a finished action stays.
 const REPORT_TIME: std::time::Duration = std::time::Duration::from_secs(10);
@@ -393,15 +387,7 @@ fn commit_dialog(
         let note = default_branch
             .as_deref()
             .map(|branch| (t.pushes_to_default_branch)(branch));
-        dialog
-            .centered()
-            // Upstream's dialog: centered on the window, at most 32rem wide,
-            // rounded, on the popover color. It fades in where it rests;
-            // gpui-component has no zoom entrance for the slight scale-up.
-            .entrance(DialogEntrance::Fade)
-            .w(DIALOG_WIDTH)
-            .rounded(DIALOG_RADIUS)
-            .bg(cx.theme().popover)
+        crate::surfaces::dialog(dialog, cx)
             .title(t.commit_changes)
             .child(
                 v_flex()
@@ -448,12 +434,7 @@ fn push_to_default_dialog(
 ) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let (workspace, t) = (workspace.clone(), t(cx));
-        alert
-            .centered()
-            .entrance(DialogEntrance::Fade)
-            .w(DIALOG_WIDTH)
-            .rounded(DIALOG_RADIUS)
-            .bg(cx.theme().popover)
+        crate::surfaces::alert(alert, cx)
             .title((t.push_to_default_title)(&branch))
             .description((t.push_to_default_body)(&branch))
             .ok_text(label)

@@ -78,8 +78,7 @@ impl Workspace {
                 this.update(cx, |this, cx| this.pair(window, cx));
             };
             let on_button = pair.clone();
-            dialog
-                .centered()
+            crate::surfaces::dialog(dialog, cx)
                 .w(px(460.))
                 .title(t.add_server_heading)
                 .child(fields)
