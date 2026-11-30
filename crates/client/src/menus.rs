@@ -155,13 +155,13 @@ mod tests {
     fn unread(id: &str) -> ThreadShell {
         let mut row = row(id);
         row.latest_run_completed_at = Some("2026-11-30T02:00:00.000Z".into());
-        row.last_visited_at = Some("2026-11-30T01:00:00.000Z".into());
+        row.last_visited_at = Some(Some("2026-11-30T01:00:00.000Z".into()));
         row
     }
 
     fn read(id: &str) -> ThreadShell {
         let mut row = unread(id);
-        row.last_visited_at = Some("2026-11-30T03:00:00.000Z".into());
+        row.last_visited_at = Some(Some("2026-11-30T03:00:00.000Z".into()));
         row
     }
 

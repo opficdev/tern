@@ -174,10 +174,10 @@ pub struct ThreadShell {
     /// When the latest run ended, if it has.
     #[serde(default)]
     pub latest_run_completed_at: Option<String>,
-    /// When a user last saw the thread. `None` on a server that does not
-    /// track visits.
-    #[serde(default)]
-    pub last_visited_at: Option<String>,
+    /// When a user last saw the thread: `None` on a server that does not
+    /// track visits, and `Some(None)` for a thread nobody has opened yet.
+    #[serde(default, deserialize_with = "present")]
+    pub last_visited_at: Option<Option<String>>,
     /// When a user last sent a message in it.
     #[serde(default)]
     pub latest_user_message_at: Option<String>,
@@ -214,6 +214,14 @@ pub struct ThreadPick {
     pub query: String,
     /// In milliseconds since the epoch.
     pub at: f64,
+}
+
+/// A field that is there, even as `null`, as `Some`, so it reads apart
+/// from one left out.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 fn lenient_opens<'de, D: serde::Deserializer<'de>>(

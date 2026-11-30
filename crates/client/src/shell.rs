@@ -319,7 +319,8 @@ pub fn has_unseen_completion(thread: &ThreadShell) -> bool {
     ) {
         return false;
     }
-    match (&thread.latest_run_completed_at, &thread.last_visited_at) {
+    let visited = thread.last_visited_at.as_ref().and_then(Option::as_ref);
+    match (&thread.latest_run_completed_at, visited) {
         // The timestamps are UTC in one fixed-width format, so text order is time order.
         (Some(completed), Some(visited)) => completed > visited,
         _ => false,
@@ -716,13 +717,13 @@ mod tests {
         // Never visited counts as seen.
         assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
 
-        thread.last_visited_at = Some("2026-11-30T01:00:00.000Z".into());
+        thread.last_visited_at = Some(Some("2026-11-30T01:00:00.000Z".into()));
         assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Unread);
-        thread.last_visited_at = Some("2026-11-30T03:00:00.000Z".into());
+        thread.last_visited_at = Some(Some("2026-11-30T03:00:00.000Z".into()));
         assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
 
         // A stopped run is no news.
-        thread.last_visited_at = Some("2026-11-30T01:00:00.000Z".into());
+        thread.last_visited_at = Some(Some("2026-11-30T01:00:00.000Z".into()));
         thread.status = ShellThreadStatus::Interrupted;
         assert_eq!(ThreadActivity::from(&*thread), ThreadActivity::Quiet);
     }

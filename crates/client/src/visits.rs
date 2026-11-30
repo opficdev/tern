@@ -59,7 +59,10 @@ impl VisitTracker {
             return self.send(updated, true, now);
         }
         // The timestamps are UTC in one fixed-width format, so text order is time order.
-        if last_visited >= updated || self.last_sent.as_ref().is_some_and(|sent| sent >= updated) {
+        let seen = last_visited
+            .as_ref()
+            .is_some_and(|visited| visited >= updated);
+        if seen || self.last_sent.as_ref().is_some_and(|sent| sent >= updated) {
             return Visit::Nothing;
         }
         let elapsed = self
@@ -102,7 +105,7 @@ mod tests {
         shell.apply(serde_json::from_value::<ShellStreamItem>(values[0].clone()).unwrap());
         let mut thread = shell.threads.remove(0);
         thread.updated_at = "2026-11-30T01:00:00.000Z".into();
-        thread.last_visited_at = Some("2026-11-30T00:00:00.000Z".into());
+        thread.last_visited_at = Some(Some("2026-11-30T00:00:00.000Z".into()));
         thread
     }
 
@@ -158,6 +161,24 @@ mod tests {
         assert_eq!(
             tracker.on_row(&row, start + Duration::from_secs(1)),
             sent("2026-11-30T01:00:02.000Z", false)
+        );
+    }
+
+    #[test]
+    fn opening_a_thread_never_visited_is_its_first_visit() {
+        let mut tracker = VisitTracker::default();
+        let mut row = thread();
+        row.last_visited_at = Some(None);
+        assert_eq!(
+            tracker.on_row(&row, Instant::now()),
+            sent("2026-11-30T01:00:00.000Z", true)
+        );
+        // Changes after it are visits too.
+        row.updated_at = "2026-11-30T01:00:30.000Z".into();
+        let later = Instant::now() + THROTTLE;
+        assert_eq!(
+            tracker.on_row(&row, later),
+            sent("2026-11-30T01:00:30.000Z", false)
         );
     }
 
