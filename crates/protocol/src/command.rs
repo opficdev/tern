@@ -127,6 +127,19 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Lets a queue held after a stop go on.
+    #[serde(rename = "queue.resume", rename_all = "camelCase")]
+    QueueResume {
+        command_id: CommandId,
+        thread_id: ThreadId,
+    },
+    /// Drops a message waiting in the queue, with the run it would start.
+    #[serde(rename = "queued-run.cancel", rename_all = "camelCase")]
+    QueuedRunCancel {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        run_id: RunId,
+    },
     /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {

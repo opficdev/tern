@@ -190,6 +190,13 @@ pub struct Run {
     /// ISO 8601. `None` until the run leaves the queue and starts.
     #[serde(default)]
     pub started_at: Option<String>,
+    /// Where a queued run waits, if moved from where it was sent.
+    #[serde(default)]
+    pub queue_position: Option<u64>,
+    /// Whether a queued run waits for the user to resume the queue, as it
+    /// does after a stop.
+    #[serde(default)]
+    pub queue_held: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

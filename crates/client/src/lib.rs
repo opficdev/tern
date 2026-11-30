@@ -21,4 +21,4 @@ pub mod visits;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use shell::{Shell, ThreadActivity, has_unseen_completion, matches_query};
-pub use thread::{Author, Message, PendingApproval, PendingQuestions, Thread};
+pub use thread::{Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Thread};

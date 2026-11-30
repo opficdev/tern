@@ -493,6 +493,26 @@ impl ThreadView {
             })
     }
 
+    fn resume_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        self.command_error = None;
+        cx.emit(ThreadViewEvent::Dispatch(command::resume_queue(thread)));
+        cx.notify();
+    }
+
+    fn cancel_queued(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        self.command_error = None;
+        cx.emit(ThreadViewEvent::Dispatch(command::cancel_queued(
+            thread, run,
+        )));
+        cx.notify();
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;
@@ -754,6 +774,7 @@ impl ThreadView {
         if queued.is_empty() {
             return None;
         }
+        let held = self.thread.queue_held();
         let theme = cx.theme();
         Some(
             v_flex()
@@ -765,15 +786,57 @@ impl ThreadView {
                 .border_color(theme.border)
                 .text_sm()
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("Queued, sent when the run ends"),
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(if held {
+                                    "Queued, paused after the stop"
+                                } else {
+                                    "Queued, sent when the run ends"
+                                }),
+                        )
+                        .when(held, |this| {
+                            this.child(
+                                Button::new("resume-queue")
+                                    .xsmall()
+                                    .outline()
+                                    .label("Resume")
+                                    .tooltip("Send the queued messages")
+                                    .on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx))),
+                            )
+                        }),
                 )
-                .children(queued.into_iter().map(|text| {
-                    div().truncate().child(SharedString::from(
-                        text.split_whitespace().collect::<Vec<_>>().join(" "),
-                    ))
+                .children(queued.into_iter().map(|message| {
+                    let run = message.run.clone();
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(SharedString::from(
+                                    message
+                                        .text
+                                        .split_whitespace()
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                )),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("cancel-{}", run.as_str())))
+                                .ghost()
+                                .xsmall()
+                                .label("Cancel")
+                                .tooltip("Drop this message before it is sent")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cancel_queued(run.clone(), cx)
+                                })),
+                        )
                 })),
         )
     }

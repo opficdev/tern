@@ -181,6 +181,23 @@ pub fn fork_thread(source: ThreadId, run: RunId, title: &str) -> (ThreadId, Comm
     (target, command)
 }
 
+/// The command that lets a held queue go on.
+pub fn resume_queue(thread: ThreadId) -> Command {
+    Command::QueueResume {
+        command_id: new_id(),
+        thread_id: thread,
+    }
+}
+
+/// The command that drops a queued message before its run starts.
+pub fn cancel_queued(thread: ThreadId, run: RunId) -> Command {
+    Command::QueuedRunCancel {
+        command_id: new_id(),
+        thread_id: thread,
+        run_id: run,
+    }
+}
+
 /// The command that answers questions, keyed by question id.
 pub fn answer_questions(
     thread: ThreadId,

@@ -46,6 +46,14 @@ pub struct Message<'a> {
     pub fork: Option<(&'a ThreadId, &'a RunId)>,
 }
 
+/// A message waiting for the run under way to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedMessage<'a> {
+    /// The run it starts, which cancelling it drops.
+    pub run: &'a RunId,
+    pub text: &'a str,
+}
+
 /// An approval the provider waits on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingApproval<'a> {
@@ -125,13 +133,13 @@ impl Thread {
         }
     }
 
-    /// The messages waiting in the queue for the run under way to end, oldest
-    /// first. They join the conversation when their run starts.
-    pub fn queued_messages(&self) -> Vec<&str> {
+    /// The messages waiting in the queue, in the order they will go. They join
+    /// the conversation when their run starts.
+    pub fn queued_messages(&self) -> Vec<QueuedMessage<'_>> {
         let Some(projection) = &self.projection else {
             return Vec::new();
         };
-        let mut queued: Vec<(u64, &str)> = projection
+        let mut queued: Vec<((u64, u64), QueuedMessage<'_>)> = projection
             .messages
             .iter()
             .filter(|message| message.role == MessageRole::User)
@@ -140,19 +148,37 @@ impl Thread {
                     .runs
                     .iter()
                     .find(|run| Some(&run.id) == message.run_id.as_ref())?;
-                (run.status == RunStatus::Queued).then_some((run.ordinal, message.text.as_str()))
+                // As `deriveThreadQueueWorkflowState` in
+                // `upstream/packages/client-runtime/src/state/threadWorkflows.ts`.
+                (run.status == RunStatus::Queued).then_some((
+                    (run.queue_position.unwrap_or(run.ordinal), run.ordinal),
+                    QueuedMessage {
+                        run: &run.id,
+                        text: &message.text,
+                    },
+                ))
             })
             .collect();
-        queued.sort_by_key(|(ordinal, _)| *ordinal);
-        queued.into_iter().map(|(_, text)| text).collect()
+        queued.sort_by_key(|(order, _)| *order);
+        queued.into_iter().map(|(_, message)| message).collect()
     }
 
-    /// Whether a run is under way or about to be.
+    /// Whether a run is under way or about to be. A held queue waits for the
+    /// user, so it is not work.
     pub fn is_working(&self) -> bool {
         self.projection
             .iter()
             .flat_map(|projection| &projection.runs)
-            .any(|run| run.status.is_live())
+            .any(|run| run.status.is_live() && !(run.status == RunStatus::Queued && run.queue_held))
+    }
+
+    /// Whether queued messages wait for the user to resume the queue, as they
+    /// do after a stop.
+    pub fn queue_held(&self) -> bool {
+        self.projection
+            .iter()
+            .flat_map(|projection| &projection.runs)
+            .any(|run| run.status == RunStatus::Queued && run.queue_held)
     }
 
     /// The approvals the provider waits on, oldest first.
@@ -781,7 +807,61 @@ mod tests {
         message(2, "second", RunStatus::Queued);
         // A run that started took its message into the conversation.
         message(4, "started", RunStatus::Running);
-        assert_eq!(thread.queued_messages(), ["second", "third"]);
+        let texts: Vec<&str> = thread
+            .queued_messages()
+            .iter()
+            .map(|message| message.text)
+            .collect();
+        assert_eq!(texts, ["second", "third"]);
+    }
+
+    #[test]
+    fn a_moved_message_goes_where_it_was_put() {
+        let mut thread = recorded_thread();
+        let projection = thread.projection.as_mut().unwrap();
+        for (ordinal, position) in [(2, None), (3, Some(1))] {
+            let mut run = projection.runs[0].clone();
+            run.id = RunId(format!("run-{ordinal}"));
+            run.ordinal = ordinal;
+            run.status = RunStatus::Queued;
+            run.queue_position = position;
+            projection.runs.push(run);
+            let mut message = projection.messages[0].clone();
+            message.id = tern_protocol::ids::MessageId(format!("message-{ordinal}"));
+            message.run_id = Some(RunId(format!("run-{ordinal}")));
+            message.text = format!("sent {ordinal}");
+            projection.messages.push(message);
+        }
+        let texts: Vec<&str> = thread
+            .queued_messages()
+            .iter()
+            .map(|message| message.text)
+            .collect();
+        assert_eq!(texts, ["sent 3", "sent 2"]);
+    }
+
+    #[test]
+    fn a_held_queue_waits_for_the_user() {
+        let mut thread = recorded_thread();
+        assert!(!thread.is_working());
+        let projection = thread.projection.as_mut().unwrap();
+        let mut run = projection.runs[0].clone();
+        run.id = RunId("queued".into());
+        run.status = RunStatus::Queued;
+        run.queue_held = true;
+        projection.runs.push(run);
+        assert!(thread.queue_held());
+        assert!(!thread.is_working());
+        thread
+            .projection
+            .as_mut()
+            .unwrap()
+            .runs
+            .last_mut()
+            .unwrap()
+            .queue_held = false;
+        assert!(!thread.queue_held());
+        assert!(thread.is_working());
     }
 
     #[test]
