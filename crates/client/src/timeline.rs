@@ -370,9 +370,9 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
             title.map_or_else(
                 || {
                     if failure.class == "usage_limit" {
-                        say("Usage limit reached", "사용 한도 도달")
+                        say("Usage limit reached", "사용량 한도 도달")
                     } else {
-                        say("Provider error", "제공자 오류")
+                        say("Provider error", "AI 서비스 오류")
                     }
                 },
                 str::to_owned,

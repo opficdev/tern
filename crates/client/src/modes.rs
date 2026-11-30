@@ -27,7 +27,7 @@ impl RuntimeMode {
 pub const RUNTIME_MODES: [RuntimeMode; 4] = [
     RuntimeMode {
         id: "approval-required",
-        label: ["Supervised", "승인 필요"],
+        label: ["Supervised", "확인 후 실행"],
         description: [
             "Ask before commands and file changes.",
             "명령과 파일 변경 전에 물어봐요.",
@@ -38,7 +38,7 @@ pub const RUNTIME_MODES: [RuntimeMode; 4] = [
         label: ["Auto-accept edits", "편집 자동 승인"],
         description: [
             "Auto-approve edits, ask before other actions.",
-            "편집은 자동으로 승인하고, 다른 작업은 물어봐요.",
+            "편집은 자동으로 승인하고 다른 작업은 물어봐요.",
         ],
     },
     RuntimeMode {
@@ -46,7 +46,7 @@ pub const RUNTIME_MODES: [RuntimeMode; 4] = [
         label: ["Auto", "자동"],
         description: [
             "Supported providers approve routine actions; others still ask.",
-            "지원하는 제공자는 일상적인 작업을 승인하고, 나머지는 물어봐요.",
+            "지원하는 AI 서비스에서는 일상적인 작업을 자동으로 승인하고 나머지는 물어봐요.",
         ],
     },
     RuntimeMode {
