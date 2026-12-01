@@ -1,8 +1,12 @@
 # UI
 
+## Layout
+
+The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle, the right panel beside it and one top bar across. tern has no app rail or other Orca layout. Its look, the rest of this document, still comes from Orca.
+
 ## Presenting screens
 
-T3 Code shows some screens as overlays and others beside the sidebar, with no rule. tern follows the Orca app instead. Pick the kind by what the screen is for, and keep every screen of a kind the same.
+T3 Code shows some screens as overlays and others beside the sidebar, with no rule. tern follows the Orca app here. Pick the kind by what the screen is for, and keep every screen of a kind the same.
 
 - **Page:** a destination of its own, such as settings, the archive or usage. It replaces the main area and remembers the view it replaced. Esc or a Back control returns to that view. Settings also replaces the sidebar with its own section list and search.
 - **Right panel:** about the thread on screen, such as a file, a diff, a device or a pull request. It opens beside the conversation and keeps it in view. There is one panel area, with a tab per open item. Tools, the fixed views such as the device or the pull request, come first in the order the user keeps, and the user can hide one. Items opened from the conversation, such as a file or a diff, follow them. Closing the last tab hides the panel, and dragging its edge resizes it. The top bar's panel button puts the panel away with its tabs kept, or brings it back, and showing any tab brings it back too.

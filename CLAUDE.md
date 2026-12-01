@@ -24,7 +24,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 
 ## UI
 
-- Present screens the way the Orca app does, not T3 Code. The rules are in `docs/ui.md`.
+- Lay out the window as T3 Code does, and give it the Orca app's look and its rules for presenting screens. The rules are in `docs/ui.md`.
 - External tools and SDKs are found automatically, and the user can always set their path. See `docs/integrations.md`.
 - Korean text reads as a Korean app would say it, not as a translation. The rules are in `docs/l10n.md`.
 
