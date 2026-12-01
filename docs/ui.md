@@ -133,7 +133,7 @@ The text size setting sets the rem, so every size above follows it.
 
 ### Commands in text
 
-A command named in help or a notice, such as `t3 pair`, is written in backticks in `l10n.rs` and drawn with `look::with_code`: monospaced on the `muted` fill, with no backticks shown.
+A command named in help or a notice, such as `t3 pair`, is written in backticks in its text table and drawn with `look::with_code`: monospaced on the `muted` fill, with no backticks shown.
 
 ### Icons
 

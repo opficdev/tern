@@ -1,6 +1,6 @@
 # Crates
 
-tern is built from micro features (µFeatures), as large iOS apps are with Tuist and as Toss describes it. A change rebuilds and tests only the crate it touches and the crates above it, and a feature builds, tests and runs on its own. This page holds the target, the rules, where today's code goes, and the stages that get there. Each stage is written so that a thread can take it with only this page and `CLAUDE.md`. Change the page when the plan changes, and mark a stage done when its PR merges.
+tern is built from micro features (µFeatures), as large iOS apps are with Tuist and as Toss describes it. A change rebuilds and tests only the crate it touches and the crates above it, and a feature builds, tests and runs on its own. This page holds the layers, the rules, each crate and the graph between them, what stays where it is and why, and the record of the fifteen stages that split the app and `tern-core` into these crates, each stage's PR named with its timings below. Change it when a crate is added, renamed or moved.
 
 ## Layers
 
@@ -13,7 +13,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 | **Core** | `tern-core`, `tern-backend`, `tern-command-output` | The connection with a generic call and subscribe, the shell state, and the small types several features share. A shared type that changes often, such as command output, gets a Core crate of its own. |
 | **Foundation** | `tern-protocol`, `tern-text`, `tern-ui` | Wire types; the locale and the text framework; the design system. |
 
-`tern-server` sits outside these layers and shares only `tern-protocol` with them.
+`tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate.
 
 ## Rules
 
@@ -23,7 +23,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 4. **Features use each other only through interface crates.** `tern-<feature>-interface` holds the traits, actions and small types other features call. It exists only when another feature needs it; a leaf has none.
 5. **Each feature has a logic crate and a view crate.** `tern-<feature>` is GPUI-free, so `cargo test -p tern-<feature>` links no GPUI. `tern-<feature>-view` holds its GPUI views and depends only on `tern-ui`, its own logic, Core, and other features' interfaces.
 6. **Each feature has fakes and, where it can run alone, an example.** Fakes sit behind a `testing` cargo feature of the crate they fake. A view crate that can run alone has `examples/` that open its view on fakes or on a scratch server, such as `cargo run -p tern-git-view --example changes`.
-7. **The app only composes.** It holds no feature logic or feature view.
+7. **The app only composes.** It holds no feature logic or feature view. The views that read the workspace's state are the exception until the workspace hands each feature its state (see What stays).
 8. **No cycles and no sibling implementation edges.** `scripts/check-layers.py` enforces the layer order and rules 1, 4 and 5 in CI.
 
 ## A feature's parts in Rust
@@ -48,45 +48,110 @@ static KO: Text = Text { tab: "기기", /* … */ };
 pub fn t(cx: &App) -> &'static Text { tern_ui::text::pick(cx, &EN, &KO) }
 ```
 
-GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` do today. `tern-ui` keeps only the words its own controls draw. A word two features show is kept in each, or in the interface of the feature it belongs to. The device views have their own table, `crates/devices-view/src/text.rs` (stage 4), the terminal views theirs, `crates/terminal-view/src/text.rs` (stage 5), the Git views theirs, `crates/git-view/src/text.rs` (stage 6), the Docker tab its own, `crates/docker-view/src/text.rs` (stage 7), the scheduled tasks theirs, `crates/scheduled-view/src/text.rs` (stage 8), and the providers theirs, `crates/providers-view/src/text.rs` (stage 9), the servers theirs, `crates/servers-view/src/text.rs` (stage 10), the sidebar its own, `crates/sidebar-view/src/text.rs` (stage 11), the composer its own, `crates/composer-view/src/text.rs` (stage 12), search its own, `crates/search-view/src/text.rs`, and the notifications theirs, `crates/notifications-view/src/text.rs` (stage 14), and the conversation its own, `crates/conversation-view/src/text.rs` (stage 13). Every other string is still in one table, `crates/ui/src/l10n.rs`.
+GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` do. `tern-ui` keeps only the words its own controls draw, and holds no table of its own. A word two features show is kept in each, or in the interface of the feature it belongs to. Each feature's view crate has its table in `src/text.rs`: devices, terminal, Git, Docker, the scheduled tasks, the providers, the servers, the sidebar, the composer, the conversation, search and the notifications. The views the app still draws (the menu bar, the settings page and its shortcuts, the model picker, the status bar and the dialogs) have theirs in `crates/app/src/l10n.rs`, which moved there from `tern-ui` in stage 15.
 
-## Target graph
+## Crates
 
-Every crate may use `tern-protocol` and `tern-text`; feature crates may use `tern-core`; view crates may use `tern-ui`. Only other edges are listed.
+| Crate | Layer | Holds |
+| --- | --- | --- |
+| `tern` (`crates/app`) | App | The GPUI app: the window, the workspace, the settings page, prefs, the menus, the key map and its bindings (`keybindings`), and the views that still read the workspace's state (see What stays), with their text (`l10n.rs`). |
+| `tern-devices` | Feature, logic | Device hub state, simulator frames, the floating player, Xcode lookup, Mac app mirroring, the device calls, and the device stream with its video decoder. Fakes behind `testing`. |
+| `tern-devices-view` | Feature, view | The device tab, its setup, the device's screen, the Xcode setting, the Mac app tab, the pop-out window, and the device text. Example `device_list`. |
+| `tern-terminal` | Feature, logic | The thread's terminals, the emulator, and the terminal streams and calls (`server.rs`). Fakes behind `testing`. |
+| `tern-terminal-view` | Feature, view | A terminal's screen, the drawer's height and edge, the terminal commands and key context, and the terminal text. Example `terminal`. |
+| `tern-git` | Feature, logic | The Git logic and the `git` CLI runner the stashes use. A thread's recorded changes behind `testing`. |
+| `tern-git-view` | Feature, view | The Changes and Pull Request tabs, the Git action and stash dialogs, checking a pull request out, and the Git text. Example `changes`. |
+| `tern-docker` | Feature, logic | The Docker logic and the `docker` CLI runner (`cli.rs`). A fake runtime with recorded containers behind `testing`. |
+| `tern-docker-view` | Feature, view | The Docker tab, the docker CLI setting it reads, and the Docker text. Example `containers`. |
+| `tern-scheduled` | Feature, logic | Scheduled tasks' schedules in words, their next runs, and the calls that change a task. Fake tasks behind `testing`. |
+| `tern-scheduled-view` | Feature, view | The scheduled tasks settings section, its form, and their text. Example `scheduled_tasks`. |
+| `tern-providers` | Feature, logic | The models and the model picker's lists, the AI services settings, usage limits, the Claude Code CLI's sign-in and the Claude accounts, adding an account to an agent, and choosing the Claude account to switch to. Fake providers and accounts behind `testing`. |
+| `tern-providers-view` | Feature, view | The AI services settings with the Claude accounts card, the account switch a usage limit offers, the status bar's usage items, and the providers' text. Example `providers`. |
+| `tern-providers-interface` | Feature, interface | `ModelChoice` and `modes`, which the scheduled tasks and the composer offer, and `provider_status`, which the composer checks. |
+| `tern-composer` | Feature, logic | Drafts, attachments, the `@` `/` `$` menu, how a message goes to a run under way (`dispatch`), starting a new thread, moving a thread to another project (`relocate`), and the commands the composer sends. |
+| `tern-composer-view` | Feature, view | What the composer takes in to attach (`intake`), the chips in its text, its menu's catalog, and the composer's text. Example `chips`. |
+| `tern-conversation` | Feature, logic | The open thread's state as its stream builds it (`Thread`), the timeline and work log, messages, tool output, MCP notices and sign-ins, Markdown, rewinds, questions, the context meter, the message rail, the image viewer's zoom, links to files with their menu, and the commands the conversation sends. |
+| `tern-conversation-view` | Feature, view | The images the conversation shows and their menu, the image viewer, code blocks, the file panel, and the conversation's text. They reach the thread view through `images::ImageHost`. Example `images`. |
+| `tern-conversation-interface` | Feature, interface | A message waiting for the run under way (`QueuedMessage`) and the attachments a message carries, which the composer's commands take. |
+| `tern-servers` | Feature, logic | The servers tern follows, pairing, the server on this Mac and the `t3` CLI that runs it (`cli`), a server's folders, the project changes, and the saved servers with their tokens in the Keychain (`saved`). A server found on this Mac behind `testing`. |
+| `tern-servers-view` | Feature, view | The connect form, what it says about the server on this Mac and starting one, the folder browser, the window's presence, and the servers' text, over the workspace's `host::Host`. Example `connect`. |
+| `tern-sidebar` | Feature, logic | The sidebar's list, its groups and order, pins, snoozes, settles and their undo, the archive, the picked threads and what an action on them takes, the read marks, title regeneration, visits, the message search and the commands the sidebar sends. A fake server's threads behind `testing`. |
+| `tern-sidebar-view` | Feature, view | A thread's card in the sidebar, its project badge and status, the shelf headings, and the sidebar's text. Example `cards`. |
+| `tern-sidebar-interface` | Feature, interface | The actions that open the threads the sidebar lists first, whose shortcuts the command palette shows. |
+| `tern-search` | Feature, logic | The command palette's ranking of commands, threads and projects, and the text search of a thread's folder. A fake project's files behind `testing`. |
+| `tern-search-view` | Feature, view | The command palette and the file picker over the workspace's `palette::Host`, the Search tab, and search's text. Example `search`. |
+| `tern-notifications` | Feature, logic | Which thread changes notify, and the muted threads' file. |
+| `tern-notifications-view` | Feature, view | The macOS notifications, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
+| `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |
+| `tern-backend` | Core | Runs the connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through, and work on the connection at its start (`on_connect`) or at once (`with_connection`). |
+| `tern-command-output` | Core | Command output, which the conversation and the Docker tab both show: the ANSI parsing and the styled lines, with GPUI highlights behind its `view` feature. |
+| `tern-protocol` | Foundation | Wire types shared by client and server, ported from `upstream/packages/contracts`. |
+| `tern-text` | Foundation | The languages tern speaks (`Locale`) and picking a table of text by them. |
+| `tern-ui` | Foundation | The design system: theme, controls, icons, surfaces, and the language a window shows (`text.rs`). |
+| `tern-server` | Server | The Rust port of `upstream/apps/server` (`docs/server.md`). |
 
-| Feature | Logic `tern-<feature>` | View `tern-<feature>-view` | Interface and other edges |
-| --- | --- | --- | --- |
-| devices | hub state, simulator frames, mini player, Xcode lookup, Mac app mirroring logic, device stream and video decoder | device tab, setup, screen, device art, Mac app tab, pop-out window, `place` | `tern-devices-interface` if another feature needs the floating player's source |
-| terminal | emulator, sessions, output batching, terminal streams and calls | terminal view, drawer height and edge | |
-| git | branches, changes, diff, Git actions, pull requests, stashes, `git` CLI runner | Changes and pull request tabs, Git action dialogs, stashes | |
-| docker | containers, `docker` CLI runner | Docker tab | |
-| scheduled | schedules in words, next runs | scheduled tasks settings section and form | |
-| providers | models, model picker, provider status and settings, usage limits, Claude sign-in and accounts | provider settings, model picker, usage items, account switch, MCP sign-in | `tern-providers-interface`: a model to pick and the modes it runs in, for the scheduled tasks and the composer, and provider status for the composer |
-| servers | servers, pairing, local server, folders, projects, presence, saved tokens | connect form, local server section, folder browser | |
-| sidebar | rows, groups, pins, snooze, visits, titles, archive, selection, undo, thread search | sidebar, archive page | `tern-sidebar-interface`: thread actions other features offer, today the actions that open the threads it lists first |
-| conversation | thread state, timeline, work log, messages, tool output, Markdown, rewind, questions, context, message rail, image viewer, file links | thread view, images and the image viewer, code blocks, file panel | `tern-conversation-interface`: a queued message and a message's attachments, for the composer; opening a thread or a link, and a thread's title, once a feature crate needs them |
-| composer | drafts, attachments, the `@` `/` `$` menu, dispatch, new thread, relocate, the composer's commands | composer, its menu and chips, what it takes in, queue | → `tern-providers-interface` |
-| search | command palette, project search | palette, file picker, Search tab | → `tern-sidebar-interface`; `tern-conversation-interface` once opening a file is the conversation's (stage 13) |
-| notifications | which changes notify, mutes | macOS notifications, the muted threads the window reads | `tern-conversation-interface` if a clicked notification opens its thread through it (stage 13) |
+Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 
-**Core**, `tern-core`: the connection with a generic call and subscribe (today `crates/backend`), `shell` (with `shell::is_snoozed`), the `command` helpers several features send, `timestamps` (with `Ago`, which the sidebar and the Git views show), `tone::Tone`, `panel` state, `file_picker` (which the composer's `@` menu and the file picker both match files with), `cli` helpers (`is_executable`, `error_text`, `CheckError`). **Core**, `tern-command-output`: command output, which the conversation and Docker both show, with its GPUI highlights behind a `view` feature. It depends only on `tern-protocol`.
+## Graph
 
-**App**, `tern`: `main`, `workspace` (layout, title bar, status bar frame, right panel, dialogs, events), `settings_page` (the frame that hosts each feature's section), `prefs`, `keymap`, `window_state`, `perf`, and the glue that hands one feature's implementation to another's interface.
+![The crates by layer](crates.svg)
 
-## Today, and what has to change
+`docs/crates.svg` is drawn from `cargo metadata` and the layer tags by `python3 scripts/crate-graph.py > docs/crates.svg`; run it again when an edge changes. Every crate may use `tern-protocol` and `tern-text`, a feature crate `tern-core`, and a view crate `tern-ui`, and the app uses every crate but the server. The picture and this table leave those edges out; a dev-dependency is marked (dev).
 
-Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the `l10n` table of every feature but devices, terminal, git, Docker, scheduled tasks, providers, servers, the sidebar, the composer, the conversation, search and notifications); `tern-core` (the connection, the shell, `tone` and `cli`, and everything below not yet split); `tern-command-output` (command output); `tern-devices` (device logic, calls, stream and video decoder), `tern-terminal` (terminal logic, streams and calls), `tern-git` (with the `git` CLI runner), `tern-docker` (with the `docker` CLI runner); `tern-providers` (models, the model picker's lists, the AI services settings, usage limits, the Claude sign-in and accounts, adding an account, and choosing the Claude account to switch to, with fakes); `tern-providers-interface` (`ModelChoice`, `modes` and `provider_status`); `tern-composer` (drafts, attachments, the `@` `/` `$` menu, dispatch, new threads, moving a thread, and the composer's commands); `tern-conversation` (the thread's state, the timeline and work log, messages, tool output, MCP, Markdown, rewinds, questions, the context meter, the message rail, the image viewer's zoom, file links, and the conversation's commands); `tern-conversation-interface` (`QueuedMessage` and `SentAttachment`); `tern-scheduled` (schedules in words, next runs, the task calls, with fakes); `tern-servers` (the servers tern follows, pairing, the local server and the `t3` CLI, folders, project changes, the saved servers and tokens, with a fake local server); `tern-sidebar` (the sidebar's list, groups and order, pins, snoozes, settles and their undo, the archive, the picked threads, titles, visits, the message search and the sidebar's commands, with fakes); `tern-sidebar-interface` (the jump actions); `tern-search` (the palette's ranking and the project search, with a fake project); `tern-notifications` (which changes notify, and the muted threads' file); `tern-devices-view` and `tern-terminal-view` (the device and terminal views and their text); `tern-git-view` (the Changes and Pull Request tabs, the Git action and stash dialogs, checking a pull request out, and their text); `tern-docker-view` (the Docker tab and its text); `tern-scheduled-view` (the scheduled tasks section and form, and their text); `tern-providers-view` (the AI services settings with the Claude accounts card, the account switch, the status bar's usage items, and their text); `tern-servers-view` (the connect form, the local server, the folder browser, the window's presence, and their text); `tern-sidebar-view` (a thread's card, its badge and status, the shelf headings, and the sidebar's text); `tern-search-view` (the command palette, the file picker, the Search tab, and their text); `tern-notifications-view` (the macOS notifications, the muted threads, and their text); `tern-composer-view` (what the composer takes in, the chips in its text, its menu's catalog, and its text); `tern-conversation-view` (the images and their menu, the image viewer, code blocks, the file panel, and the conversation's text); `tern-backend` (the server runner with its call and subscribe); `tern` (the other views and the glue); `tern-server`.
+| Layer | Crate | Other workspace crates it uses |
+| --- | --- | --- |
+| App | `tern` | every crate below but `tern-server` |
+| Feature | `tern-scheduled` | `tern-backend` |
+| | `tern-scheduled-view` | `tern-scheduled`, `tern-providers-interface`, `tern-backend` |
+| | `tern-providers` | `tern-providers-interface` |
+| | `tern-providers-view` | `tern-providers`, `tern-providers-interface`, `tern-backend` |
+| | `tern-providers-interface` | |
+| | `tern-composer` | `tern-providers-interface`, `tern-conversation-interface` |
+| | `tern-composer-view` | `tern-composer` |
+| | `tern-conversation` | `tern-conversation-interface` |
+| | `tern-conversation-view` | `tern-conversation` |
+| | `tern-conversation-interface` | |
+| | `tern-git` | `tern-conversation` (dev) |
+| | `tern-git-view` | `tern-git`, `tern-backend` |
+| | `tern-docker` | `tern-command-output` |
+| | `tern-docker-view` | `tern-docker`, `tern-command-output` |
+| | `tern-terminal` | `tern-backend` |
+| | `tern-terminal-view` | `tern-terminal`, `tern-backend` |
+| | `tern-devices` | `tern-backend` |
+| | `tern-devices-view` | `tern-devices`, `tern-backend` |
+| | `tern-servers` | |
+| | `tern-servers-view` | `tern-servers`, `tern-backend` |
+| | `tern-notifications` | |
+| | `tern-notifications-view` | `tern-notifications` |
+| | `tern-search` | |
+| | `tern-search-view` | `tern-search`, `tern-sidebar-interface`, `tern-backend`, `tern-sidebar` (dev) |
+| | `tern-sidebar` | |
+| | `tern-sidebar-view` | `tern-sidebar` |
+| | `tern-sidebar-interface` | |
+| Core | `tern-core` | |
+| | `tern-backend` | `tern-core` |
+| | `tern-command-output` | |
+| Foundation | `tern-protocol` | |
+| | `tern-text` | |
+| | `tern-ui` | |
+| Server | `tern-server` | none; the check lets it use only `tern-protocol` |
 
-What breaks the rules today, from the module graph:
+Not every feature crate uses `tern-core`: `tern-composer-view`, `tern-devices-view`, `tern-terminal-view`, `tern-notifications-view` and the interfaces do without it.
 
-- **`tern-core` mixes features.** It splits into the feature logic crates until only Core is left.
-- **`command.rs` builds every feature's commands.** Each function moves to the feature that sends the command; the few several features send stay in Core.
-- **The backend knows feature calls** (`SetupCall`). It has a generic call and subscribe (`Backend::call`, `Backend::subscribe`, `Backend::with`, `Event::Feature`) since stage 4, which the device and scheduled task calls use, and work on the connection (`Backend::with_connection`, `Backend::on_connect`) since stage 5, which the terminal streams use; each other feature defines its calls and events on it as it moves, and the runner moves to Core once none is left.
-- **`tern-ui` holds the strings of the features not yet split.** It names no Core or feature type since stage 12. Each feature's strings move to its crates.
-- **`thread` and `timeline` use each other.** Both are conversation logic and stay in one crate.
-- **Views call back into the workspace** (`open_link`, `open_thread`, `thread_title`, `link_menu`) and dispatch actions defined in `main.rs`, as `SetUpDevices` and `CopyPullRequestNumber` did until stages 4 and 6. These become actions and traits in an interface or in the view's own crate, which the app binds.
-- **Views read `Prefs`** (`device_frame`, `xcode_path`, `docker_cli` and others). A view reads its settings through a global its crate defines; the app keeps it in step with `Prefs` in `prefs::install` and saves a change through function pointers it puts in that global.
-- **The workspace holds each feature's glue** (`workspace/devices.rs`, `git.rs`, `docker.rs` and so on). Each moves to the feature's view crate as that feature's state and actions; the workspace keeps the layout.
+## What stays, and why
+
+The stages moved what the rules asked for and left the rest where a move would have changed behavior or broken a rule. One line each:
+
+- **`tern-core::command`** keeps `new_id`, which every feature's commands use, and the commands two features send: `respond_to_approval` (the approvals and the composer), `answer_questions` and `continue_run` (the conversation and the account switch), and `rename_thread` and `delete_thread` (the dialogs the sidebar and the title bar open).
+- **`tern-core::menus`** keeps `thread_folder`, which the terminals, Git, search, the right panel and the thread menus read through the workspace, and `relative_path` and `path_at_line`, which the conversation's image menu and the Search tab both copy with.
+- **`tern-core::timestamps`, `tone`, `cli` and `file_picker`** are each used by two features or more (rule 2): `Ago` by the sidebar and the stash list, `Tone` by Git and Docker, the CLI checks by Git, Docker and the servers, and the file matching by the composer's `@` menu and the file picker.
+- **`tern-core::activity`** stays because the backend's session loop reports the window's presence on each connection, and Core cannot use a feature crate (stage 10).
+- **`tern-core::outgoing`** stays because the backend stores a message's attachments before it sends the message (stage 12).
+- **`tern-core::panel`** is the app's alone, but arranging the panel's tools (`show`, `move_left`, `move_right`, `reset`, `arrange`) is tested and not yet wired to a setting, so in the app's binary it would be dead code; it moves to the app when a setting arranges the tools.
+- **`tern-backend`** keeps the Git, text search, message and scheduled task stream calls, which name only protocol and Core types, so no rule asks for the move, and on the generic call they would outlive the session that started them (stages 6, 8, 12 and 14).
+- **The app's views over the workspace's state** stay in the app with their words in `l10n.rs`: the thread view, where the conversation, the composer and Git meet (stage 13); the model picker, the status bar and the MCP sign-in (stage 9); the sidebar list, a thread's menu and the archive page (stage 11); the Git, Docker, device, terminal and Search glue (stages 4 to 7 and 14); the settings page's CLI and local server rows (stages 6, 7 and 10); the Claude account store (stage 9) and the floating player (stage 4). They move when the workspace hands each feature its state, which no stage did.
+- **Interfaces:** all three are used. `tern-providers-interface` by the composer, the scheduled tasks and the providers; `tern-conversation-interface` by the composer; `tern-sidebar-interface` by search.
+- **Words two features show** are kept in each, as the Text section says. The four copies the app's table kept that nothing read (the file picker's three words for the composer's `@` menu, which reads them from `tern-composer-view`, and "Choose path…", which the stash dialog reads from `tern-git-view`) went in stage 15.
 
 ## The check
 
@@ -106,11 +171,11 @@ part = "view"          # logic, view or interface; feature crates only
 - goes from a logic or interface crate to a view crate, or from a logic crate to `tern-ui`;
 - goes from `tern-server` to anything but `tern-protocol`, or from anything to `tern-server`.
 
-A dev-dependency may also use another feature's logic crate for its `testing` fakes. Edges that break a rule today are listed one per line in `scripts/layers-allowed.txt` (`from -> to`); each stage deletes the lines it fixes, and the check fails on a listed edge that no longer exists, so the list only shrinks. The plan is done when the file is empty.
+A dev-dependency may also use another feature's logic crate for its `testing` fakes. An edge that breaks a rule would be listed in `scripts/layers-allowed.txt` (`from -> to`), and the check fails on a listed edge that no longer breaks one, so the list only shrinks. Each stage deleted the lines it fixed, and the file has been empty since stage 12. Keep it so: a new edge that breaks a rule is a design question, not a line to add.
 
 ## Stages
 
-One PR per stage, each on its own branch from the latest `main`, merged by squash after CI. A stage moves code without changing behavior, adding only the traits, actions and globals its interfaces need. Every stage:
+All fifteen stages are done. They are kept as the record of what moved and why. One PR per stage, each on its own branch from the latest `main`, merged by squash after CI. A stage moves code without changing behavior, adding only the traits, actions and globals its interfaces need. Every stage:
 
 - runs `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `./scripts/check-colors.sh`, `./scripts/check-layers.py` (from stage 1), and `cargo build -p tern` on macOS (Linux CI skips `cfg(target_os = "macos")` code);
 - runs `cargo clippy -p <crate> --all-targets -- -D warnings` for each new crate alone, since a library's public types meet lints a binary's do not;
@@ -208,12 +273,46 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 - **Done:** as for devices.
 - **Result:** `palette` and `project_search` moved from `crates/core/src/` to `crates/search/src/` (`tern-search`) with their tests. `file_picker` stays in `tern-core`: the composer's `@` menu matches files with it as the file picker does, and the backend sizes its file search by it, so two features share it (rule 2). The text search's call stays in `tern-backend`, as the Git calls did in stage 6: `Event::ContentsFound` now carries the ticket's number and the server's `RpcError`, which the Search tab reads into its `Ticket` and `Failure`, so the backend names only protocol and Core types. On `Backend::with_connection` a search's call would hold the connection open past the session that started it, where the session now aborts it, and its answer could arrive after a reconnect. `crates/app/src/search_panel.rs` and the pickers from `workspace/palette.rs` moved to `crates/search-view/src/` (`search_panel`, `palette`), with `ToggleCommandPalette`, `ToggleFilePicker`, `RevealPickedFile` and `FILE_PICKER_CONTEXT`. The command palette and the file picker are generic over `palette::Host`, which the workspace implements in `workspace/palette.rs`: the commands the palette lists (`commands`, which names every feature's actions and words, so it stays in the app), the shell, the threads in the sidebar's order and those the jump shortcuts open, the thread on screen, the focus the shortcuts are bound to, the backend, and opening a picked thread or project, the palette and the file picker. `JumpToThread1` to `JumpToThread9` and `jump_action` moved from `main.rs` to the new `tern-sidebar-interface`, as the palette shows a thread's jump shortcut; the app's key map binds them and the workspace handles them. The Search tab's glue (`workspace/project_search.rs`) stays in the app: it reads the panel tabs, the thread's folder and the new thread's project, sends the searches and opens a found line in the file panel, so it moves when the workspace hands each feature its state; `ToggleProjectSearch` stays in `main.rs` with it, as stage 7 kept `ToggleDocker`. `crates/core/src/notifications.rs` moved to `crates/notifications/src/lib.rs` (`tern-notifications`), and the muted threads' file from the app's `mutes.rs` to `tern_notifications::mutes`. `notifications.rs` and `user_notifications.rs` moved from `crates/app/src/` to `crates/notifications-view/src/` (`notify`, `user_notifications`) with the UserNotifications bindings, and the muted threads the window reads and changes to `tern_notifications_view::mutes`. A notification and a mute name a thread by the key the app hands them (`ServerThread::key`), since a view crate may not use `tern-servers`, and the notification setting reaches the view through a `prefs` global the app sets in `prefs::install`. No `tern-conversation-interface` edge yet: a picked file and a found line open through the host and the workspace's file panel, and a clicked notification through the workspace, which stage 13 turns into the conversation's interface. 31 search words (the palette, the file picker, the Search tab, and the search commands in the menu bar, the key map and the palette) moved from `l10n.rs` to `crates/search-view/src/text.rs`; eight words other features show too (the composer's three file states, Reveal in Finder, Open in tern and the three Copy Path items) are kept in both. 11 notification words (a notification's four titles, Mute Notifications, the menu item that turns notifications on or off, and the Notifications settings section) moved to `crates/notifications-view/src/text.rs`. The menu bar, the key map, the palette, the panel tabs, a thread's menu and the settings page read them there. `tern-search` has a `testing` feature (`testing::contents`, a fake project's lines), and `cargo run -p tern-search-view --example search` opens the command palette over `tern-sidebar`'s fake threads, the file picker, and the Search tab answered from the fake project. Notifications have no example: what they show is macOS's own banner, which needs an app bundle, and their tests post nothing. No allow-list line goes: stage 12 had emptied the list.
 
-### 15. Finish
+### 15. Finish (done)
 
 - **Scope:** `tern-core` holds only the connection, shell and shared state; `tern-ui` holds no feature string or type; the app holds only composition. Update this page and `CLAUDE.md`'s Layout to the final graph.
 - **Done:** `scripts/layers-allowed.txt` is empty.
+- **Result:** what a thread's menu and the menu of picked threads offer (`ReadMark`, `read_mark`, `mark_read`, `Bulk`, `bulk`) moved from `tern_core::menus` to `tern_sidebar::menus` with their tests, and `visit` from `tern_core::command` to `tern_sidebar::command`, which stage 11 had kept in Core only because `mark_read` sent it. `crates/core/src/keymap.rs` moved to `crates/app/src/keybindings.rs`, as only the app's key map and its shortcuts settings use it. `crates/ui/src/l10n.rs` moved to `crates/app/src/l10n.rs`: every feature's text had its own table, and only the app read this one, so `tern-ui` no longer holds a table of text. As a binary the app reports fields it never reads, and four were copies other crates read already (the file picker's three words and "Choose path…"); they went. `panel` stays in `tern-core` (see What stays). No interface crate went: all three are used. This page became the final record (the crates, the graph and `crates.svg`, what stays, and the timings across the stages), and `CLAUDE.md`'s Layout keeps one line per layer. The allow list stays empty.
 
 ## Timings
+
+### Across the stages
+
+What each stage's PR measured before and after its move, from the table further down: the moved feature's logic tests, and `cargo build -p tern` after an edit to its logic, to one of its words and to `crates/ui/src/look.rs`. A single figure is the median of three runs; a range is two runs (stages 2 to 4). The machine's load differed from stage to stage (each stage's note says how), so read a row's before against its after, not one row against another.
+
+| Stage | Logic tests | Logic edit, build | A word, build | `look.rs`, build |
+| --- | --- | --- | --- | --- |
+| 1, the check (#157) | moved nothing | 4.4 to 4.5 s (`device.rs`) | | 3.7 to 3.8 s |
+| 2, `tern-text` (#159) | 4.0 to 5.5 → 0.8 to 0.9 s | 4.9 to 7.9 → 5.3 to 8.1 s | | |
+| 3, `tern-core` (#161) | 1.5 to 1.7 → 4.8 to 5.0 s (command output into Core) | 3.9 to 4.6 → 5.1 to 6.4 s | | 3.6 → 3.6 s |
+| 4, devices (#163) | 1.6 to 3.3 → 2.2 to 9.0 s | 4.9 to 5.8 → 4.7 to 5.1 s | | 4.3 → 6.5 to 7.7 s |
+| 5, terminal (#167) | 2.1 → 1.6 s; command output 6.3 → 1.8 s | 7.5 → 4.5 s | | 12.3 → 4.6 s |
+| 6, git (#165) | 1.3 → 1.3 s | 6.1 → 5.1 s | 4.9 → 3.6 s | 4.3 → 4.7 s |
+| 7, docker (#170) | 1.2 → 1.3 s | 11.7 → 6.9 s | 6.2 → 4.3 s | 5.9 → 5.8 s |
+| 8, scheduled (#168) | 5.4 → 2.1 s | 8.2 → 3.9 s | 4.5 → 3.7 s | 4.4 → 5.4 s |
+| 9, providers (#169) | 4.1 → 1.9 s | 7.5 → 3.8 s | 5.6 → 4.8 s | 5.7 → 6.5 s |
+| 10, servers (#171) | 4.1 → 1.5 s | 18.1 → 16.2 s | 15.0 → 10.7 s | 18.6 → 15.7 s |
+| 11, sidebar (#172) | 6.5 → 2.7 s | 17.4 → 14.4 s | 18.0 → 14.6 s | 12.8 → 5.9 s |
+| 12, composer (#174) | 4.7 → 2.3 s | 12.5 → 6.6 s | 6.0 → 6.0 s | 14.1 → 17.0 s |
+| 13, conversation (#175) | 3.9 → 2.5 s | 18.3 → 5.2 s | 5.9 → 3.6 s | 6.7 → 7.0 s |
+| 14, search and notifications (#173) | 3.7 → 2.1 s; notifications 3.7 → 1.3 s | 19.5 → 3.7 s | 13.7 → 4.6 s | 5.5 → 9.0 s |
+| 15, finish | read marks 2.3 → 1.9 s; key bindings 2.0 → 3.8 s (into the app) | 18.1 → 10.2 s (read marks); 19.0 → 9.8 s (key bindings) | 18.1 → 10.2 s (an app word) | 18.2 → 15.3 s |
+
+What got faster is what the plan was for. A feature's logic tests run in its own crate in 1.3 to 2.7 s where `tern-core`'s took 4 to 6.5 s, and they link no GPUI. An edit to a feature's logic rebuilds that feature's crates and the app, not `tern-core` and every crate above it. An edit to a word rebuilds the feature's view crate and the app, not `tern-ui` and every view crate.
+
+### Where it got slower
+
+- **Foundation edits.** An edit to `tern-ui` rebuilds every view crate before the app can link, and there are now twelve of them where there was none before stage 4. Cargo builds them side by side, but each is a GPUI crate with its own codegen and metadata, and the app waits for the last. On the quietest runs an edit to `look.rs` went from about 3.6 s (stages 1 and 3) to 7 to 9 s (stages 13 and 14), about twice as long, and an edit to `tern-protocol` or `tern-text` reaches even more crates. This was the trade for taking each feature's words and views out of `tern-ui` and the app; the design system is meant to change less often than a feature does.
+- **An edit inside a view that moved** costs about a second more (stages 4, 6, 9, 11 and 13), as the view crate and then the app rebuild where the app alone did.
+- **The key bindings' tests** run with the app's since stage 15, in 3.8 s where `tern-core`'s took 2.0 s, as the app's test binary is larger. Their edit rebuilds only the app now, so the build is about nine seconds shorter, which an edit pays far more often than the tests.
+- **A module moved down into Core** rebuilds everything above Core, as command output did in stage 3 until stage 5 gave it a crate of its own. So only types that rarely change go down.
+
+### Every measurement
 
 Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. The edit adds a public function to one file, so the crate's API changes and everything above it rebuilds. "Build" is `cargo build -p tern`; "test" is building and running the tests that cover the file. Each figure is the range of two runs, except stages 5 and 6's (see below).
 
@@ -273,6 +372,10 @@ Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. 
 | the image viewer (`thread_view/viewer.rs`, then `conversation-view/src/viewer.rs`) | 2.8 s (2.7 to 3.3) | 3.6 s (3.6 to 3.9) | | | conversation (stage 13) |
 | a conversation word (`l10n.rs`, then `conversation-view/src/text.rs`) | 5.9 s (5.7 to 7.5) | 3.6 s (3.5 to 11.4) | | | conversation (stage 13) |
 | `look.rs` | 6.7 s (6.4 to 6.7) | 7.0 s (6.7 to 9.3) | | | conversation (stage 13) |
+| the read marks (`core/src/menus.rs`, then `sidebar/src/menus.rs`) | 18.1 s (17.3 to 20.1) | 10.2 s (9.9 to 11.2) | 2.3 s (2.0 to 2.7, `tern-core`) | 1.9 s (1.9, `tern-sidebar`) | finish (stage 15) |
+| the key bindings (`core/src/keymap.rs`, then `app/src/keybindings.rs`) | 19.0 s (18.4 to 19.2) | 9.8 s (8.9 to 9.8) | 2.0 s (1.9 to 2.1, `tern-core`) | 3.8 s (3.3 to 4.2, `tern`) | finish (stage 15) |
+| an app word (`ui/src/l10n.rs`, then `app/src/l10n.rs`) | 18.1 s (17.5 to 20.1) | 10.2 s (9.3 to 10.2) | | | finish (stage 15) |
+| `look.rs` | 18.2 s (17.3 to 19.7) | 15.3 s (14.9 to 15.5) | | | finish (stage 15) |
 | `docker/src/lib.rs` | 11.7 s (4.4 to 15.6) | 6.9 s (4.0 to 11.2) | 1.2 s (1.2 to 1.3, `tern-docker`) | 1.3 s (1.2 to 1.5, `tern-docker`, now with the CLI runner) | docker (stage 7) |
 | the CLI runner (`app/src/docker.rs`, then `docker/src/cli.rs`) | 2.9 s (2.8 to 3.6); 8.3 s (3.8 to 15.2) | 3.9 s (3.8 to 5.8) | | | docker (stage 7) |
 | `docker_panel.rs` | 9.8 s (3.6 to 12.1) | 3.9 s (3.5 to 5.5) | | | docker (stage 7) |
@@ -302,6 +405,8 @@ Stage 12's figures are the median of three runs with the range in brackets, alte
 Stage 14's figures are the median of three runs with the range in brackets, all of `main` (`b45846f`) first and then all of the branch, each worktree with a target folder of its own. Each run waited for a 1-minute load average under 3, for at most ten minutes, while other threads built; every run started at 2.7 to 3.3 but the first two `tern-search` test runs (9.9 and 5.0, after the wait ran out), and the first run of a series is often an outlier. The `tern-core` tests cover `notifications.rs` as they cover `palette.rs`, so both rows share its "before" figure. A palette edit no longer rebuilds `tern-core` and every crate above it, about sixteen seconds less to build, and its tests run in `tern-search` in 2.1 s where `tern-core`'s took 3.7 s; the notifications' tests run alone in 1.3 s. A search word rebuilds `tern-search-view` and `tern` in place of `tern-ui` and the views under it, about nine seconds less. An edit inside the Search tab costs about the same, and `look.rs` about three and a half seconds more, as two more view crates rebuild under the app.
 
 Stage 13's figures are the median of three runs with the range in brackets, alternating `main` (`0f7c8be`) and the branch item by item, each worktree with a target folder of its own. Each run waited for a 1-minute load average under 3 and started at 2.3 to 3.0; other threads' builds pushed it up to 6.5 during a few runs, which makes each series' slow run. The clear results are the conversation logic and its words. An edit to `timeline.rs` now rebuilds `tern-conversation`, `tern-conversation-view` and `tern` in place of `tern-core` and every crate above it, and its tests run in `tern-conversation` in 2.5 s where `tern-core`'s took 3.9 s. A conversation word rebuilds `tern-conversation-view` and `tern` in place of `tern-ui` and every view crate. An edit inside the image viewer costs about a second more, as `tern-conversation-view` and then `tern` rebuild where `tern` alone did, and `look.rs` costs about the same.
+
+Stage 15's figures are the median of three runs with the range in brackets, alternating `main` (`addcc9f`) and the branch item by item, each worktree with a target folder of its own. Spotlight was indexing the external drive the whole time, so each run waited up to two minutes for a 1-minute load average under 3, and all but two started at 2.0 to 3.0 (the others at 4.0 and 6.6). Every build ran two to three times as long as stage 13's on the same edits, so read the rows against each other. An edit to the read marks, the key bindings or an app word no longer rebuilds `tern-core` or `tern-ui` and the crates above them, and costs about half as much. `look.rs` costs about three seconds less, as `tern-ui` no longer compiles the app's text table. The key bindings' tests now run in the app's test binary, more than a second slower.
 
 ### Link settings (stage 1)
 
