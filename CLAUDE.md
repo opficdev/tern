@@ -7,6 +7,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/app`: the GPUI app (binary `tern`). UI comes from `gpui-kit`, which bundles a Zed GPUI snapshot and `gpui-component`.
 - `crates/client`: the connection to a server and the state kept from it, ported from `upstream/packages/client-runtime`. It has no GPUI dependency, so its tests run without a window.
 - `crates/protocol`: wire types shared by client and server, ported from `upstream/packages/contracts`.
+- Feature crates (`tern-devices`, `tern-git` and so on) are split out of `crates/client` and `crates/app` in stages, as µFeatures; the plan and crate graph are in `docs/crates.md`.
 - `crates/server`: the Rust port of `upstream/apps/server`. It starts as a proxy in front of the upstream server and takes features over one at a time; the plan is in `docs/server.md`.
 - `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
 - `upstream/`: gitignored shallow checkout of that commit. Fetch it with `./scripts/fetch-upstream.sh`. It is not a submodule, because upstream carries gitlinks without `.gitmodules` entries and a recursive submodule clone fails.
