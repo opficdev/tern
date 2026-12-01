@@ -49,6 +49,7 @@ pub mod sidebar;
 pub mod snooze;
 pub mod stash;
 pub mod terminal;
+pub mod terminals;
 mod thread;
 pub mod timeline;
 pub mod timestamps;

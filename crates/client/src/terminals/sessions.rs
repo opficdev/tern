@@ -1,0 +1,446 @@
+//! Which terminals each thread has, the one on screen, and whether the
+//! thread's drawer is open.
+//!
+//! Terminals belong to a thread and outlive the view: switching threads
+//! leaves them running, and switching back shows them as they were. The
+//! server's list of terminals adds the ones tern did not open itself, such as
+//! those of an earlier launch.
+
+use std::collections::HashMap;
+
+use tern_protocol::ids::ThreadId;
+use tern_protocol::terminal::{MetadataEvent, SessionStatus, TerminalSummary};
+
+/// What a terminal's tab says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Label {
+    /// The numbered default, such as "Terminal 2", in the app's language.
+    Numbered(u32),
+    /// What runs in it, or an id without a number, as it is.
+    Named(String),
+}
+
+/// One terminal of a thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// Chosen by tern, such as `term-1`.
+    pub id: String,
+    pub label: Label,
+}
+
+#[derive(Debug, Default)]
+struct ThreadTerminals {
+    tabs: Vec<Tab>,
+    active: Option<String>,
+    open: bool,
+}
+
+/// What toggling a thread's drawer did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Toggled {
+    /// The drawer shows, with a new terminal when the thread had none.
+    Opened {
+        created: Option<String>,
+    },
+    Closed,
+}
+
+/// The terminals of every thread on one server.
+#[derive(Debug, Default)]
+pub struct Sessions {
+    threads: HashMap<ThreadId, ThreadTerminals>,
+}
+
+impl Sessions {
+    pub fn tabs(&self, thread: &ThreadId) -> &[Tab] {
+        self.threads
+            .get(thread)
+            .map_or(&[], |terminals| terminals.tabs.as_slice())
+    }
+
+    /// The terminal on screen in the thread's drawer.
+    pub fn active(&self, thread: &ThreadId) -> Option<&str> {
+        self.threads.get(thread)?.active.as_deref()
+    }
+
+    /// Whether the thread shows its drawer.
+    pub fn is_open(&self, thread: &ThreadId) -> bool {
+        self.threads
+            .get(thread)
+            .is_some_and(|terminals| terminals.open && !terminals.tabs.is_empty())
+    }
+
+    /// Shows the thread's drawer, starting a terminal when it has none, or
+    /// puts it away with its terminals still running.
+    pub fn toggle(&mut self, thread: &ThreadId) -> Toggled {
+        if self.is_open(thread) {
+            if let Some(terminals) = self.threads.get_mut(thread) {
+                terminals.open = false;
+            }
+            return Toggled::Closed;
+        }
+        let terminals = self.threads.entry(thread.clone()).or_default();
+        terminals.open = true;
+        if terminals.tabs.is_empty() {
+            return Toggled::Opened {
+                created: Some(self.open_new(thread)),
+            };
+        }
+        if terminals.active.is_none() {
+            terminals.active = terminals.tabs.first().map(|tab| tab.id.clone());
+        }
+        Toggled::Opened { created: None }
+    }
+
+    /// Adds a terminal to the thread, shows it, and returns its id.
+    pub fn open_new(&mut self, thread: &ThreadId) -> String {
+        let terminals = self.threads.entry(thread.clone()).or_default();
+        let id = next_terminal_id(terminals.tabs.iter().map(|tab| tab.id.as_str()));
+        terminals.tabs.push(Tab {
+            label: default_label(&id),
+            id: id.clone(),
+        });
+        terminals.active = Some(id.clone());
+        terminals.open = true;
+        id
+    }
+
+    /// Shows `id` in the thread's drawer. False when the thread has no such
+    /// terminal.
+    pub fn select(&mut self, thread: &ThreadId, id: &str) -> bool {
+        let Some(terminals) = self.threads.get_mut(thread) else {
+            return false;
+        };
+        if !terminals.tabs.iter().any(|tab| tab.id == id) {
+            return false;
+        }
+        terminals.active = Some(id.to_owned());
+        true
+    }
+
+    /// Shows the terminal `delta` tabs away from the one on screen, wrapping
+    /// around at either end.
+    pub fn step(&mut self, thread: &ThreadId, delta: isize) {
+        let Some(terminals) = self.threads.get_mut(thread) else {
+            return;
+        };
+        let count = terminals.tabs.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let current = terminals
+            .active
+            .as_ref()
+            .and_then(|active| terminals.tabs.iter().position(|tab| &tab.id == active))
+            .unwrap_or(0) as isize;
+        let next = (current + delta).rem_euclid(count) as usize;
+        terminals.active = Some(terminals.tabs[next].id.clone());
+    }
+
+    /// Takes `id` off the thread. The tab beside it shows in its place, and
+    /// the drawer closes with the last one. False when there was no such
+    /// terminal.
+    pub fn close(&mut self, thread: &ThreadId, id: &str) -> bool {
+        let Some(terminals) = self.threads.get_mut(thread) else {
+            return false;
+        };
+        let Some(index) = terminals.tabs.iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        terminals.tabs.remove(index);
+        if terminals.active.as_deref() == Some(id) {
+            let next = index.min(terminals.tabs.len().saturating_sub(1));
+            terminals.active = terminals.tabs.get(next).map(|tab| tab.id.clone());
+        }
+        if terminals.tabs.is_empty() {
+            self.threads.remove(thread);
+        }
+        true
+    }
+
+    /// Follows the server's list of terminals: a running one tern does not
+    /// have yet gets a tab, and a listed one takes the server's label. A
+    /// snapshot leaves out a terminal tern opened a moment ago, so only a
+    /// removal takes a tab away.
+    pub fn apply(&mut self, event: &MetadataEvent) {
+        match event {
+            MetadataEvent::Snapshot { terminals } => {
+                let mut listed: Vec<&TerminalSummary> = terminals.iter().collect();
+                listed.sort_by_key(|summary| terminal_number(&summary.terminal_id));
+                for summary in listed {
+                    self.upsert(summary);
+                }
+            }
+            MetadataEvent::Upsert { terminal } => self.upsert(terminal),
+            MetadataEvent::Remove {
+                thread_id,
+                terminal_id,
+            } => {
+                self.close(thread_id, terminal_id);
+            }
+            MetadataEvent::Other => {}
+        }
+    }
+
+    fn upsert(&mut self, summary: &TerminalSummary) {
+        let label = resolve_label(
+            &summary.terminal_id,
+            &summary.label,
+            summary.has_running_subprocess,
+        );
+        let terminals = self.threads.entry(summary.thread_id.clone()).or_default();
+        if let Some(tab) = terminals
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == summary.terminal_id)
+        {
+            tab.label = label;
+            return;
+        }
+        // A shell that stopped has nothing to type into.
+        if matches!(
+            summary.status,
+            SessionStatus::Running | SessionStatus::Starting
+        ) {
+            terminals.tabs.push(Tab {
+                id: summary.terminal_id.clone(),
+                label,
+            });
+        } else if terminals.tabs.is_empty() {
+            self.threads.remove(&summary.thread_id);
+        }
+    }
+}
+
+/// The number in an id such as `term-3`, as upstream's `terminalNumber`
+/// reads it.
+pub fn terminal_number(id: &str) -> Option<u32> {
+    let rest = id
+        .strip_prefix("terminal-")
+        .or_else(|| id.strip_prefix("term-"))?;
+    let digits = rest.split_once('-').map_or(rest, |(digits, _)| digits);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The id for a new terminal beside `existing`: `term-` and the lowest
+/// number none of them has, as upstream's `nextTerminalId`.
+pub fn next_terminal_id<'a>(existing: impl IntoIterator<Item = &'a str>) -> String {
+    let used: Vec<u32> = existing.into_iter().filter_map(terminal_number).collect();
+    let mut next = 1;
+    while used.contains(&next) {
+        next += 1;
+    }
+    format!("term-{next}")
+}
+
+fn default_label(id: &str) -> Label {
+    terminal_number(id).map_or_else(|| Label::Named(id.to_owned()), Label::Numbered)
+}
+
+/// A tab's label from the server's: the process running in it, unless the
+/// server sent its English idle default, which tern says in its own words.
+pub fn resolve_label(id: &str, label: &str, running_subprocess: bool) -> Label {
+    let label = label.trim();
+    let idle_default = terminal_number(id)
+        .is_some_and(|number| !running_subprocess && label == format!("Terminal {number}"));
+    if label.is_empty() || idle_default {
+        default_label(id)
+    } else {
+        Label::Named(label.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread(id: &str) -> ThreadId {
+        ThreadId(id.to_owned())
+    }
+
+    fn ids(sessions: &Sessions, thread: &ThreadId) -> Vec<String> {
+        sessions
+            .tabs(thread)
+            .iter()
+            .map(|tab| tab.id.clone())
+            .collect()
+    }
+
+    fn summary(thread_id: &str, id: &str, status: SessionStatus, label: &str) -> TerminalSummary {
+        TerminalSummary {
+            thread_id: thread(thread_id),
+            terminal_id: id.to_owned(),
+            status,
+            has_running_subprocess: false,
+            label: label.to_owned(),
+        }
+    }
+
+    #[test]
+    fn toggling_a_thread_without_terminals_starts_one() {
+        let mut sessions = Sessions::default();
+        let a = thread("a");
+        assert_eq!(
+            sessions.toggle(&a),
+            Toggled::Opened {
+                created: Some("term-1".into())
+            }
+        );
+        assert!(sessions.is_open(&a));
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        assert_eq!(sessions.toggle(&a), Toggled::Closed);
+        assert!(!sessions.is_open(&a));
+        // Putting the drawer away keeps the terminal.
+        assert_eq!(sessions.toggle(&a), Toggled::Opened { created: None });
+        assert_eq!(ids(&sessions, &a), ["term-1"]);
+    }
+
+    #[test]
+    fn switching_threads_keeps_each_threads_terminals_and_drawer() {
+        let mut sessions = Sessions::default();
+        let (a, b) = (thread("a"), thread("b"));
+        sessions.toggle(&a);
+        sessions.open_new(&a);
+        sessions.select(&a, "term-1");
+        assert!(!sessions.is_open(&b));
+        assert!(sessions.tabs(&b).is_empty());
+        sessions.toggle(&b);
+        assert_eq!(ids(&sessions, &b), ["term-1"]);
+        assert_eq!(ids(&sessions, &a), ["term-1", "term-2"]);
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        assert!(sessions.is_open(&a));
+    }
+
+    #[test]
+    fn a_new_terminal_takes_the_lowest_free_number() {
+        let mut sessions = Sessions::default();
+        let a = thread("a");
+        for _ in 0..3 {
+            sessions.open_new(&a);
+        }
+        sessions.close(&a, "term-2");
+        assert_eq!(sessions.open_new(&a), "term-2");
+        assert_eq!(ids(&sessions, &a), ["term-1", "term-3", "term-2"]);
+        assert_eq!(
+            next_terminal_id([
+                "term-1",
+                "terminal-2",
+                "term-3-0f8e2a1b-1111-2222-3333-444455556666"
+            ]),
+            "term-4"
+        );
+        assert_eq!(next_terminal_id(["shell", "term-x"]), "term-1");
+    }
+
+    #[test]
+    fn closing_shows_the_neighbor_and_the_last_closes_the_drawer() {
+        let mut sessions = Sessions::default();
+        let a = thread("a");
+        for _ in 0..3 {
+            sessions.open_new(&a);
+        }
+        sessions.select(&a, "term-2");
+        assert!(sessions.close(&a, "term-2"));
+        assert_eq!(sessions.active(&a), Some("term-3"));
+        sessions.close(&a, "term-3");
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        // Closing one that is not on screen leaves the one that is.
+        sessions.open_new(&a);
+        sessions.select(&a, "term-1");
+        sessions.close(&a, "term-2");
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        assert!(!sessions.close(&a, "term-9"));
+        sessions.close(&a, "term-1");
+        assert!(!sessions.is_open(&a));
+        assert!(sessions.tabs(&a).is_empty());
+        // The next toggle starts over with a fresh terminal.
+        assert_eq!(
+            sessions.toggle(&a),
+            Toggled::Opened {
+                created: Some("term-1".into())
+            }
+        );
+    }
+
+    #[test]
+    fn stepping_wraps_around() {
+        let mut sessions = Sessions::default();
+        let a = thread("a");
+        for _ in 0..3 {
+            sessions.open_new(&a);
+        }
+        sessions.step(&a, 1);
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        sessions.step(&a, -1);
+        assert_eq!(sessions.active(&a), Some("term-3"));
+        sessions.step(&a, -1);
+        assert_eq!(sessions.active(&a), Some("term-2"));
+    }
+
+    #[test]
+    fn the_servers_list_restores_running_terminals_in_number_order() {
+        let mut sessions = Sessions::default();
+        let (a, b) = (thread("a"), thread("b"));
+        sessions.apply(&MetadataEvent::Snapshot {
+            terminals: vec![
+                summary("a", "term-3", SessionStatus::Running, "Terminal 3"),
+                summary("a", "term-1", SessionStatus::Running, "vim"),
+                summary("a", "term-2", SessionStatus::Exited, "Terminal 2"),
+                summary("b", "term-1", SessionStatus::Exited, "Terminal 1"),
+            ],
+        });
+        assert_eq!(ids(&sessions, &a), ["term-1", "term-3"]);
+        assert_eq!(sessions.tabs(&a)[0].label, Label::Named("vim".into()));
+        assert_eq!(sessions.tabs(&a)[1].label, Label::Numbered(3));
+        assert!(sessions.tabs(&b).is_empty());
+        // Restored terminals wait for the drawer to be opened.
+        assert!(!sessions.is_open(&a));
+        assert_eq!(sessions.toggle(&a), Toggled::Opened { created: None });
+        assert_eq!(sessions.active(&a), Some("term-1"));
+        // A new one skips the numbers the restored ones have.
+        assert_eq!(sessions.open_new(&a), "term-2");
+    }
+
+    #[test]
+    fn a_snapshot_keeps_a_terminal_just_opened_and_a_removal_drops_it() {
+        let mut sessions = Sessions::default();
+        let a = thread("a");
+        sessions.toggle(&a);
+        sessions.apply(&MetadataEvent::Snapshot { terminals: vec![] });
+        assert_eq!(ids(&sessions, &a), ["term-1"]);
+        sessions.apply(&MetadataEvent::Upsert {
+            terminal: summary("a", "term-1", SessionStatus::Running, "htop"),
+        });
+        assert_eq!(sessions.tabs(&a)[0].label, Label::Named("htop".into()));
+        sessions.apply(&MetadataEvent::Remove {
+            thread_id: a.clone(),
+            terminal_id: "term-1".into(),
+        });
+        assert!(sessions.tabs(&a).is_empty());
+        assert!(!sessions.is_open(&a));
+    }
+
+    #[test]
+    fn the_idle_default_label_is_said_in_tern_s_words() {
+        assert_eq!(
+            resolve_label("term-2", "Terminal 2", false),
+            Label::Numbered(2)
+        );
+        assert_eq!(
+            resolve_label("term-2", "Terminal 2", true),
+            Label::Named("Terminal 2".into())
+        );
+        assert_eq!(resolve_label("term-2", "  ", false), Label::Numbered(2));
+        assert_eq!(
+            resolve_label("term-2", "node", false),
+            Label::Named("node".into())
+        );
+        assert_eq!(
+            resolve_label("shell", "", false),
+            Label::Named("shell".into())
+        );
+    }
+}
