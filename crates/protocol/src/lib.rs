@@ -13,6 +13,7 @@ pub mod git;
 pub mod ids;
 pub mod mcp;
 pub mod project;
+pub mod provider_setup;
 pub mod pull_request;
 pub mod rpc;
 pub mod scheduled_task;

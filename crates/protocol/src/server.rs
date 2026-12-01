@@ -139,12 +139,29 @@ impl UpdateSettingsInput {
             _ => serde_json::Map::from_iter([("driver".to_owned(), driver.into())]),
         };
         config.insert("usageAccess".to_owned(), "allowed".into());
+        Self::upsert_instance(instance, config.into())
+    }
+
+    /// Saves `instance` as one provider instance's settings, whole.
+    pub fn upsert_instance(instance_id: &str, instance: serde_json::Value) -> Self {
         Self {
             patch: SettingsPatch::default(),
             provider_instance_mutation: Some(serde_json::json!({
                 "operation": "upsert",
-                "instanceId": instance,
-                "instance": config,
+                "instanceId": instance_id,
+                "instance": instance,
+            })),
+        }
+    }
+
+    /// Forgets one provider instance's settings, so a default instance goes
+    /// back to its defaults and an added one goes away.
+    pub fn remove_instance(instance_id: &str) -> Self {
+        Self {
+            patch: SettingsPatch::default(),
+            provider_instance_mutation: Some(serde_json::json!({
+                "operation": "remove",
+                "instanceId": instance_id,
             })),
         }
     }
@@ -181,6 +198,9 @@ pub struct ServerProvider {
     pub display_name: Option<String>,
     pub enabled: bool,
     pub installed: bool,
+    /// The version of the provider's CLI or runtime, as it reports it.
+    #[serde(default)]
+    pub version: Option<String>,
     pub status: ProviderStatus,
     #[serde(default)]
     pub auth: Option<ProviderAuth>,
@@ -195,6 +215,10 @@ pub struct ServerProvider {
     #[serde(default, deserialize_with = "usage_limits::lenient")]
     pub usage_limits: Option<UsageLimits>,
     pub models: Vec<ProviderModel>,
+    /// What the server can set up for the provider itself. `None` from a
+    /// server too old to set providers up.
+    #[serde(default)]
+    pub setup: Option<ProviderSetup>,
     /// The runtime modes the provider can run in. `None` or empty means all.
     #[serde(default)]
     pub supported_runtime_modes: Option<Vec<String>>,
@@ -264,8 +288,35 @@ pub struct ProviderWorkspaceSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderAuth {
     pub status: AuthStatus,
+    /// How it is signed in, such as `oauth-personal`, or a plan name.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    /// The plan or sign-in to show, such as "Claude Max Subscription".
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The account signed in.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Whether the server can sign it out.
+    #[serde(default)]
+    pub can_logout: Option<bool>,
+}
+
+/// What the server can set up for a provider itself, rather than leaving
+/// it to the provider's own CLI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSetup {
+    /// Whether it signs in through `provider.auth.*`.
+    pub can_authenticate: bool,
+    /// Whether it installs through `provider.install.*`.
+    pub can_install: bool,
+    /// The provider's own setup guide.
+    #[serde(default)]
+    pub documentation_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
