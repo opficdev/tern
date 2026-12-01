@@ -53,6 +53,7 @@ pub fn send_message(
         creation_source: CreationSource::Web,
         dispatch_mode,
         delivery_intent,
+        manual_continuation_of_run_id: None,
     })
 }
 

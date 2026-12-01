@@ -41,6 +41,11 @@ pub enum Command {
         /// way. A queued message has none.
         #[serde(skip_serializing_if = "Option::is_none")]
         delivery_intent: Option<DeliveryIntent>,
+        /// Resumes this run, which was interrupted or stopped by a usage
+        /// limit, as upstream's Resume does. The server sends its own prompt
+        /// in place of `text`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        manual_continuation_of_run_id: Option<RunId>,
     },
     /// Renames a thread.
     #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]

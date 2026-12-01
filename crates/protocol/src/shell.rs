@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{CommandId, MessageId, ProjectId, RuntimeRequestId, ThreadId};
+use crate::ids::{CommandId, MessageId, ProjectId, RunId, RuntimeRequestId, ThreadId};
 use crate::pull_request::ThreadPullRequestLink;
 
 /// Streams [`ShellStreamItem`]s: a snapshot first, then one item per change.
@@ -213,6 +213,13 @@ pub struct ThreadShell {
     /// When the latest run ended, if it has.
     #[serde(default)]
     pub latest_run_completed_at: Option<String>,
+    /// The latest run, if the thread has one.
+    #[serde(default)]
+    pub latest_run_id: Option<RunId>,
+    /// What kind of failure stopped the latest run, such as `usage_limit`,
+    /// while the thread is failed.
+    #[serde(default)]
+    pub last_error_class: Option<String>,
     /// When the work under way began, which can be before the latest run,
     /// such as a run that woke for a background task.
     #[serde(default)]
