@@ -1,0 +1,802 @@
+//! Images in the conversation, wherever they show: a click opens the viewer
+//! at the image, among the others of its message or group, and a right
+//! click opens the image's menu, as Orca's image menus and upstream's
+//! `MediaActions.tsx` offer it. The viewer and the menu read the image's
+//! bytes here.
+
+use std::cell::Cell;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, markdown_ast};
+use tern_client::image_viewer::{self as logic, Extent, ImageFacts, ImageLocation, ImageMenuItem};
+use tern_client::menus::relative_path;
+
+use super::*;
+
+/// The largest image read from the web, so a huge download cannot fill
+/// memory.
+const WEB_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// Where an image's bytes are read from.
+#[derive(Clone)]
+pub(super) enum Source {
+    /// Bytes in hand, as an attachment in the composer.
+    Image(attach::Preview),
+    /// A sent image, by its attachment id, as the conversation fetched it.
+    Sent(SharedString),
+    /// A file on this Mac.
+    File(PathBuf),
+    /// An image on the web.
+    Web(SharedString),
+}
+
+/// An image the viewer can show and the menu acts on.
+#[derive(Clone)]
+pub(super) struct ViewerItem {
+    pub name: SharedString,
+    pub source: Source,
+    /// Where it is, for the menu's paths.
+    pub location: Option<ImageLocation>,
+}
+
+impl ViewerItem {
+    /// A file on this Mac.
+    pub fn file(path: PathBuf) -> Self {
+        let text = path.to_string_lossy().into_owned();
+        Self {
+            name: logic::file_name(&text, "image").into(),
+            source: Source::File(path),
+            location: Some(ImageLocation::File(text)),
+        }
+    }
+
+    /// An image of the conversation at `src`, read from `folder` when
+    /// relative: a file on this Mac or a web image. `None` for one that is
+    /// neither, such as a file only the server has.
+    pub fn at(src: &str, alt: &str, folder: Option<&str>) -> Option<Self> {
+        let location = logic::locate(src, folder)?;
+        let source = match &location {
+            ImageLocation::File(path) if Path::new(path).is_file() => Source::File(path.into()),
+            ImageLocation::File(_) => return None,
+            ImageLocation::Web(url) => Source::Web(url.clone().into()),
+        };
+        // Upstream names an answer's image by its text, then its file.
+        let name = if alt.trim().is_empty() {
+            logic::file_name(src, "image")
+        } else {
+            alt.trim().to_owned()
+        };
+        Some(Self {
+            name: name.into(),
+            source,
+            location: Some(location),
+        })
+    }
+
+    /// A sent image, by its attachment id.
+    pub fn sent(id: &SharedString, name: &SharedString) -> Self {
+        Self {
+            name: name.clone(),
+            source: Source::Sent(id.clone()),
+            location: None,
+        }
+    }
+
+    /// The file on this Mac the image is, if it is one.
+    fn local_file(&self) -> Option<&Path> {
+        match &self.source {
+            Source::File(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// The images a click steps through, in order.
+pub(super) type Items = Rc<[ViewerItem]>;
+
+/// An image ready to draw, with its size.
+#[derive(Clone)]
+pub(super) struct Loaded {
+    pub image: Arc<Image>,
+    pub natural: Extent,
+    /// Whether it is a vector, which draws sharp at any size.
+    pub vector: bool,
+}
+
+/// `bytes` as an image GPUI draws, or `None` when they hold none.
+fn decode(bytes: Vec<u8>) -> Option<Loaded> {
+    let format = match image::guess_format(&bytes) {
+        Ok(format) => gpui_format(format)?,
+        Err(_) if is_svg(&bytes) => ImageFormat::Svg,
+        Err(_) => return None,
+    };
+    loaded(Arc::new(Image::from_bytes(format, bytes)))
+}
+
+/// `image` with its size, read from its header.
+fn loaded(image: Arc<Image>) -> Option<Loaded> {
+    if image.format == ImageFormat::Svg {
+        // A vector has no size of its own worth keeping; it fills the room.
+        return Some(Loaded {
+            image,
+            natural: Extent::new(1., 1.),
+            vector: true,
+        });
+    }
+    let (width, height) = image::ImageReader::new(Cursor::new(&image.bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    Some(Loaded {
+        image,
+        natural: Extent::new(width as f32, height as f32),
+        vector: false,
+    })
+}
+
+fn gpui_format(format: image::ImageFormat) -> Option<ImageFormat> {
+    Some(match format {
+        image::ImageFormat::Png => ImageFormat::Png,
+        image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+        image::ImageFormat::Gif => ImageFormat::Gif,
+        image::ImageFormat::WebP => ImageFormat::Webp,
+        image::ImageFormat::Bmp => ImageFormat::Bmp,
+        image::ImageFormat::Tiff => ImageFormat::Tiff,
+        _ => return None,
+    })
+}
+
+fn is_svg(bytes: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_ascii_lowercase();
+    head.contains("<svg")
+}
+
+/// Reads `item`'s image, off the UI thread when it must. `None` while a
+/// sent image is still being fetched, which the caller asks again for.
+pub(super) fn load(
+    item: &ViewerItem,
+    sent: &attach::SentImages,
+    cx: &App,
+) -> Option<Task<Option<Loaded>>> {
+    let executor = cx.background_executor();
+    if let Some(MediaState::Ready(loaded)) =
+        cache_key(&item.source).and_then(|key| cx.try_global::<MediaCache>()?.0.get(&key).cloned())
+    {
+        return Some(Task::ready(Some(loaded)));
+    }
+    Some(match &item.source {
+        Source::Image(preview) => Task::ready(loaded(preview.clone())),
+        Source::Sent(id) => match sent.borrow().get(id) {
+            Some(attach::SentImage::Ready(preview, _)) => Task::ready(loaded(preview.clone())),
+            Some(attach::SentImage::Failed) => Task::ready(None),
+            Some(attach::SentImage::Loading) | None => return None,
+        },
+        Source::File(path) => {
+            let path = path.clone();
+            executor.spawn(async move { std::fs::read(path).ok().and_then(decode) })
+        }
+        Source::Web(url) => {
+            let url = url.to_string();
+            executor.spawn(async move { fetch(&url).and_then(decode) })
+        }
+    })
+}
+
+/// The bytes of a web image. ureq blocks, so it runs on a background thread.
+fn fetch(url: &str) -> Option<Vec<u8>> {
+    let mut response = ureq::get(url).call().ok()?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(WEB_LIMIT)
+        .read_to_vec()
+        .ok()
+}
+
+/// Whether a right click opened an image's menu, so the message around the
+/// image leaves its own menu shut.
+#[derive(Default)]
+pub(super) struct ImageMenuOpened(pub bool);
+
+impl Global for ImageMenuOpened {}
+
+/// `element`, an image among `items` at `index`: a click (a tap included)
+/// opens the viewer at it, and a right click its menu.
+pub(super) fn viewable(
+    element: Stateful<Div>,
+    items: &Items,
+    index: usize,
+    view: &WeakEntity<ThreadView>,
+) -> Stateful<Div> {
+    let (open_items, open_view) = (items.clone(), view.clone());
+    let (menu_items, menu_view) = (items.clone(), view.clone());
+    element
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let items = open_items.clone();
+            // The view outlives its rows, so the update only fails while it closes.
+            let _ = open_view.update(cx, |view, cx| view.open_viewer(items, index, window, cx));
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            cx.set_global(ImageMenuOpened(true));
+            let items = menu_items.clone();
+            let position = event.position;
+            let _ = menu_view.update(cx, |view, cx| {
+                view.open_image_menu(items, index, false, position, window, cx)
+            });
+        })
+}
+
+impl ThreadView {
+    /// Opens the viewer over the window at `index` of `items`.
+    pub(super) fn open_viewer(
+        &mut self,
+        items: Items,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let restore = window.focused(cx);
+        let sent = self.sent_images.clone();
+        let thread_view = cx.weak_entity();
+        let viewer = cx.new(|cx| viewer::ImageViewer::new(items, index, sent, thread_view, cx));
+        viewer.read(cx).focus_handle().focus(window, cx);
+        let closed = cx.subscribe_in(
+            &viewer,
+            window,
+            move |this, _, _: &viewer::Close, window, cx| {
+                this.close_viewer(window, cx);
+            },
+        );
+        self.viewer = Some((viewer, closed, restore));
+        cx.notify();
+    }
+
+    /// Puts the viewer away, and the focus back where it was.
+    pub(super) fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, _, restore)) = self.viewer.take() {
+            match restore {
+                Some(focus) => focus.focus(window, cx),
+                None => self.focus_composer(window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the menu of the image at `index` of `items` at `position`.
+    /// `in_viewer` is for the viewer's own image, which needs no View
+    /// Larger.
+    pub(super) fn open_image_menu(
+        &mut self,
+        items: Items,
+        index: usize,
+        in_viewer: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = items.get(index).cloned() else {
+            return;
+        };
+        let file_here = item.local_file().is_some();
+        let groups = logic::menu_items(ImageFacts {
+            in_viewer,
+            location: item.location.as_ref(),
+            folder: self.folder.as_deref(),
+            file_here,
+        });
+        let folder = self.folder.clone();
+        let view = cx.weak_entity();
+        let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
+            image_menu(menu, &groups, &items, index, folder.clone(), &view, cx)
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        let dismissed = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
+            this.menu = None;
+            // Keys go back to the viewer, if the menu was over it.
+            if let Some((viewer, _, _)) = &this.viewer {
+                viewer.read(cx).focus_handle().focus(window, cx);
+            }
+            cx.notify();
+        });
+        self.menu = Some((menu, position, dismissed));
+        cx.notify();
+    }
+}
+
+fn image_menu(
+    mut menu: PopupMenu,
+    groups: &[Vec<ImageMenuItem>],
+    items: &Items,
+    index: usize,
+    folder: Option<SharedString>,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> PopupMenu {
+    let t = t(cx);
+    for (at, group) in groups.iter().enumerate() {
+        if at > 0 {
+            menu = menu.separator();
+        }
+        for &action in group {
+            let label = match action {
+                ImageMenuItem::ViewLarger => t.image_view_larger,
+                ImageMenuItem::CopyImage => t.image_copy,
+                ImageMenuItem::SaveImage => t.image_save,
+                ImageMenuItem::CopyPath => t.copy_path,
+                ImageMenuItem::CopyRelativePath => t.copy_relative_path,
+                ImageMenuItem::CopyImageAddress => t.image_copy_address,
+                ImageMenuItem::RevealInFinder => t.reveal_in_finder,
+                ImageMenuItem::OpenInPreview => t.image_open_in_preview,
+            };
+            let (items, view, folder) = (items.clone(), view.clone(), folder.clone());
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                act(action, &items, index, folder.as_deref(), &view, window, cx)
+            }));
+        }
+    }
+    menu
+}
+
+/// Does what the menu's `action` says to the image at `index` of `items`.
+fn act(
+    action: ImageMenuItem,
+    items: &Items,
+    index: usize,
+    folder: Option<&str>,
+    view: &WeakEntity<ThreadView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(item) = items.get(index).cloned() else {
+        return;
+    };
+    let copy = |text: String, cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(text));
+    let file = item.location.as_ref().and_then(ImageLocation::file);
+    match action {
+        ImageMenuItem::ViewLarger => {
+            let items = items.clone();
+            // The view outlives its menus.
+            let _ = view.update(cx, |view, cx| view.open_viewer(items, index, window, cx));
+        }
+        ImageMenuItem::CopyPath => {
+            if let Some(path) = file {
+                copy(path.to_owned(), cx);
+            }
+        }
+        ImageMenuItem::CopyRelativePath => {
+            if let Some(relative) = file
+                .zip(folder)
+                .and_then(|(path, folder)| relative_path(path, folder))
+            {
+                copy(relative, cx);
+            }
+        }
+        ImageMenuItem::CopyImageAddress => {
+            if let Some(ImageLocation::Web(url)) = &item.location {
+                copy(url.clone(), cx);
+            }
+        }
+        ImageMenuItem::RevealInFinder => {
+            if let Some(path) = item.local_file() {
+                cx.reveal_path(path);
+            }
+        }
+        ImageMenuItem::CopyImage | ImageMenuItem::SaveImage | ImageMenuItem::OpenInPreview => {
+            with_image(&item, view, cx, move |item, loaded, cx| match action {
+                ImageMenuItem::CopyImage => copy_image(&loaded, cx),
+                ImageMenuItem::SaveImage => save_image(item, loaded, cx),
+                _ => open_in_preview(item, loaded, cx),
+            });
+        }
+    }
+}
+
+/// Runs `then` with `item`'s image once it is read.
+fn with_image(
+    item: &ViewerItem,
+    view: &WeakEntity<ThreadView>,
+    cx: &mut App,
+    then: impl FnOnce(&ViewerItem, Loaded, &mut App) + 'static,
+) {
+    let Some(sent) = view.upgrade().map(|view| view.read(cx).sent_images.clone()) else {
+        return;
+    };
+    let Some(task) = load(item, &sent, cx) else {
+        return;
+    };
+    let item = item.clone();
+    cx.spawn(async move |cx| {
+        if let Some(loaded) = task.await {
+            cx.update(|cx| then(&item, loaded, cx));
+        }
+    })
+    .detach();
+}
+
+/// Puts the image on the pasteboard as an image. Pasting takes PNG most
+/// widely, so other bitmaps go as PNG, as upstream copies them.
+fn copy_image(loaded: &Loaded, cx: &mut App) {
+    let image = &loaded.image;
+    let image = match image.format {
+        ImageFormat::Png | ImageFormat::Svg => Image::from_bytes(image.format, image.bytes.clone()),
+        _ => match image::load_from_memory(&image.bytes)
+            .ok()
+            .and_then(|decoded| {
+                let mut png = Vec::new();
+                decoded
+                    .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+                    .ok()?;
+                Some(png)
+            }) {
+            Some(png) => Image::from_bytes(ImageFormat::Png, png),
+            None => Image::from_bytes(image.format, image.bytes.clone()),
+        },
+    };
+    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+}
+
+/// The name `item` saves as: its file's name, or its own name with the
+/// extension its format takes.
+fn file_name_for(item: &ViewerItem, loaded: &Loaded) -> String {
+    let name = match &item.location {
+        Some(ImageLocation::File(path)) => logic::file_name(path, &item.name),
+        Some(ImageLocation::Web(url)) => logic::file_name(url, &item.name),
+        None => item.name.to_string(),
+    };
+    if Path::new(&name).extension().is_some() {
+        name
+    } else {
+        format!("{name}.{}", loaded.image.format.extension())
+    }
+}
+
+/// Asks where to save the image, in Downloads first, and writes it there.
+fn save_image(item: &ViewerItem, loaded: Loaded, cx: &mut App) {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let downloads = home.join("Downloads");
+    let directory = if downloads.is_dir() { downloads } else { home };
+    let name = file_name_for(item, &loaded);
+    let chosen = cx.prompt_for_new_path(&directory, Some(&name));
+    cx.background_executor()
+        .spawn(async move {
+            if let Ok(Ok(Some(path))) = chosen.await {
+                // The save panel said where; a failure leaves nothing behind.
+                let _ = std::fs::write(path, &loaded.image.bytes);
+            }
+        })
+        .detach();
+}
+
+/// Opens the image in the Preview app: its file, or a copy in a folder of
+/// its own under the temporary folder when it has none.
+fn open_in_preview(item: &ViewerItem, loaded: Loaded, cx: &mut App) {
+    let path = match item.local_file() {
+        Some(path) => path.to_path_buf(),
+        None => {
+            let name = file_name_for(item, &loaded);
+            let folder = std::env::temp_dir()
+                .join("tern-images")
+                .join(format!("{}", loaded.image.id));
+            let path = folder.join(name);
+            if std::fs::create_dir_all(&folder)
+                .and_then(|_| std::fs::write(&path, &loaded.image.bytes))
+                .is_err()
+            {
+                return;
+            }
+            path
+        }
+    };
+    cx.background_executor()
+        .spawn(async move {
+            let _ = std::process::Command::new("open")
+                .args(["-a", "Preview"])
+                .arg(path)
+                .status();
+        })
+        .detach();
+}
+
+/// Where the viewer's image frame was last drawn, in window coordinates.
+pub(super) type FrameBounds = Rc<Cell<Bounds<Pixels>>>;
+
+/// The name images on lines of their own parse under, which the
+/// conversation draws as media rather than as text.
+pub(super) const MEDIA: &str = "tern-media";
+
+/// An image of an answer, as written.
+struct MarkdownImage {
+    src: SharedString,
+    alt: SharedString,
+}
+
+/// Takes a paragraph of images alone out of the Markdown, for
+/// [`render_media`] to draw, as upstream's `ChatMarkdownMedia` draws a
+/// standalone image.
+pub(super) fn parse_media(
+    node: &markdown_ast::Node,
+    parse: &MarkdownParseContext<'_>,
+) -> Option<MarkdownNode> {
+    let markdown_ast::Node::Paragraph(paragraph) = node else {
+        return None;
+    };
+    if !tern_client::markdown::only_images(&paragraph.children) {
+        return None;
+    }
+    let images: Vec<MarkdownImage> = paragraph
+        .children
+        .iter()
+        .filter_map(|node| match node {
+            markdown_ast::Node::Image(image) => Some(MarkdownImage {
+                src: image.url.clone().into(),
+                alt: image.alt.clone().into(),
+            }),
+            _ => None,
+        })
+        .collect();
+    let alt = images
+        .iter()
+        .map(|image| image.alt.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(
+        MarkdownNode::new(MEDIA, images)
+            .text(alt)
+            .markdown(parse.node_source(node).unwrap_or_default().to_owned()),
+    )
+}
+
+/// What [`render_media`] needs of the conversation.
+#[derive(Clone)]
+pub(super) struct MediaContext {
+    /// The answer's whole text, whose images a click steps through.
+    pub text: SharedString,
+    pub folder: Option<SharedString>,
+    pub view: WeakEntity<ThreadView>,
+}
+
+/// The images of `node`, each at most 30rem a side with its own shape, as
+/// upstream bounds an answer's media, in a row that wraps.
+pub(super) fn render_media(
+    context: &MediaContext,
+    node: &MarkdownNode,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(images) = node.data::<Vec<MarkdownImage>>() else {
+        return div().into_any_element();
+    };
+    let start = node.source_range().map_or(0, |range| range.start);
+    let most = f32::from(rems(30.).to_pixels(window.rem_size()));
+    let muted = cx.theme().muted_foreground;
+    let cells: Vec<AnyElement> = images
+        .iter()
+        .enumerate()
+        .map(|(at, image)| {
+            let id = SharedString::from(format!("media-{}-{start}-{at}", context.text.len()));
+            let Some(item) = ViewerItem::at(&image.src, &image.alt, context.folder.as_deref())
+            else {
+                return unavailable(id, &image.alt, muted).into_any_element();
+            };
+            if media_state(&item, cx).is_none() {
+                return unavailable(id, &image.alt, muted).into_any_element();
+            }
+            match thumbnail(id.clone(), &item, Extent::new(most, most), cx) {
+                Some(cell) => media_viewable(cell, context, start, at).into_any_element(),
+                None => unavailable(id, &image.alt, muted).into_any_element(),
+            }
+        })
+        .collect();
+    h_flex()
+        .flex_wrap()
+        .gap_2()
+        .children(cells)
+        .into_any_element()
+}
+
+/// `item` as a thumbnail at most `most` big in its own shape, with
+/// upstream's frame for media (`rounded-lg border border-border/40`), or a
+/// spinner while it is read. `None` once it could not be read. It reads
+/// what [`preload`] started.
+pub(super) fn thumbnail(
+    id: SharedString,
+    item: &ViewerItem,
+    most: Extent,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let theme = cx.theme();
+    let (border, muted, radius) = (theme.border, theme.muted_foreground, px(look::RADIUS_LG));
+    let (picture, size) = match cached(item, cx) {
+        Some(MediaState::Ready(loaded)) => {
+            let scale = 1_f32
+                .min(most.width / loaded.natural.width.max(1.))
+                .min(most.height / loaded.natural.height.max(1.));
+            let size = if loaded.vector {
+                Extent::new(most.height / 2., most.height / 2.)
+            } else {
+                Extent::new(loaded.natural.width * scale, loaded.natural.height * scale)
+            };
+            (
+                img(loaded.image)
+                    .size_full()
+                    .rounded(radius)
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                size,
+            )
+        }
+        Some(MediaState::Failed) => return None,
+        _ => (
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Spinner::new().small().color(muted))
+                .into_any_element(),
+            Extent::new(most.height / 2., most.height / 3.),
+        ),
+    };
+    // Upstream's media tooltip: where the image is, or its name.
+    let tooltip: SharedString = match &item.location {
+        Some(ImageLocation::File(path)) => path.clone().into(),
+        Some(ImageLocation::Web(url)) => url.clone().into(),
+        None => item.name.clone(),
+    };
+    Some(
+        div()
+            .id(id)
+            .flex_none()
+            .w(px(size.width))
+            .h(px(size.height))
+            .overflow_hidden()
+            .rounded(radius)
+            .border_1()
+            .border_color(border.opacity(0.4))
+            .child(picture)
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            }),
+    )
+}
+
+/// An image that cannot be shown: a muted mark and its text.
+fn unavailable(id: SharedString, alt: &SharedString, muted: Hsla) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .gap_1p5()
+        .text_xs()
+        .text_color(muted)
+        .child(Icon::new(Lucide::ImageOff).size_3p5())
+        .when(!alt.is_empty(), |this| this.child(alt.clone()))
+}
+
+/// `cell`, the image `at` of the paragraph at `start` of an answer: a click
+/// opens the viewer among the answer's images, as upstream's gallery of a
+/// message, and a right click the image's menu.
+fn media_viewable(
+    cell: Stateful<Div>,
+    context: &MediaContext,
+    start: usize,
+    at: usize,
+) -> Stateful<Div> {
+    let (open, menu) = (context.clone(), context.clone());
+    cell.cursor_pointer()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let Some((items, index)) = media_gallery(&open, start, at) else {
+                return;
+            };
+            // The view outlives its rows, so the update only fails while it closes.
+            let _ = open
+                .view
+                .update(cx, |view, cx| view.open_viewer(items, index, window, cx));
+        })
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            cx.set_global(ImageMenuOpened(true));
+            let Some((items, index)) = media_gallery(&menu, start, at) else {
+                return;
+            };
+            let position = event.position;
+            let _ = menu.view.update(cx, |view, cx| {
+                view.open_image_menu(items, index, false, position, window, cx)
+            });
+        })
+}
+
+/// The answer's images that can be shown, and where among them is the
+/// image `at` of the paragraph at `start`.
+fn media_gallery(context: &MediaContext, start: usize, at: usize) -> Option<(Items, usize)> {
+    let folder = context.folder.as_deref();
+    let images = tern_client::markdown::standalone_images(&context.text);
+    // A paragraph of images starts where its first image does.
+    let first = images.iter().position(|image| image.offset >= start)?;
+    let target = first + at;
+    let mut index = None;
+    let mut items = Vec::new();
+    for (position, image) in images.iter().enumerate() {
+        let Some(item) = ViewerItem::at(&image.src, &image.alt, folder) else {
+            continue;
+        };
+        if position == target {
+            index = Some(items.len());
+        }
+        items.push(item);
+    }
+    Some((items.into(), index?))
+}
+
+/// An image read for the conversation, by where it is.
+#[derive(Clone)]
+pub(super) enum MediaState {
+    Loading,
+    Ready(Loaded),
+    Failed,
+}
+
+/// The images answers show, read once each for every frame that draws them
+/// and for the viewer.
+#[derive(Default)]
+struct MediaCache(HashMap<String, MediaState>);
+
+impl Global for MediaCache {}
+
+fn cache_key(source: &Source) -> Option<String> {
+    match source {
+        Source::File(path) => Some(path.to_string_lossy().into_owned()),
+        Source::Web(url) => Some(url.to_string()),
+        Source::Image(_) | Source::Sent(_) => None,
+    }
+}
+
+/// How far reading `item` has come, if it was started.
+fn cached(item: &ViewerItem, cx: &App) -> Option<MediaState> {
+    cx.try_global::<MediaCache>()?
+        .0
+        .get(&cache_key(&item.source)?)
+        .cloned()
+}
+
+/// Starts reading `item` for its thumbnail, unless it was.
+pub(super) fn preload(item: &ViewerItem, cx: &mut App) {
+    media_state(item, cx);
+}
+
+/// How far reading `item` has come, starting it the first time. The window
+/// draws again once it is read.
+fn media_state(item: &ViewerItem, cx: &mut App) -> Option<MediaState> {
+    let key = cache_key(&item.source)?;
+    if let Some(state) = cx.default_global::<MediaCache>().0.get(&key) {
+        return Some(state.clone());
+    }
+    cx.default_global::<MediaCache>()
+        .0
+        .insert(key.clone(), MediaState::Loading);
+    let empty: attach::SentImages = Rc::default();
+    let task = load(item, &empty, cx)?;
+    cx.spawn(async move |cx| {
+        let state = match task.await {
+            Some(loaded) => MediaState::Ready(loaded),
+            None => MediaState::Failed,
+        };
+        cx.update(|cx| {
+            cx.default_global::<MediaCache>().0.insert(key, state);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    Some(MediaState::Loading)
+}

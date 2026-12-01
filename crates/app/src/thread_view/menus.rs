@@ -66,6 +66,7 @@ pub(super) fn with_menu(
             if event.button == MouseButton::Right {
                 let selected = TextSelection::selected_text(window, cx);
                 cx.set_global(SelectedText(selected));
+                cx.set_global(super::images::ImageMenuOpened(false));
             }
         })
         .capture_any_mouse_up(move |event, window, cx| {
@@ -73,6 +74,10 @@ pub(super) fn with_menu(
                 return;
             }
             cx.set_global(ClickedLink(None));
+            // An image in the message opened its own menu.
+            if cx.default_global::<super::images::ImageMenuOpened>().0 {
+                return;
+            }
             let (view, target, position) = (view.clone(), target.clone(), event.position);
             // After the text view had the release, and told of a link.
             window.defer(cx, move |window, cx| {
@@ -121,7 +126,8 @@ impl ThreadView {
                     .snap_to_window_with_margin(px(8.))
                     .child(menu.clone()),
             )
-            .with_priority(1),
+            // Over the image viewer too, whose image it may be about.
+            .with_priority(super::viewer::PRIORITY + 1),
         )
     }
 }

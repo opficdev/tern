@@ -158,8 +158,10 @@ impl ThreadView {
                 )
                 .children(queued.into_iter().map(|message| {
                     let run = message.run.clone();
+                    let thumbnails = self.render_queued_images(&message, cx);
                     h_flex()
                         .gap_2()
+                        .children(thumbnails)
                         .child(
                             div()
                                 .flex_1()
@@ -207,6 +209,80 @@ impl ThreadView {
                                     this.cancel_queued(run.clone(), cx)
                                 })),
                         )
+                })),
+        )
+    }
+
+    /// A queued message's images, as upstream's `QueuedRunsControl`: 32px
+    /// squares that open in the viewer, among the message's images.
+    fn render_queued_images(
+        &self,
+        message: &tern_client::QueuedMessage<'_>,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let refs: Vec<attach::SentImageRef> = message
+            .attachments
+            .iter()
+            .filter(|sent| sent.image)
+            .map(|sent| attach::SentImageRef {
+                id: sent.id.to_owned().into(),
+                name: sent.name.to_owned().into(),
+            })
+            .collect();
+        if refs.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (border, background, muted) = (theme.border, theme.background, theme.muted);
+        let view = cx.weak_entity();
+        let cache = self.sent_images.borrow();
+        let ready: Vec<usize> = (0..refs.len())
+            .filter(|&index| {
+                matches!(
+                    cache.get(&refs[index].id),
+                    Some(attach::SentImage::Ready(..))
+                )
+            })
+            .collect();
+        let gallery: images::Items = ready
+            .iter()
+            .map(|&index| images::ViewerItem::sent(&refs[index].id, &refs[index].name))
+            .collect();
+        let run = message.run.as_str().to_owned();
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .children(refs.iter().enumerate().map(|(index, image)| {
+                    let tile = div()
+                        .id(SharedString::from(format!("queued-image-{run}-{index}")))
+                        .flex_none()
+                        .size_8()
+                        .overflow_hidden()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(border.opacity(0.7))
+                        .bg(background);
+                    let tooltip = image.name.clone();
+                    match (
+                        cache.get(&image.id),
+                        ready.iter().position(|&at| at == index),
+                    ) {
+                        (Some(attach::SentImage::Ready(preview, _)), Some(at)) => {
+                            let tile = tile
+                                .child(
+                                    img(preview.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover),
+                                )
+                                .tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
+                                        .build(window, cx)
+                                });
+                            images::viewable(tile, &gallery, at, &view).into_any_element()
+                        }
+                        _ => tile.bg(muted.opacity(0.6)).into_any_element(),
+                    }
                 })),
         )
     }

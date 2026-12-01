@@ -1,0 +1,617 @@
+//! The image viewer over the window, ported from upstream's
+//! `ExpandedImageDialog.tsx` and `ZoomableImage.tsx`
+//! (`upstream/apps/web/src/components/chat`): the image as large as fits on
+//! a black backdrop, its name and place among its images under it, arrows on
+//! either side and a close button in the corner.
+//!
+//! A click zooms in and out, a pinch or a Control-scroll zooms at the
+//! pointer, and a scroll or a drag pans. Left and Right step through the
+//! images, Escape closes it, and so does a click on the empty area around the
+//! image, but not a drag that ends there. `docs/ui.md` presents it as a
+//! dialog: it covers the window and dims what is behind it.
+
+use gpui_kit::component::TITLE_BAR_HEIGHT;
+use gpui_kit::component::tooltip::Tooltip;
+use tern_client::image_viewer::{self as logic, Arrow, EmptyPress, Extent, Gallery, ZoomView};
+
+use super::images::{self, FrameBounds, Items, Loaded};
+use super::*;
+
+/// The key context the viewer's keys are bound in.
+pub const CONTEXT: &str = "ImageViewer";
+
+/// Paints over the conversation and its panels, under dialogs (10 and up)
+/// and the menus opened over it.
+pub(super) const PRIORITY: usize = 8;
+
+/// The space around the viewer's box: upstream's `pt-6`, `pb-6` and `px-4`.
+const EDGE: f32 = 24.;
+const SIDE: f32 = 16.;
+/// The close button and the arrows, upstream's `size="icon"`.
+const CONTROL: f32 = 32.;
+
+actions!(
+    image_viewer,
+    [
+        CloseImageViewer,
+        ViewerLeft,
+        ViewerRight,
+        ViewerUp,
+        ViewerDown,
+        ToggleZoom,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
+    ]
+);
+
+/// Binds the viewer's keys, upstream's: arrows pan a zoomed image or step
+/// through the images, Enter and Space zoom in and out, `+`, `-` and `0`
+/// zoom, and Escape closes. They are the viewer's own, as a text field's
+/// are, so the keyboard settings leave them.
+pub fn init(cx: &mut App) {
+    let context = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseImageViewer, context),
+        KeyBinding::new("left", ViewerLeft, context),
+        KeyBinding::new("right", ViewerRight, context),
+        KeyBinding::new("up", ViewerUp, context),
+        KeyBinding::new("down", ViewerDown, context),
+        KeyBinding::new("enter", ToggleZoom, context),
+        KeyBinding::new("space", ToggleZoom, context),
+        KeyBinding::new("=", ZoomIn, context),
+        KeyBinding::new("shift-=", ZoomIn, context),
+        KeyBinding::new("+", ZoomIn, context),
+        KeyBinding::new("-", ZoomOut, context),
+        KeyBinding::new("0", ResetZoom, context),
+    ]);
+}
+
+/// Asks the conversation to put the viewer away.
+pub struct Close;
+
+/// An image being read for the viewer.
+enum Load {
+    Reading(#[allow(dead_code)] Task<()>),
+    Ready(Loaded),
+    Failed,
+}
+
+/// A press on the image that may become a drag.
+#[derive(Clone, Copy)]
+struct Drag {
+    start: Point<Pixels>,
+    scroll: (f32, f32),
+    moved: bool,
+}
+
+pub struct ImageViewer {
+    items: Items,
+    gallery: Gallery,
+    loads: HashMap<usize, Load>,
+    /// How the image on screen is zoomed, for the index it belongs to.
+    view: Option<(usize, ZoomView)>,
+    press: EmptyPress,
+    drag: Option<Drag>,
+    frame: FrameBounds,
+    sent: attach::SentImages,
+    thread_view: WeakEntity<ThreadView>,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<Close> for ImageViewer {}
+
+impl ImageViewer {
+    pub(super) fn new(
+        items: Items,
+        index: usize,
+        sent: attach::SentImages,
+        thread_view: WeakEntity<ThreadView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            gallery: Gallery::new(items.len(), index),
+            items,
+            loads: HashMap::new(),
+            view: None,
+            press: EmptyPress::default(),
+            drag: None,
+            frame: FrameBounds::default(),
+            sent,
+            thread_view,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Where the viewer's keys go.
+    pub(super) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        cx.emit(Close);
+    }
+
+    /// Starts reading the image at `index`, unless it is read or being read.
+    fn ensure_loaded(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.loads.contains_key(&index) {
+            return;
+        }
+        let Some(item) = self.items.get(index) else {
+            return;
+        };
+        // A sent image still being fetched is asked for again next frame.
+        let Some(task) = images::load(item, &self.sent, cx) else {
+            return;
+        };
+        let reading = cx.spawn(async move |this, cx| {
+            let loaded = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.loads.insert(
+                    index,
+                    match loaded {
+                        Some(loaded) => Load::Ready(loaded),
+                        None => Load::Failed,
+                    },
+                );
+                cx.notify();
+            });
+        });
+        self.loads.insert(index, Load::Reading(reading));
+    }
+
+    /// The zoom of the image on screen, fitted to `room`, starting at the
+    /// fit for an image just shown.
+    fn view_for(&mut self, room: Extent) -> Option<&mut ZoomView> {
+        let index = self.gallery.index();
+        let Some(Load::Ready(loaded)) = self.loads.get(&index) else {
+            return None;
+        };
+        let (natural, vector) = (loaded.natural, loaded.vector);
+        match &mut self.view {
+            Some((shown, view)) if *shown == index => view.set_room(room),
+            _ => self.view = Some((index, ZoomView::new(natural, room, vector))),
+        }
+        self.view.as_mut().map(|(_, view)| view)
+    }
+
+    /// The image's zoom, if it shows.
+    fn current_view(&mut self) -> Option<&mut ZoomView> {
+        let index = self.gallery.index();
+        match &mut self.view {
+            Some((shown, view)) if *shown == index => Some(view),
+            _ => None,
+        }
+    }
+
+    /// `position`, in the window, from the frame's top left.
+    fn in_frame(&self, position: Point<Pixels>) -> (f32, f32) {
+        let origin = self.frame.get().origin;
+        (
+            f32::from(position.x - origin.x),
+            f32::from(position.y - origin.y),
+        )
+    }
+
+    fn arrow(&mut self, arrow: Arrow, cx: &mut Context<Self>) {
+        let index = self.gallery.index();
+        let view = match &mut self.view {
+            Some((shown, view)) if *shown == index => Some(view),
+            _ => None,
+        };
+        if logic::arrow(&mut self.gallery, view, arrow) {
+            cx.notify();
+        }
+    }
+
+    fn zoom(&mut self, change: impl FnOnce(&mut ZoomView) -> bool, cx: &mut Context<Self>) {
+        if self.current_view().is_some_and(change) {
+            cx.notify();
+        }
+    }
+
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.gallery.step(forward);
+        cx.notify();
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (items, index) = (self.items.clone(), self.gallery.index());
+        let _ = self.thread_view.update(cx, |view, cx| {
+            view.open_image_menu(items, index, true, position, window, cx)
+        });
+    }
+
+    /// Ends a press on the image: a drag pans, and a press that did not
+    /// move zooms in or out at the pointer.
+    fn release(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if !drag.moved {
+            let at = self.in_frame(position);
+            self.zoom(|view| view.toggle(Some(at)), cx);
+        }
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let (dx, dy) = (
+            f32::from(position.x - drag.start.x),
+            f32::from(position.y - drag.start.y),
+        );
+        if !drag.moved && dx.hypot(dy) <= logic::DRAG_SLOP {
+            return;
+        }
+        drag.moved = true;
+        let scroll = (drag.scroll.0 - dx, drag.scroll.1 - dy);
+        if let Some(view) = self.current_view() {
+            view.pan_to(scroll);
+            cx.notify();
+        }
+    }
+
+    /// The image in its frame, or what shows while it is read or when it
+    /// could not be.
+    fn render_image(&mut self, room: Extent, cx: &mut Context<Self>) -> AnyElement {
+        let media = crate::theme::media();
+        let index = self.gallery.index();
+        let theme = cx.theme();
+        let (border, background, radius) = (theme.border, theme.background, theme.radius);
+        match self.loads.get(&index) {
+            Some(Load::Ready(loaded)) => {
+                let image = loaded.image.clone();
+                let Some(view) = self.view_for(room).copied() else {
+                    return div().into_any_element();
+                };
+                let (frame, content, scroll) = (view.frame(), view.content(), view.scroll());
+                let bounds = self.frame.clone();
+                let dragging = self.drag.is_some_and(|drag| drag.moved);
+                let picture = img(image)
+                    .absolute()
+                    .left(px(-scroll.0))
+                    .top(px(-scroll.1))
+                    .w(px(content.width))
+                    .h(px(content.height))
+                    .object_fit(ObjectFit::Contain)
+                    // Fitted, the image is its frame and rounds with it.
+                    .when(!view.zoomed(), |this| this.rounded(radius));
+                div()
+                    .id("image-viewer-frame")
+                    .relative()
+                    .flex_none()
+                    .w(px(frame.width))
+                    .h(px(frame.height))
+                    .overflow_hidden()
+                    .rounded(radius)
+                    .bg(background)
+                    .border_1()
+                    .border_color(border.opacity(0.7))
+                    .shadow_2xl()
+                    // GPUI has no zoom-in cursor; the hand says a click acts.
+                    .cursor(if !view.zoomed() {
+                        CursorStyle::PointingHand
+                    } else if dragging {
+                        CursorStyle::ClosedHand
+                    } else {
+                        CursorStyle::OpenHand
+                    })
+                    .child(picture)
+                    .child(
+                        canvas(move |frame, _, _| bounds.set(frame), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            // A double click is two clicks; the second
+                            // does not zoom back.
+                            if event.click_count > 1 {
+                                return;
+                            }
+                            let scroll = this.current_view().map_or((0., 0.), |view| view.scroll());
+                            this.drag = Some(Drag {
+                                start: event.position,
+                                scroll,
+                                moved: false,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position, window, cx);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.release(event.position, cx);
+                        }),
+                    )
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        cx.stop_propagation();
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+                        if event.modifiers.control {
+                            let at = this.in_frame(event.position);
+                            this.zoom(|view| view.wheel_zoom(dy, Some(at)), cx);
+                        } else {
+                            this.zoom(|view| view.pan_by(-dx, -dy), cx);
+                        }
+                    }))
+                    .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                        cx.stop_propagation();
+                        let at = this.in_frame(event.position);
+                        this.zoom(|view| view.pinch(event.delta, Some(at)), cx);
+                    }))
+                    .into_any_element()
+            }
+            Some(Load::Failed) => div()
+                .id("image-viewer-failed")
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .h(px(192.))
+                .w(px(room.width.min(512.)))
+                .p_6()
+                .rounded(radius)
+                .border_1()
+                .border_color(border.opacity(0.7))
+                .bg(media.failure_fill)
+                .shadow_2xl()
+                .text_sm()
+                .text_center()
+                .text_color(media.control_hover)
+                .child(t(cx).image_unavailable)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_menu(event.position, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            _ => Spinner::new().color(media.caption).into_any_element(),
+        }
+    }
+
+    /// The image's name and its place among the images, under it.
+    fn render_caption(&self, room: Extent) -> impl IntoElement {
+        let media = crate::theme::media();
+        let item = &self.items[self.gallery.index()];
+        let text = format!(
+            "{}{}",
+            item.name,
+            self.gallery.counter().unwrap_or_default()
+        );
+        div()
+            .id("image-viewer-caption")
+            .mt_2()
+            .max_w(px(room.width))
+            .text_xs()
+            .text_color(media.caption)
+            .truncate()
+            .child(text)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+}
+
+/// One of the viewer's controls: a white icon on the dark backdrop, with a
+/// tooltip. Presses on it are its own, not the empty area's.
+fn control(
+    id: &'static str,
+    icon: Lucide,
+    label: &'static str,
+    close: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let media = crate::theme::media();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .size(px(CONTROL))
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .map(|this| {
+            if close {
+                this.bg(media.close_fill)
+                    .text_color(media.control_hover)
+                    .border_1()
+                    .border_color(media.close_ring)
+                    .shadow_sm()
+                    .hover(move |style| style.bg(media.close_hover_fill))
+            } else {
+                this.text_color(media.control).hover(move |style| {
+                    style
+                        .bg(media.control_hover_fill)
+                        .text_color(media.control_hover)
+                })
+            }
+        })
+        .child(Icon::new(icon).size(if close { px(16.) } else { px(20.) }))
+        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(on_click)
+}
+
+impl Render for ImageViewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let index = self.gallery.index();
+        self.ensure_loaded(index, cx);
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        let title = f32::from(TITLE_BAR_HEIGHT);
+        let room = logic::media_room(Extent::new(width, height - title));
+        // Upstream's box: 92% of the window wide, as tall as fits between
+        // the title bar and the bottom margin, at most 92% of the window.
+        let box_width = width * 0.92;
+        let box_top = title + EDGE;
+        let box_height = (height - box_top - EDGE).min(height * 0.92).max(0.);
+        let box_left = (width - box_width) / 2.;
+
+        let image = self.render_image(room, cx);
+        let caption = self.render_caption(room);
+        let t = t(cx);
+        let steps = self.gallery.steps();
+        let weak = cx.weak_entity();
+        let (on_close, on_previous, on_next) = (weak.clone(), weak.clone(), weak.clone());
+
+        let content = v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .child(image)
+            .child(caption);
+        let viewer_box = div()
+            .absolute()
+            .left(px(box_left))
+            .top(px(box_top))
+            .w(px(box_width))
+            .h(px(box_height))
+            .px(px(SIDE))
+            .child(content)
+            .child(div().absolute().top_0().right_0().child(control(
+                "image-viewer-close",
+                Lucide::X,
+                t.image_close,
+                true,
+                move |_, _, cx| {
+                    let _ = on_close.update(cx, |this, cx| this.close(cx));
+                },
+            )))
+            .when(steps, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px((box_height - CONTROL) / 2.))
+                        .child(control(
+                            "image-viewer-previous",
+                            Lucide::ChevronLeft,
+                            t.image_previous,
+                            false,
+                            move |_, _, cx| {
+                                let _ = on_previous.update(cx, |this, cx| this.step(false, cx));
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top(px((box_height - CONTROL) / 2.))
+                        .child(control(
+                            "image-viewer-next",
+                            Lucide::ChevronRight,
+                            t.image_next,
+                            false,
+                            move |_, _, cx| {
+                                let _ = on_next.update(cx, |this, cx| this.step(true, cx));
+                            },
+                        )),
+                )
+            });
+
+        // A drag that leaves the frame keeps panning until the button comes
+        // up, wherever it is.
+        let drag_listener = self.drag.is_some().then(|| {
+            let (moves, ups) = (weak.clone(), weak.clone());
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let moves = moves.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            let _ = moves.update(cx, |this, cx| this.drag_to(event.position, cx));
+                        }
+                    });
+                    let ups = ups.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                            let _ = ups.update(cx, |this, cx| this.release(event.position, cx));
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+        });
+
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id("image-viewer")
+                .key_context(CONTEXT)
+                .track_focus(&self.focus)
+                .occlude()
+                .w(viewport.width)
+                .h(viewport.height)
+                .bg(crate::theme::media().backdrop)
+                .on_action(cx.listener(|this, _: &CloseImageViewer, _, cx| this.close(cx)))
+                .on_action(cx.listener(|this, _: &ViewerLeft, _, cx| this.arrow(Arrow::Left, cx)))
+                .on_action(cx.listener(|this, _: &ViewerRight, _, cx| this.arrow(Arrow::Right, cx)))
+                .on_action(cx.listener(|this, _: &ViewerUp, _, cx| this.arrow(Arrow::Up, cx)))
+                .on_action(cx.listener(|this, _: &ViewerDown, _, cx| this.arrow(Arrow::Down, cx)))
+                .on_action(cx.listener(|this, _: &ToggleZoom, _, cx| {
+                    this.zoom(|view| view.toggle(None), cx)
+                }))
+                .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(ZoomView::zoom_in, cx)))
+                .on_action(
+                    cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(ZoomView::zoom_out, cx)),
+                )
+                .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(ZoomView::reset, cx)))
+                // Every press starts off the empty area's; the empty area
+                // takes it back below, unless the image or a control did.
+                .capture_any_mouse_down(
+                    cx.listener(|this, _: &MouseDownEvent, _, _| this.press.press(false)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, _| this.press.press(true)),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        if this.press.release(true) {
+                            this.close(cx);
+                        }
+                    }),
+                )
+                // A right click on the empty area opens nothing behind it.
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                // The title bar's strip still moves the window.
+                .child(
+                    div()
+                        .id("image-viewer-title-bar")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(TITLE_BAR_HEIGHT)
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                )
+                .child(viewer_box)
+                .children(drag_listener),
+        )
+    }
+}

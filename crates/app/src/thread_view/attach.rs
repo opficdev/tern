@@ -3,7 +3,7 @@
 //! the + button, Cmd-V of an image or of copied files, and dropping files on
 //! the conversation. What comes in shows as a thumbnail in the card and, among
 //! words, as a chip in the text. A sent message shows its images as
-//! thumbnails that open larger.
+//! thumbnails that open in the viewer.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -385,10 +385,29 @@ impl ThreadView {
             return None;
         }
         let items = self.attachments.items();
+        // A click on a thumbnail steps through the images that have one.
+        let shown: Vec<&Staged<Preview>> = items
+            .iter()
+            .filter(|staged| staged.kind == Kind::Image && staged.preview.is_some())
+            .collect();
+        let gallery: images::Items = shown
+            .iter()
+            .filter_map(|staged| {
+                Some(images::ViewerItem {
+                    name: staged.name.clone().into(),
+                    source: images::Source::Image(staged.preview.clone()?),
+                    location: None,
+                })
+            })
+            .collect();
         let tiles = items
             .iter()
             .filter(|staged| staged.kind == Kind::Image)
-            .map(|staged| self.render_tile(staged, cx).into_any_element())
+            .map(|staged| {
+                let at = shown.iter().position(|shown| shown.id == staged.id);
+                self.render_tile(staged, &gallery, at, cx)
+                    .into_any_element()
+            })
             .collect::<Vec<_>>();
         let files = items
             .iter()
@@ -412,7 +431,13 @@ impl ThreadView {
     /// An image's thumbnail, upstream's `size-16 rounded-lg` tile: a
     /// "Preparing" band while it is read, a `danger` mark with why when it
     /// was turned away, and its ×.
-    fn render_tile(&self, staged: &Staged<Preview>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tile(
+        &self,
+        staged: &Staged<Preview>,
+        gallery: &images::Items,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let t = t(cx);
         let failed = match &staged.state {
@@ -435,9 +460,8 @@ impl ThreadView {
                 .child(Icon::new(Lucide::Image).size_4())
                 .into_any_element(),
         };
-        let preview = staged.preview.clone();
-        let name = SharedString::from(staged.name.clone());
-        div()
+        let view = cx.weak_entity();
+        let tile = div()
             .id(SharedString::from(format!("tile-{}", staged.id)))
             .relative()
             .flex_none()
@@ -451,54 +475,51 @@ impl ThreadView {
                 theme.border.opacity(0.8)
             })
             .bg(theme.background)
-            .child(content)
-            .when_some(preview, |this, preview| {
-                let name = name.clone();
-                this.cursor_pointer().on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    open_image(preview.clone(), name.clone(), window, cx)
-                })
-            })
-            .when(staged.state == State::Preparing, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .px_1()
-                        .bg(theme.background.opacity(0.85))
-                        .text_center()
-                        .text_size(rems(0.625))
-                        .text_color(theme.foreground)
-                        .child(t.preparing),
-                )
-            })
-            .when_some(failed, |this, reason| {
-                this.child(
-                    div()
-                        .id(SharedString::from(format!("tile-error-{}", staged.id)))
-                        .absolute()
-                        .left_1()
-                        .bottom_1()
-                        .flex()
-                        .size_5()
-                        .items_center()
-                        .justify_center()
-                        .rounded_sm()
-                        .bg(theme.background.opacity(0.85))
-                        .text_color(theme.danger)
-                        .child(Icon::new(Lucide::CircleAlert).size_3())
-                        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
-                )
-            })
-            .child(
+            .child(content);
+        let tile = match at {
+            Some(index) => images::viewable(tile, gallery, index, &view),
+            None => tile,
+        };
+        tile.when(staged.state == State::Preparing, |this| {
+            this.child(
                 div()
                     .absolute()
-                    .top_1()
-                    .right_1()
-                    .child(self.remove_button(staged, cx)),
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .px_1()
+                    .bg(theme.background.opacity(0.85))
+                    .text_center()
+                    .text_size(rems(0.625))
+                    .text_color(theme.foreground)
+                    .child(t.preparing),
             )
+        })
+        .when_some(failed, |this, reason| {
+            this.child(
+                div()
+                    .id(SharedString::from(format!("tile-error-{}", staged.id)))
+                    .absolute()
+                    .left_1()
+                    .bottom_1()
+                    .flex()
+                    .size_5()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .bg(theme.background.opacity(0.85))
+                    .text_color(theme.danger)
+                    .child(Icon::new(Lucide::CircleAlert).size_3())
+                    .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .top_1()
+                .right_1()
+                .child(self.remove_button(staged, cx)),
+        )
     }
 
     /// The × over a thumbnail, upstream's `media-close` button at `icon-xs`.
@@ -627,25 +648,48 @@ impl ThreadView {
         }
     }
 
-    /// Asks for the images of the rows that are not fetched yet.
+    /// Asks for the images of the rows and the queue that are not fetched
+    /// yet, and reads the images steps opened.
     pub(super) fn load_sent_images(&mut self, cx: &mut Context<Self>) {
         let mut wanted = Vec::new();
         {
             let mut images = self.sent_images.borrow_mut();
-            for row in self.rows.iter() {
-                let Row::Message { images: refs, .. } = row else {
-                    continue;
-                };
-                for image in refs.iter() {
-                    if !images.contains_key(&image.id) {
-                        images.insert(image.id.clone(), SentImage::Loading);
-                        wanted.push(image.id.to_string());
-                    }
+            let rows = self.rows.iter().flat_map(|row| match row {
+                Row::Message { images: refs, .. } => {
+                    refs.iter().map(|image| image.id.to_string()).collect()
+                }
+                _ => Vec::new(),
+            });
+            // Queued messages show their images too, before they are sent.
+            let queued = self
+                .thread
+                .queued_messages()
+                .into_iter()
+                .flat_map(|message| message.attachments)
+                .filter(|sent| sent.image)
+                .map(|sent| sent.id.to_owned());
+            for id in rows.chain(queued) {
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    images.entry(SharedString::from(id.clone()))
+                {
+                    entry.insert(SentImage::Loading);
+                    wanted.push(id);
                 }
             }
         }
         for id in wanted {
             cx.emit(ThreadViewEvent::LoadAttachment(id));
+        }
+        // The images steps opened are read for their thumbnails, once each.
+        let folder = self.folder.clone();
+        for row in self.rows.iter() {
+            if let Row::Work(group) = row {
+                for path in group.images.iter() {
+                    if let Some(path) = rows::image_path(path, folder.as_deref()) {
+                        images::preload(&images::ViewerItem::file(path), cx);
+                    }
+                }
+            }
         }
     }
 
@@ -759,6 +803,7 @@ fn sent_cell(
     image: &SentImageRef,
     state: SentImage,
     corners: Corners,
+    open: Option<(&images::Items, usize, &WeakEntity<ThreadView>)>,
     cx: &App,
 ) -> Stateful<Div> {
     let theme = cx.theme();
@@ -774,7 +819,6 @@ fn sent_cell(
     let cell = round(cell, corners);
     match state {
         SentImage::Ready(preview, _) => {
-            let name = image.name.clone();
             let tooltip = image.name.clone();
             let picture = round(
                 img(preview.clone())
@@ -782,12 +826,13 @@ fn sent_cell(
                     .object_fit(ObjectFit::Cover),
                 corners,
             );
-            cell.cursor_pointer()
+            let cell = cell
                 .child(picture)
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                .on_click(move |_, window, cx| {
-                    open_image(preview.clone(), name.clone(), window, cx)
-                })
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+            match open {
+                Some((items, index, view)) => images::viewable(cell, items, index, view),
+                None => cell,
+            }
         }
         SentImage::Loading => cell.child(Spinner::new().small().color(theme.muted_foreground)),
         SentImage::Failed => cell.child(Icon::new(Lucide::ImageOff).size_4()),
@@ -804,20 +849,35 @@ pub(super) fn sent_images(
     refs: &[SentImageRef],
     cache: &SentImages,
     above_text: bool,
+    view: &WeakEntity<ThreadView>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let cache = cache.borrow();
     let state = |image: &SentImageRef| cache.get(&image.id).cloned().unwrap_or(SentImage::Loading);
+    // The viewer steps through the message's images, less those that did
+    // not load, as upstream's.
+    let viewable: Vec<usize> = (0..refs.len())
+        .filter(|&index| !matches!(state(&refs[index]), SentImage::Failed))
+        .collect();
+    let gallery: images::Items = viewable
+        .iter()
+        .map(|&index| images::ViewerItem::sent(&refs[index].id, &refs[index].name))
+        .collect();
     let r = Some(px(SENT_RADIUS));
     let tight = Some(px(if above_text { 6. } else { SENT_RADIUS }));
     let cell = |index: usize, corners: Corners| {
         let image = &refs[index];
+        let open = viewable
+            .iter()
+            .position(|&shown| shown == index)
+            .map(|at| (&gallery, at, view));
         sent_cell(
             SharedString::from(format!("sent-image-{row}-{index}")),
             image,
             state(image),
             corners,
+            open,
             cx,
         )
     };
@@ -895,25 +955,6 @@ pub(super) fn sent_images(
         })),
     };
     collage.into_any_element()
-}
-
-/// Opens `image` larger, in a dialog titled with its name.
-fn open_image(image: Preview, name: SharedString, window: &mut Window, cx: &mut App) {
-    let viewport = window.viewport_size();
-    let width = viewport.width * 0.8;
-    let height = viewport.height * 0.7;
-    window.open_dialog(cx, move |dialog, _, cx| {
-        crate::surfaces::dialog(dialog, cx)
-            .w(width)
-            .title(name.clone())
-            .child(
-                div().w_full().h(height).child(
-                    img(image.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
-            )
-    });
 }
 
 /// The group the view's root is, for [`drop_highlight`].

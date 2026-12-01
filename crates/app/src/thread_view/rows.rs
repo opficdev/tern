@@ -820,7 +820,7 @@ pub(super) fn render_row(
                         || attachments.is_some()
                         || sent.is_empty();
                     let shown_images = (!sent.is_empty())
-                        .then(|| attach::sent_images(id, sent, images, has_bubble, cx));
+                        .then(|| attach::sent_images(id, sent, images, has_bubble, view, cx));
                     let bubble = v_flex()
                         .when(folded.is_some(), |this| this.w(relative(0.8)))
                         .max_w(relative(0.8))
@@ -888,6 +888,7 @@ pub(super) fn render_row(
                                         id.clone(),
                                         text.clone(),
                                         cx.theme().foreground.opacity(0.9),
+                                        view,
                                         cx,
                                     )
                                     .on_link_click(|href, event, _, cx| {
@@ -955,7 +956,13 @@ pub(super) fn render_row(
                         .child(Icon::new(Lucide::ListTodo).size_3p5())
                         .child(t(cx).plan),
                 )
-                .child(markdown(id.clone(), text.clone(), theme.foreground, cx))
+                .child(markdown(
+                    id.clone(),
+                    text.clone(),
+                    theme.foreground,
+                    view,
+                    cx,
+                ))
                 .into_any_element()
         }
         Row::Changes {
@@ -1256,8 +1263,10 @@ fn group_line(
         .into_any_element()
 }
 
-/// The images a group's steps opened, as thumbnails that open larger in the
-/// system's viewer. A path the thread's folder does not hold shows nothing.
+/// The images a group's steps opened, as upstream's
+/// `ViewedImagesTimelineRow`: thumbnails at most 10rem high in their own
+/// shape, which open in the viewer among the group's other images. A path
+/// the thread's folder does not hold shows nothing.
 fn render_images(
     row: usize,
     images: &[SharedString],
@@ -1265,43 +1274,30 @@ fn render_images(
     cx: &App,
 ) -> AnyElement {
     let folder = view.upgrade().and_then(|view| view.read(cx).folder.clone());
-    let theme = cx.theme();
+    let gallery: images::Items = images
+        .iter()
+        .filter_map(|path| image_path(path, folder.as_deref()))
+        .map(images::ViewerItem::file)
+        .collect();
+    let rem = prefs::get(cx).text_size.pixels();
+    let most = tern_client::image_viewer::Extent::new(30. * rem, 10. * rem);
     h_flex()
         .flex_wrap()
+        .items_start()
         .gap_2()
         .pt_1()
         .px(px(2.))
-        .children(images.iter().enumerate().filter_map(|(index, path)| {
-            let path = image_path(path, folder.as_deref())?;
-            let open = path.clone();
-            Some(
-                div()
-                    .id(("step-image", row * 64 + index))
-                    .flex_none()
-                    .overflow_hidden()
-                    .rounded(px(look::RADIUS_LG))
-                    .border_1()
-                    .border_color(theme.border)
-                    .cursor_pointer()
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(t(cx).open_image_tooltip)
-                            .build(window, cx)
-                    })
-                    .child(
-                        img(path)
-                            .max_h(px(160.))
-                            .max_w(px(280.))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .on_click(move |_, _, cx| cx.open_with_system(&open)),
-            )
+        .children(gallery.iter().enumerate().filter_map(|(index, item)| {
+            let id = SharedString::from(format!("step-image-{row}-{index}"));
+            let thumbnail = images::thumbnail(id, item, most, cx)?;
+            Some(images::viewable(thumbnail, &gallery, index, view))
         }))
         .into_any_element()
 }
 
 /// Where an image a step opened is on this computer: its path, under the
 /// thread's folder when relative, or `None` when it is not there.
-fn image_path(path: &str, folder: Option<&str>) -> Option<std::path::PathBuf> {
+pub(super) fn image_path(path: &str, folder: Option<&str>) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(path);
     let path = if path.is_absolute() {
         path.to_path_buf()
@@ -1599,7 +1595,8 @@ pub(super) fn render_step(
 pub(super) const MESSAGE_GROUP: &str = "message";
 
 /// Markdown as the conversation shows it, as upstream's `.chat-markdown`
-/// (`index.css`): selectable, code blocks drawn by [`code_block`], tables
+/// (`index.css`): selectable, code blocks drawn by [`code_block`], images
+/// on lines of their own drawn by [`images::render_media`], tables
 /// with only a rule between rows under a semibold header, and inline code on
 /// the text color at 10%. The body text is `foreground`.
 ///
@@ -1610,8 +1607,14 @@ pub(super) fn markdown(
     id: SharedString,
     text: SharedString,
     foreground: Hsla,
+    view: &WeakEntity<ThreadView>,
     cx: &App,
 ) -> base::text::TextView {
+    let media = images::MediaContext {
+        text: text.clone(),
+        folder: view.upgrade().and_then(|view| view.read(cx).folder.clone()),
+        view: view.clone(),
+    };
     let theme = cx.theme();
     let radius = theme.semantic_tokens().radius.md;
     let (heading, muted) = (theme.foreground, theme.muted_foreground);
@@ -1672,6 +1675,10 @@ pub(super) fn markdown(
         .markdown_block_parser(code_block::parse)
         .markdown_block_renderer(code_block::NAME, move |node, window, cx| {
             code_block::render(&message, node, window, cx)
+        })
+        .markdown_block_parser(images::parse_media)
+        .markdown_block_renderer(images::MEDIA, move |node, window, cx| {
+            images::render_media(&media, node, window, cx)
         })
 }
 

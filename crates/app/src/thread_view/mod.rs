@@ -51,12 +51,14 @@ mod attach;
 mod code_block;
 mod composer;
 mod composer_menu;
+mod images;
 mod menus;
 mod queue;
 mod rail;
 mod requests;
 mod rewind;
 mod rows;
+mod viewer;
 
 /// One entry of the conversation as the list draws it. Texts are shared
 /// strings, so drawing a frame copies none, and a row that did not change is
@@ -367,6 +369,13 @@ pub struct ThreadView {
     mention_menu: composer_menu::MenuState,
     /// The sign-ins of the MCP notices, so each says where its sign-in is.
     mcp_notices: Notices,
+    /// The image viewer open over the window, with the focus to give back
+    /// when it closes.
+    viewer: Option<(
+        Entity<viewer::ImageViewer>,
+        Subscription,
+        Option<FocusHandle>,
+    )>,
     /// The right-click menu open over the conversation, where it opened.
     menu: Option<(
         Entity<gpui_kit::component::menu::PopupMenu>,
@@ -459,6 +468,12 @@ enum Need {
 }
 
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
+
+/// Binds the keys of the conversation's own screens, such as the image
+/// viewer.
+pub fn init(cx: &mut App) {
+    viewer::init(cx);
+}
 
 impl ThreadView {
     /// Puts the caret in the composer.
@@ -560,6 +575,7 @@ impl ThreadView {
             command_catalog: None,
             mention_menu: composer_menu::MenuState::default(),
             mcp_notices: Notices::default(),
+            viewer: None,
             menu: None,
         }
     }
@@ -776,6 +792,11 @@ impl Render for ThreadView {
                     .flex_none()
                     .px_3()
                     .child(in_column(self.render_composer(window, cx), width)),
+            )
+            .children(
+                self.viewer
+                    .as_ref()
+                    .map(|(viewer, _, _)| deferred(viewer.clone()).with_priority(viewer::PRIORITY)),
             )
             .children(self.render_menu())
     }
