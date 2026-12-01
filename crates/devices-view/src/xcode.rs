@@ -1,14 +1,18 @@
 //! Finds the Xcode tern reads simulator art from, and checks one the user
-//! chose. Each call may run a program or read the disk, so call them off the
-//! UI thread.
+//! chose. Each check may run a program or read the disk, so it runs off the
+//! UI thread. The settings page shows the path as [`setting`] draws it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use gpui_kit::{App, Global, PathPromptOptions};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::*;
+use gpui_kit::*;
 use tern_devices::xcode::{chrome_dirs, pick_developer_dir, xcode_app};
 
 use crate::prefs;
+use crate::text::t;
 
 /// The developer folder of the Xcode to use: the one the user chose, else
 /// `DEVELOPER_DIR`, else the one `xcode-select` chose.
@@ -171,4 +175,80 @@ fn show(path: Option<String>, keep: bool, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// The Xcode path's setting: a field to type it in, a picker, a way back
+/// to automatic, and what tern found there.
+pub fn setting(
+    input: &Entity<InputState>,
+    label: &'static str,
+    help: &'static str,
+    cx: &App,
+) -> AnyElement {
+    let t = t(cx);
+    let theme = cx.theme();
+    let automatic = prefs::get(cx).xcode_path.is_none();
+    let status = cx
+        .try_global::<XcodeStatus>()
+        .and_then(|status| status.0.clone());
+    let shown = |path: &std::path::Path| path.display().to_string();
+    let (status, failed) = match &status {
+        None => (t.xcode_checking.to_owned(), false),
+        Some(XcodeCheck::Found {
+            app,
+            version,
+            frames,
+        }) => ((t.xcode_found)(version, &shown(app), *frames), false),
+        Some(XcodeCheck::NoFrames { app }) => ((t.xcode_no_frames)(&shown(app)), true),
+        Some(XcodeCheck::NotXcode(path)) => ((t.xcode_not_xcode)(&shown(path)), true),
+        Some(XcodeCheck::Missing) => (t.xcode_missing.to_owned(), true),
+    };
+    v_flex()
+        .w_full()
+        .gap_2()
+        .py_3()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(div().text_sm().font_medium().child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(tern_ui::look::with_code(help, cx)),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(Input::new(input).small()))
+                .child(
+                    Button::new("choose-xcode")
+                        .small()
+                        .outline()
+                        .label(t.choose_ellipsis)
+                        .on_click(|_, _, cx| choose(cx)),
+                )
+                .child(
+                    Button::new("automatic-xcode")
+                        .small()
+                        .ghost()
+                        .label(t.reset_to_automatic)
+                        .disabled(automatic)
+                        .on_click(|_, _, cx| apply(None, cx)),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(if failed {
+                    theme.danger
+                } else {
+                    theme.muted_foreground
+                })
+                .child(status),
+        )
+        .into_any_element()
 }
