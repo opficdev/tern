@@ -15,7 +15,6 @@ use jiff::Timestamp;
 use tern_core::composer_attachments::Outgoing;
 use tern_core::file_links::{self, OpenWith};
 use tern_core::menus::LinkItem;
-use tern_core::models::{self, ModelChoice, OptionValue};
 use tern_core::modes;
 use tern_core::notifications::Notifier;
 use tern_core::relocate::{self, Move};
@@ -24,7 +23,6 @@ use tern_core::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
 use tern_core::shell::Shelves;
 use tern_core::title::{self, Outcome};
 use tern_core::undo::{self, Undos};
-use tern_core::usage_limits;
 use tern_core::visits::{Visit, VisitTracker};
 use tern_core::{
     Endpoint, Shell, archive, command, is_settled, local_server, new_thread, pairing, pin_order,
@@ -41,6 +39,8 @@ use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
+use tern_providers::models::{self, ModelChoice, OptionValue};
+use tern_providers::usage_limits;
 use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
 use tern_text::Locale;
 
@@ -133,7 +133,7 @@ struct Server {
     /// Decides when the server's threads notify.
     notifier: Notifier,
     /// The server's Claude runs a usage limit stopped.
-    limited_runs: tern_core::claude_accounts::LimitedRuns,
+    limited_runs: tern_providers::claude_accounts::LimitedRuns,
     /// What the server can run, once it said.
     config: Option<ServerConfig>,
     /// The server's devices and which thread has which open.

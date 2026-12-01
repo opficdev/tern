@@ -11,8 +11,8 @@
 //! Codex and Google accounts are provider instances of their own, which the
 //! model picker chooses between, so none of this applies to them.
 
+use crate::claude_accounts::{self as accounts, Account, Pick};
 use jiff::{SignedDuration, Timestamp};
-use tern_core::claude_accounts::{self as accounts, Account, Pick};
 use tern_protocol::shell::ThreadShell;
 
 /// How tern chooses the account to switch to.
@@ -411,8 +411,8 @@ impl<R: PartialEq> Pending<R> {
 
 #[cfg(test)]
 mod tests {
+    use crate::claude_accounts::{KnownLimits, KnownWindow};
     use serde_json::json;
-    use tern_core::claude_accounts::{KnownLimits, KnownWindow};
     use tern_protocol::shell::ShellThreadStatus;
 
     use super::*;

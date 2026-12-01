@@ -7146,7 +7146,6 @@ dependencies = [
  "markdown",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tern-protocol",
  "tern-text",
  "thiserror 2.0.21",
@@ -7253,11 +7252,24 @@ name = "tern-providers"
 version = "0.0.0"
 dependencies = [
  "jiff",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tern-core",
  "tern-protocol",
+ "tern-providers-interface",
+ "tern-text",
+ "thiserror 2.0.21",
  "unicode-properties",
  "uuid",
+]
+
+[[package]]
+name = "tern-providers-interface"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tern-protocol",
 ]
 
 [[package]]
@@ -7283,6 +7295,7 @@ dependencies = [
  "tern-backend",
  "tern-core",
  "tern-protocol",
+ "tern-providers-interface",
  "tern-scheduled",
  "tern-ui",
 ]

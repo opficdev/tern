@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::popover::Popover;
-use tern_core::usage_limits::{self, LimitsState, ProviderLimits, Status};
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::{ResetCredits, ResetOutcome, UsageLimits, UsageWindow};
+use tern_providers::usage_limits::{self, LimitsState, ProviderLimits, Status};
 
 use super::*;
 
@@ -966,7 +966,7 @@ const CLAUDE: &str = "claudeAgent";
 /// Looks every couple of seconds at the Claude Code CLI's account on this
 /// Mac, off the UI thread, and tells the workspace when it changes.
 pub(super) fn watch_claude_sign_in(cx: &mut Context<Workspace>) -> Task<()> {
-    use tern_core::claude_sign_in::{self, SignInWatch};
+    use tern_providers::claude_sign_in::{self, SignInWatch};
     cx.spawn(async move |this, cx| {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
             return;

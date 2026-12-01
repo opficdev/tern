@@ -1,8 +1,16 @@
-//! The providers feature's logic, GPUI-free. For now it holds what adding
-//! an account to an agent decides and which Claude account tern switches
-//! to; the rest of the feature moves here in stage 9 of `docs/crates.md`.
+//! The providers feature's logic, GPUI-free: the models a user can start a
+//! thread with and the model picker's lists, the AI services settings, the
+//! usage limits, the Claude Code CLI's sign-in and the Claude accounts tern
+//! keeps, adding an account to an agent, and which Claude account tern
+//! switches to.
 
 pub mod account_setup;
 pub mod accounts;
+pub mod claude_accounts;
 pub mod claude_add;
+pub mod claude_sign_in;
 pub mod claude_switch;
+pub mod model_picker;
+pub mod models;
+pub mod provider_settings;
+pub mod usage_limits;

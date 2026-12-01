@@ -13,7 +13,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use tern_protocol::server::{AuthStatus, ServerProvider};
 use tern_protocol::usage_limits::{UnavailableReason, UsageLimits, UsageWindow, WindowKind};
 
-use crate::timestamps;
+use tern_core::timestamps;
 use tern_text::Locale;
 
 /// The share of a window used from which it warns, as Orca has it.

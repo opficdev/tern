@@ -14,11 +14,11 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_backend::SetupCall;
-use tern_core::provider_settings::{self as settings, Service};
 use tern_protocol::provider_setup::{AuthPhase, AuthStartInput, InstallPhase, SetupInput};
 use tern_protocol::server::AuthStatus;
 use tern_providers::account_setup::{AccountSetup, CHATGPT_METHOD, Step};
 use tern_providers::accounts;
+use tern_providers::provider_settings::{self as settings, Service};
 
 use super::{help_text, pt, server_text, shown};
 use crate::workspace::{self, ProvidersShown};

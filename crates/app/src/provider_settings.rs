@@ -8,7 +8,7 @@
 //! `ProviderModelsSection.tsx`, `CodexSetupSection.tsx` and
 //! `ChatGptAccountPicker.tsx` in `upstream/apps/web/src/components/settings`,
 //! laid out as the rest of tern's settings. What each card shows and offers
-//! is decided in `tern_core::provider_settings`.
+//! is decided in `tern_providers::provider_settings`.
 
 pub mod accounts;
 mod add_account;
@@ -25,16 +25,16 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
-use tern_core::provider_settings::{
-    self as settings, AccountAction, AccountLine, AuthMethodLabel, CodexMode, InstallAction,
-    InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
-};
 use tern_protocol::provider_setup::{
     AuthInteraction, AuthMethod, AuthRespondInput, AuthResponse, AuthStartInput, BrowserAction,
     CredentialField, FlowInput, InstallCancelInput, SetupInput,
 };
 use tern_protocol::server::ServerProvider;
 use tern_providers::accounts as provider_accounts;
+use tern_providers::provider_settings::{
+    self as settings, AccountAction, AccountLine, AuthMethodLabel, CodexMode, InstallAction,
+    InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
+};
 
 use crate::prefs::Prefs;
 use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};

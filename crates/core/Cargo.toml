@@ -17,7 +17,6 @@ jiff.workspace = true
 markdown.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
 tern-protocol.workspace = true
 tern-text.workspace = true
 thiserror.workspace = true

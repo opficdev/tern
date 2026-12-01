@@ -1069,7 +1069,7 @@ mod tests {
     }
 
     fn thread(id: &str, limited_run: Option<&str>, claude: bool) -> ThreadShell {
-        let mut shell = crate::Shell::default();
+        let mut shell = tern_core::Shell::default();
         include_str!("../../protocol/tests/fixtures/shell-stream.jsonl")
             .lines()
             .flat_map(|frame| tern_protocol::rpc::decode_frame(frame).unwrap())

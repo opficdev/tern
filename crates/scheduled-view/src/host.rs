@@ -5,11 +5,11 @@
 
 use gpui_kit::{App, Global, Window};
 use tern_backend::Backend;
-use tern_core::models::ModelChoice;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::scheduled_task::{ScheduledTask, ScheduledTaskList};
 use tern_protocol::shell::ModelSelection;
 use tern_protocol::vcs::ListRefsResult;
+use tern_providers_interface::ModelChoice;
 use tern_scheduled::server::{self, ScheduledTaskCall};
 
 /// Where a server's scheduled tasks are.

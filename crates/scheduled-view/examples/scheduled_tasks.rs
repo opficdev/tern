@@ -5,9 +5,9 @@
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use serde_json::json;
-use tern_core::models::ModelChoice;
 use tern_protocol::ids::ProjectId;
 use tern_protocol::shell::ModelSelection;
+use tern_providers_interface::ModelChoice;
 use tern_scheduled_view::host::{
     Host, ScheduledState, ScheduledTasksShown, TaskChoices, TaskProject,
 };

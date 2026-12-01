@@ -19,6 +19,7 @@ serde_json.workspace = true
 tern-backend.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
+tern-providers-interface.workspace = true
 tern-scheduled.workspace = true
 tern-ui.workspace = true
 

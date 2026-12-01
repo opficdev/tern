@@ -1,17 +1,17 @@
 //! The Claude accounts tern keeps, as the settings, the status bar and a
 //! usage limit notice reach them, and switching on a limit by itself. What
-//! to switch to and when is decided in `tern_core::claude_accounts` and
+//! to switch to and when is decided in `tern_providers::claude_accounts` and
 //! `tern_providers::claude_switch`.
 
-use tern_core::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer};
-use tern_core::provider_settings::{self, Service};
 use tern_protocol::ids::RunId;
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
+use tern_providers::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer};
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
 use tern_providers::claude_switch::{
     self as switching, Move, Next, Pending, ReturnToFirst, Situation, Strategy,
 };
+use tern_providers::provider_settings::{self, Service};
 
 use super::*;
 use crate::claude_accounts::{self as store, AccountError, Cli};

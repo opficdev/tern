@@ -6,15 +6,15 @@
 //! Ported from `ProviderModelPicker.tsx`, `ModelPickerContent.tsx`,
 //! `ModelPickerSidebar.tsx`, `ModelListRow.tsx` and `ComposerModelEffort.tsx`
 //! in `upstream/apps/web/src/components/chat`. What it lists and in what
-//! order is `tern_core::model_picker`.
+//! order is `tern_providers::model_picker`.
 
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline, SelectToEnd,
     SelectToStart,
 };
 use gpui_kit::component::switch::Switch;
-use tern_core::model_picker::{self, OptionLayout, Row, Tab};
 use tern_protocol::server::{FavoriteChange, ModelFavorite};
+use tern_providers::model_picker::{self, OptionLayout, Row, Tab};
 
 use super::*;
 

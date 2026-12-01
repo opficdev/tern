@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use super::*;
 use tern_backend::SetupCall;
-use tern_core::provider_settings::{self, Service};
 use tern_protocol::provider_setup::{AuthState, InstallState};
 use tern_protocol::server::ServerProvider;
+use tern_providers::provider_settings::{self, Service};
 use tokio::sync::oneshot;
 
 /// Where a provider instance's setup through the server is, once the server

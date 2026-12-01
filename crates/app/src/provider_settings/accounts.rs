@@ -14,10 +14,10 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_core::claude_accounts::Account;
-use tern_core::usage_limits;
+use tern_providers::claude_accounts::Account;
 use tern_providers::claude_add::{Choice, Phase};
 use tern_providers::claude_switch::{Move, Strategy};
+use tern_providers::usage_limits;
 
 use crate::claude_accounts::AccountError;
 use crate::prefs::{self, Prefs};
