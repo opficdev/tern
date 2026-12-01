@@ -681,14 +681,14 @@ impl SettingsPage {
         self.t3_check = T3Check::Checking;
         let check = cx.background_spawn(async move {
             let path = match chosen {
-                Some(chosen) => crate::local_server::chosen_path(&chosen),
-                None => crate::local_server::locate_cli(None),
+                Some(chosen) => tern_servers::cli::chosen_path(&chosen),
+                None => tern_servers::cli::locate_cli(None),
             };
             let Some(path) = path else {
                 return T3Check::NotFound;
             };
             let shown = path.to_string_lossy().into_owned();
-            match crate::local_server::check(&path) {
+            match tern_servers::cli::check(&path) {
                 Ok(version) => T3Check::Found(shown, version),
                 Err(error) => T3Check::Failed(shown, error),
             }

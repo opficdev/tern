@@ -7091,7 +7091,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
- "security-framework",
  "serde_json",
  "tern-backend",
  "tern-command-output",
@@ -7107,6 +7106,7 @@ dependencies = [
  "tern-providers-view",
  "tern-scheduled",
  "tern-scheduled-view",
+ "tern-servers",
  "tern-terminal",
  "tern-terminal-view",
  "tern-text",
@@ -7155,8 +7155,6 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-properties",
  "unicode-script",
- "ureq",
- "url",
  "uuid",
 ]
 
@@ -7359,6 +7357,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-servers"
+version = "0.0.0"
+dependencies = [
+ "security-framework",
+ "serde",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+ "thiserror 2.0.21",
+ "tokio",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "tern-terminal"
 version = "0.0.0"
 dependencies = [
@@ -7394,6 +7408,7 @@ dependencies = [
  "objc2-core-foundation",
  "serde_json",
  "tern-core",
+ "tern-servers",
  "tern-text",
 ]
 

@@ -8,7 +8,7 @@
 use serde::Deserialize;
 use url::Url;
 
-use crate::Endpoint;
+use tern_core::Endpoint;
 
 /// The query or hash parameter that carries a pairing code.
 const TOKEN_PARAM: &str = "token";

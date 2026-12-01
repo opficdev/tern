@@ -1,7 +1,7 @@
 //! The T3 server on this Mac: finding it, pairing with it through the `t3`
 //! CLI, and running one that tern supervises.
 //!
-//! What to do and when is decided in `tern_core::local_server`. This
+//! What to do and when is decided in `crate::local_server`. This
 //! module runs the processes. Everything here blocks, so it runs off the UI
 //! thread.
 
@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::local_server::{self, Found, Restarts};
+use crate::pairing::{self, PairingError, PairingTarget};
 use tern_core::Endpoint;
-use tern_core::local_server::{self, Found, Restarts};
-use tern_core::pairing::{self, PairingError, PairingTarget};
 
 use tern_core::cli::{CheckError, error_text, is_executable};
 

@@ -36,6 +36,7 @@ tern-providers-interface = { path = "crates/providers-interface" }
 tern-providers-view = { path = "crates/providers-view" }
 tern-scheduled = { path = "crates/scheduled" }
 tern-scheduled-view = { path = "crates/scheduled-view" }
+tern-servers = { path = "crates/servers" }
 tern-terminal = { path = "crates/terminal" }
 tern-terminal-view = { path = "crates/terminal-view" }
 tern-text = { path = "crates/text" }

@@ -6,7 +6,7 @@
 
 use gpui_kit::App;
 use tern_core::notifications::{Alert, AlertKind};
-use tern_core::servers::{ServerKey, ServerThread};
+use tern_servers::servers::{ServerKey, ServerThread};
 
 use crate::prefs;
 use tern_ui::l10n::{self, Strings};

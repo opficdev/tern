@@ -14,6 +14,7 @@ layer = "foundation"
 gpui-kit.workspace = true
 serde_json.workspace = true
 tern-core.workspace = true
+tern-servers.workspace = true
 tern-text.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

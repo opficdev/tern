@@ -19,16 +19,12 @@ use tern_core::modes;
 use tern_core::notifications::Notifier;
 use tern_core::relocate::{self, Move};
 use tern_core::selection::Selection;
-use tern_core::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
 use tern_core::shell::Shelves;
 use tern_core::title::{self, Outcome};
 use tern_core::undo::{self, Undos};
 use tern_core::visits::{Visit, VisitTracker};
-use tern_core::{
-    Endpoint, Shell, archive, command, is_settled, local_server, new_thread, pairing, pin_order,
-    project,
-};
-use tern_core::{folders, search, snooze};
+use tern_core::{Endpoint, Shell, archive, command, is_settled, new_thread, pin_order};
+use tern_core::{search, snooze};
 use tern_git::changes::Scope;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
@@ -42,6 +38,8 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use tern_providers::models::{self, ModelChoice, OptionValue};
 use tern_providers::usage_limits;
 use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
+use tern_servers::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
+use tern_servers::{folders, local_server, pairing, project, saved};
 use tern_text::Locale;
 
 use crate::file_panel::{self, FilePanel};
@@ -57,7 +55,7 @@ use crate::{
     ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
     UsePreviousWorktree,
 };
-use crate::{notifications, prefs, saved};
+use crate::{notifications, prefs};
 use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};

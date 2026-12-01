@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tern_core::local_server::{self as decide, Found, Local, Offer, Plan, Situation};
+use tern_servers::local_server::{self as decide, Found, Local, Offer, Plan, Situation};
 
 use super::*;
-use crate::local_server::{self as local, Look, PairError, ServerEvent, Supervisor};
+use tern_servers::cli::{self as local, Look, PairError, ServerEvent, Supervisor};
 
 /// How long a server tern started may take before it answers.
 const START_TIMEOUT: Duration = Duration::from_secs(120);

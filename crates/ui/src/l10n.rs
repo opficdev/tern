@@ -6,9 +6,9 @@
 
 use gpui_kit::App;
 use tern_core::attachments::AttachError;
-use tern_core::pairing::PairingError;
 use tern_core::sidebar::status::{Ago, Elapsed};
 use tern_core::undo::Action;
+use tern_servers::pairing::PairingError;
 use tern_text::Locale;
 
 use crate::text::locale;

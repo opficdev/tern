@@ -22,12 +22,11 @@ pub use tern_providers::claude_accounts::AccountError;
 use tern_providers::claude_accounts::{self as logic, Accounts, CredentialError, Identity};
 use tern_providers::claude_sign_in;
 
-use crate::saved::{self, TokenStore};
+use tern_servers::saved::{self, TokenStore};
 
-impl From<saved::StoreError> for AccountError {
-    fn from(error: saved::StoreError) -> Self {
-        AccountError::Failed(error.0)
-    }
+/// The Keychain's refusal, as an account error.
+fn store_failed(error: saved::StoreError) -> AccountError {
+    AccountError::Failed(error.0)
 }
 
 /// The longest line `security -i` reads, as the CLI keeps under it.
@@ -238,7 +237,7 @@ pub fn save(accounts: &Accounts) -> Result<(), AccountError> {
 
 fn keep_sign_in(id: &str, part: &Map<String, Value>) -> Result<(), AccountError> {
     let text = Value::Object(part.clone()).to_string();
-    Ok(secrets().set(id, &text)?)
+    secrets().set(id, &text).map_err(store_failed)
 }
 
 /// Keeps the account the CLI is signed in to now, or brings the one kept up
@@ -259,7 +258,7 @@ pub fn add_current(cli: &Cli, accounts: &mut Accounts) -> Result<Identity, Accou
 pub fn switch(cli: &Cli, accounts: &mut Accounts, target: &str) -> Result<(), AccountError> {
     let on_disk = cli.identity()?;
     let plan = logic::plan(accounts, on_disk.as_ref(), target)?;
-    let wanted: Map<String, Value> = match secrets().get(target)? {
+    let wanted: Map<String, Value> = match secrets().get(target).map_err(store_failed)? {
         Some(text) => match serde_json::from_str(&text) {
             Ok(Value::Object(part)) => part,
             _ => return Err(AccountError::Missing),
@@ -300,7 +299,7 @@ pub fn switch(cli: &Cli, accounts: &mut Accounts, target: &str) -> Result<(), Ac
 /// while it is signed in to this account tern does not keep it again.
 pub fn remove(cli: &Cli, accounts: &mut Accounts, id: &str) -> Result<(), AccountError> {
     let signed_in = cli.identity().ok().flatten().map(|identity| identity.id);
-    secrets().delete(id)?;
+    secrets().delete(id).map_err(store_failed)?;
     accounts.remove(id, signed_in.as_deref());
     save(accounts)
 }

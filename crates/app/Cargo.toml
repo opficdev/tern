@@ -47,6 +47,7 @@ tern-providers.workspace = true
 tern-providers-view.workspace = true
 tern-scheduled.workspace = true
 tern-scheduled-view.workspace = true
+tern-servers.workspace = true
 tern-ui.workspace = true
 tern-terminal.workspace = true
 tern-terminal-view.workspace = true
@@ -64,5 +65,3 @@ objc2 = "0.6"
 # tern stays out of App Nap while it waits for a Claude limit to reset.
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSProcessInfo", "NSString", "NSValue"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }
-# The session token lives in the login Keychain.
-security-framework = "3"
