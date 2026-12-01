@@ -95,7 +95,7 @@ The type, spacing, corners and controls below are T3 Code's too, from the same `
 
 ### Shared controls
 
-`crates/ui/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, the surfaces (`hover_fill`, `code_surface`, `message_surface`) and the radii below.
+`crates/ui/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, the segmented control the settings draw for a choice of a few (`choices`), the surfaces (`hover_fill`, `code_surface`, `message_surface`) and the radii below.
 
 ### Type
 
