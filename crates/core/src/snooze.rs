@@ -5,8 +5,8 @@
 //! default presets of `DEFAULT_SNOOZE_PRESETS` and labels in English or
 //! Korean.
 
+use jiff::ZonedDateTime;
 use jiff::civil::{Date, Weekday};
-use jiff::{Timestamp, ZonedDateTime};
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
 use crate::timestamps::clock;
@@ -162,39 +162,6 @@ fn duration_label(minutes: i64, locale: Locale) -> String {
     }
 }
 
-fn parse(at: &str) -> Option<Timestamp> {
-    at.parse().ok()
-}
-
-/// Whether the thread asked for the user since it was snoozed, which wakes it
-/// early: an approval at any time, a question or a failure that came after.
-fn raised_hand(thread: &ThreadShell) -> bool {
-    let snoozed_at = thread.snoozed_at.as_deref().and_then(parse);
-    let after_snooze = |at: Option<&str>| match (snoozed_at, at.and_then(parse)) {
-        (Some(snoozed), Some(at)) => at > snoozed,
-        // Without times to compare, the request stays in view.
-        _ => true,
-    };
-    if let Some(request) = &thread.pending_runtime_request
-        && (request.kind != "user_input" || after_snooze(Some(&request.created_at)))
-    {
-        return true;
-    }
-    thread.status == ShellThreadStatus::Failed
-        && after_snooze(thread.latest_run_completed_at.as_deref())
-}
-
-/// Whether the thread is snoozed at `now`: its wake time is ahead and it has
-/// not asked for the user since.
-pub fn is_snoozed(thread: &ThreadShell, now: Timestamp) -> bool {
-    let Some(until) = thread.snoozed_until.as_deref() else {
-        return false;
-    };
-    // The wake without end lies past what a timestamp here can hold.
-    let ahead = until.starts_with("9999-") || parse(until).is_some_and(|until| until > now);
-    ahead && !raised_hand(thread)
-}
-
 /// Whether the thread can be snoozed: not while it waits on an approval,
 /// which would wake it at once, nor while a run is about to start.
 pub fn can_snooze(thread: &ThreadShell) -> bool {
@@ -212,6 +179,8 @@ pub fn can_snooze(thread: &ThreadShell) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::is_snoozed;
+    use jiff::Timestamp;
     use jiff::tz::TimeZone;
     use tern_protocol::shell::PendingRuntimeRequestSummary;
 

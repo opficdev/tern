@@ -1214,7 +1214,7 @@ impl Workspace {
         } else {
             (None, 0)
         };
-        let snoozed = snooze::is_snoozed(thread, now);
+        let snoozed = tern_core::shell::is_snoozed(thread, now);
         ThreadMenu {
             id: thread.id.clone(),
             title: thread.title.clone().into(),

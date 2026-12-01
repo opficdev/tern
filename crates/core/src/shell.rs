@@ -13,6 +13,39 @@ pub fn is_settled(thread: &ThreadShell) -> bool {
     thread.settled_override == Some(SettledOverride::Settled)
 }
 
+fn parse(at: &str) -> Option<Timestamp> {
+    at.parse().ok()
+}
+
+/// Whether the thread asked for the user since it was snoozed, which wakes it
+/// early: an approval at any time, a question or a failure that came after.
+fn raised_hand(thread: &ThreadShell) -> bool {
+    let snoozed_at = thread.snoozed_at.as_deref().and_then(parse);
+    let after_snooze = |at: Option<&str>| match (snoozed_at, at.and_then(parse)) {
+        (Some(snoozed), Some(at)) => at > snoozed,
+        // Without times to compare, the request stays in view.
+        _ => true,
+    };
+    if let Some(request) = &thread.pending_runtime_request
+        && (request.kind != "user_input" || after_snooze(Some(&request.created_at)))
+    {
+        return true;
+    }
+    thread.status == ShellThreadStatus::Failed
+        && after_snooze(thread.latest_run_completed_at.as_deref())
+}
+
+/// Whether the thread is snoozed at `now`: its wake time is ahead and it has
+/// not asked for the user since.
+pub fn is_snoozed(thread: &ThreadShell, now: Timestamp) -> bool {
+    let Some(until) = thread.snoozed_until.as_deref() else {
+        return false;
+    };
+    // The wake without end lies past what a timestamp here can hold.
+    let ahead = until.starts_with("9999-") || parse(until).is_some_and(|until| until > now);
+    ahead && !raised_hand(thread)
+}
+
 /// Where the sidebar lists a thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -29,7 +62,7 @@ pub enum Section {
 /// Ported from `resolveSidebarThreadSection` in
 /// `upstream/apps/web/src/components/Sidebar.logic.ts`.
 pub fn section(thread: &ThreadShell, now: Timestamp) -> Section {
-    if crate::snooze::is_snoozed(thread, now) {
+    if is_snoozed(thread, now) {
         Section::Snoozed
     } else if is_settled(thread) {
         Section::Settled

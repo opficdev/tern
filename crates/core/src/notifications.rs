@@ -13,7 +13,7 @@ use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
 use crate::Shell;
-use crate::snooze;
+use crate::shell::is_snoozed;
 
 /// What a notification says happened, which picks its title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +96,7 @@ impl Observation {
 /// Whether a snooze silences the completion at `completed_at`. A completion
 /// that landed during the snooze stays silent when it is read after the wake.
 fn snoozed_for(thread: &ThreadShell, completed_at: Option<Timestamp>, now: Timestamp) -> bool {
-    if snooze::is_snoozed(thread, now) {
+    if is_snoozed(thread, now) {
         return true;
     }
     let Some(at) = completed_at else {
@@ -109,7 +109,7 @@ fn snoozed_for(thread: &ThreadShell, completed_at: Option<Timestamp>, now: Times
     if snoozed_at.is_some_and(|snoozed| at < snoozed) {
         return false;
     }
-    snooze::is_snoozed(thread, at)
+    is_snoozed(thread, at)
 }
 
 /// Remembers what each thread was doing, to tell when it starts needing the
