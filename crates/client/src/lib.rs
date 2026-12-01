@@ -61,6 +61,7 @@ pub mod tool_output;
 pub mod undo;
 pub mod usage_limits;
 pub mod visits;
+pub mod work_log;
 pub mod xcode;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};

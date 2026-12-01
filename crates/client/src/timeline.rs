@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use tern_protocol::ids::{ProviderThreadId, ThreadId, TurnItemId};
+use tern_protocol::ids::{ProviderThreadId, RunId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
     NoticeLevel, PlanStepStatus, ProjectedTurnItem, TurnItem, TurnItemContent, TurnItemStatus,
     UserMessageInputIntent,
@@ -15,6 +15,7 @@ use tern_protocol::thread::{
 use crate::Locale;
 use crate::thread::{Author, Message};
 use crate::tool_output::{self, ToolInput};
+use crate::work_log::{self, Action};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<'a> {
@@ -46,6 +47,20 @@ pub struct Work<'a> {
     /// For a notice that an MCP server needs the user to sign in, what to
     /// sign in to.
     pub sign_in: Option<SignInNotice<'a>>,
+    /// What kind of step it is, which a group counts it as.
+    pub action: Action,
+    /// The files it read or changed, so a group counts each once.
+    pub files: Vec<&'a str>,
+    /// The image it opened, such as a screenshot it read.
+    pub image: Option<&'a str>,
+    /// Whether it failed or was declined.
+    pub failed: bool,
+    /// Whether it shows on a row of its own instead of in a group, as an
+    /// error, a notice or the task list does.
+    pub alone: bool,
+    pub run: Option<&'a RunId>,
+    /// ISO 8601: when it last changed.
+    pub updated_at: Option<&'a str>,
 }
 
 /// An MCP server a notice asks the user to sign in to.
@@ -124,11 +139,13 @@ fn unfinished(status: TurnItemStatus, locale: Locale) -> Option<&'static str> {
 }
 
 /// The entries of the conversation in display order. `fetched` holds items
-/// fetched whole, whose details replace what the stream sent. tern's own
-/// labels are in `locale`.
+/// fetched whole, whose details replace what the stream sent. Paths under
+/// `root`, the thread's folder, show relative to it. tern's own labels are in
+/// `locale`.
 pub fn entries<'a>(
     rows: &'a [ProjectedTurnItem],
     fetched: &'a HashMap<TurnItemId, TurnItem>,
+    root: Option<&str>,
     locale: Locale,
 ) -> Vec<Entry<'a>> {
     let mut entries: Vec<Entry<'_>> = Vec::new();
@@ -159,6 +176,8 @@ pub fn entries<'a>(
                 unfinished: None,
                 updated_at: item.updated_at.as_deref(),
                 scheduled_task: scheduled_task_id.as_ref(),
+                started_at: item.started_at.as_deref(),
+                run: item.run_id.as_ref(),
             }),
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
@@ -180,15 +199,26 @@ pub fn entries<'a>(
                 unfinished: unfinished(item.status, locale),
                 updated_at: item.updated_at.as_deref(),
                 scheduled_task: None,
+                started_at: item.started_at.as_deref(),
+                run: item.run_id.as_ref(),
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
                 id: &item.id,
                 markdown,
             },
             _ => {
-                let work = work(item, fetched.get(&item.id), locale);
+                let work = work(item, fetched.get(&item.id), root, locale);
                 match entries.last_mut() {
-                    Some(Entry::Work(group)) => group.push(work),
+                    // Steps of one run go together. A step that stands
+                    // alone, such as an error, starts and ends a group.
+                    Some(Entry::Work(group))
+                        if !work.alone
+                            && group
+                                .last()
+                                .is_some_and(|last| !last.alone && last.run == work.run) =>
+                    {
+                        group.push(work)
+                    }
                     _ => entries.push(Entry::Work(vec![work])),
                 }
                 continue;
@@ -242,7 +272,12 @@ fn needs_fetch(item: &TurnItem) -> bool {
         }
 }
 
-fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -> Work<'a> {
+fn work<'a>(
+    item: &'a TurnItem,
+    fetched: Option<&'a TurnItem>,
+    root: Option<&str>,
+    locale: Locale,
+) -> Work<'a> {
     // The label and status follow the stream. The body comes from the fetched
     // item, which holds what the stream left out.
     let body = fetched.unwrap_or(item);
@@ -327,33 +362,60 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
     let korean = locale == Locale::Korean;
     let say =
         |english: &str, korean_text: &str| if korean { korean_text } else { english }.to_owned();
+    let status = status(item);
+    let action = action(item);
+    let files = files(&body.content, action);
+    let shown = |path: &str| relative(path, root).to_owned();
     let (label, detail, tone) = match &item.content {
-        TurnItemContent::Reasoning { text } => (
-            named(say("Thinking", "생각")),
-            (!text.is_empty()).then_some(Detail::Text(text)),
-            Tone::Thinking,
-        ),
-        TurnItemContent::CommandExecution { .. } => {
-            (named(say("Ran command", "명령 실행")), detail, Tone::Tool)
-        }
-        TurnItemContent::FileChange {
-            file_name, changes, ..
-        } => {
-            let label = match changes {
-                Some(changes) if changes.len() > 1 && korean => {
-                    format!("파일 {}개 변경", changes.len())
-                }
-                Some(changes) if changes.len() > 1 => format!("Changed {} files", changes.len()),
-                _ if korean => format!("{file_name} 변경"),
-                _ => format!("Changed {file_name}"),
+        TurnItemContent::Reasoning { text } => {
+            let label = if text.trim().is_empty() {
+                named(match status {
+                    WorkStatus::InProgress => say("Thinking", "생각 중"),
+                    _ => say("Thought", "생각"),
+                })
+            } else {
+                // The thought itself, on one line, as upstream shows it.
+                work_log::one_line(text)
             };
-            (named(label), detail, Tone::Tool)
+            (
+                label,
+                (!text.is_empty()).then_some(Detail::Text(text)),
+                Tone::Thinking,
+            )
         }
-        TurnItemContent::FileSearch { .. } => (
-            named(say("Searched files", "파일 검색")),
-            detail,
-            Tone::Tool,
-        ),
+        // The command itself, as upstream shows it, past the shell around it.
+        TurnItemContent::CommandExecution { input, .. } => {
+            let command = work_log::display_command(input);
+            let label = if command.is_empty() {
+                match status {
+                    WorkStatus::InProgress => say("Running command", "명령 실행 중"),
+                    WorkStatus::Failed => say("Failed command", "명령 실패"),
+                    WorkStatus::Declined => say("Declined command", "명령 거부됨"),
+                    WorkStatus::Stopped => say("Stopped command", "명령 중지됨"),
+                    WorkStatus::Completed | WorkStatus::Idle => say("Ran command", "명령 실행함"),
+                }
+            } else {
+                command
+            };
+            (label, detail, Tone::Tool)
+        }
+        // The file it changed, as upstream names it beside its icon.
+        TurnItemContent::FileChange { .. } => {
+            let label = match files.as_slice() {
+                [] => named(say("Changed files", "파일 변경함")),
+                [one] => shown(one),
+                [first, rest @ ..] if korean => format!("{} 외 {}개", shown(first), rest.len()),
+                [first, rest @ ..] => format!("{} +{} more", shown(first), rest.len()),
+            };
+            (label, detail, Tone::Tool)
+        }
+        TurnItemContent::FileSearch { pattern, .. } => {
+            let label = match pattern.as_deref().map(str::trim) {
+                Some(pattern) if !pattern.is_empty() => searched(Some(pattern), None, None, locale),
+                _ => named(say("Searched files", "파일 검색함")),
+            };
+            (label, detail, Tone::Tool)
+        }
         TurnItemContent::WebSearch { patterns, .. } => {
             // What it searched for follows the label.
             let label = match patterns.as_deref() {
@@ -364,9 +426,9 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
                         patterns.join(", ")
                     )
                 }
-                _ => say("Searched the web", "웹 검색"),
+                _ => named(say("Searched the web", "웹 검색")),
             };
-            (named(label), detail, Tone::Tool)
+            (label, detail, Tone::Tool)
         }
         TurnItemContent::DynamicTool {
             tool_name, input, ..
@@ -381,10 +443,38 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
             ) {
                 (Some((skill, _)), _) if korean => format!("스킬: {skill}"),
                 (Some((skill, _)), _) => format!("Skill: {skill}"),
-                (None, Some(mcp)) => mcp.tool.to_owned(),
-                (None, None) => name.map_or_else(|| say("Tool call", "도구 호출"), str::to_owned),
+                (None, Some(mcp)) => named(mcp.tool.to_owned()),
+                (None, None) => match (action, files.as_slice()) {
+                    (Action::Read, [first, rest @ ..]) => match (rest.len(), korean) {
+                        (0, true) => format!("{} 읽음", shown(first)),
+                        (0, false) => format!("Read {}", shown(first)),
+                        (more, true) => format!("{} 읽음 외 {more}개", shown(first)),
+                        (more, false) => format!("Read {} +{more} more", shown(first)),
+                    },
+                    (Action::Read, []) => named(say("Read file", "파일 읽음")),
+                    (Action::CodeSearch, _) => {
+                        let field = |keys: &[&str]| input_field(input.as_ref(), keys);
+                        let target = field(&SEARCH_TARGET_KEYS).map(shown);
+                        let query = field(&SEARCH_QUERY_KEYS);
+                        let glob = field(&SEARCH_GLOB_KEYS);
+                        if query.is_none() && glob.is_none() && target.is_none() {
+                            named(
+                                name.map_or_else(
+                                    || say("Searched code", "코드 검색함"),
+                                    str::to_owned,
+                                ),
+                            )
+                        } else {
+                            searched(query, glob, target.as_deref(), locale)
+                        }
+                    }
+                    (Action::Subagent, _) => title
+                        .or_else(|| input_field(input.as_ref(), &["description", "prompt"]))
+                        .map_or_else(|| say("Subagent", "서브에이전트"), str::to_owned),
+                    _ => named(name.map_or_else(|| say("Tool call", "도구 호출"), str::to_owned)),
+                },
             };
-            (named(label), detail, Tone::Tool)
+            (label, detail, Tone::Tool)
         }
         TurnItemContent::TodoList { steps } => {
             let done = steps
@@ -401,7 +491,7 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
                 });
             let tasks = if korean { "작업" } else { "Tasks" };
             let label = match current {
-                Some(current) => format!("{tasks} {done}/{} · {}", steps.len(), current.text),
+                Some(current) => format!("{tasks} {done}/{}: {}", steps.len(), current.text),
                 None => format!("{tasks} {done}/{}", steps.len()),
             };
             (label, None, Tone::Info)
@@ -474,16 +564,234 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
         }),
         _ => None,
     };
+    let failed = matches!(status, WorkStatus::Failed | WorkStatus::Declined)
+        || tone == Tone::Error
+        || match &body.content {
+            // The exit code outranks what the output says, as upstream reads it.
+            TurnItemContent::CommandExecution {
+                exit_code: Some(code),
+                ..
+            } => *code != 0,
+            TurnItemContent::DynamicTool {
+                output: Some(output),
+                ..
+            } => output.get("isError").and_then(serde_json::Value::as_bool) == Some(true),
+            _ => false,
+        };
+    let image = match &body.content {
+        TurnItemContent::DynamicTool {
+            viewed_image_path: Some(path),
+            ..
+        } => Some(path.trim()).filter(|path| is_image(path)),
+        _ if action == Action::Read => files.first().copied().filter(|path| is_image(path)),
+        _ => None,
+    };
+    let alone = matches!(
+        item.content,
+        TurnItemContent::TodoList { .. }
+            | TurnItemContent::SystemNotice { .. }
+            | TurnItemContent::Error { .. }
+            | TurnItemContent::Notification { .. }
+            | TurnItemContent::Compaction { .. }
+            | TurnItemContent::Other
+    );
     Work {
         id: &item.id,
         label,
         detail,
         fetch: fetched.is_none() && needs_fetch(item),
-        status: status(item),
+        status,
         tone,
         server,
         sign_in,
+        action,
+        files,
+        image,
+        failed,
+        alone,
+        run: item.run_id.as_ref(),
+        updated_at: item.updated_at.as_deref(),
     }
+}
+
+/// What kind of step `item` is, as upstream's `toolGroupAction` sorts it.
+fn action(item: &TurnItem) -> Action {
+    match &item.content {
+        TurnItemContent::Reasoning { .. } => Action::Thinking,
+        TurnItemContent::CommandExecution { .. } => Action::Command,
+        TurnItemContent::FileChange { .. } => Action::Edit,
+        TurnItemContent::FileSearch { .. } => Action::CodeSearch,
+        TurnItemContent::WebSearch { .. }
+            if item
+                .title
+                .as_deref()
+                .is_some_and(|title| title.to_lowercase().contains("grep")) =>
+        {
+            Action::CodeSearch
+        }
+        TurnItemContent::WebSearch { .. } => Action::WebSearch,
+        TurnItemContent::DynamicTool {
+            tool_name,
+            viewed_image_path,
+            input,
+            ..
+        } => {
+            let name = tool_name.as_deref().map(str::trim).unwrap_or_default();
+            if viewed_image_path.is_some() {
+                return Action::Read;
+            }
+            if crate::mcp::tool(name).is_some() {
+                return Action::Mcp;
+            }
+            if skill_invocation(Some(name), input.as_ref()).is_some() {
+                return Action::Tool;
+            }
+            // A name made of parts, such as `server.tool`, is not one of the
+            // agent's own tools.
+            if name.contains("__") || name.contains(['.', '/']) {
+                return Action::Tool;
+            }
+            let token: String = name
+                .chars()
+                .filter(|c| !matches!(c, '_' | '-' | ' '))
+                .flat_map(char::to_lowercase)
+                .collect();
+            match token.as_str() {
+                "read" | "readfile" | "view" | "viewimage" => Action::Read,
+                "grep" | "glob" | "ls" | "find" | "rg" | "search" | "codesearch" => {
+                    Action::CodeSearch
+                }
+                "bash" | "shell" | "terminal" | "exec" | "execcommand" => Action::Command,
+                "task" | "agent" | "subagent" | "spawnagent" => Action::Subagent,
+                "write" | "edit" | "multiedit" | "notebookedit" | "applypatch" => Action::Edit,
+                "webfetch" | "websearch" | "fetch" => Action::WebSearch,
+                _ => Action::Tool,
+            }
+        }
+        TurnItemContent::ThreadCreated => Action::ThreadCreate,
+        TurnItemContent::ApprovalRequest { .. } | TurnItemContent::UserInputRequest { .. } => {
+            Action::Approval
+        }
+        _ => Action::Update,
+    }
+}
+
+/// The input fields a tool names a file in, as upstream's `PATH_KEYS`.
+const PATH_KEYS: [&str; 6] = [
+    "path",
+    "filePath",
+    "file_path",
+    "relativePath",
+    "filename",
+    "fileName",
+];
+const SEARCH_QUERY_KEYS: [&str; 6] = ["pattern", "query", "searchTerm", "regex", "grep", "needle"];
+const SEARCH_GLOB_KEYS: [&str; 6] = [
+    "glob",
+    "globPattern",
+    "glob_pattern",
+    "include",
+    "filePattern",
+    "file_pattern",
+];
+const SEARCH_TARGET_KEYS: [&str; 6] = [
+    "path",
+    "target_directory",
+    "targetDirectory",
+    "directory",
+    "cwd",
+    "root",
+];
+
+/// The files a step read or changed.
+fn files(content: &TurnItemContent, action: Action) -> Vec<&str> {
+    let mut files: Vec<&str> = match content {
+        TurnItemContent::FileChange {
+            file_name, changes, ..
+        } => match changes.as_deref() {
+            Some(changes) if !changes.is_empty() => {
+                changes.iter().map(|change| change.path.as_str()).collect()
+            }
+            _ => vec![file_name.as_str()],
+        },
+        TurnItemContent::DynamicTool { input, .. }
+            if matches!(action, Action::Read | Action::Edit) =>
+        {
+            let input = input.as_ref();
+            let nested = input.and_then(|input| input.get("input"));
+            [input, nested]
+                .into_iter()
+                .flatten()
+                .flat_map(|record| {
+                    PATH_KEYS
+                        .iter()
+                        .filter_map(|key| record.get(*key)?.as_str())
+                })
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|path| seen.insert(*path));
+    files.truncate(8);
+    files
+}
+
+/// The first of `keys` that `input` holds as text.
+fn input_field<'a>(input: Option<&'a serde_json::Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        input?
+            .get(*key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
+/// A search's label, as upstream's `formatSearchToolLabel`.
+fn searched(
+    query: Option<&str>,
+    glob: Option<&str>,
+    target: Option<&str>,
+    locale: Locale,
+) -> String {
+    let korean = locale == Locale::Korean;
+    match (query, glob, target) {
+        (Some(query), _, Some(target)) if korean => format!("{target}에서 {query} 검색함"),
+        (Some(query), _, Some(target)) => format!("Searched {query} in {target}"),
+        (None, Some(glob), Some(target)) if korean => {
+            format!("{target}에서 파일 {glob} 검색함")
+        }
+        (None, Some(glob), Some(target)) => format!("Searched files {glob} in {target}"),
+        (None, Some(glob), None) if korean => format!("파일 {glob} 검색함"),
+        (None, Some(glob), None) => format!("Searched files {glob}"),
+        (Some(query), _, None) if korean => format!("{query} 검색함"),
+        (Some(query), _, None) => format!("Searched {query}"),
+        (None, None, Some(target)) if korean => format!("{target}에서 검색함"),
+        (None, None, Some(target)) => format!("Searched in {target}"),
+        (None, None, None) if korean => "파일 검색함".to_owned(),
+        (None, None, None) => "Searched files".to_owned(),
+    }
+}
+
+/// `path` relative to `root` when it lies under it.
+fn relative<'a>(path: &'a str, root: Option<&str>) -> &'a str {
+    root.map(|root| root.trim_end_matches('/'))
+        .filter(|root| !root.is_empty())
+        .and_then(|root| path.strip_prefix(root)?.strip_prefix('/'))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(path)
+}
+
+/// Whether `path` names an image the conversation can show.
+pub fn is_image(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    !path.contains(['\n', '\r'])
+        && [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+            .iter()
+            .any(|extension| lower.ends_with(extension))
 }
 
 /// The skill Claude's `Skill` tool ran, and what it was asked, as
@@ -555,7 +863,7 @@ mod tests {
     }
 
     fn fork_of(row: &ProjectedTurnItem) -> Option<(&ThreadId, &RunId)> {
-        match entries(std::slice::from_ref(row), none(), Locale::English).as_slice() {
+        match entries(std::slice::from_ref(row), none(), None, Locale::English).as_slice() {
             [Entry::Message(message)] => message.fork,
             other => panic!("expected one message, got {other:?}"),
         }
@@ -606,7 +914,7 @@ mod tests {
     }
 
     fn only_work(rows: &[ProjectedTurnItem]) -> Work<'_> {
-        match entries(rows, none(), Locale::English).as_slice() {
+        match entries(rows, none(), None, Locale::English).as_slice() {
             [Entry::Work(group)] if group.len() == 1 => group[0].clone(),
             other => panic!("expected one step, got {other:?}"),
         }
@@ -624,11 +932,20 @@ mod tests {
                 Entry::Work(group) => format!("Work({})", group.len()),
             })
             .collect();
-        // Thinking, the task list and the file read come before the first text.
-        // The approval, the file change and the command come after it.
+        // Thinking, the task list and the file read come before the first
+        // text. The task list stands alone, as upstream shows it. The
+        // approval, the file change and the command come after the text.
         assert_eq!(
             shape,
-            ["User", "Work(3)", "Assistant", "Work(3)", "Assistant"]
+            [
+                "User",
+                "Work(1)",
+                "Work(1)",
+                "Work(1)",
+                "Assistant",
+                "Work(3)",
+                "Assistant"
+            ]
         );
     }
 
@@ -636,9 +953,13 @@ mod tests {
     fn labels_the_recorded_steps() {
         let thread = recorded_thread();
         let timeline = thread.timeline();
-        let Entry::Work(first) = &timeline[1] else {
-            panic!("expected work, got {:?}", timeline[1]);
-        };
+        let first: Vec<&Work<'_>> = timeline[1..4]
+            .iter()
+            .flat_map(|entry| match entry {
+                Entry::Work(steps) => steps.iter(),
+                other => panic!("expected work, got {other:?}"),
+            })
+            .collect();
         assert_eq!(first[0].tone, Tone::Thinking);
         assert!(matches!(first[0].detail, Some(Detail::Text(_))));
         assert!(
@@ -667,7 +988,7 @@ mod tests {
                 step("Test", PlanStepStatus::Running),
             ],
         })];
-        assert_eq!(only_work(&rows).label, "Tasks 1/3 · Test");
+        assert_eq!(only_work(&rows).label, "Tasks 1/3: Test");
     }
 
     #[test]
@@ -678,34 +999,154 @@ mod tests {
             changes: Some(vec![change("a.rs"), change("b.rs")]),
             diff_str: None,
         })];
-        assert_eq!(only_work(&rows).label, "Changed 2 files");
+        // The first file names the change, as upstream shows it beside its icon.
+        assert_eq!(only_work(&rows).label, "a.rs +1 more");
+        assert_eq!(only_work(&rows).files, ["a.rs", "b.rs"]);
 
         let rows = [row(TurnItemContent::FileChange {
             file_name: "a.rs".into(),
             changes: None,
             diff_str: None,
         })];
-        assert_eq!(only_work(&rows).label, "Changed a.rs");
+        assert_eq!(only_work(&rows).label, "a.rs");
     }
 
     #[test]
-    fn the_providers_title_wins() {
+    fn a_command_shows_what_it_ran_past_its_shell() {
+        let command = |input: &str| {
+            [row(TurnItemContent::CommandExecution {
+                input: input.into(),
+                exit_code: None,
+                output: None,
+                output_omitted: None,
+            })]
+        };
+        let mut rows = command("/bin/zsh -lc 'cargo test -p tern-client'");
+        // The provider's title does not hide the command.
+        rows[0].item.title = Some("Run tests".into());
+        let work = only_work(&rows);
+        assert_eq!(work.label, "cargo test -p tern-client");
+        assert_eq!(work.action, Action::Command);
+
+        let rows = command("  ");
+        assert_eq!(only_work(&rows).label, "Ran command");
+        let mut rows = command("");
+        rows[0].item.status = TurnItemStatus::Running;
+        let work = &entries(&rows, none(), None, Locale::Korean)[0];
+        let Entry::Work(steps) = work else {
+            panic!("expected work");
+        };
+        assert_eq!(steps[0].label, "명령 실행 중");
+    }
+
+    #[test]
+    fn the_providers_title_names_a_tool_it_does_not_know() {
+        let mut rows = [tool_call("frobnicate", serde_json::json!({}), None)];
+        assert_eq!(only_work(&rows).label, "frobnicate");
+        rows[0].item.title = Some("  Frobnicate the widget ".into());
+        assert_eq!(only_work(&rows).label, "Frobnicate the widget");
+    }
+
+    #[test]
+    fn a_read_names_its_file_under_the_folder_and_shows_an_image() {
+        let mut rows = [tool_call(
+            "Read",
+            serde_json::json!({ "file_path": "/work/app/shots/home.png" }),
+            None,
+        )];
+        rows[0].item.title = Some("Read home.png".into());
+        let entries = entries(&rows, none(), Some("/work/app/"), Locale::Korean);
+        let [Entry::Work(steps)] = entries.as_slice() else {
+            panic!("expected one step");
+        };
+        assert_eq!(steps[0].action, Action::Read);
+        assert_eq!(steps[0].label, "shots/home.png 읽음");
+        assert_eq!(steps[0].files, ["/work/app/shots/home.png"]);
+        assert_eq!(steps[0].image, Some("/work/app/shots/home.png"));
+    }
+
+    #[test]
+    fn a_tool_names_what_kind_of_step_it_is() {
+        let action = |name: &str| only_work(&[tool_call(name, serde_json::json!({}), None)]).action;
+        assert_eq!(action("Read"), Action::Read);
+        assert_eq!(action("Grep"), Action::CodeSearch);
+        assert_eq!(action("Glob"), Action::CodeSearch);
+        assert_eq!(action("Bash"), Action::Command);
+        assert_eq!(action("Task"), Action::Subagent);
+        assert_eq!(action("MultiEdit"), Action::Edit);
+        assert_eq!(action("WebFetch"), Action::WebSearch);
+        assert_eq!(action("mcp__notion__search"), Action::Mcp);
+        assert_eq!(action("TodoWrite"), Action::Tool);
+        assert_eq!(action("server.read"), Action::Tool);
+    }
+
+    #[test]
+    fn a_search_says_what_it_looked_for_and_where() {
+        let rows = [tool_call(
+            "Grep",
+            serde_json::json!({ "pattern": "clamp", "path": "/work/app/src" }),
+            None,
+        )];
+        let entries = entries(&rows, none(), Some("/work/app"), Locale::English);
+        let [Entry::Work(steps)] = entries.as_slice() else {
+            panic!("expected one step");
+        };
+        assert_eq!(steps[0].label, "Searched clamp in src");
+    }
+
+    #[test]
+    fn a_step_fails_on_its_status_or_its_exit_code() {
         let mut rows = [row(TurnItemContent::CommandExecution {
-            input: "ls".into(),
-            exit_code: None,
+            input: "cargo test".into(),
+            exit_code: Some(101),
             output: None,
             output_omitted: None,
         })];
-        assert_eq!(only_work(&rows).label, "Ran command");
-        assert_eq!(
-            only_work(&rows).detail,
-            Some(Detail::Command {
-                input: "ls",
-                output: None
+        assert!(only_work(&rows).failed);
+        rows[0].item.content = TurnItemContent::CommandExecution {
+            input: "cargo test".into(),
+            exit_code: Some(0),
+            output: None,
+            output_omitted: None,
+        };
+        assert!(!only_work(&rows).failed);
+        rows[0].item.status = TurnItemStatus::Failed;
+        assert!(only_work(&rows).failed);
+        rows[0].item.status = TurnItemStatus::Cancelled;
+        rows[0].item.tool_non_execution_kind = Some("declined".into());
+        assert!(only_work(&rows).failed);
+    }
+
+    #[test]
+    fn errors_and_notices_stand_alone_and_runs_do_not_mix() {
+        let command = |run: &str| {
+            let mut row = row(TurnItemContent::CommandExecution {
+                input: "ls".into(),
+                exit_code: Some(0),
+                output: None,
+                output_omitted: None,
+            });
+            row.item.run_id = Some(RunId(run.into()));
+            row
+        };
+        let notice = row(TurnItemContent::Notification {
+            summary: "done".into(),
+        });
+        let rows = [
+            command("a"),
+            command("a"),
+            notice,
+            command("a"),
+            command("b"),
+        ];
+        let sizes: Vec<usize> = entries(&rows, none(), None, Locale::English)
+            .iter()
+            .map(|entry| match entry {
+                Entry::Work(steps) => steps.len(),
+                other => panic!("expected work, got {other:?}"),
             })
-        );
-        rows[0].item.title = Some("  List files ".into());
-        assert_eq!(only_work(&rows).label, "List files");
+            .collect();
+        assert_eq!(sizes, [2, 1, 1, 1]);
     }
 
     #[test]
@@ -774,7 +1215,7 @@ mod tests {
             output_omitted: None,
         };
         let fetched = HashMap::from([(whole.id.clone(), whole)]);
-        let entries = entries(&rows, &fetched, Locale::English);
+        let entries = entries(&rows, &fetched, None, Locale::English);
         let [Entry::Work(group)] = entries.as_slice() else {
             panic!("expected one step");
         };
@@ -902,7 +1343,7 @@ mod tests {
             })
         );
         let fetched = HashMap::new();
-        let Entry::Work(work) = &entries(&rows, &fetched, Locale::Korean)[0] else {
+        let Entry::Work(work) = &entries(&rows, &fetched, None, Locale::Korean)[0] else {
             panic!("expected work");
         };
         assert_eq!(work[0].label, "스킬: review");
@@ -1007,6 +1448,6 @@ mod tests {
     #[test]
     fn checkpoints_are_not_shown() {
         let rows = [row(TurnItemContent::Checkpoint)];
-        assert!(entries(&rows, none(), Locale::English).is_empty());
+        assert!(entries(&rows, none(), None, Locale::English).is_empty());
     }
 }

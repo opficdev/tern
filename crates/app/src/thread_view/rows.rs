@@ -20,7 +20,7 @@ impl ThreadView {
             })
             .unwrap_or_default();
         let mut rows: Vec<Row> = Vec::new();
-        let entries = self.thread.timeline_with(&self.fetched, self.locale);
+        let entries = self.thread.timeline_with(&self.fetched, None, self.locale);
         #[cfg(debug_assertions)]
         let entries = entries
             .into_iter()
@@ -1341,6 +1341,6 @@ pub(super) mod debug_mcp {
     }
 
     pub fn entries(locale: Locale) -> Vec<Entry<'static>> {
-        timeline::entries(&ROWS, &NOTHING_FETCHED, locale)
+        timeline::entries(&ROWS, &NOTHING_FETCHED, None, locale)
     }
 }

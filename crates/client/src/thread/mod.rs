@@ -58,6 +58,10 @@ pub struct Message<'a> {
     pub updated_at: Option<&'a str>,
     /// For a user message a schedule sent, its task.
     pub scheduled_task: Option<&'a ScheduledTaskId>,
+    /// ISO 8601: when it started.
+    pub started_at: Option<&'a str>,
+    /// The run it starts or answers in.
+    pub run: Option<&'a RunId>,
 }
 
 /// A message waiting for the run under way to end.
@@ -174,19 +178,22 @@ impl Thread {
     pub fn timeline(&self) -> Vec<Entry<'_>> {
         static NONE: std::sync::LazyLock<HashMap<TurnItemId, TurnItem>> =
             std::sync::LazyLock::new(HashMap::new);
-        self.timeline_with(&NONE, Locale::English)
+        self.timeline_with(&NONE, None, Locale::English)
     }
 
-    /// The conversation in display order, with the details of `fetched` items
-    /// and tern's labels in `locale`.
+    /// The conversation in display order, with the details of `fetched` items,
+    /// paths under `root` relative to it, and tern's labels in `locale`.
     pub fn timeline_with<'a>(
         &'a self,
         fetched: &'a HashMap<TurnItemId, TurnItem>,
+        root: Option<&str>,
         locale: Locale,
     ) -> Vec<Entry<'a>> {
         self.projection
             .as_ref()
-            .map(|projection| timeline::entries(&projection.visible_turn_items, fetched, locale))
+            .map(|projection| {
+                timeline::entries(&projection.visible_turn_items, fetched, root, locale)
+            })
             .unwrap_or_default()
     }
 
