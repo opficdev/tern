@@ -303,7 +303,7 @@ impl RenderOnce for UsageItem {
 
 /// A provider's mark: the logo upstream's web app shows for it, else a
 /// neutral glyph.
-pub(super) fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
+pub fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
     let theme = cx.theme();
     let (svg, color): (&[u8], Hsla) = match driver {
         Some("codex") => (
@@ -313,6 +313,10 @@ pub(super) fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
         Some("claudeAgent") => (
             include_bytes!("../../assets/providers/claude.svg"),
             crate::theme::claude_mark(),
+        ),
+        Some("antigravity") => (
+            include_bytes!("../../assets/providers/google.svg"),
+            crate::theme::google_mark(),
         ),
         Some("cursor") => (
             include_bytes!("../../assets/providers/cursor.svg"),
