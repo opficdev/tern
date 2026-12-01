@@ -1,8 +1,17 @@
 # UI
 
+tern looks and works like T3 Code (`upstream/apps/web`) by default: its layout, look, controls and pickers. It follows the Orca app only where the user asked for it:
+
+- the rules for presenting screens (below),
+- context menus as rich as Orca's,
+- the settings page, laid out as Orca's,
+- the context usage display, as Orca shows it.
+
+Anything else that still follows Orca is to be moved to T3 Code's way.
+
 ## Layout
 
-The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle with the thread's terminal drawer under it, the right panel beside them and one top bar across. tern has no app rail or other Orca layout. Its look, the rest of this document, still comes from Orca.
+The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle with the thread's terminal drawer under it, the right panel beside them and one top bar across. tern has no app rail or other Orca layout.
 
 ## Presenting screens
 
@@ -38,7 +47,7 @@ Dialogs and palettes are placed against the whole window, not the main area besi
 
 ## Look
 
-tern looks like the Orca app. Its values come from Orca's renderer bundle (`client-*.css` holds the theme variables).
+The values below were taken from the Orca app and are being replaced by T3 Code's (`upstream/apps/web/src/index.css` and its components). Until a part is moved, keep it as it is; once it is, its T3 Code values replace the Orca ones here.
 
 ### Theme
 
