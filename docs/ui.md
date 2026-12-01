@@ -47,32 +47,40 @@ Dialogs and palettes are placed against the whole window, not the main area besi
 
 ## Look
 
-The values below were taken from the Orca app and are being replaced by T3 Code's (`upstream/apps/web/src/index.css` and its components). Until a part is moved, keep it as it is; once it is, its T3 Code values replace the Orca ones here.
+The colors below are T3 Code's, from `upstream/apps/web/src/index.css` and its components in `upstream/apps/web/src/components/ui`. Upstream writes them as Tailwind colors in oklch, `color-mix()` and `--alpha()`; tern keeps them as hex, with alpha where upstream mixes with transparent. Each value names the variable it comes from. The accent color keeps tern's own values.
+
+The type, spacing, corners and controls below were taken from the Orca app and are being moved to T3 Code's. Until a part is moved, keep it as it is; once it is, its T3 Code values replace the Orca ones here.
 
 ### Theme
 
 - tern has one light and one dark theme, `tern Light` and `tern Dark`, in `crates/app/themes/tern.json`. They are gpui-component theme JSON, built into the binary and registered in `ThemeRegistry` by `crates/app/src/theme.rs`. `prefs::apply_appearance` installs them before it switches light or dark.
-- The JSON maps Orca's variables onto every gpui-component theme color: background, foreground, card and popover, primary, secondary, muted, accent, destructive (`danger`), border, input, ring, the sidebar set, list and table hover and active, scrollbar, tabs, title and status bar, success, warning, info and the charts.
-- Corners are Orca's: `radius` 8px (`rounded-md`), `radius.lg` 10px (`rounded-lg`).
-- To change a color, change the JSON. Hovers and pressed states are written out there too, a step darker in light and lighter in dark.
+- The JSON maps T3 Code's variables onto every gpui-component theme color: background, foreground, popover (T3's `--card` and `--popover`, which are the same), primary, secondary, muted, accent, destructive (`danger`), border, input, ring, the sidebar set, list and table hover and active, scrollbar, tabs, title and status bar, success, warning, info and the charts.
+- Corners are still Orca's: `radius` 8px (`rounded-md`), `radius.lg` 10px (`rounded-lg`).
+- The colors gpui-component has no slot for live beside them, under `surfaces`, and `theme.rs` reads them: `message`, T3's `--message-surface`.
+- To change a color, change the JSON. Hovers and pressed states are written out there too: filled colors at 90% and 80% over the page, as T3's `hover:bg-*/90`.
 
-| Theme color | Light | Dark | For |
-| --- | --- | --- | --- |
-| `background` | `#ffffff` | `#0a0a0a` | the page |
-| `foreground` | `#0a0a0a` | `#f0f0f0` | primary text |
-| `muted_foreground` | `#696969` | `#acacac` | secondary text, icons at rest |
-| `muted`, `secondary` | `#f5f5f5` | `#262626` | quiet fills, secondary buttons |
-| `accent` | `#f5f5f5` | `#404040` | hover and open fills (ghost buttons use it at half strength in dark) |
-| `border` | `#e5e5e5` | `#ffffff12` | borders and dividers |
-| `input` | `#e5e5e5` | `#ffffff26` | field borders |
-| `ring` | `#a1a1a1` | `#737373` | focus rings |
-| `primary` | `#171717` | `#e5e5e5` | the one main action |
-| `popover` | `#ffffff` | `#171717` | menus, dialogs, cards over the page |
-| `sidebar` | `#fafafa` | `#171717` | the sidebar, title bar and status bar |
-| `success` | `#147638` | `#86efac` | done, added |
-| `warning` | `#ca8a04` | `#eab308` | needs attention, approvals |
-| `danger` | `#e40014` | `#ff6568` | errors, removed, destructive confirms |
-| `info`, `link` | `#0969da` | `#4493f8` | links, questions |
+| Theme color | Light | Dark | T3 Code | For |
+| --- | --- | --- | --- | --- |
+| `background` | `#fcfcfc` | `#000000` | `--background`: zinc-25, `#000` | the page, the title bar |
+| `foreground` | `#18181b` | `#f5f5f5` | `--foreground`: zinc-900, neutral-100 | primary text |
+| `muted_foreground` | `#71717b` | `#a1a1a1` | `--muted-foreground`: zinc-500, neutral-400 | secondary text, icons at rest |
+| `popover` | `#ffffff` | `#111111` | `--popover`, `--card`: white, neutral-950 97% with white | menus, dialogs, cards over the page |
+| `muted`, `secondary` | `#fafafa` | `#ffffff08` | `--muted`, `--secondary`: zinc-50, white at 3% | quiet fills, secondary buttons |
+| `secondary_foreground` | `#27272a` | `#f5f5f5` | `--secondary-foreground`: zinc-800, neutral-100 | text on `secondary` |
+| `accent` | `#f4f4f5` | `#ffffff0a` | `--accent`: zinc-100, white at 4% | hover and open fills |
+| `border` | `#e4e4e7` | `#ffffff14` | `--border`: zinc-200, white at 8% | borders and dividers |
+| `input` | `#d4d4d8` | `#ffffff1c` | `--input`: zinc-300, white at 11% | field borders |
+| `sidebar` | `#fafafa` | `#000000` | `[data-app-sidebar]` `--sidebar`: zinc-50, `#000` | the sidebar and status bar |
+| `sidebar_accent` | `#ffffff` | `#f1f3f71c` | `--sidebar-row-active`: white, sidebar text at 11% | the selected thread |
+| `success` | `#10b981` | `#86efac` | `--success`: emerald-500 (light); dark kept | done, added |
+| `warning` | `#fe9a00` | `#fe9a00` | `--warning`: amber-500 | needs attention, approvals |
+| `danger` | `#fb2c36` | `#fb414a` | `--destructive`: red-500, red-500 90% with white | errors, removed, destructive confirms |
+| `info` | `#2b7fff` | `#2b7fff` | `--info`: blue-500 | questions, drop targets |
+| `link` | `#1447e6` | `#50a2ff` | `--info-foreground`: blue-700, blue-400 | links |
+| scrollbar thumb | `#d9d9d9` | `#ffffff5c` | `--app-scrollbar-thumb`, `-hover` (`#bfbfbf`, `#ffffff73`) | scrollbars |
+| `surfaces.message` | `#ebebed` | `#1e1e1e` | `--message-surface`: zinc-200 55% with zinc-100, neutral-950 92% with white | the user's message |
+
+`primary`, `ring` and the switch keep tern's own neutral colors, not T3 Code's blue (`--primary`: oklch(0.488 0.217 264), `#1b4ed8`, and oklch(0.571 0.21 264), `#346bf1`, in dark). The success green stays as it is in dark.
 
 ### Rules
 
@@ -87,7 +95,7 @@ The values below were taken from the Orca app and are being replaced by T3 Code'
 
 ### Shared controls
 
-`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, and the radii below.
+`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, the surfaces (`hover_fill`, `code_surface`, `message_surface`) and the radii below.
 
 ### Type
 
@@ -116,7 +124,8 @@ The text size setting sets the rem, so every size above follows it.
 
 ### Surfaces
 
-Code and command output sit on the page mixed with 2% (light) or 3.5% (dark) of the text color, `look::code_surface`. Command output and container logs draw their ANSI colors on it through `command_output::highlights`.
+- **Code:** `look::code_surface`, as upstream's chat code blocks (`MarkdownCodeBlock`): `secondary` in light, `input` at 32% in dark (`bg-secondary dark:bg-input/32`), laid on the page so it stays opaque. Command output and container logs draw their ANSI colors on it through `command_output::highlights`.
+- **Message:** `look::message_surface`, the fill of the user's message, `--message-surface`.
 
 ### Commands in text
 
@@ -139,7 +148,7 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### States
 
-- **Hover:** a ghost control fills with `accent` and its text turns `foreground`. Rows do the same with `look::hover_fill`, which is `accent` at half strength in dark.
+- **Hover:** a ghost control fills with `accent` and its text turns `foreground`, as upstream's `hover:bg-accent`. Rows do the same with `look::hover_fill`, which is `accent` in both modes.
 - **Pressed or open:** the same `accent` fill stays.
 - **Focused:** gpui-component's focus ring in `ring`. Keep a few pixels of room around a control so the ring is not clipped.
 - **Disabled:** 50% opacity, no hover.
@@ -147,7 +156,7 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### Conversation
 
-- **User message:** right-aligned bubble, at most 80% of the column, `muted` fill, `border`, `RADIUS_XL`. Actions under it on hover.
+- **User message:** right-aligned bubble, at most 80% of the column, `look::message_surface` fill, `border`, `RADIUS_XL`. Actions under it on hover.
 - **Images in a message:** above the bubble as their own shape, as T3 Code's `TimelineUserMessageRow`: a lone image 192px tall in its own proportions, several as a 320px collage split by hairlines, both with 16px corners and a `border`; the corner by the bubble tightens to 6px. Images alone need no bubble. A click opens the image larger in a dialog.
 - **Assistant message:** plain Markdown, no bubble. Copy, fork and the time under it on hover; an unfinished answer shows a `warning` pill that stays.
 - **Turn:** a finished turn folds its work under one muted line, "1분 4초 동안 작업함" and a chevron, with a faint `border` under it, as upstream's turn fold. Its last answer stays in view. Clicking the line opens the turn. A turn that failed or still runs stays open.
