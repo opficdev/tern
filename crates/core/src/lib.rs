@@ -4,15 +4,10 @@
 //! crate knows nothing about the UI, so it runs in tests without GPUI.
 
 pub mod activity;
-pub mod attachments;
 pub mod cli;
 pub mod command;
-pub mod composer_attachments;
-pub mod composer_menu;
 mod connection;
 pub mod context;
-pub mod dispatch;
-pub mod drafts;
 pub mod file_links;
 pub mod file_picker;
 pub mod image_viewer;
@@ -22,7 +17,6 @@ pub mod mcp;
 pub mod menus;
 pub mod message_rail;
 pub mod modes;
-pub mod new_thread;
 pub mod notifications;
 pub mod outgoing;
 pub mod palette;
@@ -30,7 +24,6 @@ pub mod panel;
 pub mod project_search;
 pub mod provider_status;
 pub mod questions;
-pub mod relocate;
 pub mod rewind;
 pub mod shell;
 mod thread;

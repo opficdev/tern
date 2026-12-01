@@ -35,6 +35,7 @@ jiff.workspace = true
 serde_json.workspace = true
 tern-backend.workspace = true
 tern-command-output = { workspace = true, features = ["view"] }
+tern-composer.workspace = true
 tern-core.workspace = true
 tern-devices.workspace = true
 tern-devices-view.workspace = true

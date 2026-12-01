@@ -7094,6 +7094,7 @@ dependencies = [
  "serde_json",
  "tern-backend",
  "tern-command-output",
+ "tern-composer",
  "tern-core",
  "tern-devices",
  "tern-devices-view",
@@ -7139,6 +7140,20 @@ dependencies = [
  "gpui-kit",
  "tern-protocol",
  "unicode-width",
+]
+
+[[package]]
+name = "tern-composer"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+ "tern-text",
+ "thiserror 2.0.21",
+ "unicode-properties",
+ "uuid",
 ]
 
 [[package]]
@@ -7451,6 +7466,7 @@ dependencies = [
  "gpui-kit",
  "objc2-core-foundation",
  "serde_json",
+ "tern-composer",
  "tern-core",
  "tern-text",
 ]

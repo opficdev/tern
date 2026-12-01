@@ -1,0 +1,26 @@
+[package]
+name = "tern-composer"
+description = "The composer: drafts, attachments, the @ / $ menu, how a message goes to a run under way, starting a new thread, moving a thread, and the commands the composer sends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "composer"
+part = "logic"
+
+[dependencies]
+base64.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+tern-text.workspace = true
+thiserror.workspace = true
+unicode-properties.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

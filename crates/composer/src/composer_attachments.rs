@@ -16,8 +16,8 @@ use tern_protocol::attachments::Attachment;
 use uuid::Uuid;
 
 use crate::attachments::{self, AttachError};
-use crate::outgoing::{ChipRecord, Outgoing};
 use crate::relocate::context_label;
+use tern_core::outgoing::{ChipRecord, Outgoing};
 
 const LINK_PREFIX: &str = "](t3-context://v1/";
 
@@ -439,8 +439,8 @@ fn fingerprint(name: &str, attachment: &Attachment) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outgoing::context_records;
     use serde_json::json;
+    use tern_core::outgoing::context_records;
     use tern_protocol::command::ContextRecord;
 
     type List = ComposerAttachments<()>;

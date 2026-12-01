@@ -1982,7 +1982,7 @@ fn styled_output(output: &CommandText, cx: &App) -> StyledText {
 /// The user's words as typed, with each file mention shown by its file's
 /// name on a chip-like fill, as upstream draws it.
 fn user_text(text: &SharedString, cx: &App) -> AnyElement {
-    let (shown, names) = tern_core::composer_menu::show_mentions(text);
+    let (shown, names) = tern_composer::composer_menu::show_mentions(text);
     if names.is_empty() {
         return text.clone().into_any_element();
     }

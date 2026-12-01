@@ -1,6 +1,7 @@
 //! The model and modes of a thread, or of a new one, and their pickers.
 
 use super::*;
+use tern_composer::command;
 use tern_core::provider_status::{self, NoticeKind};
 
 impl Workspace {
@@ -240,7 +241,7 @@ impl Workspace {
             return CommandCatalog::default();
         };
         let folder = self.composer_folder();
-        let catalog = tern_core::composer_menu::catalog(provider, folder.as_deref());
+        let catalog = tern_composer::composer_menu::catalog(provider, folder.as_deref());
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut skills = catalog.skills.to_vec();
         #[cfg(debug_assertions)]

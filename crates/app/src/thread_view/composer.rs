@@ -7,8 +7,9 @@ use gpui_kit::component::button::ButtonRounded;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::input::Escape;
 use gpui_kit::component::progress::ProgressCircle;
+use tern_composer::command;
+use tern_composer::dispatch::{self, DispatchMode, FollowUp};
 use tern_core::context::{self, ContextUsage, Part};
-use tern_core::dispatch::{self, DispatchMode, FollowUp};
 use tern_protocol::thread::ApprovalDecision;
 
 use crate::{SendAlternate, keymap};
@@ -78,7 +79,7 @@ impl ThreadView {
                 for approval in self.thread.pending_approvals(self.locale) {
                     // One the provider can no longer answer has nothing to decline.
                     if approval.can_respond && self.responding.insert(approval.request_id.clone()) {
-                        declines.push(command::respond_to_approval(
+                        declines.push(tern_core::command::respond_to_approval(
                             thread.clone(),
                             approval.request_id.clone(),
                             ApprovalDecision::Decline,

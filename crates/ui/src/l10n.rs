@@ -5,7 +5,7 @@
 //! Text from the server or the agent is shown as it came.
 
 use gpui_kit::App;
-use tern_core::attachments::AttachError;
+use tern_composer::attachments::AttachError;
 use tern_text::Locale;
 
 use crate::text::locale;

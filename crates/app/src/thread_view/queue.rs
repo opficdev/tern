@@ -1,6 +1,7 @@
 //! Messages waiting for the run under way: resume, edit, send now, and cancel.
 
 use super::*;
+use tern_composer::command;
 
 impl ThreadView {
     pub(super) fn resume_queue(&mut self, cx: &mut Context<Self>) {

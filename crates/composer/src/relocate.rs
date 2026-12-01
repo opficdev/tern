@@ -16,7 +16,7 @@ use tern_protocol::ids::{CommandId, MessageId, ProjectId, ThreadId};
 use tern_protocol::shell::ThreadShell;
 use uuid::Uuid;
 
-use crate::Shell;
+use tern_core::Shell;
 
 /// How a thread gets to another project.
 #[derive(Debug, Clone, PartialEq)]

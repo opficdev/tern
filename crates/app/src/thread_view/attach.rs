@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InlineToken, InlineTokenContext};
 use gpui_kit::component::tooltip::Tooltip;
-use tern_core::attachments::{self, AttachError};
-use tern_core::composer_attachments::{
+use tern_composer::attachments::{self, AttachError};
+use tern_composer::composer_attachments::{
     self, ComposerAttachments, Finished, Kind, Staged, State, chip_links,
 };
 use tern_protocol::attachments::Attachment;
