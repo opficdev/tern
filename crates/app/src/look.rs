@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable, Size, StyledExt as _,
+    ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable, Size, StyledExt as _, h_flex,
     resolve_icon_path,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -49,6 +49,8 @@ pub fn message_surface(cx: &App) -> Hsla {
     crate::theme::message_surface(cx.theme().is_dark())
 }
 
+/// Sidebar rows and tabs, `rounded-md`.
+pub const RADIUS_MD: f32 = 6.;
 /// Code blocks and popovers, `rounded-lg`.
 pub const RADIUS_LG: f32 = 10.;
 /// The user's bubble, the composer and cards, `rounded-xl`.
@@ -248,4 +250,101 @@ pub fn with_code(text: &str, cx: &App) -> StyledText {
     StyledText::new(plain)
         .with_highlights(code.into_iter().map(|range| (range, style)))
         .with_font_family_overrides(fonts)
+}
+
+/// The height of [`tab_strip`].
+pub const TAB_STRIP_HEIGHT: f32 = 40.;
+
+/// A row of [`pill_tab`]s, as upstream's `RightPanelTabs`: the tabs 4px
+/// apart, scrolling sideways when they do not fit, then `suffix` against the
+/// right edge, with a border under it.
+pub fn tab_strip(
+    id: impl Into<ElementId>,
+    tabs: Vec<AnyElement>,
+    suffix: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .flex_none()
+        .h(px(TAB_STRIP_HEIGHT))
+        .pl_2()
+        .pr_1()
+        .gap_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .gap_1()
+                .overflow_x_scroll()
+                .children(tabs),
+        )
+        .children(suffix)
+}
+
+/// A tab of a [`tab_strip`], as upstream's: a 24px pill with 6px corners,
+/// `icon` and `label` in `text_xs`, `accent` while it shows and muted with a
+/// faint fill on hover otherwise. While the pointer is on it, a close button
+/// takes the icon's place.
+pub fn pill_tab(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    label: SharedString,
+    active: bool,
+    close: Button,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let id = id.into();
+    let group = SharedString::from(format!("pill-tab-{id:?}"));
+    let icon = icon.into().size_3();
+    h_flex()
+        .id(id)
+        .group(group.clone())
+        .flex_none()
+        .h_6()
+        .max_w(px(144.))
+        .pl(px(6.))
+        .pr_2()
+        .gap(px(2.))
+        .rounded(px(RADIUS_MD))
+        .text_xs()
+        .cursor_pointer()
+        .map(|this| {
+            if active {
+                this.bg(theme.accent).text_color(theme.foreground)
+            } else {
+                this.text_color(theme.muted_foreground).hover(|style| {
+                    style
+                        .bg(theme.accent.opacity(0.6))
+                        .text_color(theme.foreground)
+                })
+            }
+        })
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .size_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .group_hover(group.clone(), |style| style.invisible())
+                        .child(icon),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .invisible()
+                        .group_hover(group, |style| style.visible())
+                        .child(close.xsmall().size(px(16.))),
+                ),
+        )
+        .child(div().min_w_0().truncate().child(label))
 }

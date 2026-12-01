@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::tab::{Tab, TabBar};
 use tern_client::terminals::{Label, Sessions, Toggled};
 use tern_protocol::terminal::{AttachEvent, MetadataEvent};
 
@@ -313,7 +312,7 @@ impl Workspace {
             .iter()
             .position(|tab| Some(&tab.id) == active.as_ref())
             .unwrap_or_default();
-        let strip_tabs: Vec<Tab> = tabs
+        let strip_tabs: Vec<AnyElement> = tabs
             .iter()
             .enumerate()
             .map(|(index, tab)| {
@@ -321,75 +320,54 @@ impl Workspace {
                     Label::Numbered(number) => (t.terminal_n)(*number).into(),
                     Label::Named(name) => name.clone().into(),
                 };
-                let closing = tab.id.clone();
-                Tab::new()
-                    .aria_label(label.clone())
-                    .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .items_center()
-                            .min_w_0()
-                            .child(Icon::new(Lucide::SquareTerminal).small())
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(label),
-                            ),
-                    )
-                    .suffix(
-                        Button::new(("close-terminal", index))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .tooltip(t.close_terminal)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                if let (Some(key), Some(thread)) =
-                                    (this.servers.active_key().cloned(), this.selected.clone())
-                                {
-                                    this.close_terminal(&key, &thread, &closing, cx);
-                                    this.show_terminal(window, cx);
-                                }
-                            })),
-                    )
+                let (closing, shown) = (tab.id.clone(), tab.id.clone());
+                let close = Button::new(("close-terminal", index))
+                    .ghost()
+                    .icon(Icon::new(IconName::Close).size_3())
+                    .tooltip(t.close_terminal)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if let (Some(key), Some(thread)) =
+                            (this.servers.active_key().cloned(), this.selected.clone())
+                        {
+                            this.close_terminal(&key, &thread, &closing, cx);
+                            this.show_terminal(window, cx);
+                        }
+                    }));
+                look::pill_tab(
+                    ("terminal-tab", index),
+                    Icon::new(Lucide::SquareTerminal),
+                    label,
+                    index == selected,
+                    close,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_terminal(&shown, window, cx);
+                }))
+                .into_any_element()
             })
             .collect();
-        let ids: Vec<String> = tabs.iter().map(|tab| tab.id.clone()).collect();
-        let strip = TabBar::new("terminal-tabs")
-            .selected_index(selected)
-            .on_click(cx.listener(move |this, index: &usize, window, cx| {
-                if let Some(id) = ids.get(*index) {
-                    this.select_terminal(id, window, cx);
-                }
-            }))
-            .children(strip_tabs)
-            .suffix(
-                h_flex()
-                    .gap_1()
-                    .px_1()
-                    .child(
-                        Button::new("new-terminal")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Plus)
-                            .tooltip_with_action(t.new_terminal, &NewTerminal, None)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.new_terminal(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("hide-terminal")
-                            .ghost()
-                            .small()
-                            .icon(IconName::ChevronDown)
-                            .tooltip_with_action(t.hide_terminal, &ToggleTerminal, None)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx)),
-                            ),
-                    ),
-            );
+        let buttons = h_flex()
+            .gap_1()
+            .child(
+                Button::new("new-terminal")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Plus)
+                    .tooltip_with_action(t.new_terminal, &NewTerminal, None)
+                    .on_click(cx.listener(|this, _, window, cx| this.new_terminal(window, cx))),
+            )
+            .child(
+                Button::new("hide-terminal")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronDown)
+                    .tooltip_with_action(t.hide_terminal, &ToggleTerminal, None)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
+            )
+            .into_any_element();
+        let strip = look::tab_strip("terminal-tabs", strip_tabs, Some(buttons), cx);
         let height = self
             .terminal_height
             .dragged

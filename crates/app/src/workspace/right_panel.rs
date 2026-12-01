@@ -1,7 +1,6 @@
 //! The panel beside the conversation: a tab per tool, such as the device,
 //! and per item opened there, such as a file.
 
-use gpui_kit::component::tab::{Tab, TabBar};
 use tern_client::panel::{PanelTab, ToolTab};
 
 use super::*;
@@ -254,23 +253,15 @@ impl Workspace {
             .iter()
             .position(|tab| *tab == active)
             .unwrap_or_default();
-        let tabs: Vec<Tab> = self
+        let tabs: Vec<AnyElement> = self
             .panel_tabs
             .tabs()
             .iter()
             .enumerate()
-            .map(|(index, tab)| self.render_panel_tab(index, tab, cx))
+            .map(|(index, tab)| self.render_panel_tab(index, tab, index == selected, cx))
             .collect();
+        let strip = look::tab_strip("panel-tabs", tabs, None, cx);
         let theme = cx.theme();
-        let strip = TabBar::new("panel-tabs")
-            .selected_index(selected)
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                if let Some(tab) = this.panel_tabs.tabs().get(*index).cloned() {
-                    this.panel_tabs.activate(&tab);
-                    cx.notify();
-                }
-            }))
-            .children(tabs);
         Some(
             v_flex()
                 .relative()
@@ -298,7 +289,13 @@ impl Workspace {
         )
     }
 
-    fn render_panel_tab(&self, index: usize, tab: &PanelTab, cx: &mut Context<Self>) -> Tab {
+    fn render_panel_tab(
+        &self,
+        index: usize,
+        tab: &PanelTab,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (icon, label): (Icon, SharedString) = match tab {
             PanelTab::File(path) => (
                 IconName::File.into(),
@@ -336,36 +333,21 @@ impl Workspace {
                 ),
             ),
         };
-        let closing = tab.clone();
-        // The icon goes inside the tab's padding with the title. As a
-        // prefix it would sit outside it, against the tab's left edge.
-        Tab::new()
-            .aria_label(label.clone())
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .min_w_0()
-                    .child(icon.small())
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(label),
-                    ),
-            )
-            .suffix(
-                Button::new(("close-panel-tab", index))
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .tooltip(t(cx).close)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.close_panel_tab(&closing, cx);
-                    })),
-            )
+        let (closing, shown) = (tab.clone(), tab.clone());
+        let close = Button::new(("close-panel-tab", index))
+            .ghost()
+            .icon(Icon::new(IconName::Close).size_3())
+            .tooltip(t(cx).close)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_panel_tab(&closing, cx);
+            }));
+        look::pill_tab(("panel-tab", index), icon, label, active, close, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.panel_tabs.activate(&shown);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 }
 
