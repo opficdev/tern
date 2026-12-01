@@ -1,15 +1,20 @@
 //! RPC methods answered in Rust. `routes` decides which requests come here.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use crate::reads::{self, Read, Reads};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
     /// `server.probe`: the server time, once upstream answers a ping.
     ServerProbe,
+    /// A read of the disk or the host (`reads`).
+    Read(Read),
 }
 
 /// What Rust does with a request it was routed.
@@ -17,6 +22,8 @@ pub enum Handler {
 pub enum Answer {
     /// The value its `Exit` succeeds with.
     Value(Value),
+    /// The error its `Exit` fails with.
+    Failure(Value),
     /// Let upstream answer it after all, such as for a payload upstream would
     /// refuse, so the refusal reads exactly as upstream words it.
     Forward,
@@ -33,8 +40,14 @@ pub async fn answer(
     handler: Handler,
     payload: Option<&RawValue>,
     link: &impl UpstreamLink,
+    reads: &Arc<Reads>,
 ) -> Answer {
     match handler {
+        Handler::Read(read) => match reads::answer(read, payload, reads).await {
+            reads::Outcome::Value(value) => Answer::Value(value),
+            reads::Outcome::Failure(error) => Answer::Failure(error),
+            reads::Outcome::Forward => Answer::Forward,
+        },
         Handler::ServerProbe => {
             // Upstream decodes `Schema.Struct({})`, which takes any object.
             if !payload.is_some_and(|payload| payload.get().trim_start().starts_with('{')) {
@@ -73,6 +86,10 @@ mod tests {
         RawValue::from_string(json.to_owned()).unwrap()
     }
 
+    fn reads() -> Arc<Reads> {
+        Reads::with_paths("/home", None, 0)
+    }
+
     fn block_on<F: Future>(future: F) -> F::Output {
         tokio::runtime::Builder::new_current_thread()
             .build()
@@ -95,6 +112,7 @@ mod tests {
             Handler::ServerProbe,
             Some(&payload("{}")),
             &Link(true),
+            &reads(),
         )) else {
             panic!("expected a value");
         };
@@ -105,7 +123,7 @@ mod tests {
     #[test]
     fn probe_leaves_the_answer_to_upstream_when_it_cannot_answer() {
         let probe = |payload: Option<&RawValue>, link| {
-            block_on(answer(Handler::ServerProbe, payload, &link))
+            block_on(answer(Handler::ServerProbe, payload, &link, &reads()))
         };
         assert_eq!(probe(Some(&payload("{}")), Link(false)), Answer::Forward);
         assert_eq!(probe(Some(&payload("[]")), Link(true)), Answer::Forward);

@@ -1,0 +1,157 @@
+//! The stateless reads: host resources, filesystem browsing, and project
+//! file reads and search. They only read the disk, so Rust answers them in
+//! place of upstream, word for word.
+//!
+//! Each method takes its project folder as `cwd` in the payload, as
+//! upstream's does, so no upstream state is read to answer it. Upstream's
+//! own folders matter in two places: reads refuse its state files, and the
+//! host's free disk space is measured where it keeps its data. The proxy
+//! learns them from upstream's base folder and answers those methods only
+//! when that folder's runtime file names the upstream it forwards to.
+
+pub mod host;
+pub mod node;
+pub mod wire;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::Value;
+
+/// What Rust does with a read it was routed.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// The value its `Exit` succeeds with.
+    Value(Value),
+    /// The error its `Exit` fails with.
+    Failure(Value),
+    /// Let upstream answer it after all.
+    Forward,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    HostResources,
+}
+
+/// What the reads share across sockets.
+pub struct Reads {
+    /// `os.homedir()` of this process, which shares upstream's user.
+    home: Option<String>,
+    /// Upstream's base folder (`T3CODE_HOME`), as given or as the `t3` CLI
+    /// picks it.
+    base_dir: Option<String>,
+    /// The port upstream listens on, which its runtime file names.
+    upstream_port: u16,
+    host: host::HostState,
+}
+
+impl Reads {
+    pub fn new(base_dir: Option<PathBuf>, upstream_port: u16) -> Arc<Self> {
+        Arc::new(Self {
+            home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
+            base_dir: base_dir.and_then(|dir| dir.to_str().map(str::to_owned)),
+            upstream_port,
+            host: host::HostState::default(),
+        })
+    }
+
+    /// For tests: a fixed home and upstream folders.
+    pub fn with_paths(home: &str, base_dir: Option<&str>, upstream_port: u16) -> Arc<Self> {
+        Arc::new(Self {
+            home: Some(home.to_owned()),
+            base_dir: base_dir.map(str::to_owned),
+            upstream_port,
+            host: host::HostState::default(),
+        })
+    }
+
+    fn home(&self) -> Option<&str> {
+        self.home.as_deref()
+    }
+
+    /// Upstream's folders, when its runtime file under the base folder names
+    /// the upstream the proxy forwards to. Read each time, so a restarted
+    /// upstream is followed.
+    fn server_paths(&self) -> Option<ServerPaths> {
+        let base_dir = self.base_dir.as_deref()?;
+        // `dev` when upstream runs in development mode, `userdata` otherwise.
+        let state_dirs: Vec<String> = ["userdata", "dev"]
+            .into_iter()
+            .map(|name| node::join(&[base_dir, name]))
+            .filter(|state_dir| runtime_port(state_dir) == Some(self.upstream_port))
+            .collect();
+        (!state_dirs.is_empty()).then(|| ServerPaths {
+            base_dir: base_dir.to_owned(),
+            state_dirs,
+        })
+    }
+}
+
+fn runtime_port(state_dir: &str) -> Option<u16> {
+    let text = std::fs::read_to_string(Path::new(state_dir).join("server-runtime.json")).ok()?;
+    let state: Value = serde_json::from_str(&text).ok()?;
+    u16::try_from(state.get("port")?.as_u64()?).ok()
+}
+
+/// Upstream's folders.
+pub struct ServerPaths {
+    pub base_dir: String,
+    /// Usually one; both when a stale runtime file names the same port.
+    state_dirs: Vec<String>,
+}
+
+impl ServerPaths {
+    pub fn worktrees_dir(&self) -> String {
+        node::join(&[&self.base_dir, "worktrees"])
+    }
+
+    /// Upstream's `isServerInternalPath`: its secrets and databases, which
+    /// file reads do not serve.
+    pub fn is_internal(&self, file: &str) -> bool {
+        let file = real_path_or_resolved(file);
+        // macOS does not resolve `/dev/fd/N` to the open file's path.
+        if node::is_within_root(&file, "/dev/fd") {
+            return true;
+        }
+        self.state_dirs.iter().any(|state_dir| {
+            let secrets = real_path_or_resolved(&node::join(&[state_dir, "secrets"]));
+            let state_dir = real_path_or_resolved(state_dir);
+            node::is_within_root(&file, &secrets)
+                || (node::dirname(&file) == state_dir && node::basename(&file).contains(".sqlite"))
+        })
+    }
+}
+
+/// Native `realpath`, or the path resolved when it cannot be.
+fn real_path_or_resolved(path: &str) -> String {
+    real_path(path)
+        .ok()
+        .or_else(|| node::resolve(&[path]))
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// `fs.realpath` as a string.
+pub fn real_path(path: &str) -> std::io::Result<String> {
+    std::fs::canonicalize(path).map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Answers one read, off the async threads since each one blocks on the
+/// disk or on Git.
+pub async fn answer(
+    read: Read,
+    payload: Option<&serde_json::value::RawValue>,
+    reads: &Arc<Reads>,
+) -> Outcome {
+    let Some(payload) =
+        payload.and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
+    else {
+        return Outcome::Forward;
+    };
+    let reads = reads.clone();
+    tokio::task::spawn_blocking(move || match read {
+        Read::HostResources => host::answer(&reads, &payload),
+    })
+    .await
+    .unwrap_or(Outcome::Forward)
+}

@@ -21,6 +21,7 @@ use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
+use crate::reads::Reads;
 use crate::rpc;
 use crate::scopes::{self, Credential};
 
@@ -52,6 +53,15 @@ impl Upstream {
         }
     }
 
+    /// The port upstream listens on.
+    pub fn port(&self) -> u16 {
+        self.origin
+            .parse::<Uri>()
+            .ok()
+            .and_then(|uri| uri.port_u16())
+            .unwrap_or(80)
+    }
+
     fn uri(&self, path_and_query: &str) -> Uri {
         format!("{}{path_and_query}", self.origin)
             .parse()
@@ -81,14 +91,20 @@ impl Upstream {
 }
 
 /// Accepts connections until the listener fails.
-pub async fn serve(listener: TcpListener, upstream: Upstream) -> std::io::Result<()> {
+pub async fn serve(
+    listener: TcpListener,
+    upstream: Upstream,
+    reads: Arc<Reads>,
+) -> std::io::Result<()> {
     loop {
         let (stream, peer) = listener.accept().await?;
         let upstream = upstream.clone();
+        let reads = reads.clone();
         tokio::spawn(async move {
             let service = service_fn(move |request| {
                 let upstream = upstream.clone();
-                async move { Ok::<_, Infallible>(forward(request, peer, &upstream).await) }
+                let reads = reads.clone();
+                async move { Ok::<_, Infallible>(forward(request, peer, &upstream, reads).await) }
             });
             if let Err(error) = http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), service)
@@ -107,6 +123,7 @@ async fn forward(
     mut request: Request<Incoming>,
     peer: SocketAddr,
     upstream: &Upstream,
+    reads: Arc<Reads>,
 ) -> Response<Body> {
     let started = Instant::now();
     let method = request.method().clone();
@@ -129,6 +146,7 @@ async fn forward(
         rpc::Session {
             upstream: upstream.clone(),
             credential: scopes::credential(&parts.headers, parts.uri.query()),
+            reads,
         }
     });
     let request = Request::from_parts(parts, body.boxed());

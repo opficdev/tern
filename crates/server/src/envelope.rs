@@ -133,6 +133,33 @@ pub fn success_exit(id: &RequestKey, value: &impl Serialize) -> String {
     )
 }
 
+/// The `Exit` that ends a request with a typed error, as upstream encodes
+/// a failure with one `Fail` cause.
+pub fn failure_exit(id: &RequestKey, error: &impl Serialize) -> String {
+    #[derive(Serialize)]
+    struct Fail<'a, E> {
+        #[serde(rename = "_tag")]
+        kind: &'static str,
+        error: &'a E,
+    }
+    #[derive(Serialize)]
+    struct Failure<'a, E> {
+        #[serde(rename = "_tag")]
+        kind: &'static str,
+        cause: [Fail<'a, E>; 1],
+    }
+    exit(
+        id,
+        &Failure {
+            kind: "Failure",
+            cause: [Fail {
+                kind: "Fail",
+                error,
+            }],
+        },
+    )
+}
+
 /// The `Exit` that ends an interrupted request, as upstream encodes it.
 pub fn interrupt_exit(id: &RequestKey) -> String {
     #[derive(Serialize)]

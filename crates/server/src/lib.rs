@@ -8,6 +8,7 @@
 pub mod envelope;
 pub mod local;
 pub mod proxy;
+pub mod reads;
 pub mod routes;
 mod rpc;
 pub mod scopes;

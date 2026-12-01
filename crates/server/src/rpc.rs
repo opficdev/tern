@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use crate::envelope::{self, RequestKey};
 use crate::local::{self, Answer, Handler, UpstreamLink};
 use crate::proxy::Upstream;
+use crate::reads::Reads;
 use crate::routes::{self, Method};
 use crate::scopes::Credential;
 
@@ -32,6 +33,7 @@ pub struct Session {
     pub upstream: Upstream,
     /// The credential the upgrade carried, when the proxy can present it again.
     pub credential: Option<Credential>,
+    pub reads: Arc<Reads>,
 }
 
 /// A call the proxy has seen start and not yet seen end.
@@ -281,7 +283,7 @@ async fn serve(
 ) {
     let started = Instant::now();
     let answer = if shared.may_call(method).await {
-        local::answer(handler, payload.as_deref(), &*shared).await
+        local::answer(handler, payload.as_deref(), &*shared, &shared.session.reads).await
     } else {
         Answer::Forward
     };
@@ -289,22 +291,24 @@ async fn serve(
     if local.remove(&id).is_none() {
         return;
     }
-    match answer {
-        Answer::Value(value) => {
-            let _ = shared
-                .to_client
-                .send(Message::text(envelope::success_exit(&id, &value)))
-                .await;
+    let exit = match &answer {
+        Answer::Value(value) => Some((envelope::success_exit(&id, value), "Success")),
+        Answer::Failure(error) => Some((envelope::failure_exit(&id, error), "Failure")),
+        Answer::Forward => None,
+    };
+    match exit {
+        Some((exit, outcome)) => {
+            let _ = shared.to_client.send(Message::text(exit)).await;
             tracing::debug!(
                 method = %method.tag,
                 id = %id,
                 route = "rust",
-                outcome = "Success",
+                outcome,
                 elapsed_ms = %crate::millis(started),
                 "rpc",
             );
         }
-        Answer::Forward => {
+        None => {
             if tracing::enabled!(tracing::Level::DEBUG) {
                 shared.calls.start(id, method.tag);
             }

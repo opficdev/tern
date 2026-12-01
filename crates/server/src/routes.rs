@@ -6,6 +6,7 @@
 //! upstream, set its route to [`Route::Forward`].
 
 use crate::local::Handler;
+use crate::reads::Read;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -23,11 +24,20 @@ pub struct Method {
     pub scope: &'static str,
 }
 
-pub const METHODS: &[Method] = &[Method {
-    tag: "server.probe",
-    route: Route::Rust(Handler::ServerProbe),
-    scope: "orchestration:read",
-}];
+const ORCHESTRATION_READ: &str = "orchestration:read";
+
+pub const METHODS: &[Method] = &[
+    Method {
+        tag: "server.probe",
+        route: Route::Rust(Handler::ServerProbe),
+        scope: ORCHESTRATION_READ,
+    },
+    Method {
+        tag: "server.getHostResources",
+        route: Route::Rust(Handler::Read(Read::HostResources)),
+        scope: ORCHESTRATION_READ,
+    },
+];
 
 /// The method and its handler when Rust answers `tag`.
 pub fn rust_method(tag: &str) -> Option<(&'static Method, Handler)> {
@@ -49,16 +59,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_server_probe_is_answered_in_rust() {
-        let (method, handler) = rust_method("server.probe").unwrap();
-        assert_eq!(handler, Handler::ServerProbe);
-        assert_eq!(method.scope, "orchestration:read");
+    fn the_probe_and_the_stateless_reads_are_answered_in_rust() {
+        for (tag, expected, scope) in [
+            ("server.probe", Handler::ServerProbe, ORCHESTRATION_READ),
+            (
+                "server.getHostResources",
+                Handler::Read(Read::HostResources),
+                ORCHESTRATION_READ,
+            ),
+        ] {
+            let (method, handler) = rust_method(tag).unwrap();
+            assert_eq!(handler, expected, "{tag}");
+            assert_eq!(method.scope, scope, "{tag}");
+        }
         for forwarded in [
             "server.getConfig",
             "orchestration.subscribeShell",
             "orchestration.dispatchCommand",
             "terminal.attach",
+            "projects.writeFile",
+            "filesystem.browse",
+            "filesystem.getMetadata",
+            "projects.readFile",
+            "projects.listEntries",
+            "projects.listIgnoredFiles",
             "projects.searchEntries",
+            "projects.searchContents",
+            "workspace.listFolders",
+            "server.getProcessResourceHistory",
             "no.such.method",
             "",
         ] {

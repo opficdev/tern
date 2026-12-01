@@ -1,0 +1,2 @@
+{"dir":"client","frame":"{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"server.getHostResources\",\"payload\":{},\"headers\":[]}"}
+{"dir":"server","frame":"{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":{\"sampledAt\":1796108615446,\"cpuUtilization\":0.09375,\"cpuCount\":8,\"availableMemoryBytes\":5343969280,\"totalMemoryBytes\":17179869184,\"diskFreeBytes\":456341639168,\"diskTotalBytes\":1000000000000}}}"}
