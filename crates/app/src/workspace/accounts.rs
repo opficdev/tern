@@ -22,6 +22,9 @@ pub(super) struct ClaudeAccounts {
     signed_in: Option<String>,
     /// Whether the watch looked yet.
     watched: bool,
+    /// The sign-in tern last tried to keep on its own, so a failure is told
+    /// once.
+    kept_tried: Option<String>,
     /// A step on its way, which the controls wait for.
     busy: bool,
     error: Option<AccountError>,
@@ -55,6 +58,7 @@ impl AccountsShown {
     pub fn offer(&self) -> Offer {
         let accounts = Accounts {
             accounts: self.accounts.clone(),
+            ..Accounts::default()
         };
         logic::offer(self.local, &accounts, self.signed_in.as_deref())
     }
@@ -110,6 +114,7 @@ impl Workspace {
                 this.claude.list = Some(list);
                 this.record_shown_limits(cx);
                 this.show_accounts(cx);
+                this.keep_claude_sign_in(cx);
             });
         })
         .detach();
@@ -150,17 +155,42 @@ impl Workspace {
     /// read before it are not taken as the new account's.
     pub(super) fn claude_signed_in(&mut self, account: Option<String>, cx: &mut Context<Self>) {
         let claude = &mut self.claude;
-        if claude.watched && claude.signed_in == account {
+        if !claude.watched || claude.signed_in != account {
+            if claude.watched {
+                claude.auto.switched(Timestamp::now());
+                claude.told_all_limited = None;
+            }
+            claude.watched = true;
+            claude.signed_in = account;
+            claude.kept_tried = None;
+            self.record_shown_limits(cx);
+            self.show_accounts(cx);
+        }
+        self.keep_claude_sign_in(cx);
+    }
+
+    /// Keeps the account the CLI is signed in to when tern does not keep it
+    /// yet, so signing in with the CLI adds it. An account the user removed
+    /// waits for the CLI to sign in to it again
+    /// ([`Accounts::should_keep`]).
+    fn keep_claude_sign_in(&mut self, cx: &mut Context<Self>) {
+        let claude = &mut self.claude;
+        if claude.busy || !claude.watched {
             return;
         }
-        if claude.watched {
-            claude.auto.switched(Timestamp::now());
-            claude.told_all_limited = None;
+        let Some(list) = claude.list.as_mut() else {
+            return;
+        };
+        let declined = list.declined.clone();
+        if list.should_keep(claude.signed_in.as_deref()) {
+            if claude.kept_tried != claude.signed_in {
+                claude.kept_tried = claude.signed_in.clone();
+                self.add_claude_account(cx);
+            }
+        } else if list.declined != declined {
+            // The CLI left the account the user removed.
+            self.account_step(|_, list| store::save(list), |_, (), _| {}, cx);
         }
-        claude.watched = true;
-        claude.signed_in = account;
-        self.record_shown_limits(cx);
-        self.show_accounts(cx);
     }
 
     /// Takes in the limits the servers show now, as when they arrive: the
@@ -300,7 +330,11 @@ impl Workspace {
     }
 
     fn remove_claude_account(&mut self, id: String, cx: &mut Context<Self>) {
-        self.account_step(move |_, list| store::remove(list, &id), |_, (), _| {}, cx);
+        self.account_step(
+            move |cli, list| store::remove(cli, list, &id),
+            |_, (), _| {},
+            cx,
+        );
     }
 
     /// Whether tern switches by itself now: the setting is on, the server

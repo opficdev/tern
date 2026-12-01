@@ -286,11 +286,13 @@ pub struct Account {
 }
 
 impl Account {
-    /// What the list calls it: the user's name for it, its email, or its id.
+    /// What the list calls it: the user's name for it, its email, its
+    /// organization, or its id.
     pub fn name(&self) -> &str {
         self.label
             .as_deref()
             .or(self.email.as_deref())
+            .or(self.organization.as_deref())
             .unwrap_or(&self.id)
     }
 
@@ -329,6 +331,10 @@ impl Account {
 pub struct Accounts {
     #[serde(default)]
     pub accounts: Vec<Account>,
+    /// An account the user removed while the CLI was signed in to it, which
+    /// tern does not keep again until the CLI signs in to it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
 }
 
 impl Accounts {
@@ -364,8 +370,26 @@ impl Accounts {
         }
     }
 
-    pub fn remove(&mut self, id: &str) {
+    /// Forgets account `id`. When the CLI is still signed in to it
+    /// (`signed_in`), tern does not keep it again on its own until the CLI
+    /// signs in to it again.
+    pub fn remove(&mut self, id: &str, signed_in: Option<&str>) {
         self.accounts.retain(|account| account.id != id);
+        if signed_in == Some(id) {
+            self.declined = Some(id.to_owned());
+        }
+    }
+
+    /// Takes in the account the CLI is signed in to now, and says whether
+    /// tern keeps it on its own: one it does not keep yet, unless the user
+    /// removed it while the CLI stayed signed in to it. Leaving that
+    /// account, by signing out or in to another, lifts it, so signing in to
+    /// it again keeps it.
+    pub fn should_keep(&mut self, signed_in: Option<&str>) -> bool {
+        if self.declined.is_some() && self.declined.as_deref() != signed_in {
+            self.declined = None;
+        }
+        signed_in.is_some_and(|id| self.get(id).is_none() && self.declined.as_deref() != Some(id))
     }
 
     /// Notes `limits` as account `id`'s. Only the windows for every model
@@ -795,14 +819,62 @@ mod tests {
         );
         accounts.rename("a-1", " ");
         assert_eq!(accounts.get("a-1").unwrap().name(), "new@example.com");
-        accounts.remove("a-1");
+        accounts.remove("a-1", None);
         assert!(accounts.accounts.is_empty());
+    }
+
+    #[test]
+    fn the_account_signed_in_is_kept_on_its_own() {
+        let mut accounts = Accounts::default();
+        assert!(!accounts.should_keep(None), "signed out");
+        assert!(accounts.should_keep(Some("a")));
+        accounts.accounts.push(account("a", &[]));
+        assert!(!accounts.should_keep(Some("a")), "kept already");
+        assert!(accounts.should_keep(Some("b")));
+    }
+
+    #[test]
+    fn an_account_removed_while_signed_in_waits_for_a_new_sign_in() {
+        let mut accounts = Accounts {
+            accounts: vec![account("a", &[]), account("b", &[])],
+            ..Accounts::default()
+        };
+        accounts.remove("a", Some("a"));
+        assert!(!accounts.should_keep(Some("a")), "still signed in to it");
+        assert!(!accounts.should_keep(Some("a")), "every look after");
+        // Signing out, then in again, keeps it.
+        assert!(!accounts.should_keep(None));
+        assert!(accounts.should_keep(Some("a")));
+
+        accounts.accounts.push(account("a", &[]));
+        accounts.remove("a", Some("a"));
+        // So does signing in to another account first.
+        assert!(!accounts.should_keep(Some("b")));
+        assert!(accounts.should_keep(Some("a")));
+
+        // An account removed while another is signed in comes back at once.
+        accounts.remove("b", Some("a"));
+        assert_eq!(accounts.declined, None);
+        assert!(accounts.should_keep(Some("b")));
+    }
+
+    #[test]
+    fn an_account_with_no_email_is_named_by_its_organization() {
+        let mut accounts = Accounts::default();
+        accounts.keep(&Identity {
+            id: "a".to_owned(),
+            email: None,
+            organization: Some("Example Inc".to_owned()),
+            oauth_account: json!({ "accountUuid": "a" }),
+        });
+        assert_eq!(accounts.get("a").unwrap().name(), "Example Inc");
     }
 
     #[test]
     fn recording_keeps_only_the_windows_for_every_model() {
         let mut accounts = Accounts {
             accounts: vec![account("a", &[])],
+            ..Accounts::default()
         };
         let limits = UsageLimits {
             checked_at: "2026-12-01T11:59:00Z".to_owned(),
@@ -937,11 +1009,13 @@ mod tests {
     fn switching_is_offered_only_for_a_server_on_this_mac() {
         let accounts = Accounts {
             accounts: vec![account("a", &[]), account("b", &[])],
+            ..Accounts::default()
         };
         assert_eq!(offer(false, &accounts, Some("a")), Offer::Remote);
         assert_eq!(offer(true, &accounts, Some("a")), Offer::Switch);
         let one = Accounts {
             accounts: vec![account("a", &[])],
+            ..Accounts::default()
         };
         assert_eq!(offer(true, &one, Some("a")), Offer::Add);
         assert_eq!(offer(true, &one, None), Offer::Switch);
@@ -952,6 +1026,7 @@ mod tests {
     fn switching_captures_the_account_signed_in_first() {
         let accounts = Accounts {
             accounts: vec![account("a", &[]), account("b", &[])],
+            ..Accounts::default()
         };
         let signed_in = |id: &str| Identity {
             id: id.to_owned(),

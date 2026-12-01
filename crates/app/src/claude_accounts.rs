@@ -339,10 +339,12 @@ pub fn switch(cli: &Cli, accounts: &mut Accounts, target: &str) -> Result<(), Ac
     save(accounts)
 }
 
-/// Forgets an account and its credential. The CLI stays signed in.
-pub fn remove(accounts: &mut Accounts, id: &str) -> Result<(), AccountError> {
+/// Forgets an account and its credential. The CLI stays signed in, and
+/// while it is signed in to this account tern does not keep it again.
+pub fn remove(cli: &Cli, accounts: &mut Accounts, id: &str) -> Result<(), AccountError> {
+    let signed_in = cli.identity().ok().flatten().map(|identity| identity.id);
     secrets().delete(id)?;
-    accounts.remove(id);
+    accounts.remove(id, signed_in.as_deref());
     save(accounts)
 }
 
