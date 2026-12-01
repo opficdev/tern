@@ -78,6 +78,7 @@ mod mini_player;
 pub mod model_picker;
 mod palette;
 mod project_search;
+mod providers;
 mod pull_requests;
 mod right_panel;
 mod scheduled;
@@ -98,6 +99,10 @@ pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
+pub use providers::{
+    ProvidersShown, ProvidersState, SetupState, provider_setup, refresh_provider,
+    remove_provider_instance, save_provider_instance,
+};
 pub use scheduled::{
     TaskChoices, call_scheduled, default_task_model, find_refs, latest_run_thread, open_thread,
     task_choices,
@@ -120,6 +125,10 @@ struct Server {
     terminals: terminals::ServerTerminals,
     /// The server's scheduled tasks.
     scheduled: ScheduledState,
+    /// Its provider instances' sign-in and install, by instance id.
+    provider_setup: std::collections::HashMap<String, SetupState>,
+    /// The instances whose setup the backend follows.
+    setup_watched: Vec<String>,
     _follow: Task<()>,
 }
 
@@ -644,6 +653,8 @@ impl Workspace {
                 device_state: DeviceServiceState::default(),
                 terminals: Default::default(),
                 scheduled: ScheduledState::Loading,
+                provider_setup: Default::default(),
+                setup_watched: Vec::new(),
                 _follow: follow,
             },
         );
@@ -714,6 +725,7 @@ impl Workspace {
                 crate::set_menus(cx);
             }
         }
+        self.show_providers(cx);
         self.sync_rewind(cx);
     }
 
@@ -734,6 +746,7 @@ impl Workspace {
             .filter(|provider| provider.supports_conversation_rollback == Some(false))
             .map(|provider| provider.instance_id.clone())
             .collect();
+        self.show_providers(cx);
         self.sync_rewind(cx);
     }
 
@@ -907,6 +920,7 @@ impl Workspace {
     /// Keeps the server's settings where the menu bar reads them.
     fn show_settings(&mut self, settings: ServerSettings, cx: &mut Context<Self>) {
         cx.set_global(ServerSettingsShown(Some(settings)));
+        self.show_providers(cx);
         crate::set_menus(cx);
     }
 

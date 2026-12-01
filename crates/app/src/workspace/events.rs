@@ -43,6 +43,10 @@ impl Workspace {
                 }
                 server.status = status;
                 self.sidebar_epoch += 1;
+                if active {
+                    // Whether a change can reach the server shows on the AI services.
+                    self.show_providers(cx);
+                }
                 cx.notify();
                 return;
             }
@@ -167,6 +171,14 @@ impl Workspace {
                 if active {
                     self.show_scheduled(cx);
                 }
+                return;
+            }
+            Event::ProviderAuth(instance, state) => {
+                self.receive_setup(from, instance, Some(state), None, cx);
+                return;
+            }
+            Event::ProviderInstall(instance, state) => {
+                self.receive_setup(from, instance, None, Some(state), cx);
                 return;
             }
             Event::ScheduledTasksUnavailable => {
@@ -334,6 +346,8 @@ impl Workspace {
             | Event::Settings(_)
             | Event::ScheduledTasks(_)
             | Event::ScheduledTasksUnavailable
+            | Event::ProviderAuth(..)
+            | Event::ProviderInstall(..)
             | Event::DeviceState(_)
             | Event::Terminal { .. }
             | Event::TerminalMetadata(_)

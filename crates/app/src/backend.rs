@@ -34,6 +34,11 @@ use tern_protocol::project::{
 };
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{SEARCH_CONTENTS, SearchContentsInput, SearchContentsResult};
+use tern_protocol::provider_setup::{
+    AUTH_CANCEL, AUTH_LOGOUT, AUTH_REMOVE_METHOD, AUTH_RESPOND, AUTH_START, AUTH_SUBSCRIBE,
+    AuthRemoveMethodInput, AuthRespondInput, AuthStartInput, AuthState, FlowInput, INSTALL_CANCEL,
+    INSTALL_REMOVE, INSTALL_START, INSTALL_SUBSCRIBE, InstallCancelInput, InstallState, SetupInput,
+};
 use tern_protocol::pull_request::{
     GIT_PREPARE_PULL_REQUEST_THREAD, GIT_RESOLVE_PULL_REQUEST, PULL_REQUESTS_CHECKS,
     PreparePullRequestThreadInput, PreparePullRequestThreadResult, PullRequestChecks,
@@ -128,6 +133,12 @@ pub enum Event {
     ResetCreditUsed(Result<ConsumeResetCreditResult, String>),
     /// The server's settings after tern changed them.
     Settings(ServerSettings),
+    /// Where a provider instance's sign-in through the server is, each
+    /// time it changes.
+    ProviderAuth(String, AuthState),
+    /// Where the server's install of a provider instance's runtime is, each
+    /// time it changes.
+    ProviderInstall(String, InstallState),
     /// The provider's guess at the next prompt for a thread, or `None` when
     /// it has none.
     PromptSuggestion(ThreadId, Option<PromptSuggestion>),
@@ -292,6 +303,10 @@ enum Request {
         oneshot::Sender<Result<McpSignInCompleteResult, String>>,
     ),
     ScheduledTask(ScheduledTaskCall, oneshot::Sender<Result<(), String>>),
+    /// Follow these provider instances' sign-in and install instead of the
+    /// ones followed so far.
+    WatchProviderSetup(Vec<String>),
+    ProviderSetup(SetupCall, oneshot::Sender<Result<(), String>>),
     FindRefs(String, oneshot::Sender<Result<ListRefsResult, String>>),
 }
 
@@ -303,6 +318,20 @@ pub enum ScheduledTaskCall {
     SetEnabled(SetScheduledTaskEnabled),
     Delete(ScheduledTaskRef),
     RunNow(ScheduledTaskRef),
+}
+
+/// A step of setting a provider up through the server. The state after it
+/// arrives as [`Event::ProviderAuth`] or [`Event::ProviderInstall`].
+#[derive(Debug)]
+pub enum SetupCall {
+    SignIn(AuthStartInput),
+    Respond(AuthRespondInput),
+    CancelSignIn(FlowInput),
+    RemoveAccount(AuthRemoveMethodInput),
+    SignOut(SetupInput),
+    Install(SetupInput),
+    CancelInstall(InstallCancelInput),
+    RemoveInstall(SetupInput),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -412,6 +441,35 @@ impl Backend {
     ) {
         let input = UpdateSettingsInput::allow_usage_access(instance, driver, saved);
         let _ = self.requests.send(Request::UpdateSettings(input));
+    }
+
+    /// Saves one provider instance's settings, whole. The settings arrive
+    /// as [`Event::Settings`], and a failure as [`Event::CommandFailed`].
+    pub fn save_provider_instance(&self, instance: &str, settings: serde_json::Value) {
+        let input = UpdateSettingsInput::upsert_instance(instance, settings);
+        let _ = self.requests.send(Request::UpdateSettings(input));
+    }
+
+    /// Forgets one provider instance's settings. The settings arrive as
+    /// [`Event::Settings`], and a failure as [`Event::CommandFailed`].
+    pub fn remove_provider_instance(&self, instance: &str) {
+        let input = UpdateSettingsInput::remove_instance(instance);
+        let _ = self.requests.send(Request::UpdateSettings(input));
+    }
+
+    /// Follows these provider instances' sign-in and install, as
+    /// [`Event::ProviderAuth`] and [`Event::ProviderInstall`], across
+    /// reconnects.
+    pub fn watch_provider_setup(&self, instances: Vec<String>) {
+        let _ = self.requests.send(Request::WatchProviderSetup(instances));
+    }
+
+    /// Takes a step of setting a provider up. The answer says whether the
+    /// server took it, or why not in its words.
+    pub fn provider_setup(&self, call: SetupCall) -> oneshot::Receiver<Result<(), String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::ProviderSetup(call, reply));
+        answer
     }
 
     /// Asks the server to read every provider's usage limits again. The end
@@ -620,6 +678,7 @@ async fn run(
     let mut open = None;
     let mut device = Watched::default();
     let mut terminals = terminals::Terminals::default();
+    let mut setup = Vec::new();
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
@@ -633,6 +692,7 @@ async fn run(
                     &mut open,
                     &mut device,
                     &mut terminals,
+                    &mut setup,
                 )
                 .await
             }
@@ -649,6 +709,8 @@ async fn run(
 
 /// Follows the shell and the open thread over one connection and returns why
 /// it ended.
+// What a session keeps across reconnects comes in one argument each.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     connection: Connection,
     endpoint: &Endpoint,
@@ -657,6 +719,7 @@ async fn session(
     open: &mut Option<ThreadId>,
     device: &mut Watched,
     terminals: &mut terminals::Terminals,
+    setup: &mut Vec<String>,
 ) -> String {
     // Each session starts from full snapshots, which replace what the UI
     // holds, so nothing has to be resumed after a reconnect.
@@ -683,6 +746,8 @@ async fn session(
     let mut _content_search: Option<AbortOnDrop> = None;
     // Dropped with the session, which ends its stream.
     let mut _suggestions = follow_suggestions(&connection, events, open.as_ref());
+    // Dropped with the session, which ends their streams.
+    let mut _setup = follow_provider_setup(&connection, events, setup);
     let mut device_states = connection
         .subscribe::<DeviceServiceState>(SUBSCRIBE_DEVICE_STATE, serde_json::json!({}))
         .ok();
@@ -786,6 +851,21 @@ async fn session(
                     terminals.close(&connection, thread, terminal);
                 }
                 Request::WatchDevice(id) => device.watch(endpoint, id, events),
+                Request::WatchProviderSetup(instances) => {
+                    if *setup != instances {
+                        // Dropping the old streams interrupts them on the server.
+                        _setup = follow_provider_setup(&connection, events, &instances);
+                        *setup = instances;
+                    }
+                }
+                Request::ProviderSetup(call, reply) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        let result = provider_setup(&connection, &events, call).await;
+                        let _ = reply.send(result);
+                    });
+                }
                 Request::DeviceInput(message) => device.send(message),
                 Request::Open(id) => {
                     // Dropping the old subscription interrupts its stream on the server.
@@ -1496,6 +1576,135 @@ fn follow_suggestions(
     })))
 }
 
+/// Forwards the sign-in and install states of `instances` until the
+/// returned tasks are dropped. A provider the server does not set up
+/// refuses its streams, which leaves it without a state.
+fn follow_provider_setup(
+    connection: &Connection,
+    events: &mpsc::UnboundedSender<Event>,
+    instances: &[String],
+) -> Vec<AbortOnDrop> {
+    let mut tasks = Vec::new();
+    for instance in instances {
+        let input = SetupInput {
+            instance_id: instance.clone(),
+        };
+        if let Ok(mut stream) = connection.subscribe::<AuthState>(AUTH_SUBSCRIBE, &input) {
+            let (events, instance) = (events.clone(), instance.clone());
+            tasks.push(AbortOnDrop(tokio::spawn(async move {
+                while let Some(Ok(state)) = stream.next().await {
+                    let _ = events.send(Event::ProviderAuth(instance.clone(), state));
+                }
+            })));
+        }
+        if let Ok(mut stream) = connection.subscribe::<InstallState>(INSTALL_SUBSCRIBE, &input) {
+            let (events, instance) = (events.clone(), instance.clone());
+            tasks.push(AbortOnDrop(tokio::spawn(async move {
+                while let Some(Ok(state)) = stream.next().await {
+                    let _ = events.send(Event::ProviderInstall(instance.clone(), state));
+                }
+            })));
+        }
+    }
+    tasks
+}
+
+/// Takes a step of setting a provider up and passes on the state the server
+/// answers with, so the card shows it before the stream does.
+async fn provider_setup(
+    connection: &Connection,
+    events: &mpsc::UnboundedSender<Event>,
+    call: SetupCall,
+) -> Result<(), String> {
+    async fn auth(
+        connection: &Connection,
+        events: &mpsc::UnboundedSender<Event>,
+        tag: &str,
+        input: serde_json::Value,
+    ) -> Result<(), String> {
+        let state = connection
+            .call::<AuthState>(tag, input)
+            .await
+            .map_err(|error| sign_in_error(&error))?;
+        let _ = events.send(Event::ProviderAuth(state.instance_id.clone(), state));
+        Ok(())
+    }
+    async fn install(
+        connection: &Connection,
+        events: &mpsc::UnboundedSender<Event>,
+        tag: &str,
+        instance: String,
+        input: serde_json::Value,
+    ) -> Result<(), String> {
+        let state = connection
+            .call::<InstallState>(tag, input)
+            .await
+            .map_err(|error| sign_in_error(&error))?;
+        let _ = events.send(Event::ProviderInstall(instance, state));
+        Ok(())
+    }
+    let value = |input: Result<serde_json::Value, serde_json::Error>| {
+        input.map_err(|error| error.to_string())
+    };
+    use serde_json::to_value;
+    match call {
+        SetupCall::SignIn(input) => {
+            auth(connection, events, AUTH_START, value(to_value(input))?).await
+        }
+        SetupCall::Respond(input) => {
+            auth(connection, events, AUTH_RESPOND, value(to_value(input))?).await
+        }
+        SetupCall::CancelSignIn(input) => {
+            auth(connection, events, AUTH_CANCEL, value(to_value(input))?).await
+        }
+        SetupCall::RemoveAccount(input) => {
+            auth(
+                connection,
+                events,
+                AUTH_REMOVE_METHOD,
+                value(to_value(input))?,
+            )
+            .await
+        }
+        SetupCall::SignOut(input) => {
+            auth(connection, events, AUTH_LOGOUT, value(to_value(input))?).await
+        }
+        SetupCall::Install(input) => {
+            let instance = input.instance_id.clone();
+            install(
+                connection,
+                events,
+                INSTALL_START,
+                instance,
+                value(to_value(input))?,
+            )
+            .await
+        }
+        SetupCall::CancelInstall(input) => {
+            let instance = input.instance_id.clone();
+            install(
+                connection,
+                events,
+                INSTALL_CANCEL,
+                instance,
+                value(to_value(input))?,
+            )
+            .await
+        }
+        SetupCall::RemoveInstall(input) => {
+            let instance = input.instance_id.clone();
+            install(
+                connection,
+                events,
+                INSTALL_REMOVE,
+                instance,
+                value(to_value(input))?,
+            )
+            .await
+        }
+    }
+}
+
 /// The next item of the config stream, or forever none when there is none.
 async fn next_config(
     config: &mut Option<Subscription<ConfigStreamEvent>>,
@@ -1641,8 +1850,9 @@ async fn next(
     }
 }
 
-/// What a failed MCP sign-in says: the server's `detail`, which is safe to
-/// show and never holds the address or a code, else the error.
+/// What a failed MCP sign-in or provider setup says: the server's `detail`,
+/// which is safe to show and never holds the address or a code, else the
+/// error.
 fn sign_in_error(error: &RpcError) -> String {
     match error {
         RpcError::Failed(value) => value
