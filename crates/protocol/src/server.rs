@@ -48,6 +48,10 @@ pub struct ServerConfig {
     pub providers: Vec<ServerProvider>,
     #[serde(default)]
     pub settings: ServerSettings,
+    /// The folder the server started in, where a terminal not tied to a
+    /// project starts, as upstream's onboarding terminal does.
+    #[serde(default)]
+    pub cwd: Option<String>,
     /// The machine the server runs on.
     #[serde(default)]
     pub environment: Option<EnvironmentDescriptor>,

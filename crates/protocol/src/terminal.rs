@@ -49,6 +49,10 @@ pub struct AttachInput {
     pub resume: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_history_bytes: Option<u64>,
+    /// Starts the shell with this provider instance's environment, such as
+    /// its config folder, as upstream's sign-in terminal does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_instance_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

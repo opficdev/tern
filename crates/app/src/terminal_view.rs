@@ -258,6 +258,7 @@ impl TerminalView {
                 rows: Some(size.rows),
                 resume: None,
                 max_history_bytes: None,
+                provider_instance_id: None,
             });
             return;
         }
