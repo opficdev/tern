@@ -11,7 +11,9 @@
 
 pub mod browse;
 mod collation;
+mod git;
 pub mod host;
+pub mod listing;
 pub mod metadata;
 pub mod node;
 pub mod read_file;
@@ -39,6 +41,8 @@ pub enum Read {
     Browse,
     Metadata,
     ReadFile,
+    ListEntries,
+    ListIgnoredFiles,
 }
 
 /// What the reads share across sockets.
@@ -175,6 +179,8 @@ pub async fn answer(
         Read::Browse => browse::answer(&reads, &payload),
         Read::Metadata => metadata::answer(&reads, &payload),
         Read::ReadFile => read_file::answer(&reads, &payload),
+        Read::ListEntries => listing::list_entries(&reads, &payload),
+        Read::ListIgnoredFiles => listing::list_ignored_files(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)

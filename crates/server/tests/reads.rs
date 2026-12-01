@@ -128,6 +128,8 @@ fn read_of(method: &str) -> Read {
         "filesystem.browse" => Read::Browse,
         "filesystem.getMetadata" => Read::Metadata,
         "projects.readFile" => Read::ReadFile,
+        "projects.listEntries" => Read::ListEntries,
+        "projects.listIgnoredFiles" => Read::ListIgnoredFiles,
         other => panic!("{other} is not a read"),
     }
 }
@@ -201,4 +203,9 @@ fn browsing_and_metadata_answer_as_upstream() {
 #[test]
 fn file_reads_answer_as_upstream() {
     check("reads-read-file.jsonl");
+}
+
+#[test]
+fn listings_answer_as_upstream() {
+    check("reads-listing.jsonl");
 }
