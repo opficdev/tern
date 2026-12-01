@@ -431,7 +431,7 @@ impl Workspace {
             self.device_state()
                 .sessions
                 .iter()
-                .find(|session| &session.thread_id == thread && session.platform == "ios")
+                .find(|session| &session.thread_id == thread && session.platform == tern_protocol::device::DevicePlatform::Ios)
         });
         let wanted = session.map(|session| session.device_id.clone());
         // A device whose tab the user closed stays closed until the thread

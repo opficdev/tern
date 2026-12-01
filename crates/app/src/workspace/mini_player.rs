@@ -423,7 +423,7 @@ impl Workspace {
         let now: std::collections::HashSet<(ThreadId, String)> = state
             .sessions
             .iter()
-            .filter(|session| session.platform == "ios")
+            .filter(|session| session.platform == tern_protocol::device::DevicePlatform::Ios)
             .map(|session| (session.thread_id.clone(), session.device_id.clone()))
             .collect();
         let opened = mini_player::opened(self.floating.sessions.get(server), &now);
