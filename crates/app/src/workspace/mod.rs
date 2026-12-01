@@ -109,7 +109,7 @@ pub use providers::{
 };
 pub use scheduled::{
     TaskChoices, call_scheduled, default_task_model, find_refs, latest_run_thread, open_thread,
-    task_choices,
+    task_choices, thread_title,
 };
 pub use status_bar::provider_icon;
 

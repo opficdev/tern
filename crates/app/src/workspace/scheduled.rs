@@ -120,6 +120,18 @@ pub fn find_refs(
     Some(backend.find_refs(cwd))
 }
 
+/// The title of `thread` on the server on screen, when the sidebar holds it.
+pub fn thread_title(thread: &ThreadId, cx: &App) -> Option<String> {
+    workspace(cx)?
+        .read(cx)
+        .shell()
+        .threads
+        .iter()
+        .find(|row| &row.id == thread)
+        .map(|row| row.title.trim().to_owned())
+        .filter(|title| !title.is_empty())
+}
+
 /// Leaves the settings for `thread`.
 pub fn open_thread(thread: ThreadId, window: &mut Window, cx: &mut App) {
     if let Some(workspace) = workspace(cx) {

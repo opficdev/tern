@@ -57,6 +57,7 @@ gpui_kit::assets::icon_assets!(
         Paperclip,
         Pencil,
         PictureInPicture2,
+        Redo2,
         Pin,
         Regex,
         RotateCcw,

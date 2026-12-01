@@ -1,5 +1,6 @@
 //! The conversation of the open thread.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -22,6 +23,7 @@ use tern_client::relocate;
 use tern_client::terminal::{CommandOutput, Pen};
 use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_client::timestamps;
+use tern_client::user_message::{self, Attribution, SteerMark};
 use tern_client::work_log::{self, Action};
 use tern_client::{Author, Locale, Thread, command};
 use tern_protocol::command::Command;
@@ -84,6 +86,14 @@ enum Row {
         time: Option<SharedString>,
         /// For a user message a schedule sent, its task.
         scheduled_task: Option<ScheduledTaskId>,
+        /// For a user message, who sent it when it was not the user.
+        attribution: Option<Attribution>,
+        /// For a message an agent sent: its thread, the title the message
+        /// carries, and whether it is on a linked server.
+        sender: Option<(ThreadId, Option<SharedString>, bool)>,
+        /// For a message that steered a running turn, its mark, unless the
+        /// steer before it already shows one.
+        steer: Option<SteerMark>,
         /// For an answer, whether it closes its response, the only answer
         /// that shows its actions and time.
         closing: bool,
@@ -300,6 +310,9 @@ pub struct ThreadView {
     clock: Option<Task<()>>,
     /// What the list measured as it drew, for the message rail.
     measures: rail::Measures,
+    /// How tall each user message's text is, unfolded, by row: a long one
+    /// folds.
+    message_heights: Rc<RefCell<HashMap<SharedString, f32>>>,
     /// The rail's tick under the pointer, whose prompt shows beside it.
     rail_hover: Option<usize>,
     /// Turn items fetched whole, and those asked for.
@@ -549,6 +562,7 @@ impl ThreadView {
             folder: None,
             clock: None,
             measures: Rc::default(),
+            message_heights: Rc::default(),
             rail_hover: None,
             fetched: HashMap::new(),
             requested: HashSet::new(),

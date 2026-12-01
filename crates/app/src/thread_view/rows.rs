@@ -1,6 +1,7 @@
 //! The conversation as rows: messages, plans, and steps of work.
 
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::tooltip::Tooltip;
 
 use tern_client::tool_output::ToolInput;
 
@@ -52,7 +53,18 @@ impl ThreadView {
         // What a folded turn changed shows after the rows of its turn that
         // stay, as it would after its last row.
         let mut folded: Option<TurnChanges> = None;
+        // The user's message before, for a run of steers that shows one mark.
+        let mut previous_message: Option<(Option<Attribution>, bool)> = None;
         for shown in shown {
+            let this_message = match &shown {
+                work_log::Row::Message(message) if message.author == Author::User => {
+                    Some((message.attribution, message.steer.is_some()))
+                }
+                _ => None,
+            };
+            let continues = this_message
+                .is_some_and(|this| user_message::continues_steer(previous_message.take(), this));
+            previous_message = this_message;
             let starts_turn = matches!(
                 &shown,
                 work_log::Row::Turn(_)
@@ -75,7 +87,11 @@ impl ThreadView {
                 &self.mcp_notices,
                 self.locale,
             );
-            rows.push(with_live_output(built, &self.live_output));
+            let mut built = with_live_output(built, &self.live_output);
+            if continues && let Row::Message { steer, .. } = &mut built {
+                *steer = None;
+            }
+            rows.push(built);
             match summary {
                 Some(turn) if fold => folded = Some(turn),
                 Some(turn) => rows.push(changes_row(turn)),
@@ -317,6 +333,7 @@ impl ThreadView {
         let images = self.sent_images.clone();
         let width = column_width(cx);
         let measures = self.measures.clone();
+        let heights = self.message_heights.clone();
         // The list asks only for rows it was told about, and `set_rows` tells it
         // in the same update that replaces `rows`. The list spans the main
         // area and each row is centered. The message rail beside the column
@@ -326,7 +343,7 @@ impl ThreadView {
             self.scroller.clone(),
             move |index, _, cx| {
                 let row = in_column(
-                    render_row(index, &rows[index], &expanded, &view, &images, cx),
+                    render_row(index, &rows[index], &expanded, &heights, &view, &images, cx),
                     width,
                 )
                 .pb(row_gap(&rows[index], rows.get(index + 1)));
@@ -547,6 +564,17 @@ pub(super) fn row(
                     .and_then(|at| timestamps::day_aware_now(at, locale))
                     .map(SharedString::from),
                 scheduled_task: message.scheduled_task.cloned(),
+                attribution: message.attribution,
+                sender: message.sender.map(|sender| {
+                    (
+                        sender.thread.clone(),
+                        sender
+                            .title
+                            .map(|title| SharedString::from(title.to_owned())),
+                        sender.linked,
+                    )
+                }),
+                steer: message.steer,
                 closing: closing.contains(message.id),
             }
         }
@@ -694,6 +722,7 @@ pub(super) fn render_row(
     index: usize,
     row: &Row,
     expanded: &HashSet<SharedString>,
+    heights: &Rc<RefCell<HashMap<SharedString, f32>>>,
     view: &WeakEntity<ThreadView>,
     images: &attach::SentImages,
     cx: &App,
@@ -711,6 +740,9 @@ pub(super) fn render_row(
             rewind,
             time,
             scheduled_task,
+            attribution,
+            sender,
+            steer,
             closing,
         } => {
             let message = Message::new().id(id.clone());
@@ -759,40 +791,80 @@ pub(super) fn render_row(
                             });
                         })
                     });
-                    // A schedule's prompt is a long runbook sent again and
-                    // again, so it folds under the task's name, as upstream
-                    // folds an automation's message.
-                    let folded = scheduled_task.as_ref().map(|task| {
-                        let open = expanded.contains(id);
-                        let summary = crate::scheduled_tasks::task_title(task, cx)
-                            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_owned());
+                    let t = t(cx);
+                    // Messages from another agent and a schedule's prompts
+                    // fold to one line, as upstream's
+                    // `FoldedMessageHeader`, so the user's own messages
+                    // stay easy to find.
+                    let fold = match (attribution, scheduled_task) {
+                        (_, Some(_)) | (Some(Attribution::Automation), _) => Some(Fold::Automation),
+                        (Some(Attribution::Agent), _) => Some(Fold::Agent),
+                        _ => None,
+                    };
+                    let open = expanded.contains(id);
+                    let header = fold.map(|fold| {
+                        let sender_title = sender.as_ref().and_then(|(thread, title, linked)| {
+                            title.clone().or_else(|| {
+                                (!linked)
+                                    .then(|| crate::workspace::thread_title(thread, cx))
+                                    .flatten()
+                                    .map(SharedString::from)
+                            })
+                        });
+                        let (icon, label, fit) = match fold {
+                            Fold::Agent => (
+                                Lucide::MessagesSquare,
+                                sender_title
+                                    .clone()
+                                    .unwrap_or_else(|| SharedString::from(t.agent_sender)),
+                                sender_title.is_none(),
+                            ),
+                            Fold::Automation => (
+                                Lucide::CalendarClock,
+                                SharedString::from(t.scheduled.message_label),
+                                true,
+                            ),
+                        };
+                        let summary: SharedString = match (fold, scheduled_task) {
+                            (Fold::Automation, Some(task)) => {
+                                crate::scheduled_tasks::task_title(task, cx)
+                                    .unwrap_or_else(|| user_message::fold_summary(text).to_owned())
+                                    .into()
+                            }
+                            _ => user_message::fold_summary(text).to_owned().into(),
+                        };
                         let (view, toggle) = (view.clone(), id.clone());
                         h_flex()
                             .id(SharedString::from(format!("fold-{id}")))
                             .w_full()
+                            .min_w_0()
                             .gap_1p5()
-                            .text_xs()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(look::RADIUS_2XL))
                             .cursor_pointer()
                             .child(
-                                Icon::new(Lucide::CalendarClock)
-                                    .size_3p5()
+                                Icon::new(icon)
+                                    .size_4()
+                                    .flex_none()
                                     .text_color(theme.muted_foreground),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_medium()
+                                    .when(!fit, |this| this.max_w(relative(0.5)).truncate())
                                     .text_color(theme.muted_foreground)
-                                    .child(t(cx).scheduled.message_label),
+                                    .child(label),
                             )
                             .child(div().min_w_0().flex_1().truncate().child(summary))
                             .child(
                                 Icon::new(if open {
-                                    Lucide::ChevronDown
+                                    Lucide::ChevronUp
                                 } else {
-                                    Lucide::ChevronRight
+                                    Lucide::ChevronDown
                                 })
                                 .size_3p5()
+                                .flex_none()
                                 .text_color(theme.muted_foreground),
                             )
                             .on_click(move |_, _, cx| {
@@ -803,41 +875,200 @@ pub(super) fn render_row(
                                 });
                             })
                     });
-                    let show_text = folded.is_none() || expanded.contains(id);
-                    let open_task = folded.is_some().then(|| {
-                        Button::new(SharedString::from(format!("open-task-{id}")))
-                            .ghost()
-                            .xsmall()
-                            .label(t(cx).scheduled.open_task)
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
+                    let show_text = (fold.is_none() || open) && !text.is_empty();
+                    // What opens the thread or the task the message came from,
+                    // as upstream's muted `InlineButton`.
+                    let link = |label: &'static str| {
+                        div()
+                            .id(SharedString::from(format!("source-{id}")))
+                            .text_color(theme.muted_foreground)
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .child(label)
+                    };
+                    let source = match fold {
+                        Some(Fold::Automation) => Some(
+                            link(t.scheduled.open_task)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
+                                })
+                                .into_any_element(),
+                        ),
+                        Some(Fold::Agent) => sender
+                            .as_ref()
+                            .filter(|(thread, _, linked)| {
+                                !linked && crate::workspace::thread_title(thread, cx).is_some()
                             })
+                            .map(|(thread, _, _)| {
+                                let thread = thread.clone();
+                                link(t.open_sender_thread)
+                                    .on_click(move |_, window, cx| {
+                                        crate::workspace::open_thread(thread.clone(), window, cx)
+                                    })
+                                    .into_any_element()
+                            }),
+                        None => None,
+                    };
+                    // A long message of the user's folds past upstream's
+                    // `max-h-44`, its foot fading out, once it measures
+                    // twice that, as `CollapsibleUserMessageBody`.
+                    let rem = f32::from(crate::prefs::get(cx).text_size.get());
+                    let full_key = SharedString::from(format!("full-{id}"));
+                    let foldable = fold.is_none()
+                        && heights
+                            .borrow()
+                            .get(id)
+                            .is_some_and(|height| user_message::tall_enough_to_fold(*height, rem));
+                    let collapsed = foldable && !expanded.contains(&full_key);
+                    let body = show_text.then(|| {
+                        let measure = {
+                            let (heights, key, view) = (heights.clone(), id.clone(), view.clone());
+                            canvas(
+                                move |bounds, _, cx| {
+                                    let height = f32::from(bounds.size.height);
+                                    let before = heights.borrow_mut().insert(key.clone(), height);
+                                    let folds = |height: Option<f32>| {
+                                        height.is_some_and(|height| {
+                                            user_message::tall_enough_to_fold(height, rem)
+                                        })
+                                    };
+                                    // Folding changes the row's height, so the list
+                                    // measures it again.
+                                    if folds(before) != folds(Some(height)) {
+                                        let view = view.clone();
+                                        cx.defer(move |cx| {
+                                            let _ = view.update(cx, |view, cx| {
+                                                view.scroller.update(cx, |scroller, cx| {
+                                                    scroller.remeasure_items(index..index + 1, cx)
+                                                });
+                                                cx.notify();
+                                            });
+                                        });
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                        };
+                        let surface = look::message_surface(cx);
+                        div()
+                            .id(SharedString::from(format!("body-{id}")))
+                            .relative()
+                            .when(fold.is_some(), |this| {
+                                this.px_3()
+                                    .pb_3()
+                                    .max_h(px(FOLDED_BODY_MAX_HEIGHT))
+                                    .overflow_y_scroll()
+                            })
+                            .when(collapsed, |this| {
+                                this.max_h(rems(user_message::FOLDED_HEIGHT_REMS))
+                                    .overflow_hidden()
+                            })
+                            .child(
+                                div()
+                                    .relative()
+                                    .whitespace_normal()
+                                    .child(user_text(text, cx))
+                                    .when(fold.is_none(), |this| this.child(measure)),
+                            )
+                            .when(collapsed, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .bottom_0()
+                                        .left_0()
+                                        .right_0()
+                                        .h(rems(user_message::FOLD_FADE_REMS))
+                                        .bg(linear_gradient(
+                                            180.,
+                                            linear_color_stop(surface.opacity(0.), 0.),
+                                            linear_color_stop(surface, 1.),
+                                        )),
+                                )
+                            })
+                    });
+                    let show_more = foldable.then(|| {
+                        let (view, toggle) = (view.clone(), full_key.clone());
+                        h_flex().justify_end().mt_1p5().child(
+                            Button::new(SharedString::from(format!("show-more-{id}")))
+                                .ghost()
+                                .xsmall()
+                                .text_color(theme.muted_foreground)
+                                .label(if collapsed {
+                                    t.show_full_message
+                                } else {
+                                    t.show_less
+                                })
+                                .on_click(move |_, _, cx| {
+                                    let toggle = toggle.clone();
+                                    // The view outlives its list, so the update only fails while it closes.
+                                    let _ = view.update(cx, |view, cx| {
+                                        view.toggle_step(toggle, Need::Nothing, index, cx)
+                                    });
+                                }),
+                        )
+                    });
+                    // The mark over a steer, as upstream's
+                    // `UserMessageIntentMarker`.
+                    let steer_mark = steer.map(|mark| {
+                        let tooltip: SharedString = if mark.unread {
+                            t.steer_unread_tooltip
+                        } else if mark.promoted {
+                            t.steer_promoted_tooltip
+                        } else {
+                            t.steer_tooltip
+                        }
+                        .into();
+                        h_flex()
+                            .id(SharedString::from(format!("steer-{id}")))
+                            .mr_1()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(Icon::new(Lucide::Redo2).size_3())
+                            .child(if mark.unread {
+                                t.steer_unread
+                            } else {
+                                t.steer_mark
+                            })
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                    });
+                    let server_mark = (*attribution == Some(Attribution::Server)).then(|| {
+                        div()
+                            .mr_1()
+                            .text_size(px(11.))
+                            .text_color(theme.muted_foreground.opacity(0.7))
+                            .child(t.sent_by_server)
                     });
                     // Images sit above the bubble as their own shape, and
                     // images alone need no bubble, as upstream shows them.
-                    let has_bubble = folded.is_some()
-                        || (show_text && !text.is_empty())
-                        || attachments.is_some()
-                        || sent.is_empty();
+                    let has_bubble =
+                        fold.is_some() || show_text || attachments.is_some() || sent.is_empty();
                     let shown_images = (!sent.is_empty())
                         .then(|| attach::sent_images(id, sent, images, has_bubble, view, cx));
                     let bubble = v_flex()
-                        .when(folded.is_some(), |this| this.w(relative(0.8)))
+                        .when(fold.is_some() && open, |this| this.w(relative(0.8)))
                         .max_w(relative(0.8))
+                        .min_w_0()
                         .gap_1()
-                        .p_3()
+                        .when(fold.is_none(), |this| this.p_3())
                         .rounded(px(look::RADIUS_2XL))
                         .bg(look::message_surface(cx))
                         .text_sm()
                         .line_height(relative(1.625))
-                        .children(folded)
-                        .when(show_text && !text.is_empty(), |this| {
-                            this.child(div().whitespace_normal().child(user_text(text, cx)))
-                        })
+                        .children(header)
+                        .children(body)
+                        .children(show_more)
                         .when_some(attachments.clone(), |this, attachments| {
                             this.child(
                                 h_flex()
                                     .gap_1()
+                                    .when(fold.is_some(), |this| this.px_3().pb_3())
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
                                     .child(Icon::new(Lucide::Paperclip).size_3())
@@ -848,19 +1079,24 @@ pub(super) fn render_row(
                         .w_full()
                         .items_end()
                         .gap_1()
+                        .children(server_mark)
+                        .children(steer_mark)
                         .children(shown_images)
                         .when(has_bubble, |this| this.child(bubble))
                         // Upstream's order: the time, then the buttons close
-                        // together (`gap-0.5`).
-                        .child(
-                            h_flex().text_xs().child(
-                                actions
-                                    .gap_2()
-                                    .children(open_task)
-                                    .children(time)
-                                    .child(h_flex().gap_0p5().children(rewind).children(copy)),
-                            ),
-                        )
+                        // together (`gap-0.5`). A folded message shows them
+                        // only while open.
+                        .when(fold.is_none() || open, |this| {
+                            this.child(
+                                h_flex().text_xs().child(
+                                    actions
+                                        .gap_2()
+                                        .children(source)
+                                        .children(time)
+                                        .child(h_flex().gap_0p5().children(rewind).children(copy)),
+                                ),
+                            )
+                        })
                         .into_any_element()
                 }
                 Author::Assistant => {
@@ -1694,6 +1930,19 @@ fn stream_fade(streaming: bool) -> base::text::TextViewMotion {
         .with_stream_fade_stagger(std::time::Duration::from_millis(10))
         .with_stream_fade_easing(base::Easing::EaseOut)
 }
+
+/// What folds a message to one line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    /// An agent in another thread sent it.
+    Agent,
+    /// A scheduled task sent it.
+    Automation,
+}
+
+/// How tall an opened folded message's text gets before it scrolls,
+/// upstream's `max-h-96`.
+const FOLDED_BODY_MAX_HEIGHT: f32 = 384.;
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
 /// output that every finished command shows in place of its own, to check how
