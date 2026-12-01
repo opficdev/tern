@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use tern_core::cli::{CheckError, error_text, is_executable};
 use crate::{self as docker, ComposeAction, Container, ContainerAction, Project, Version};
+use tern_core::cli::{CheckError, error_text, is_executable};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;

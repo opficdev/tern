@@ -327,7 +327,7 @@ impl Workspace {
             (
                 ToolTab::Docker,
                 gpui_kit::assets::IconName::Container.into(),
-                t.docker,
+                tern_docker_view::text::t(cx).docker,
             ),
         ]
         .into_iter()
@@ -408,7 +408,7 @@ impl Workspace {
             ),
             PanelTab::Tool(ToolTab::Docker) => (
                 Icon::new(gpui_kit::assets::IconName::Container),
-                t(cx).docker.into(),
+                tern_docker_view::text::t(cx).docker.into(),
             ),
             PanelTab::Tool(ToolTab::Search) => (IconName::Search.into(), t(cx).search.into()),
             PanelTab::Tool(ToolTab::SourceControl) => (

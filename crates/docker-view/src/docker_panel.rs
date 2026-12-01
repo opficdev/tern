@@ -25,7 +25,7 @@ use tern_core::tone::Tone;
 use tern_docker::cli::{Docker, Event, Status as CliStatus, Target};
 
 use crate::prefs;
-use tern_ui::l10n::{Strings, t};
+use crate::text::{Text, t};
 use tern_ui::look::{self, Spinner};
 
 /// Where Docker's own page says how to install Docker Desktop on a Mac.
@@ -643,7 +643,7 @@ impl DockerPanel {
             )
             .child(actions)
             .context_menu(move |menu, _, cx| {
-                let t = tern_ui::l10n::t(cx);
+                let t = crate::text::t(cx);
                 let copy = |text: String| {
                     move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
@@ -807,7 +807,7 @@ pub fn choose_cli(cx: &mut App) {
 }
 
 /// A state as the tab names it.
-pub fn status_label(status: Status, t: &Strings) -> String {
+pub fn status_label(status: Status, t: &Text) -> String {
     match status {
         Status::Running => t.docker_running.into(),
         Status::Starting => t.docker_starting.into(),

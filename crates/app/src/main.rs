@@ -237,7 +237,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(git_text(cx).changes, ToggleChanges),
             MenuItem::action(git_text(cx).pull_request, TogglePullRequest),
             MenuItem::action(git_text(cx).source_control, ToggleSourceControl),
-            MenuItem::action(t.docker, ToggleDocker),
+            MenuItem::action(tern_docker_view::text::t(cx).docker, ToggleDocker),
             MenuItem::action(tern_devices_view::text::t(cx).devices.menu, ToggleDevices),
             MenuItem::action(tern_terminal_view::text::t(cx).terminal, ToggleTerminal),
             MenuItem::Action {

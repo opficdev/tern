@@ -18,6 +18,7 @@ jiff.workspace = true
 tern-command-output = { workspace = true, features = ["view"] }
 tern-core.workspace = true
 tern-docker.workspace = true
+tern-text.workspace = true
 tern-ui.workspace = true
 
 [lints]

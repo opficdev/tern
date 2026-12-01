@@ -96,7 +96,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             t.menu_view,
             Box::new(ToggleSourceControl),
         ),
-        command(t.toggle_docker, t.menu_view, Box::new(ToggleDocker)),
+        command(
+            tern_docker_view::text::t(cx).toggle_docker,
+            t.menu_view,
+            Box::new(ToggleDocker),
+        ),
         command(
             tern_devices_view::text::t(cx).devices.toggle,
             t.menu_view,

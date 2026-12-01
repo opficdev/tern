@@ -4,3 +4,4 @@
 
 pub mod docker_panel;
 pub mod prefs;
+pub mod text;

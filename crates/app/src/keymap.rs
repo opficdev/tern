@@ -411,8 +411,9 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         ToggleSourceControl,
         |locale l| tern_git_view::text::text(l).toggle_source_control
     ),
-    shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
-        .toggle_docker),
+    shortcut!(View, "docker.toggle", None, None, ToggleDocker, |locale l| {
+        tern_docker_view::text::text(l).toggle_docker
+    }),
     shortcut!(View, "devices.toggle", None, None, ToggleDevices, |locale l| {
         tern_devices_view::text::text(l).devices.toggle
     }),

@@ -7226,6 +7226,7 @@ dependencies = [
  "tern-command-output",
  "tern-core",
  "tern-docker",
+ "tern-text",
  "tern-ui",
 ]
 
@@ -7393,7 +7394,6 @@ dependencies = [
  "objc2-core-foundation",
  "serde_json",
  "tern-core",
- "tern-docker",
  "tern-text",
 ]
 
