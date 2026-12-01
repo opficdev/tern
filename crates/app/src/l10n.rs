@@ -2706,7 +2706,7 @@ pub static KO: Strings = Strings {
         }
         None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
     },
-    decline_and_redirect: "메시지를 보내면 거절하고 방향을 바꿔요",
+    decline_and_redirect: "메시지를 보내면 승인을 거절하고 방향을 바꿔요",
     send_alternate: "반대로 보내기",
     send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
     edit: "편집",
