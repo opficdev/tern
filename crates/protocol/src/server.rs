@@ -143,6 +143,10 @@ pub struct ServerProvider {
     pub status: ProviderStatus,
     #[serde(default)]
     pub auth: Option<ProviderAuth>,
+    /// Why the provider is not ready, in the server's words, such as how to
+    /// sign in again.
+    #[serde(default)]
+    pub message: Option<String>,
     /// `Some("unavailable")` when the provider cannot run here at all.
     #[serde(default)]
     pub availability: Option<String>,

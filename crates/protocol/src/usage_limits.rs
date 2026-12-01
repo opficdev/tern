@@ -123,6 +123,9 @@ pub(crate) fn lenient<'de, D: Deserializer<'de>>(
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshProvidersInput {
+    /// Checks only this provider instance. All of them when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
     /// Reads the limits again without a full check of each provider.
     pub limits_only: bool,
     /// Replies with no providers: they arrive on the config stream.
@@ -132,7 +135,18 @@ pub struct RefreshProvidersInput {
 impl RefreshProvidersInput {
     pub fn limits() -> Self {
         Self {
+            instance_id: None,
             limits_only: true,
+            omit_providers: true,
+        }
+    }
+
+    /// A full check of one provider instance, or of all of them, such as
+    /// whether it is signed in. The result arrives on the config stream.
+    pub fn status(instance_id: Option<String>) -> Self {
+        Self {
+            instance_id,
+            limits_only: false,
             omit_providers: true,
         }
     }
