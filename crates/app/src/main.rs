@@ -14,7 +14,6 @@ mod saved;
 mod scheduled_tasks;
 mod search_panel;
 mod settings_page;
-mod terminal_view;
 mod thread_view;
 #[cfg(target_os = "macos")]
 mod user_notifications;
@@ -26,6 +25,7 @@ use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
 use tern_git_view::text::t as git_text;
+use tern_terminal_view::ToggleTerminal;
 use tern_ui::l10n;
 use tern_ui::text;
 
@@ -77,17 +77,6 @@ gpui_kit::actions!(
         ToggleDevices,
         /// Shows the stashes of the thread's folder beside it, or hides them.
         ToggleSourceControl,
-        /// Shows the terminals of the thread on screen under the
-        /// conversation, starting one if it has none, or puts them away.
-        ToggleTerminal,
-        /// Starts another terminal in the thread on screen.
-        NewTerminal,
-        /// Ends the terminal on screen.
-        CloseTerminal,
-        /// Shows the thread's next terminal.
-        NextTerminal,
-        /// Shows the thread's previous terminal.
-        PreviousTerminal,
         /// Asks for a message, then stashes the thread's working changes.
         StashChanges,
         /// Checks a pull request out and opens a new thread on it.
@@ -415,7 +404,7 @@ fn main() {
             });
             cx.on_action(|_: &NewScheduledTask, cx| cx.defer(|cx| open_scheduled_tasks(true, cx)));
             prefs::install(prefs::load(), cx);
-            terminal_view::init(cx);
+            tern_terminal_view::terminal_view::init(cx);
             thread_view::init(cx);
             workspace::model_picker::init(cx);
             keymap::apply(cx);

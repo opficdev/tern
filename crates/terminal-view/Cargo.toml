@@ -1,0 +1,23 @@
+[package]
+name = "tern-terminal-view"
+description = "Terminal views: a terminal's screen and the drawer the thread's terminals sit in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "terminal"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+tern-backend.workspace = true
+tern-protocol.workspace = true
+tern-terminal.workspace = true
+tern-ui.workspace = true
+
+[lints]
+workspace = true

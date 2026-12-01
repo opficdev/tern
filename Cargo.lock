@@ -7104,6 +7104,7 @@ dependencies = [
  "tern-protocol",
  "tern-providers",
  "tern-terminal",
+ "tern-terminal-view",
  "tern-text",
  "tern-ui",
  "tokio",
@@ -7293,6 +7294,17 @@ dependencies = [
  "tern-core",
  "tern-protocol",
  "tokio",
+]
+
+[[package]]
+name = "tern-terminal-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "tern-backend",
+ "tern-protocol",
+ "tern-terminal",
+ "tern-ui",
 ]
 
 [[package]]

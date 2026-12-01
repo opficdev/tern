@@ -57,13 +57,16 @@ use crate::{
     ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
     UsePreviousWorktree,
 };
-use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
 use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_git_view::changes_panel::{ChangesEvent, ChangesPanel};
 use tern_git_view::text::t as git_text;
+use tern_terminal_view::drawer::{DrawerHeight, TerminalResize};
+use tern_terminal_view::{
+    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
+};
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
@@ -250,7 +253,7 @@ pub struct Workspace {
     /// The files open in the panel, by the path the server read them at.
     files: std::collections::HashMap<String, FilePanel>,
     /// The terminal drawer's height.
-    terminal_height: terminals::DrawerHeight,
+    terminal_height: DrawerHeight,
     /// Set when the terminal on screen ended, so the next frame gives focus
     /// to the tab beside it or the conversation.
     refocus_after_terminal: bool,
@@ -1283,15 +1286,13 @@ impl Render for Workspace {
                             }),
                         )
                         .on_drag_move(cx.listener(
-                            |this, event: &DragMoveEvent<terminals::TerminalResize>, window, cx| {
+                            |this, event: &DragMoveEvent<TerminalResize>, window, cx| {
                                 this.drag_terminal_edge(event.event.position.y, window, cx)
                             },
                         ))
-                        .on_drop(
-                            cx.listener(|this, _: &terminals::TerminalResize, window, cx| {
-                                this.end_terminal_drag(window, cx)
-                            }),
-                        )
+                        .on_drop(cx.listener(|this, _: &TerminalResize, window, cx| {
+                            this.end_terminal_drag(window, cx)
+                        }))
                         .on_drag_move(cx.listener(
                             |this, event: &DragMoveEvent<sidebar::SidebarResize>, window, cx| {
                                 this.drag_sidebar_edge(event.event.position.x, window, cx)

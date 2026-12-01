@@ -13,6 +13,9 @@ use tern_core::keymap::{self, Command, Overrides};
 
 use crate::prefs;
 use crate::*;
+use tern_terminal_view::{
+    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
+};
 use tern_text::Locale;
 use tern_ui::l10n::Strings;
 
@@ -510,7 +513,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Terminal,
         "terminal.new",
         Some("cmd-t"),
-        Some(terminal_view::CONTEXT),
+        Some(tern_terminal_view::CONTEXT),
         NewTerminal,
         |t| t.new_terminal
     ),
@@ -518,7 +521,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Terminal,
         "terminal.close",
         Some("cmd-w"),
-        Some(terminal_view::CONTEXT),
+        Some(tern_terminal_view::CONTEXT),
         CloseTerminal,
         |t| t.close_terminal
     ),
@@ -526,7 +529,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Terminal,
         "terminal.next",
         Some("ctrl-tab"),
-        Some(terminal_view::CONTEXT),
+        Some(tern_terminal_view::CONTEXT),
         NextTerminal,
         |t| t.next_terminal
     ),
@@ -534,7 +537,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Terminal,
         "terminal.previous",
         Some("ctrl-shift-tab"),
-        Some(terminal_view::CONTEXT),
+        Some(tern_terminal_view::CONTEXT),
         PreviousTerminal,
         |t| t.previous_terminal
     ),

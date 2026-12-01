@@ -12,16 +12,8 @@ use tern_terminal::{Label, Sessions, Toggled};
 
 use super::right_panel::NoDragImage;
 use super::*;
-use crate::terminal_view::{TerminalEvent, TerminalView};
-
-/// What a drag on the drawer's top edge carries.
-pub(super) struct TerminalResize;
-
-/// The drawer's height until the user drags it.
-const DEFAULT_HEIGHT: f32 = 300.;
-const MIN_HEIGHT: f32 = 120.;
-/// The least room the conversation keeps above the drawer.
-const MIN_CONVERSATION: f32 = 200.;
+use tern_terminal_view::drawer::{self, TerminalResize};
+use tern_terminal_view::{TerminalEvent, TerminalView};
 
 /// A server's terminals: which each thread has, and the views of those
 /// shown so far.
@@ -29,25 +21,6 @@ const MIN_CONVERSATION: f32 = 200.;
 pub(super) struct ServerTerminals {
     sessions: Sessions,
     views: HashMap<(ThreadId, String), (Entity<TerminalView>, Subscription)>,
-}
-
-/// The drawer's height, kept while tern runs.
-pub(super) struct DrawerHeight {
-    height: f32,
-    dragged: Option<f32>,
-    /// Where the drawer's bottom edge was last drawn, which a drag on its
-    /// top edge measures from.
-    bottom: std::rc::Rc<std::cell::Cell<Pixels>>,
-}
-
-impl Default for DrawerHeight {
-    fn default() -> Self {
-        Self {
-            height: DEFAULT_HEIGHT,
-            dragged: None,
-            bottom: Default::default(),
-        }
-    }
 }
 
 impl Workspace {
@@ -280,18 +253,13 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let bottom = self.terminal_height.bottom.get();
-        let max = (f32::from(window.bounds().size.height) - MIN_CONVERSATION).max(MIN_HEIGHT);
-        let height = f32::from(bottom - y);
-        self.terminal_height.dragged = Some(height.clamp(MIN_HEIGHT, max));
+        self.terminal_height.drag_to(y, window);
         cx.notify();
     }
 
     pub(super) fn end_terminal_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.drag_terminal_edge(window.mouse_position().y, window, cx);
-        if let Some(height) = self.terminal_height.dragged.take() {
-            self.terminal_height.height = height;
-        }
+        self.terminal_height.end_drag(window);
+        cx.notify();
     }
 
     /// The drawer of the selected thread, while it is open.
@@ -372,10 +340,7 @@ impl Workspace {
             )
             .into_any_element();
         let strip = look::tab_strip("terminal-tabs", strip_tabs, Some(buttons), cx);
-        let height = self
-            .terminal_height
-            .dragged
-            .unwrap_or(self.terminal_height.height);
+        let height = self.terminal_height.height();
         let theme = cx.theme();
         Some(
             v_flex()
@@ -385,22 +350,16 @@ impl Workspace {
                 .border_t_1()
                 .border_color(theme.border)
                 .bg(theme.background)
-                .child({
-                    let bottom = self.terminal_height.bottom.clone();
-                    canvas(move |area, _, _| bottom.set(area.bottom()), |_, _, _, _| {})
-                        .absolute()
-                        .size_full()
-                })
+                .child(self.terminal_height.track_bottom())
                 .child(strip)
                 .child(div().flex_1().min_h_0().child(view))
                 .child(
                     // The drawer's top edge, dragged to resize it.
-                    resize_edge(self.terminal_height.dragged.is_some(), cx)
+                    drawer::resize_edge(self.terminal_height.is_dragging(), cx)
                         .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| NoDragImage))
                         .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                             if event.click_count() == 2 {
-                                this.terminal_height.height = DEFAULT_HEIGHT;
-                                this.terminal_height.dragged = None;
+                                this.terminal_height.reset();
                                 cx.notify();
                             }
                         })),
@@ -408,32 +367,6 @@ impl Workspace {
                 .into_any_element(),
         )
     }
-}
-
-/// The drawer's top edge: a thin line that shows while it is hovered or
-/// dragged.
-fn resize_edge(dragging: bool, cx: &App) -> Stateful<Div> {
-    let id = "terminal-edge";
-    let line = cx.theme().primary.opacity(0.6);
-    div()
-        .id(id)
-        .group(id)
-        .absolute()
-        .left_0()
-        .top(px(-3.))
-        .h(px(6.))
-        .w_full()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .cursor_row_resize()
-        .child(
-            div()
-                .h(px(2.))
-                .w_full()
-                .when(dragging, |this| this.bg(line))
-                .group_hover(id, |this| this.bg(line)),
-        )
 }
 
 impl ServerTerminals {

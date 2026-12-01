@@ -32,6 +32,7 @@ tern-git-view = { path = "crates/git-view" }
 tern-protocol = { path = "crates/protocol" }
 tern-providers = { path = "crates/providers" }
 tern-terminal = { path = "crates/terminal" }
+tern-terminal-view = { path = "crates/terminal-view" }
 tern-text = { path = "crates/text" }
 tern-ui = { path = "crates/ui" }
 thiserror = "2"
