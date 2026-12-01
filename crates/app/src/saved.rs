@@ -59,14 +59,18 @@ mod keychain {
     }
 
     impl Keychain {
-        pub fn new() -> Self {
-            // Debug builds can keep their tokens apart from the installed app's.
+        /// The items of `kind`, a suffix of tern's service: none for session
+        /// tokens.
+        pub fn new(kind: &str) -> Self {
+            // Debug builds can keep their items apart from the installed app's.
             #[cfg(debug_assertions)]
             if let Ok(service) = std::env::var("TERN_KEYCHAIN_SERVICE") {
-                return Self { service };
+                return Self {
+                    service: format!("{service}{kind}"),
+                };
             }
             Self {
-                service: "tern".to_owned(),
+                service: format!("tern{kind}"),
             }
         }
     }
@@ -110,47 +114,48 @@ mod token_file {
 
     use super::{StoreError, TokenStore, dir, write_private};
 
-    pub struct TokenFile;
+    /// The file, by its name in tern's folder.
+    pub struct TokenFile(pub &'static str);
 
     fn refused(error: impl ToString) -> StoreError {
         StoreError(error.to_string())
     }
 
-    fn read() -> Result<Map<String, Value>, StoreError> {
+    fn read(name: &str) -> Result<Map<String, Value>, StoreError> {
         let Some(dir) = dir() else {
             return Ok(Map::new());
         };
-        match fs::read_to_string(dir.join("tokens.json")) {
+        match fs::read_to_string(dir.join(name)) {
             Ok(text) => serde_json::from_str(&text).map_err(refused),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
             Err(error) => Err(refused(error)),
         }
     }
 
-    fn write(tokens: &Map<String, Value>) -> Result<(), StoreError> {
+    fn write(name: &str, tokens: &Map<String, Value>) -> Result<(), StoreError> {
         let dir = dir().ok_or_else(|| StoreError("HOME is not set".to_owned()))?;
         let text = serde_json::to_string(tokens).map_err(refused)?;
-        write_private(&dir.join("tokens.json"), &text).map_err(refused)
+        write_private(&dir.join(name), &text).map_err(refused)
     }
 
     impl TokenStore for TokenFile {
         fn get(&self, origin: &str) -> Result<Option<String>, StoreError> {
-            Ok(read()?
+            Ok(read(self.0)?
                 .get(origin)
                 .and_then(Value::as_str)
                 .map(str::to_owned))
         }
 
         fn set(&self, origin: &str, token: &str) -> Result<(), StoreError> {
-            let mut tokens = read()?;
+            let mut tokens = read(self.0)?;
             tokens.insert(origin.to_owned(), Value::from(token));
-            write(&tokens)
+            write(self.0, &tokens)
         }
 
         fn delete(&self, origin: &str) -> Result<(), StoreError> {
-            let mut tokens = read()?;
+            let mut tokens = read(self.0)?;
             if tokens.remove(origin).is_some() {
-                write(&tokens)?;
+                write(self.0, &tokens)?;
             }
             Ok(())
         }
@@ -160,20 +165,28 @@ mod token_file {
 /// Where tokens are kept: the login Keychain, or with `TERN_KEYCHAIN=off` the
 /// token file, so a test run with a scratch `HOME` neither reads the user's
 /// tokens nor makes macOS ask for the Keychain.
-#[cfg(target_os = "macos")]
 fn store() -> Box<dyn TokenStore> {
+    secrets("", "tokens.json")
+}
+
+/// Where secrets of one kind are kept: the login Keychain under tern's
+/// service with `kind` after it, or with `TERN_KEYCHAIN=off` the file named
+/// `file` in tern's folder.
+#[cfg(target_os = "macos")]
+pub fn secrets(kind: &str, file: &'static str) -> Box<dyn TokenStore> {
     if std::env::var("TERN_KEYCHAIN").is_ok_and(|value| value == "off") {
-        return Box::new(token_file::TokenFile);
+        return Box::new(token_file::TokenFile(file));
     }
-    Box::new(keychain::Keychain::new())
+    Box::new(keychain::Keychain::new(kind))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn store() -> Box<dyn TokenStore> {
-    Box::new(token_file::TokenFile)
+pub fn secrets(_kind: &str, file: &'static str) -> Box<dyn TokenStore> {
+    Box::new(token_file::TokenFile(file))
 }
 
-fn dir() -> Option<PathBuf> {
+/// tern's folder in Application Support.
+pub fn dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/tern"))
 }
@@ -183,7 +196,7 @@ fn path() -> Option<PathBuf> {
 }
 
 /// Writes `text` to `path`, readable only by the user.
-fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
