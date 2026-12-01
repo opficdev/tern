@@ -7084,13 +7084,11 @@ dependencies = [
 name = "tern"
 version = "0.0.0"
 dependencies = [
- "block2 0.6.2",
  "gpui-kit",
  "image",
  "jiff",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
- "objc2-user-notifications",
  "serde_json",
  "tern-backend",
  "tern-command-output",
@@ -7103,6 +7101,8 @@ dependencies = [
  "tern-docker-view",
  "tern-git",
  "tern-git-view",
+ "tern-notifications",
+ "tern-notifications-view",
  "tern-protocol",
  "tern-providers",
  "tern-providers-interface",
@@ -7286,6 +7286,31 @@ dependencies = [
  "tern-protocol",
  "tern-text",
  "tern-ui",
+]
+
+[[package]]
+name = "tern-notifications"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-notifications-view"
+version = "0.0.0"
+dependencies = [
+ "block2 0.6.2",
+ "gpui-kit",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
+ "tern-notifications",
+ "tern-protocol",
+ "tern-ui",
+ "tokio",
 ]
 
 [[package]]

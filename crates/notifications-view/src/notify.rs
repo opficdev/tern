@@ -1,14 +1,14 @@
 //! Tells the user through macOS notifications when a thread finishes or
 //! needs them, while tern is not the window they work in.
 //!
-//! [`tern_core::notifications`] decides when. This module shows what it
+//! [`tern_notifications`] decides when. This module shows what it
 //! decided, and does nothing off macOS.
 
 use gpui_kit::App;
-use tern_core::notifications::{Alert, AlertKind};
-use tern_servers::servers::{ServerKey, ServerThread};
+use tern_notifications::{Alert, AlertKind};
+use tern_protocol::ids::ThreadId;
 
-use crate::prefs;
+use crate::{mutes, prefs};
 use tern_ui::l10n::{self, Strings};
 
 fn title(kind: AlertKind, t: &Strings) -> &'static str {
@@ -20,21 +20,20 @@ fn title(kind: AlertKind, t: &Strings) -> &'static str {
     }
 }
 
-/// Shows `alerts` about threads of `server`, unless tern is the active
-/// window or the user turned notifications off, leaving out the threads the
-/// user muted.
-pub fn show(server: &ServerKey, alerts: &[Alert], window_active: bool, cx: &App) {
+/// Shows `alerts`, unless tern is the active window or the user turned
+/// notifications off, leaving out the threads the user muted. `key` names a
+/// thread by its server too, since thread ids repeat across servers.
+pub fn show(alerts: &[Alert], key: impl Fn(&ThreadId) -> String, window_active: bool, cx: &App) {
     if window_active || alerts.is_empty() || !prefs::get(cx).notifications {
         return;
     }
     let t = l10n::t(cx);
     for alert in alerts {
-        // Named by server too, since thread ids repeat across servers.
-        let thread = ServerThread::new(server.clone(), alert.thread.clone());
-        if crate::mutes::is_muted(&thread, cx) {
+        let key = key(&alert.thread);
+        if mutes::is_muted(&key, cx) {
             continue;
         }
-        deliver(&thread.key(), title(alert.kind, t), &alert.body);
+        deliver(&key, title(alert.kind, t), &alert.body);
     }
 }
 
@@ -53,7 +52,7 @@ pub fn clear() {
 }
 
 /// Starts hearing of clicks on notifications, and returns the identifiers of
-/// those clicked, which [`ServerThread::from_key`] reads. `None` where
+/// those clicked, the keys [`show`] named them by. `None` where
 /// notifications cannot show.
 pub fn start() -> Option<tokio::sync::mpsc::UnboundedReceiver<String>> {
     #[cfg(target_os = "macos")]

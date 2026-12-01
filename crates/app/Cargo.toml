@@ -42,6 +42,8 @@ tern-docker.workspace = true
 tern-docker-view.workspace = true
 tern-git.workspace = true
 tern-git-view.workspace = true
+tern-notifications.workspace = true
+tern-notifications-view.workspace = true
 tern-protocol.workspace = true
 tern-providers.workspace = true
 tern-providers-interface.workspace = true
@@ -65,10 +67,7 @@ ureq.workspace = true
 [lints]
 workspace = true
 
-# Notifications go through UserNotifications.
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
 objc2 = "0.6"
 # tern stays out of App Nap while it waits for a Claude limit to reset.
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSProcessInfo", "NSString", "NSValue"] }
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSProcessInfo", "NSString", "NSValue"] }

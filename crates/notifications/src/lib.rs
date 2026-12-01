@@ -6,14 +6,16 @@
 //! shell tern holds has no run ids, usage-limit errors, guest requests or
 //! background wakes, so those cases are left out.
 
+pub mod mutes;
+
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
-use crate::Shell;
-use crate::shell::is_snoozed;
+use tern_core::Shell;
+use tern_core::shell::is_snoozed;
 
 /// What a notification says happened, which picks its title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

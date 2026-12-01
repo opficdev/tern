@@ -16,11 +16,11 @@ use tern_composer::new_thread;
 use tern_composer::relocate::{self, Move};
 use tern_core::file_links::{self, OpenWith};
 use tern_core::menus::LinkItem;
-use tern_core::notifications::Notifier;
 use tern_core::outgoing::Outgoing;
 use tern_core::shell::Shelves;
 use tern_core::{Endpoint, Shell, command, is_settled};
 use tern_git::changes::Scope;
+use tern_notifications::Notifier;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
@@ -50,6 +50,7 @@ use tern_sidebar::{ShellSidebar as _, archive, pin_order, search, snooze};
 use tern_text::Locale;
 
 use crate::file_panel::{self, FilePanel};
+use crate::prefs;
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
@@ -60,7 +61,6 @@ use crate::{
     ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
     UsePreviousWorktree,
 };
-use crate::{notifications, prefs};
 use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
@@ -418,7 +418,7 @@ impl Workspace {
                 this.end_player_drag(cx);
             }
             if this.window_active {
-                notifications::clear();
+                tern_notifications_view::notify::clear();
                 // Work outside tern, such as a commit in a terminal, shows on return.
                 this.refresh_git();
                 cx.notify();

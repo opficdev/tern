@@ -1,0 +1,30 @@
+[package]
+name = "tern-notifications-view"
+description = "Notifications' views: the macOS notifications tern shows, the muted threads and the notifications' text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "notifications"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+tern-notifications.workspace = true
+tern-protocol.workspace = true
+tern-ui.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
+
+# Notifications go through UserNotifications.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }

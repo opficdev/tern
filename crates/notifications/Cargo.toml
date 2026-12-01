@@ -1,0 +1,22 @@
+[package]
+name = "tern-notifications"
+description = "Notifications: which thread changes tell the user, and the threads they muted"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "notifications"
+part = "logic"
+
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+
+[lints]
+workspace = true

@@ -16,7 +16,6 @@ pub mod markdown;
 pub mod mcp;
 pub mod menus;
 pub mod message_rail;
-pub mod notifications;
 pub mod outgoing;
 pub mod panel;
 pub mod questions;

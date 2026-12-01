@@ -2,19 +2,15 @@
 //!
 //! Notifications are tern's own, not the server's, so this lives beside
 //! tern's settings in `~/Library/Application Support/tern/muted-threads.json`,
-//! each thread named by [`ServerThread::key`], since ids repeat across servers.
+//! each thread named by its key (`ServerThread::key` in `tern-servers`),
+//! since ids repeat across servers.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use gpui_kit::{App, Global};
-use tern_servers::servers::ServerThread;
-
 #[derive(Debug, Default)]
 pub struct Mutes(HashSet<String>);
-
-impl Global for Mutes {}
 
 fn path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
@@ -38,18 +34,19 @@ fn save(mutes: &Mutes) -> std::io::Result<()> {
     fs::write(path, serde_json::to_string(&keys)?)
 }
 
-pub fn is_muted(thread: &ServerThread, cx: &App) -> bool {
-    cx.try_global::<Mutes>()
-        .is_some_and(|mutes| mutes.0.contains(&thread.key()))
-}
-
-/// Mutes `thread` or unmutes it, and keeps that for the next launch.
-pub fn toggle(thread: &ServerThread, cx: &mut App) {
-    let mutes = cx.default_global::<Mutes>();
-    let key = thread.key();
-    if !mutes.0.remove(&key) {
-        mutes.0.insert(key);
+impl Mutes {
+    /// Whether the thread with this key is muted.
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.contains(key)
     }
-    // A choice that cannot be saved still holds until the app quits.
-    let _ = save(mutes);
+
+    /// Mutes the thread with this key or unmutes it, and keeps that for the
+    /// next launch.
+    pub fn toggle(&mut self, key: String) {
+        if !self.0.remove(&key) {
+            self.0.insert(key);
+        }
+        // A choice that cannot be saved still holds until the app quits.
+        let _ = save(self);
+    }
 }

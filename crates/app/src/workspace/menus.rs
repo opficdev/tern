@@ -3,6 +3,7 @@
 //! the menu of a project's header.
 
 use tern_core::menus::{self, LinkItem, ReadMark};
+use tern_notifications_view::mutes;
 use tern_sidebar::settings::Grouping;
 
 use super::*;
@@ -227,8 +228,8 @@ pub(super) fn thread_extra_items(
     };
     let mute = extras.scoped.clone().map(|thread| {
         PopupMenuItem::new(t.mute_notifications)
-            .checked(crate::mutes::is_muted(&thread, cx))
-            .on_click(move |_, _, cx| crate::mutes::toggle(&thread, cx))
+            .checked(mutes::is_muted(&thread.key(), cx))
+            .on_click(move |_, _, cx| mutes::toggle(thread.key(), cx))
     });
     let copies = {
         let extras = extras.clone();

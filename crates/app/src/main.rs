@@ -2,14 +2,10 @@ mod app_nap;
 mod claude_accounts;
 mod file_panel;
 mod keymap;
-mod mutes;
-mod notifications;
 mod perf;
 mod prefs;
 mod settings_page;
 mod thread_view;
-#[cfg(target_os = "macos")]
-mod user_notifications;
 mod window_state;
 mod workspace;
 
@@ -383,7 +379,7 @@ fn main() {
             workspace::install_scheduled(cx);
             workspace::install_providers(cx);
             keymap::apply(cx);
-            cx.set_global(mutes::load());
+            tern_notifications_view::mutes::load(cx);
             cx.set_global(text::SystemLocale(text::system_locale()));
             let choose = |choice: OpenWith| {
                 move |cx: &mut App| {
@@ -433,7 +429,7 @@ fn main() {
                 set_menus(cx);
             });
             // Set while the app launches, so the click that launched it is heard.
-            if let Some(mut clicks) = notifications::start() {
+            if let Some(mut clicks) = tern_notifications_view::notify::start() {
                 cx.spawn(async move |cx| {
                     while let Some(identifier) = clicks.recv().await {
                         cx.update(|cx| open_clicked(identifier, cx));

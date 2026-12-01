@@ -806,6 +806,9 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         save_claude_strategy: set_claude_strategy,
         save_claude_return_to_first: set_claude_return_to_first,
     });
+    cx.set_global(tern_notifications_view::prefs::Prefs {
+        notifications: prefs.notifications,
+    });
     cx.set_global(tern_docker_view::prefs::Prefs {
         docker_cli: prefs.docker_cli.clone(),
         save_docker_cli: set_docker_cli,
