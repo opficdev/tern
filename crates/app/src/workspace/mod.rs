@@ -72,6 +72,7 @@ mod folder_browser;
 mod git;
 mod git_actions;
 mod local;
+mod mcp_sign_in;
 mod menus;
 mod mini_player;
 mod palette;
@@ -317,41 +318,48 @@ impl Workspace {
                 cx.notify();
             }
         });
-        let thread_view_events = cx.subscribe(&thread_view, |this, _, event, cx| match event {
-            ThreadViewEvent::Dispatch(command) => this.send(command.clone(), cx),
-            ThreadViewEvent::Send(command, images) => {
-                if let Some(backend) = this.backend() {
-                    backend.dispatch_with(command.clone(), images.clone());
+        let thread_view_events = cx.subscribe_in(
+            &thread_view,
+            window,
+            |this, _, event, window, cx| match event {
+                ThreadViewEvent::Dispatch(command) => this.send(command.clone(), cx),
+                ThreadViewEvent::Send(command, images) => {
+                    if let Some(backend) = this.backend() {
+                        backend.dispatch_with(command.clone(), images.clone());
+                    }
                 }
-            }
-            ThreadViewEvent::StartThread(text, images) => {
-                this.start_thread(text, images.clone(), cx)
-            }
-            ThreadViewEvent::FollowOutput(thread, item) => {
-                if let Some(backend) = this.backend() {
-                    backend.follow_output(thread.clone(), item.clone());
+                ThreadViewEvent::StartThread(text, images) => {
+                    this.start_thread(text, images.clone(), cx)
                 }
-            }
-            ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
-            ThreadViewEvent::LoadOlder(thread, cursor) => {
-                if let Some(backend) = this.backend() {
-                    backend.load_older(thread.clone(), cursor.clone());
+                ThreadViewEvent::FollowOutput(thread, item) => {
+                    if let Some(backend) = this.backend() {
+                        backend.follow_output(thread.clone(), item.clone());
+                    }
                 }
-            }
-            ThreadViewEvent::FetchItem(thread, item) => {
-                if let Some(backend) = this.backend() {
-                    backend.get_turn_item(thread.clone(), item.clone());
+                ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
+                ThreadViewEvent::LoadOlder(thread, cursor) => {
+                    if let Some(backend) = this.backend() {
+                        backend.load_older(thread.clone(), cursor.clone());
+                    }
                 }
-            }
-            ThreadViewEvent::ShowChanges(turn_count) => {
-                this.open_changes(Some(Scope::Turn(*turn_count)), cx)
-            }
-            ThreadViewEvent::SearchFiles(query) => {
-                if let (Some(backend), Some(cwd)) = (this.backend(), this.composer_folder()) {
-                    backend.search_entries(cwd, query.clone());
+                ThreadViewEvent::FetchItem(thread, item) => {
+                    if let Some(backend) = this.backend() {
+                        backend.get_turn_item(thread.clone(), item.clone());
+                    }
                 }
-            }
-        });
+                ThreadViewEvent::ShowChanges(turn_count) => {
+                    this.open_changes(Some(Scope::Turn(*turn_count)), cx)
+                }
+                ThreadViewEvent::SearchFiles(query) => {
+                    if let (Some(backend), Some(cwd)) = (this.backend(), this.composer_folder()) {
+                        backend.search_entries(cwd, query.clone());
+                    }
+                }
+                ThreadViewEvent::McpSignIn(target, notice_at) => {
+                    this.open_mcp_sign_in(target.clone(), notice_at.clone(), window, cx)
+                }
+            },
+        );
         let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));
         let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();

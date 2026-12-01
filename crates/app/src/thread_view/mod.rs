@@ -17,6 +17,7 @@ use gpui_kit::*;
 use tern_client::attachments;
 use tern_client::changes::{self, TurnChanges};
 use tern_client::drafts::{self, Drafts};
+use tern_client::mcp::{NoticeState, Notices};
 use tern_client::questions::{self, Draft};
 use tern_client::relocate;
 use tern_client::terminal::{CommandOutput, Pen};
@@ -26,6 +27,7 @@ use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, com
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
+use tern_protocol::mcp::McpSignInStartInput;
 use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
     ThreadStreamItem, TurnItem, UserInputQuestion,
@@ -36,6 +38,10 @@ use crate::look::{self, Lucide};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
 pub use composer_menu::{CatalogSource, CommandCatalog};
+#[cfg(debug_assertions)]
+pub use rows::debug_mcp::{
+    PROVIDER_THREAD as DEBUG_MCP_PROVIDER_THREAD, skills as debug_mcp_skills,
+};
 
 mod composer;
 mod composer_menu;
@@ -91,6 +97,28 @@ struct Step {
     fetch: bool,
     status: WorkStatus,
     tone: Tone,
+    /// The MCP server of a tool call, shown beside its tool.
+    server: Option<SharedString>,
+    /// For a notice that an MCP server needs the user to sign in.
+    sign_in: Option<StepSignIn>,
+}
+
+/// An MCP server a notice asks the user to sign in to.
+#[derive(Debug, Clone, PartialEq)]
+struct StepSignIn {
+    target: McpSignInStartInput,
+    /// ISO 8601, the server's time: when the notice was raised.
+    notice_at: Option<String>,
+    state: NoticeState,
+}
+
+/// What a tool call was given, as the step shows it.
+#[derive(Debug, Clone, PartialEq)]
+enum StepInput {
+    None,
+    Text(SharedString),
+    /// An object's fields in order.
+    Fields(Rc<[(SharedString, SharedString)]>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,8 +131,10 @@ enum StepDetail {
     },
     Diff(SharedString),
     Tool {
-        input: Option<SharedString>,
+        input: StepInput,
         output: Option<SharedString>,
+        /// Whether it returned an MCP app, which tern cannot show.
+        app: bool,
     },
     Lines(SharedString),
 }
@@ -221,6 +251,8 @@ pub struct ThreadView {
     command_catalog: Option<CatalogSource>,
     /// The `@` and `/` menu over the composer.
     mention_menu: composer_menu::MenuState,
+    /// The sign-ins of the MCP notices, so each says where its sign-in is.
+    mcp_notices: Notices,
     /// The right-click menu open over the conversation, where it opened.
     menu: Option<(
         Entity<gpui_kit::component::menu::PopupMenu>,
@@ -298,6 +330,9 @@ pub enum ThreadViewEvent {
     /// The files of the folder on screen that match a query, for the `@`
     /// menu.
     SearchFiles(String),
+    /// An agent's MCP server to sign in to, from the notice that asked,
+    /// with when the notice was raised.
+    McpSignIn(McpSignInStartInput, Option<String>),
 }
 
 /// What opening a step asks of the server.
@@ -386,6 +421,7 @@ impl ThreadView {
             composer_controls: None,
             command_catalog: None,
             mention_menu: composer_menu::MenuState::default(),
+            mcp_notices: Notices::default(),
             menu: None,
         }
     }

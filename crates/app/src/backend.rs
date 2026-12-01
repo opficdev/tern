@@ -22,6 +22,10 @@ use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::git::{ActionProgressEvent, GIT_RUN_STACKED_ACTION, RunStackedActionInput};
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
+use tern_protocol::mcp::{
+    MCP_SIGN_IN_COMPLETE, MCP_SIGN_IN_START, McpSignInCompleteInput, McpSignInCompleteResult,
+    McpSignInStartInput, McpSignInStartResult,
+};
 use tern_protocol::project::{
     EntryKind, READ_FILE, ReadFileInput, ReadFileResult, SEARCH_ENTRIES, SearchEntriesInput,
     SearchEntriesResult,
@@ -260,6 +264,14 @@ enum Request {
     WriteTerminal(WriteInput),
     ResizeTerminal(ResizeInput),
     CloseTerminal(ThreadId, String),
+    McpSignInStart(
+        McpSignInStartInput,
+        oneshot::Sender<Result<McpSignInStartResult, String>>,
+    ),
+    McpSignInComplete(
+        McpSignInCompleteInput,
+        oneshot::Sender<Result<McpSignInCompleteResult, String>>,
+    ),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -495,6 +507,27 @@ impl Backend {
         let _ = self
             .requests
             .send(Request::ResolvePullRequestRef(input, reply));
+        answer
+    }
+
+    /// Asks the server for the page to sign an agent's MCP server in on.
+    pub fn mcp_sign_in_start(
+        &self,
+        input: McpSignInStartInput,
+    ) -> oneshot::Receiver<Result<McpSignInStartResult, String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::McpSignInStart(input, reply));
+        answer
+    }
+
+    /// Hands the server the address the browser landed on after approving
+    /// an MCP server's sign-in.
+    pub fn mcp_sign_in_complete(
+        &self,
+        input: McpSignInCompleteInput,
+    ) -> oneshot::Receiver<Result<McpSignInCompleteResult, String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::McpSignInComplete(input, reply));
         answer
     }
 
@@ -843,6 +876,26 @@ async fn session(
                             .await
                             .map_err(|error| error.to_string());
                         let _ = events.send(Event::PullRequestChecks(reference, result));
+                    });
+                }
+                Request::McpSignInStart(input, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<McpSignInStartResult>(MCP_SIGN_IN_START, input)
+                            .await
+                            .map_err(|error| sign_in_error(&error));
+                        let _ = reply.send(result);
+                    });
+                }
+                Request::McpSignInComplete(input, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = connection
+                            .call::<McpSignInCompleteResult>(MCP_SIGN_IN_COMPLETE, input)
+                            .await
+                            .map_err(|error| sign_in_error(&error));
+                        let _ = reply.send(result);
                     });
                 }
                 Request::ResolvePullRequestRef(input, reply) => {
@@ -1389,5 +1442,18 @@ async fn next(
     match thread {
         Some(thread) => thread.next().await,
         None => std::future::pending().await,
+    }
+}
+
+/// What a failed MCP sign-in says: the server's `detail`, which is safe to
+/// show and never holds the address or a code, else the error.
+fn sign_in_error(error: &RpcError) -> String {
+    match error {
+        RpcError::Failed(value) => value
+            .get("detail")
+            .and_then(serde_json::Value::as_str)
+            .filter(|detail| !detail.trim().is_empty())
+            .map_or_else(|| error.to_string(), str::to_owned),
+        error => error.to_string(),
     }
 }

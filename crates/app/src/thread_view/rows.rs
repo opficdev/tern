@@ -20,9 +20,21 @@ impl ThreadView {
             })
             .unwrap_or_default();
         let mut rows: Vec<Row> = Vec::new();
-        for entry in self.thread.timeline_with(&self.fetched, self.locale) {
+        let entries = self.thread.timeline_with(&self.fetched, self.locale);
+        #[cfg(debug_assertions)]
+        let entries = entries
+            .into_iter()
+            .chain(debug_mcp::entries(self.locale))
+            .collect::<Vec<_>>();
+        for entry in entries {
             let summary = entry_ids(&entry).find_map(|id| summaries.get(id)).cloned();
-            let built = row(self.rows.get(rows.len()), entry, &rewinds, self.locale);
+            let built = row(
+                self.rows.get(rows.len()),
+                entry,
+                &rewinds,
+                &self.mcp_notices,
+                self.locale,
+            );
             rows.push(with_live_output(built, &self.live_output));
             if let Some(turn) = summary {
                 rows.push(Row::Changes {
@@ -65,6 +77,18 @@ impl ThreadView {
                 scroller.remeasure_items(changed, cx);
             }
         });
+    }
+
+    /// Changes where the MCP sign-ins are, and redraws the notices that
+    /// asked for them.
+    pub fn update_mcp_notices(
+        &mut self,
+        change: impl FnOnce(&mut Notices),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.mcp_notices);
+        self.set_rows(cx);
+        cx.notify();
     }
 
     /// Asks for the page before the loaded rows once the user has scrolled
@@ -311,6 +335,7 @@ pub(super) fn row(
     old: Option<&Row>,
     entry: Entry<'_>,
     rewinds: &std::collections::HashMap<&TurnItemId, u64>,
+    notices: &Notices,
     locale: Locale,
 ) -> Row {
     match entry {
@@ -360,7 +385,7 @@ pub(super) fn row(
             let steps: Rc<[Step]> = work
                 .iter()
                 .enumerate()
-                .map(|(index, work)| step(old_steps.get(index), work))
+                .map(|(index, work)| step(old_steps.get(index), work, notices))
                 .collect();
             match old {
                 Some(Row::Work(old)) if *old == steps => Row::Work(old.clone()),
@@ -370,7 +395,7 @@ pub(super) fn row(
     }
 }
 
-pub(super) fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
+pub(super) fn step(old: Option<&Step>, work: &Work<'_>, notices: &Notices) -> Step {
     let old = old.filter(|old| old.id.as_ref() == work.id.as_str());
     let old_detail = old.and_then(|old| match &old.detail {
         Some(
@@ -399,26 +424,37 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
                     .or(output)
                     .map(|output| CommandText::finished(old_output, output)),
             },
-            Detail::Tool { input, output, .. } => StepDetail::Tool {
+            Detail::Tool { input, output, app } => StepDetail::Tool {
                 input: match input {
-                    ToolInput::None => None,
-                    ToolInput::Text(text) => Some(text.into()),
-                    ToolInput::Fields(fields) => Some(
+                    ToolInput::None => StepInput::None,
+                    ToolInput::Text(text) => StepInput::Text(text.into()),
+                    ToolInput::Fields(fields) => StepInput::Fields(
                         fields
-                            .iter()
-                            .map(|(key, value)| format!("{key} {value}"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                            .into(),
+                            .into_iter()
+                            .map(|(key, value)| (key.into(), value.into()))
+                            .collect(),
                     ),
                 },
                 output: output.map(SharedString::from),
+                app,
             },
             Detail::Lines(lines) => StepDetail::Lines(share(old_detail, &lines)),
         }),
         fetch: work.fetch,
         status: work.status,
         tone: work.tone,
+        server: work
+            .server
+            .map(|server| share(old.and_then(|old| old.server.as_ref()), server)),
+        sign_in: work.sign_in.map(|notice| StepSignIn {
+            target: McpSignInStartInput {
+                thread_id: notice.thread.clone(),
+                provider_thread_id: notice.provider_thread.clone(),
+                server: notice.server.to_owned(),
+            },
+            notice_at: notice.at.map(str::to_owned),
+            state: notices.state(notice.thread, notice.server, notice.at),
+        }),
     }
 }
 
@@ -660,20 +696,21 @@ pub(super) fn render_step(
     let theme = cx.theme();
     // Orca's tool line: the status, then the label in faint text that
     // brightens on hover, then a chevron when there is more to show.
-    let status = match step.status {
-        WorkStatus::InProgress => Spinner::new()
+    let status = match (&step.sign_in, step.status) {
+        (Some(sign_in), _) => sign_in_status(&sign_in.state, cx),
+        (None, WorkStatus::InProgress) => Spinner::new()
             .xsmall()
             .color(theme.muted_foreground)
             .into_any_element(),
-        WorkStatus::Completed | WorkStatus::Idle => Icon::new(Lucide::Check)
+        (None, WorkStatus::Completed | WorkStatus::Idle) => Icon::new(Lucide::Check)
             .size_3()
             .text_color(theme.success)
             .into_any_element(),
-        WorkStatus::Failed => Icon::new(Lucide::CircleX)
+        (None, WorkStatus::Failed) => Icon::new(Lucide::CircleX)
             .size_3p5()
             .text_color(theme.danger.opacity(0.7))
             .into_any_element(),
-        WorkStatus::Declined | WorkStatus::Stopped => Icon::new(Lucide::Ban)
+        (None, WorkStatus::Declined | WorkStatus::Stopped) => Icon::new(Lucide::Ban)
             .size_3p5()
             .text_color(theme.warning)
             .into_any_element(),
@@ -703,13 +740,31 @@ pub(super) fn render_step(
                 .justify_center()
                 .child(status),
         )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(label_color)
-                .when(step.tone == Tone::Thinking, |this| this.italic())
-                .child(step.label.clone()),
+        .map(|this| match &step.sign_in {
+            Some(sign_in) => this.child(sign_in_label(sign_in, cx)),
+            None => this.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(label_color)
+                    .when(step.tone == Tone::Thinking, |this| this.italic())
+                    .child(step.label.clone()),
+            ),
+        })
+        .when_some(step.server.clone(), |this, server| {
+            this.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(server),
+            )
+        })
+        .when_some(
+            step.sign_in
+                .as_ref()
+                .and_then(|sign_in| sign_in_action(row, sign_in, view, cx)),
+            |this, action| this.child(action),
         )
         .when(step.detail.is_some() || step.fetch, |this| {
             let need = if step.fetch {
@@ -802,15 +857,45 @@ pub(super) fn render_step(
                 .font_family(mono.clone())
                 .child(text.clone())
                 .into_any_element(),
-            StepDetail::Tool { input, output } => body
+            StepDetail::Tool { input, output, app } => body
                 .font_family(mono.clone())
-                .when_some(input.clone(), |this, input| this.child(div().child(input)))
+                .map(|this| match input {
+                    StepInput::None => this,
+                    StepInput::Text(text) => this.child(div().child(text.clone())),
+                    // Each field's name in muted text, then its value, as upstream lists them.
+                    StepInput::Fields(fields) => this.child(v_flex().gap_0p5().children(
+                        fields.iter().map(|(key, value)| {
+                            h_flex()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(theme.muted_foreground)
+                                        .child(key.clone()),
+                                )
+                                .child(div().min_w_0().child(value.clone()))
+                        }),
+                    )),
+                })
                 .when_some(output.clone(), |this, output| {
                     this.child(
                         div()
-                            .mt_2()
+                            .when(*input != StepInput::None, |this| this.mt_2())
                             .text_color(theme.muted_foreground)
                             .child(output),
+                    )
+                })
+                .when(*app, |this| {
+                    this.child(
+                        h_flex()
+                            .mt_2()
+                            .gap_1p5()
+                            .items_start()
+                            .font_family(theme.font_family.clone())
+                            .text_color(theme.muted_foreground)
+                            .child(Icon::new(Lucide::AppWindow).size_3p5().flex_none().mt_0p5())
+                            .child(div().min_w_0().child(t(cx).mcp_app_note)),
                     )
                 })
                 .when(output.is_none() && step.fetch, |this| {
@@ -951,4 +1036,253 @@ fn user_text(text: &SharedString, cx: &App) -> AnyElement {
     StyledText::new(shown)
         .with_highlights(names.into_iter().map(|range| (range, style)))
         .into_any_element()
+}
+
+/// A sign-in notice's status: a key while it needs a sign-in, a spinner
+/// while one is under way, and how the last one ended.
+fn sign_in_status(state: &NoticeState, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    match state {
+        NoticeState::Needed => Icon::new(Lucide::KeyRound)
+            .size_3p5()
+            .text_color(theme.warning)
+            .into_any_element(),
+        NoticeState::Running => Spinner::new()
+            .xsmall()
+            .color(theme.muted_foreground)
+            .into_any_element(),
+        NoticeState::Failed(_) => Icon::new(Lucide::CircleX)
+            .size_3p5()
+            .text_color(theme.danger)
+            .into_any_element(),
+        NoticeState::SignedIn => Icon::new(Lucide::Check)
+            .size_3()
+            .text_color(theme.success)
+            .into_any_element(),
+    }
+}
+
+/// A sign-in notice's sentence, built from its server's name, which stands
+/// out from the rest, then why the last attempt failed, if it did.
+fn sign_in_label(sign_in: &StepSignIn, cx: &App) -> AnyElement {
+    let t = t(cx);
+    let theme = cx.theme();
+    let (before, after) = match &sign_in.state {
+        NoticeState::Needed => t.mcp_needs_sign_in,
+        NoticeState::Running => t.mcp_signing_in,
+        NoticeState::Failed(_) => t.mcp_sign_in_failed,
+        NoticeState::SignedIn => t.mcp_signed_in,
+    };
+    let reason = match &sign_in.state {
+        NoticeState::Failed(reason) => Some(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(theme.danger)
+                .child(SharedString::from(reason.clone())),
+        ),
+        _ => None,
+    };
+    h_flex()
+        .min_w_0()
+        .gap_2()
+        .child({
+            let server = &sign_in.target.server;
+            let text = format!("{before}{server}{after}");
+            let name = HighlightStyle {
+                color: Some(theme.foreground),
+                font_weight: Some(FontWeight::MEDIUM),
+                ..Default::default()
+            };
+            let range = before.len()..before.len() + server.len();
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme.muted_foreground)
+                .child(StyledText::new(text).with_highlights([(range, name)]))
+        })
+        .children(reason)
+        .into_any_element()
+}
+
+/// What a sign-in notice offers: Sign In while it needs one, Try Again once
+/// one failed, and nothing while one is under way or done, as upstream's
+/// `McpSignInAction`.
+fn sign_in_action(
+    row: usize,
+    sign_in: &StepSignIn,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let t = t(cx);
+    let (icon, label) = match sign_in.state {
+        NoticeState::Needed => (Lucide::KeyRound, t.mcp_sign_in),
+        NoticeState::Failed(_) => (Lucide::RotateCcw, t.mcp_try_again),
+        NoticeState::Running | NoticeState::SignedIn => return None,
+    };
+    let (view, target, at) = (
+        view.clone(),
+        sign_in.target.clone(),
+        sign_in.notice_at.clone(),
+    );
+    Some(
+        look::row_button(("mcp-sign-in", row), icon, label)
+            .flex_none()
+            .tooltip((t.mcp_sign_in_title)(&sign_in.target.server))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let event = ThreadViewEvent::McpSignIn(target.clone(), at.clone());
+                let _ = view.update(cx, |_, cx| cx.emit(event));
+            })
+            .into_any_element(),
+    )
+}
+
+/// Made-up MCP rows for a debug build run with `TERN_DEBUG_MCP` set, after
+/// the thread's own: a sign-in notice, an MCP tool call, a skill and an MCP
+/// app, so their rows can be seen without a real MCP server.
+#[cfg(debug_assertions)]
+pub(super) mod debug_mcp {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+
+    use serde_json::json;
+    use tern_client::Locale;
+    use tern_client::timeline::{self, Entry};
+    use tern_protocol::thread::ProjectedTurnItem;
+
+    /// The provider thread the made-up notice names, which the sign-in
+    /// answers for itself.
+    pub const PROVIDER_THREAD: &str = "debug-mcp-provider-thread";
+
+    static ROWS: LazyLock<Vec<ProjectedTurnItem>> = LazyLock::new(|| {
+        if std::env::var_os("TERN_DEBUG_MCP").is_none() {
+            return Vec::new();
+        }
+        let item = |ordinal: u64, content: serde_json::Value| {
+            let mut item = json!({
+                "id": format!("debug-mcp-{ordinal}"),
+                "threadId": "debug-mcp-thread",
+                "runId": null,
+                "nodeId": null,
+                "ordinal": ordinal,
+                "status": "completed",
+                "updatedAt": "2026-01-01T09:00:00.000Z",
+                "providerThreadId": PROVIDER_THREAD,
+            });
+            for (key, value) in content.as_object().into_iter().flatten() {
+                item[key] = value.clone();
+            }
+            serde_json::from_value(json!({
+                "position": ordinal,
+                "visibility": "local",
+                "sourceThreadId": "debug-mcp-thread",
+                "sourceItemId": format!("debug-mcp-{ordinal}"),
+                "item": item,
+            }))
+            .expect("a made-up MCP row")
+        };
+        vec![
+            item(
+                1,
+                json!({
+                    "type": "system_notice",
+                    "message": "The notion MCP server needs you to sign in.",
+                    "mcpSignIn": { "server": "notion" },
+                }),
+            ),
+            item(
+                2,
+                json!({
+                    "type": "dynamic_tool",
+                    "toolName": "mcp__notion__search",
+                    "input": { "query": "Q4 roadmap", "limit": 5 },
+                    "output": { "content": [
+                        { "type": "text", "text": "Found 2 pages:\n- Q4 roadmap\n- Roadmap archive" },
+                    ] },
+                }),
+            ),
+            item(
+                3,
+                json!({
+                    "type": "dynamic_tool",
+                    "toolName": "Skill",
+                    "input": { "skill": "review", "args": "the last commit" },
+                }),
+            ),
+            item(
+                4,
+                json!({
+                    "type": "dynamic_tool",
+                    "toolName": "mcp__charts__show_chart",
+                    "input": { "title": "Weekly signups", "points": [3, 5, 8] },
+                    "output": {
+                        "t3McpApp": {
+                            "attachmentId": "debug-app",
+                            "server": "charts",
+                            "tool": "show_chart",
+                            "resourceUri": "ui://charts/chart.html",
+                        },
+                        "result": { "content": [
+                            { "type": "text", "text": "Drew a line chart of 3 points." },
+                        ] },
+                    },
+                }),
+            ),
+        ]
+    });
+
+    static NOTHING_FETCHED: LazyLock<
+        HashMap<tern_protocol::ids::TurnItemId, tern_protocol::thread::TurnItem>,
+    > = LazyLock::new(HashMap::new);
+
+    /// Made-up skills for the `$` menu, which a scratch server only finds
+    /// once a session scans its folder.
+    pub fn skills() -> Vec<tern_protocol::server::ProviderSkill> {
+        if std::env::var_os("TERN_DEBUG_MCP").is_none() {
+            return Vec::new();
+        }
+        let skill = |name: &str, display: Option<&str>, description: &str, scope: &str| {
+            serde_json::from_value(json!({
+                "name": name,
+                "displayName": display,
+                "description": description,
+                "scope": scope,
+                "path": format!("/skills/{name}/SKILL.md"),
+                "enabled": true,
+            }))
+            .expect("a made-up skill")
+        };
+        vec![
+            skill(
+                "review",
+                Some("Code review"),
+                "Review the changes on this branch",
+                "project",
+            ),
+            skill(
+                "release-notes",
+                None,
+                "Write release notes from the merged pull requests",
+                "user",
+            ),
+            skill(
+                "refactor-plan",
+                None,
+                "Plan a refactor before touching the code",
+                "user",
+            ),
+            skill(
+                "translate-ko",
+                Some("Korean copy"),
+                "Rewrite UI text the way a Korean app says it",
+                "project",
+            ),
+        ]
+    }
+
+    pub fn entries(locale: Locale) -> Vec<Entry<'static>> {
+        timeline::entries(&ROWS, &NOTHING_FETCHED, locale)
+    }
 }

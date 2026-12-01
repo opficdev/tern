@@ -205,9 +205,13 @@ impl Workspace {
         };
         let folder = self.composer_folder();
         let catalog = tern_client::composer_menu::catalog(provider, folder.as_deref());
+        #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+        let mut skills = catalog.skills.to_vec();
+        #[cfg(debug_assertions)]
+        skills.extend(crate::thread_view::debug_mcp_skills());
         CommandCatalog {
             commands: catalog.commands.to_vec(),
-            skills: catalog.skills.to_vec(),
+            skills,
         }
     }
 

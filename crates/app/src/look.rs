@@ -57,6 +57,16 @@ pub fn row_icon_button(
     Button::new(id).ghost().xsmall().icon(icon).tooltip(tooltip)
 }
 
+/// A small outline button with `icon` and `label`, as tall as a step row's
+/// text, for the one action a row of the conversation offers.
+pub fn row_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id).outline().xsmall().icon(icon).label(label)
+}
+
 /// The row along the top of a right panel tab, under the tab strip: one
 /// line, 40px high, with a border under it. What the tab already names,
 /// such as a device's or a file's name, stays out of it.
