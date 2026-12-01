@@ -45,6 +45,7 @@ tern-git.workspace = true
 tern-git-view.workspace = true
 tern-protocol.workspace = true
 tern-providers.workspace = true
+tern-providers-interface.workspace = true
 tern-providers-view.workspace = true
 tern-scheduled.workspace = true
 tern-scheduled-view.workspace = true

@@ -9,7 +9,8 @@ use tern_protocol::server::ServerProvider;
 use tern_protocol::shell::ModelSelection;
 use uuid::Uuid;
 
-use tern_core::{Shell, provider_status};
+use tern_core::Shell;
+use tern_providers_interface::provider_status;
 
 /// The modes a thread starts in when nothing suggests others, as on the web.
 const DEFAULT_RUNTIME_MODE: &str = "full-access";

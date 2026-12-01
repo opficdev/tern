@@ -3,7 +3,7 @@
 //! provider cannot run. `docs/l10n.md` governs how it reads.
 
 use gpui_kit::App;
-use tern_core::provider_status::NoticeKind;
+use tern_providers_interface::provider_status::NoticeKind;
 
 /// The providers' text in the language the window shows.
 pub fn t(cx: &App) -> &'static Text {

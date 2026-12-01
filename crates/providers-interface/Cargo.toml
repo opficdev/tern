@@ -1,6 +1,6 @@
 [package]
 name = "tern-providers-interface"
-description = "What other features use of the providers: a model a user can pick"
+description = "What other features use of the providers: a model a user can pick, the modes it runs in, and whether a provider can run"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ part = "interface"
 [dependencies]
 serde_json.workspace = true
 tern-protocol.workspace = true
+tern-text.workspace = true
 
 [lints]
 workspace = true

@@ -5,8 +5,8 @@ use serde_json::json;
 use tern_protocol::server::{OptionDescriptor, OptionKind, ServerConfig};
 use tern_protocol::shell::ModelSelection;
 
-use tern_core::provider_status;
 pub use tern_providers_interface::ModelChoice;
+use tern_providers_interface::provider_status;
 
 /// The models of every provider that can run now, in the server's order
 /// with the user's own order over it, without the models the user hid.

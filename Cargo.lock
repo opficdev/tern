@@ -7104,6 +7104,7 @@ dependencies = [
  "tern-git-view",
  "tern-protocol",
  "tern-providers",
+ "tern-providers-interface",
  "tern-providers-view",
  "tern-scheduled",
  "tern-scheduled-view",
@@ -7150,6 +7151,7 @@ dependencies = [
  "serde_json",
  "tern-core",
  "tern-protocol",
+ "tern-providers-interface",
  "tern-text",
  "thiserror 2.0.21",
  "unicode-properties",
@@ -7301,6 +7303,7 @@ version = "0.0.0"
 dependencies = [
  "serde_json",
  "tern-protocol",
+ "tern-text",
 ]
 
 [[package]]
@@ -7314,6 +7317,7 @@ dependencies = [
  "tern-core",
  "tern-protocol",
  "tern-providers",
+ "tern-providers-interface",
  "tern-text",
  "tern-ui",
  "tokio",

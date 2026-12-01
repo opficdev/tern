@@ -2,7 +2,7 @@
 
 use super::*;
 use tern_composer::command;
-use tern_core::provider_status::{self, NoticeKind};
+use tern_providers_interface::provider_status::{self, NoticeKind};
 
 impl Workspace {
     /// The model and modes of what the main view shows: the selected thread,

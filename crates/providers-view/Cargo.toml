@@ -20,6 +20,7 @@ tern-backend.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
 tern-providers.workspace = true
+tern-providers-interface.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true

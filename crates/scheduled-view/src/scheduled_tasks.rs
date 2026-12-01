@@ -20,7 +20,6 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use tern_core::modes;
 use tern_core::timestamps;
 use tern_protocol::ids::{ProjectId, ScheduledTaskId};
 use tern_protocol::scheduled_task::{
@@ -29,6 +28,7 @@ use tern_protocol::scheduled_task::{
 };
 use tern_protocol::shell::ModelSelection;
 use tern_providers_interface::ModelChoice;
+use tern_providers_interface::modes;
 use tern_scheduled::schedule::{self as schedules, Draft, Kind, Preset, Unit};
 
 use crate::host::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
