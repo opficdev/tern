@@ -53,7 +53,7 @@ The type, spacing, corners and controls below are T3 Code's too, from the same `
 
 ### Theme
 
-- tern has one light and one dark theme, `tern Light` and `tern Dark`, in `crates/app/themes/tern.json`. They are gpui-component theme JSON, built into the binary and registered in `ThemeRegistry` by `crates/app/src/theme.rs`. `prefs::apply_appearance` installs them before it switches light or dark.
+- tern has one light and one dark theme, `tern Light` and `tern Dark`, in `crates/ui/themes/tern.json`. They are gpui-component theme JSON, built into the binary and registered in `ThemeRegistry` by `crates/ui/src/theme.rs`. `prefs::apply_appearance` installs them before it switches light or dark.
 - The JSON maps T3 Code's variables onto every gpui-component theme color: background, foreground, popover (T3's `--card` and `--popover`, which are the same), primary, secondary, muted, accent, destructive (`danger`), border, input, ring, the sidebar set, list and table hover and active, scrollbar, tabs, title and status bar, success, warning, info and the charts.
 - Corners are T3 Code's: `radius` 8px, upstream's `--control-radius` for buttons and fields, and `radius.lg` 8px, upstream's `rounded-lg` (`--radius`) for popovers.
 - The colors gpui-component has no slot for live beside them, under `surfaces`, and `theme.rs` reads them: `message`, T3's `--message-surface`.
@@ -90,12 +90,12 @@ The type, spacing, corners and controls below are T3 Code's too, from the same `
   - `outline` or `secondary` for the other actions beside a main one
   - `danger` only for the confirm of a destructive action, such as delete, remove or rewind
   - A toggle is `ghost` with `selected` while on, not `primary`.
-- **Colors:** only theme colors, never a literal color in `crates/app`. Status comes from `success`, `warning` and `danger`. The few colors that are not theme colors, such as a provider's brand mark, live in `crates/app/src/theme.rs`. CI runs `scripts/check-colors.sh`, which fails on a color literal anywhere else.
+- **Colors:** only theme colors, never a literal color in a crate's code. Status comes from `success`, `warning` and `danger`. The few colors that are not theme colors, such as a provider's brand mark, live in `crates/ui/src/theme.rs`. CI runs `scripts/check-colors.sh`, which fails on a color literal anywhere else.
 - **Text:** `foreground` for primary text, `muted_foreground` for secondary text.
 
 ### Shared controls
 
-`crates/app/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, the surfaces (`hover_fill`, `code_surface`, `message_surface`) and the radii below.
+`crates/ui/src/look.rs` holds the controls the screens share: `icon_button`, `row_icon_button`, `empty_state`, `loading_state`, `panel_header`, the surfaces (`hover_fill`, `code_surface`, `message_surface`) and the radii below.
 
 ### Type
 
@@ -137,7 +137,7 @@ A command named in help or a notice, such as `t3 pair`, is written in backticks 
 
 ### Icons
 
-Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and buttons are 14px (`size_3p5`), small status marks 12px (`size_3`), standalone icons 16px (`size_4`). A Lucide icon tern draws that gpui-component does not already draw goes in `crates/app/src/assets.rs`.
+Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and buttons are 14px (`size_3p5`), small status marks 12px (`size_3`), standalone icons 16px (`size_4`). A Lucide icon tern draws that gpui-component does not already draw goes in `crates/ui/src/assets.rs`.
 
 ### Controls
 
