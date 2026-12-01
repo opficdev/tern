@@ -58,6 +58,9 @@ pub struct Work<'a> {
     /// Whether it shows on a row of its own instead of in a group, as an
     /// error, a notice or the task list does.
     pub alone: bool,
+    /// Whether it is a notice from the server, such as why a turn was
+    /// cancelled, which stays in view when its turn folds.
+    pub notice: bool,
     pub run: Option<&'a RunId>,
     /// ISO 8601: when it last changed.
     pub updated_at: Option<&'a str>,
@@ -116,6 +119,25 @@ pub enum Tone {
     Info,
     Warning,
     Error,
+}
+
+/// A notice the server wrote, in the user's language when tern knows it:
+/// why the server cancelled a turn (`ProviderRuntimeRecoveryService` in
+/// `upstream/apps/server`). Other notices show as the server wrote them.
+fn notice_text(message: &str, locale: Locale) -> String {
+    let korean = match message {
+        "Cancelled because the server restarted before the provider work completed." => {
+            "AI 서비스가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요."
+        }
+        "Cancelled because the server shut down before the provider work completed." => {
+            "AI 서비스가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
+        }
+        _ => return message.to_owned(),
+    };
+    match locale {
+        Locale::Korean => korean.to_owned(),
+        _ => message.to_owned(),
+    }
 }
 
 /// The status an answer shows when it did not complete, as upstream's
@@ -494,10 +516,28 @@ fn work<'a>(
                 Some(current) => format!("{tasks} {done}/{}: {}", steps.len(), current.text),
                 None => format!("{tasks} {done}/{}", steps.len()),
             };
-            (label, None, Tone::Info)
+            // Opened, the list shows every task with its state, as
+            // upstream's task row opens on them.
+            let list = steps
+                .iter()
+                .map(|step| {
+                    let mark = match step.status {
+                        PlanStepStatus::Completed => "✓",
+                        PlanStepStatus::Running => "◐",
+                        PlanStepStatus::Pending | PlanStepStatus::Unknown => "○",
+                    };
+                    format!("{mark} {}", step.text)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            (
+                label,
+                (!steps.is_empty()).then_some(Detail::Lines(list)),
+                Tone::Info,
+            )
         }
         TurnItemContent::SystemNotice { message, level, .. } => (
-            message.clone(),
+            notice_text(message, locale),
             None,
             match level {
                 Some(NoticeLevel::Info) => Tone::Info,
@@ -609,6 +649,7 @@ fn work<'a>(
         image,
         failed,
         alone,
+        notice: matches!(item.content, TurnItemContent::SystemNotice { .. }),
         run: item.run_id.as_ref(),
         updated_at: item.updated_at.as_deref(),
     }
@@ -989,6 +1030,10 @@ mod tests {
             ],
         })];
         assert_eq!(only_work(&rows).label, "Tasks 1/3: Test");
+        assert_eq!(
+            only_work(&rows).detail,
+            Some(Detail::Lines("✓ Read\n○ Edit\n◐ Test".into()))
+        );
     }
 
     #[test]
@@ -1373,6 +1418,21 @@ mod tests {
                 output: Some("Drew a chart of 2 points".into()),
                 app: true,
             })
+        );
+    }
+
+    #[test]
+    fn the_servers_cancel_notice_reads_in_korean_and_others_stay_as_written() {
+        let shut_down =
+            "Cancelled because the server shut down before the provider work completed.";
+        assert_eq!(
+            notice_text(shut_down, Locale::Korean),
+            "AI 서비스가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
+        );
+        assert_eq!(notice_text(shut_down, Locale::English), shut_down);
+        assert_eq!(
+            notice_text("Stopped: rate limited", Locale::Korean),
+            "Stopped: rate limited"
         );
     }
 

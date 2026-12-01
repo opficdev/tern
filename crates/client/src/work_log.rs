@@ -323,8 +323,12 @@ fn fold<'a>(
             Entry::Work(steps) if terminal.is_some_and(|terminal| offset > terminal) => steps
                 .iter()
                 .any(|step| step.status == WorkStatus::InProgress || step.failed),
-            // A notice that asks for something keeps its action in view.
-            Entry::Work(steps) => steps.iter().any(|step| step.sign_in.is_some()),
+            // A notice from the server, such as why the turn was cancelled,
+            // stays in view, as upstream never folds a `system_notice`; so
+            // does one that asks for something.
+            Entry::Work(steps) => steps
+                .iter()
+                .any(|step| step.notice || step.sign_in.is_some()),
             _ => false,
         };
         if keep {
@@ -855,6 +859,7 @@ mod tests {
             image: None,
             failed: false,
             alone: false,
+            notice: false,
             run: Some(run("r1")),
             updated_at: Some("2026-12-01T09:00:10Z"),
         }
@@ -1141,6 +1146,28 @@ mod tests {
         // From the prompt to the last answer.
         let rows = super::rows(long_turn(), context(&[], false));
         assert_eq!(shape(&rows)[1], "Turn(1분 4초 동안 작업함)");
+    }
+
+    #[test]
+    fn a_folded_turn_keeps_the_servers_notice_in_view() {
+        let runs = finished_run(
+            "2026-12-01T09:00:00Z",
+            "2026-12-01T09:18:09Z",
+            RunStatus::Cancelled,
+        );
+        let mut entries = long_turn();
+        entries.truncate(2);
+        entries.push(Entry::Work(vec![Work {
+            label: "Cancelled".to_owned(),
+            tone: Tone::Warning,
+            alone: true,
+            notice: true,
+            ..step("n1", Action::Update)
+        }]));
+        let shown = shape(&rows(entries, context(runs, false)));
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        assert!(shown[1].starts_with("Turn("), "{shown:?}");
+        assert_eq!(shown[2], "Step(Cancelled)");
     }
 
     #[test]
