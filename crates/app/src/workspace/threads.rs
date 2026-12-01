@@ -409,11 +409,11 @@ impl Workspace {
     pub(super) fn device_source(
         &self,
         panel: &Entity<DevicePanel>,
-    ) -> Option<tern_client::mini_player::Source> {
+    ) -> Option<tern_devices::mini_player::Source> {
         self.device
             .as_ref()
             .filter(|(_, shown, _)| shown == panel)
-            .map(|(device, _, _)| tern_client::mini_player::Source::Device(device.clone()))
+            .map(|(device, _, _)| tern_devices::mini_player::Source::Device(device.clone()))
     }
 
     /// The device panel, when it shows `device`.

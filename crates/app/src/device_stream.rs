@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tern_client::Endpoint;
-use tern_client::device::{
+use tern_devices::device::{
     AnnexbFeed, AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, Turns,
     android_hub_url, android_keyframe_request, hub_urls, is_video_session, read_helper_message,
 };

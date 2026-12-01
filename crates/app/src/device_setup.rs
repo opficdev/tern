@@ -9,7 +9,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::devices;
+use tern_devices as devices;
 use tern_protocol::device::{
     DeviceConfigureInput, DeviceListInput, DevicePlatform, DeviceServiceState, HostStatus,
 };

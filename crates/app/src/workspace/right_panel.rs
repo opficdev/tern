@@ -59,9 +59,9 @@ impl Workspace {
     pub(super) fn close_panel_tab(&mut self, tab: &PanelTab, cx: &mut Context<Self>) {
         if let (PanelTab::Tool(ToolTab::Device), Some((device, _, _))) = (tab, &self.device)
             && !self.user_opened(device)
-            && tern_client::mini_player::floats_on_close(prefs::get(cx).auto_float, true)
+            && tern_devices::mini_player::floats_on_close(prefs::get(cx).auto_float, true)
         {
-            let source = tern_client::mini_player::Source::Device(device.clone());
+            let source = tern_devices::mini_player::Source::Device(device.clone());
             self.float(source, cx);
             return;
         }
@@ -106,7 +106,7 @@ impl Workspace {
             None => {
                 let panel = cx.new(crate::mac_app_panel::MacAppPanel::new);
                 cx.subscribe(&panel, |this, _, _: &crate::place::Float, cx| {
-                    this.float(tern_client::mini_player::Source::MacApp, cx)
+                    this.float(tern_devices::mini_player::Source::MacApp, cx)
                 })
                 .detach();
                 self.mac_app = Some(panel.clone());

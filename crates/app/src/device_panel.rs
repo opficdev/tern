@@ -10,11 +10,11 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::device::{
+use tern_devices::device::{
     AndroidButton, Fold, Orientation, ScreenConfig, TouchPhase, android_button_message,
     android_touch_message, fit, hinge_message, home_message, orientation_message, touch_message,
 };
-use tern_client::device_frame::FrameLayout;
+use tern_devices::device_frame::FrameLayout;
 use tern_protocol::device::DevicePlatform;
 
 use crate::look::{self, Lucide};
@@ -240,7 +240,7 @@ impl DevicePanel {
     #[cfg(target_os = "macos")]
     fn look(&self, framed: bool, background: Hsla) -> (FrameLayout, i32, Option<Overlay>) {
         use crate::device_art::Art;
-        use tern_client::device::shape_for;
+        use tern_devices::device::shape_for;
 
         let ((width, height), degrees) = self.sent();
         let shape = shape_for(&self.art.shapes, width, height);
@@ -291,7 +291,7 @@ impl DevicePanel {
         #[cfg(target_os = "macos")]
         {
             let ((width, height), _) = self.sent();
-            tern_client::device::shape_for(&self.art.shapes, width, height)
+            tern_devices::device::shape_for(&self.art.shapes, width, height)
                 .and_then(|shape| shape.chrome.as_deref())
                 .and_then(|identifier| self.art.chrome(identifier))
                 .is_some()

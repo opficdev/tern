@@ -4,13 +4,13 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use tern_client::terminals::batch::OutputBatch;
 use tern_client::{Connection, RpcError, Subscription};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
     AttachEvent, AttachInput, CloseInput, MAX_HISTORY_BYTES, ResizeInput, TERMINAL_ATTACH,
     TERMINAL_CLOSE, TERMINAL_RESIZE, TERMINAL_WRITE, WRITE_MAX_LENGTH, WriteInput,
 };
+use tern_terminal::batch::OutputBatch;
 use tokio::sync::{mpsc, oneshot};
 
 use super::{AbortOnDrop, Event};

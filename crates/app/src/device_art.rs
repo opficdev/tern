@@ -25,8 +25,8 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGBlendMode, CGColorSpace, CGContext, CGImageAlphaInfo,
     CGImageByteOrderInfo, CGPDFBox, CGPDFDocument, CGPDFPage,
 };
-use tern_client::device::{ScreenShape, device_type_bundle, screen_shapes};
-use tern_client::device_frame::{Chrome, ChromeArt, FrameLayout, Rect, chrome};
+use tern_devices::device::{ScreenShape, device_type_bundle, screen_shapes};
+use tern_devices::device_frame::{Chrome, ChromeArt, FrameLayout, Rect, chrome};
 
 /// What tern knows of how a simulator looks.
 #[derive(Debug, Clone, Default)]

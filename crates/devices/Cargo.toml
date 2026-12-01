@@ -1,0 +1,15 @@
+[package]
+name = "tern-devices"
+description = "Devices: the device hub's state, simulator frames, the floating player and Mac app mirroring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tern-protocol.workspace = true
+
+[lints]
+workspace = true

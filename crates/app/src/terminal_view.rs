@@ -9,13 +9,13 @@ use std::ops::Range;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
-use tern_client::terminals::grid::{self, GridSize};
-use tern_client::terminals::keys::{self, Mods, MouseButton as TermButton};
-use tern_client::terminals::{CursorShape, Emulator, Frame, Palette, SelectionKind};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
     AttachEvent, AttachInput, ResizeInput, SessionSnapshot, SessionStatus, WriteInput,
 };
+use tern_terminal::grid::{self, GridSize};
+use tern_terminal::keys::{self, Mods, MouseButton as TermButton};
+use tern_terminal::{CursorShape, Emulator, Frame, Palette, SelectionKind};
 
 use crate::backend::Backend;
 use crate::look::{self, Lucide};

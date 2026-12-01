@@ -31,7 +31,7 @@ use objc2_video_toolbox::{
     VTDecompressionSession, VTPixelRotationSession, VTSession, VTSessionSetProperty,
     kVTPixelRotationPropertyKey_Rotation, kVTRotation_180, kVTRotation_CCW90, kVTRotation_CW90,
 };
-use tern_client::device::{DecoderConfig, Feed, decoder_config};
+use tern_devices::device::{DecoderConfig, Feed, decoder_config};
 
 /// A decoded frame, with the stream it came from and how far it was turned.
 /// CoreVideo buffers are reference counted and safe to hand between threads.

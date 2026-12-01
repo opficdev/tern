@@ -1,8 +1,8 @@
 //! The device tab and its setup: listing the server's devices, opening one
 //! for the thread on screen, and closing what the user opened.
 
-use tern_client::devices::{self, DeviceKey};
 use tern_client::panel::{PanelTab, ToolTab};
+use tern_devices::{self as devices, DeviceKey};
 use tern_protocol::device::{DeviceCloseInput, DeviceServiceState};
 
 use super::*;

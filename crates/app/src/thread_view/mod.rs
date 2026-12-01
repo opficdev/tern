@@ -20,7 +20,6 @@ use tern_client::drafts::{self, Drafts};
 use tern_client::mcp::{NoticeState, Notices};
 use tern_client::questions::{self, Draft};
 use tern_client::relocate;
-use tern_client::terminal::{CommandOutput, Pen};
 use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_client::timestamps;
 use tern_client::user_message::{self, Attribution, SteerMark};
@@ -33,6 +32,7 @@ use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
     ThreadStreamItem, TurnItem, UserInputQuestion,
 };
+use tern_terminal::terminal::{CommandOutput, Pen};
 
 use crate::l10n::{self, t};
 use crate::look::{self, Lucide, Spinner};

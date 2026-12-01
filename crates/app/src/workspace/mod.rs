@@ -265,7 +265,7 @@ pub struct Workspace {
     device_setup: WeakEntity<crate::device_setup::DeviceSetup>,
     /// The devices the user opened, by thread, the latest last. Closing one
     /// closes it on the server.
-    user_devices: Vec<(ThreadId, tern_client::devices::DeviceKey)>,
+    user_devices: Vec<(ThreadId, tern_devices::DeviceKey)>,
     /// A device whose tab the user closed while the thread keeps it open.
     closed_device: Option<String>,
     /// The screens the threads float over the conversation.

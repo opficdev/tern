@@ -11,7 +11,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::devices::{self, DeviceKey, Diagnostic, KnownReason, PlatformCheck, known_reason};
+use tern_devices::{
+    self as devices, DeviceKey, Diagnostic, KnownReason, PlatformCheck, known_reason,
+};
 use tern_protocol::device::{
     ActionUnavailable, BootFailure, DeviceError, DeviceListInput, DeviceOpenInput, DevicePlatform,
     DeviceServiceState, DeviceShutdownInput, DeviceSummary, HostKind, HostStatus, OperationFailure,
