@@ -8,14 +8,46 @@ use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::input::Escape;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_client::context::{self, ContextUsage, Part};
+use tern_client::dispatch::{self, DispatchMode, FollowUp};
+use tern_protocol::thread::ApprovalDecision;
+
+use crate::{SendAlternate, keymap};
 
 use super::*;
 
 impl ThreadView {
-    /// Sends what the composer holds and empties it. The message shows once
-    /// the server echoes it back, which is a moment later. Nothing goes
-    /// while an attachment is still on its way in.
+    /// Sends what the composer holds and empties it, during a run the way
+    /// the setting says. The message shows once the server echoes it back,
+    /// which is a moment later. Nothing goes while an attachment is still on
+    /// its way in.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_with(false, window, cx);
+    }
+
+    /// How a message sent now goes: `alternate` is the other way from the
+    /// setting during a run.
+    pub(super) fn dispatch_mode(&self, alternate: bool, cx: &App) -> DispatchMode {
+        dispatch::resolve(
+            self.thread.run_under_way(),
+            alternate,
+            prefs::get(cx).follow_up,
+            self.thread.can_steer(),
+        )
+    }
+
+    /// Sends what the composer holds, the other way from the setting during
+    /// a run when `alternate`.
+    ///
+    /// A message sent while approvals wait declines them, so the agent takes
+    /// the message in their place, as upstream's `useComposerSend`. With an
+    /// empty composer, the alternate send that steers sends the first queued
+    /// message into the run instead, as upstream's.
+    pub(super) fn send_with(
+        &mut self,
+        alternate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.attachments.preparing() {
             return;
         }
@@ -25,18 +57,35 @@ impl ThreadView {
             self.advance_question(window, cx);
             return;
         }
+        let mode = self.dispatch_mode(alternate, cx);
         let typed = self.composer.read(cx).value().to_string();
         if typed.trim().is_empty() && !self.attachments.any_ready() {
+            if alternate && mode == DispatchMode::Steer {
+                self.steer_next(cx);
+            }
             return;
         }
+        let mut declines = Vec::new();
         let event = match &self.open {
             Some(thread) => {
                 let thread = thread.clone();
                 let (text, outgoing) = self.attachments.outgoing(&typed);
-                match command::send_message(thread, &text, !outgoing.is_empty()) {
-                    Some(command) => ThreadViewEvent::Send(command, outgoing),
-                    None => return,
+                let Some(command) =
+                    command::send_message(thread.clone(), &text, !outgoing.is_empty(), mode)
+                else {
+                    return;
+                };
+                for approval in self.thread.pending_approvals(self.locale) {
+                    // One the provider can no longer answer has nothing to decline.
+                    if approval.can_respond && self.responding.insert(approval.request_id.clone()) {
+                        declines.push(command::respond_to_approval(
+                            thread.clone(),
+                            approval.request_id.clone(),
+                            ApprovalDecision::Decline,
+                        ));
+                    }
                 }
+                ThreadViewEvent::Send(command, outgoing, std::mem::take(&mut declines))
             }
             None if self.draft.is_some() => {
                 let (text, outgoing) = self.attachments.outgoing(&typed);
@@ -50,6 +99,16 @@ impl ThreadView {
         self.attach_error = None;
         cx.emit(event);
         cx.notify();
+    }
+
+    /// The alternate send shortcut: during a run, sends the other way from
+    /// the setting. Otherwise the key does what it does in the text.
+    fn send_alternate(&mut self, _: &SendAlternate, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.thread.run_under_way() {
+            cx.propagate();
+            return;
+        }
+        self.send_with(true, window, cx);
     }
 
     pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
@@ -144,8 +203,15 @@ impl ThreadView {
                 strings.own_answer_placeholder
             }
         });
+        let approvals = self
+            .thread
+            .pending_approvals(self.locale)
+            .iter()
+            .any(|approval| approval.can_respond);
         let placeholder: SharedString = match question {
             Some(placeholder) => placeholder.into(),
+            // Sending declines the approvals, as upstream's composer says.
+            None if approvals => strings.decline_and_redirect.into(),
             None => self
                 .thread
                 .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
@@ -299,11 +365,37 @@ impl ThreadView {
                 .child(Icon::new(Lucide::ArrowUp).size_4())
                 .into_any_element()
         } else {
+            // During a run the button shows what a click does, steer or
+            // queue, and flips while ⌘ is held, as upstream's
+            // `ComposerPrimaryActions`; a ⌘-click sends the other way.
+            let running = self.thread.run_under_way();
+            let (icon, tooltip): (Lucide, SharedString) = if running {
+                let mode = self.dispatch_mode(window.modifiers().platform, cx);
+                let icon = if mode == DispatchMode::Queue {
+                    Lucide::ListPlus
+                } else {
+                    Lucide::CornerUpRight
+                };
+                let tooltip = if self.thread.can_steer() {
+                    let shortcut = keymap::symbols_for("composer.sendAlternate", cx);
+                    match prefs::get(cx).follow_up.alternate() {
+                        FollowUp::Queue => (t.click_to_steer)(shortcut.as_deref()),
+                        FollowUp::Steer => (t.click_to_queue)(shortcut.as_deref()),
+                    }
+                } else {
+                    t.follow_up_queue.to_owned()
+                };
+                (icon, tooltip.into())
+            } else {
+                (Lucide::ArrowUp, t.send.into())
+            };
             Button::new("send")
                 .primary()
-                .icon(Icon::new(Lucide::ArrowUp).size_4())
-                .tooltip(t.send)
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                .icon(Icon::new(icon).size_4())
+                .tooltip(tooltip)
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    this.send_with(event.modifiers().platform, window, cx)
+                }))
                 .size_8()
                 .rounded(ButtonRounded::Size(px(16.)))
                 .into_any_element()
@@ -338,16 +430,20 @@ impl ThreadView {
                 .children(attachments)
                 .child(
                     // The text starts where the + icon below starts.
-                    div().ml(px(-4.5)).pt_1().child(
-                        Textarea::new(&self.composer)
-                            .appearance(false)
-                            .token(self.token_renderer())
-                            .on_paste(self.paste_handler(cx))
-                            .context_menu(move |menu, _, cx| {
-                                let selected = !composer.read(cx).selected_range().is_empty();
-                                menus::composer_menu(menu, selected, cx)
-                            }),
-                    ),
+                    div()
+                        .key_context(COMPOSER_CONTEXT)
+                        .ml(px(-4.5))
+                        .pt_1()
+                        .child(
+                            Textarea::new(&self.composer)
+                                .appearance(false)
+                                .token(self.token_renderer())
+                                .on_paste(self.paste_handler(cx))
+                                .context_menu(move |menu, _, cx| {
+                                    let selected = !composer.read(cx).selected_range().is_empty();
+                                    menus::composer_menu(menu, selected, cx)
+                                }),
+                        ),
                 )
                 .child(
                     h_flex()
@@ -396,7 +492,10 @@ impl ThreadView {
             .pt_2()
             .pb_4()
             .capture_key_down(cx.listener(Self::suggestion_key))
-            .on_action(cx.listener(Self::escape_stops));
+            .on_action(cx.listener(Self::escape_stops))
+            .on_action(cx.listener(Self::send_alternate))
+            // The send button shows what a click does with ⌘ held.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         self.menu_keys(column, cx)
             .children(self.render_queued(cx))
             .children(parts.notice)

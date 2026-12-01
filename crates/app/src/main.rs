@@ -157,6 +157,9 @@ gpui_kit::actions!(
         UsePreviousWorktree,
         /// Turns the server's guesses at the next prompt on or off.
         ToggleSuggestions,
+        /// Sends what the composer holds the other way during a run: queued
+        /// when the setting steers, a steer when it queues.
+        SendAlternate,
         /// Opens files named in the conversation in tern's viewer.
         OpenFilesInTern,
         /// Opens files named in the conversation in the app macOS picks.

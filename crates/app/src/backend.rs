@@ -250,7 +250,9 @@ pub enum Event {
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
-    Dispatch(Command, Vec<Outgoing>),
+    /// A command, a message's attachments to store first, and the commands
+    /// to send before it, each once the one before it went through.
+    Dispatch(Command, Vec<Outgoing>, Vec<Command>),
     Launch(Box<LaunchThread>, Vec<Outgoing>),
     LoadAttachment(String),
     MutateProject(ProjectMutation),
@@ -432,7 +434,21 @@ impl Backend {
     /// Sends `command`, a message, with `attachments` stored first and
     /// attached, and the records of their chips.
     pub fn dispatch_with(&self, command: Command, attachments: Vec<Outgoing>) {
-        let _ = self.requests.send(Request::Dispatch(command, attachments));
+        self.dispatch_after(Vec::new(), command, attachments);
+    }
+
+    /// Sends `command` as [`Self::dispatch_with`] does, once `before` went
+    /// through one by one, after its attachments are stored. When one of
+    /// them fails, `command` is not sent.
+    pub fn dispatch_after(
+        &self,
+        before: Vec<Command>,
+        command: Command,
+        attachments: Vec<Outgoing>,
+    ) {
+        let _ = self
+            .requests
+            .send(Request::Dispatch(command, attachments, before));
     }
 
     /// Fetches a stored attachment's bytes, to show an image a message
@@ -1430,7 +1446,7 @@ async fn session(
                         let _ = events.send(event);
                     });
                 }
-                Request::Dispatch(mut command, images) => {
+                Request::Dispatch(mut command, images, before) => {
                     // Run beside the streams, so a slow command holds up no update.
                     let connection = connection.clone();
                     let events = events.clone();
@@ -1461,6 +1477,15 @@ async fn session(
                                     let _ = events.send(Event::CommandFailed(error.to_string()));
                                     return;
                                 }
+                            }
+                        }
+                        for first in before {
+                            let result = connection
+                                .call::<DispatchResult>(DISPATCH_COMMAND, first)
+                                .await;
+                            if let Err(error) = result {
+                                let _ = events.send(Event::CommandFailed(error.to_string()));
+                                return;
                             }
                         }
                         let result = connection

@@ -73,7 +73,7 @@ macro_rules! shortcut {
 
 /// Every command tern binds, in the order the settings list them, with the
 /// shortcut tern gives it. The ids are upstream's where it has the command.
-pub static SHORTCUTS: [Shortcut; 59] = [
+pub static SHORTCUTS: [Shortcut; 60] = [
     shortcut!(General, "app.quit", Some("cmd-q"), None, Quit, |t| t
         .menu_quit),
     shortcut!(
@@ -335,6 +335,14 @@ pub static SHORTCUTS: [Shortcut; 59] = [
     ),
     shortcut!(
         Composer,
+        "composer.sendAlternate",
+        Some("cmd-enter"),
+        Some(thread_view::COMPOSER_INPUT_CONTEXT),
+        SendAlternate,
+        |t| t.send_alternate
+    ),
+    shortcut!(
+        Composer,
         "composer.suggestions",
         None,
         None,
@@ -523,6 +531,17 @@ pub fn commands() -> &'static [Command] {
 /// The shortcut tern binds for the command `id`.
 pub fn find(id: &str) -> Option<&'static Shortcut> {
     SHORTCUTS.iter().find(|shortcut| shortcut.command.id == id)
+}
+
+/// The shortcut the command `id` has now, as macOS shows it, or `None`
+/// while it has none.
+pub fn symbols_for(id: &str, cx: &App) -> Option<String> {
+    let overrides = prefs::get(cx).keybindings;
+    keymap::resolve(commands(), &overrides)
+        .into_iter()
+        .find(|binding| binding.command.id == id)?
+        .keys
+        .map(|keys| keys.symbols())
 }
 
 /// Binds tern's commands to their shortcuts as the settings say, in place

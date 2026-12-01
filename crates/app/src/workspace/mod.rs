@@ -364,9 +364,9 @@ impl Workspace {
             window,
             |this, _, event, window, cx| match event {
                 ThreadViewEvent::Dispatch(command) => this.send(command.clone(), cx),
-                ThreadViewEvent::Send(command, images) => {
+                ThreadViewEvent::Send(command, images, before) => {
                     if let Some(backend) = this.backend() {
-                        backend.dispatch_with(command.clone(), images.clone());
+                        backend.dispatch_after(before.clone(), command.clone(), images.clone());
                     }
                 }
                 ThreadViewEvent::StartThread(text, images) => {

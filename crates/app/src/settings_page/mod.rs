@@ -16,6 +16,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_client::dispatch::FollowUp;
 use tern_client::docker::{self, Version};
 use tern_client::file_links::OpenWith;
 use tern_client::sidebar::row_layout::{Item as RowItem, Line};
@@ -71,6 +72,7 @@ enum Item {
     Xcode,
     Suggestions,
     SkillsInSlashMenu,
+    FollowUp,
     GitCli,
     DockerCli,
     LocalAutoConnect,
@@ -182,7 +184,7 @@ impl Section {
             ],
             Section::ScheduledTasks => vec![Item::ScheduledTasks],
             Section::Providers => vec![Item::Providers],
-            Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu],
+            Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu, Item::FollowUp],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
                 .collect(),
@@ -309,6 +311,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_skills_in_slash_menu,
             t.setting_skills_in_slash_menu_help,
             t.setting_skills_in_slash_menu_keywords,
+        ],
+        Item::FollowUp => [
+            t.setting_follow_up,
+            t.setting_follow_up_help,
+            t.setting_follow_up_keywords,
         ],
         Item::GitCli => [
             t.setting_git_cli,
@@ -1188,6 +1195,19 @@ impl SettingsPage {
                 .checked(prefs.skills_in_slash_menu)
                 .on_change(|on, _, cx| prefs::set_skills_in_slash_menu(*on, cx))
                 .into_any_element(),
+            Item::FollowUp => choices(
+                "follow-up",
+                FollowUp::ALL.map(|choice| {
+                    let label = match choice {
+                        FollowUp::Queue => t.follow_up_queue,
+                        FollowUp::Steer => t.follow_up_steer,
+                    };
+                    (choice, label)
+                }),
+                prefs.follow_up,
+                prefs::set_follow_up,
+                cx,
+            ),
             Item::GitCli => return self.render_git_cli(cx),
             Item::DockerCli => return self.render_docker_cli(cx),
             Item::LocalAutoConnect => Switch::new("local-auto-connect")

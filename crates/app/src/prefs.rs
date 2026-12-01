@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
+use tern_client::dispatch::FollowUp;
 use tern_client::file_links::OpenWith;
 use tern_client::keymap::Overrides;
 use tern_client::panel::{ToolLayout, ToolTab};
@@ -53,6 +54,8 @@ pub struct Prefs {
     pub auto_float: bool,
     /// Whether the composer's `/` menu lists skills too. `$` always does.
     pub skills_in_slash_menu: bool,
+    /// What a message sent while a run goes does: steer it or wait for it.
+    pub follow_up: FollowUp,
     /// The Xcode app the user chose to read simulator art from; `None` finds
     /// it as `xcrun` does.
     pub xcode_path: Option<String>,
@@ -101,6 +104,7 @@ impl Default for Prefs {
             device_frame: true,
             auto_float: true,
             skills_in_slash_menu: true,
+            follow_up: FollowUp::default(),
             xcode_path: None,
             docker_cli: None,
             git_cli: None,
@@ -368,6 +372,9 @@ fn parse(text: &str) -> Prefs {
             .get("showSkillsInSlashMenu")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
+        follow_up: key("followUpBehavior")
+            .and_then(FollowUp::from_key)
+            .unwrap_or_default(),
         xcode_path: key("xcodePath")
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
@@ -464,6 +471,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("deviceFrame", json!(prefs.device_frame)),
         ("autoShowFloatingPreview", json!(prefs.auto_float)),
         ("showSkillsInSlashMenu", json!(prefs.skills_in_slash_menu)),
+        ("followUpBehavior", json!(prefs.follow_up.key())),
         ("dockerCliPath", json!(prefs.docker_cli)),
         ("gitCliPath", json!(prefs.git_cli)),
         ("localServerAutoConnect", json!(prefs.local_auto_connect)),
@@ -551,6 +559,12 @@ pub fn set_auto_float(on: bool, cx: &mut App) {
 /// keeps it for the next launch.
 pub fn set_skills_in_slash_menu(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.skills_in_slash_menu = on);
+}
+
+/// Sets what a message sent while a run goes does, and keeps it for the
+/// next launch.
+pub fn set_follow_up(choice: FollowUp, cx: &mut App) {
+    update(cx, |prefs| prefs.follow_up = choice);
 }
 
 /// Sets the Xcode to read simulator art from, or `None` to find it as
@@ -807,6 +821,7 @@ mod tests {
             device_frame: false,
             auto_float: false,
             skills_in_slash_menu: false,
+            follow_up: FollowUp::Queue,
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
             docker_cli: Some("/opt/docker/bin/docker".into()),
             git_cli: Some("/opt/git/bin/git".into()),

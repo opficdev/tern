@@ -42,6 +42,11 @@ pub use rows::debug_mcp::{
     PROVIDER_THREAD as DEBUG_MCP_PROVIDER_THREAD, skills as debug_mcp_skills,
 };
 
+/// The key context of the composer's text, which takes the alternate send
+/// shortcut before the text field does.
+const COMPOSER_CONTEXT: &str = "Composer";
+pub const COMPOSER_INPUT_CONTEXT: &str = "Composer > Input";
+
 mod attach;
 mod code_block;
 mod composer;
@@ -416,8 +421,10 @@ enum Place {
 pub enum ThreadViewEvent {
     /// A command for the backend to send.
     Dispatch(Command),
-    /// A message to send with attachments, stored first.
-    Send(Command, Vec<Outgoing>),
+    /// A message to send with attachments, stored first, after the
+    /// commands that go before it, such as declining the approvals it
+    /// redirects.
+    Send(Command, Vec<Outgoing>, Vec<Command>),
     /// The first message of a new thread.
     StartThread(String, Vec<Outgoing>),
     /// A stored attachment whose bytes to fetch, to show a sent image.
