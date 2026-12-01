@@ -7,6 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
+        AppWindow,
         Archive,
         ArchiveRestore,
         ArrowDownToLine,
@@ -29,6 +30,7 @@ gpui_kit::assets::icon_assets!(
         GitPullRequest,
         GitPullRequestClosed,
         GitPullRequestDraft,
+        GripHorizontal,
         House,
         Image,
         Keyboard,
@@ -36,8 +38,10 @@ gpui_kit::assets::icon_assets!(
         ListTodo,
         MessageCircleQuestionMark,
         MessagesSquare,
+        PanelRight,
         Paperclip,
         Pencil,
+        PictureInPicture2,
         Pin,
         Regex,
         RotateCcw,

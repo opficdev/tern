@@ -3,12 +3,10 @@
 //! it folds, and takes touches. The device's frame, read from Xcode, can be
 //! drawn around it.
 
-use std::cell::Cell;
-use std::rc::Rc;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
 
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -19,17 +17,24 @@ use tern_client::device::{
 use tern_client::device_frame::FrameLayout;
 
 use crate::look::{self, Lucide};
+use crate::place::{Float, OpenWindow, Place};
 use crate::prefs::{self, Prefs};
 
 /// The width the picture takes before the panel has been measured.
 const PICTURE_WIDTH: f32 = 320.;
 /// The space kept around the picture.
 const PICTURE_MARGIN: f32 = 16.;
+/// How many pictures of the frame are kept, one for each place the screen
+/// shows in at a time, and a few sizes while one is resized.
+#[cfg(target_os = "macos")]
+const OVERLAYS_KEPT: usize = 4;
 
 /// Asks the workspace to send a helper message to the device.
 pub struct DeviceInput(pub Vec<u8>);
 
 impl EventEmitter<DeviceInput> for DevicePanel {}
+impl EventEmitter<Float> for DevicePanel {}
+impl EventEmitter<OpenWindow> for DevicePanel {}
 
 #[cfg(target_os = "macos")]
 type Overlay = crate::device_art::Overlay;
@@ -52,22 +57,24 @@ pub struct DevicePanel {
     read_with: Option<Option<String>>,
     #[cfg(target_os = "macos")]
     _reading: Option<Task<()>>,
-    /// The picture of the frame over the screen, and what it shows.
+    /// The pictures of the frame over the screen, and what each shows, the
+    /// latest last: one for each place the screen shows in, such as the
+    /// panel and a window of its own, at its size.
     #[cfg(target_os = "macos")]
-    overlay: Option<(Overlay, Arc<RenderImage>)>,
-    /// The picture being drawn, replaced when another is asked for first.
+    overlays: Vec<(Overlay, Arc<RenderImage>)>,
+    /// The pictures being drawn.
     #[cfg(target_os = "macos")]
-    drawing: Option<(Overlay, Task<()>)>,
+    drawing: Vec<(Overlay, Task<()>)>,
     /// Pictures no longer shown, to free on the next draw.
     #[cfg(target_os = "macos")]
     stale: Vec<Arc<RenderImage>>,
     /// The frame and screen as last laid out, turned, to place touches.
     shown: FrameLayout,
-    /// The space the picture can take, as last laid out.
-    area: Rc<Cell<gpui_kit::Size<Pixels>>>,
-    /// Where the frame was last drawn, to place touches in it.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the panel draws the picture.
+    place: Place,
     touching: bool,
+    /// Whether the screen shows in a window of its own too.
+    in_window: bool,
     _prefs: Subscription,
 }
 
@@ -92,15 +99,15 @@ impl DevicePanel {
             #[cfg(target_os = "macos")]
             _reading: None,
             #[cfg(target_os = "macos")]
-            overlay: None,
+            overlays: Vec::new(),
             #[cfg(target_os = "macos")]
-            drawing: None,
+            drawing: Vec::new(),
             #[cfg(target_os = "macos")]
             stale: Vec::new(),
             shown: FrameLayout::bare(9., 19.5),
-            area: Rc::default(),
-            bounds: Rc::default(),
+            place: Place::default(),
             touching: false,
+            in_window: false,
             _prefs: prefs,
         };
         panel.read_art(cx);
@@ -124,6 +131,13 @@ impl DevicePanel {
             self.frame = None;
         }
         self.screen = Some(screen);
+        cx.notify();
+    }
+
+    /// Says whether the screen shows in a window of its own, which the
+    /// overflow menu offers to close.
+    pub fn set_in_window(&mut self, in_window: bool, cx: &mut Context<Self>) {
+        self.in_window = in_window;
         cx.notify();
     }
 
@@ -253,57 +267,78 @@ impl DevicePanel {
         false
     }
 
-    /// Draws `overlay` off the UI thread, unless it is shown or being drawn
-    /// already. The picture shown stays, stretched, until the new one is
-    /// ready.
+    /// The picture to lay over the screen for `overlay`. One drawn for it
+    /// already is kept; else it is drawn off the UI thread, and the picture
+    /// drawn last for the same look stands in, stretched, until it is ready.
     #[cfg(target_os = "macos")]
-    fn draw_overlay(&mut self, overlay: Option<Overlay>, cx: &mut Context<Self>) {
-        let Some(overlay) = overlay else {
-            self.stale
-                .extend(self.overlay.take().map(|(_, image)| image));
-            self.drawing = None;
-            return;
-        };
-        let shown = self.overlay.as_ref().map(|(shown, _)| shown);
-        let asked = self.drawing.as_ref().map(|(asked, _)| asked);
-        if shown == Some(&overlay) || asked == Some(&overlay) {
-            return;
+    fn overlay_for(
+        &mut self,
+        overlay: Option<Overlay>,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        let overlay = overlay?;
+        if let Some((_, image)) = self.overlays.iter().find(|(drawn, _)| *drawn == overlay) {
+            return Some(image.clone());
         }
-        let drawn = cx.background_executor().spawn({
-            let overlay = overlay.clone();
-            async move { crate::device_art::render(&overlay) }
-        });
-        let task = cx.spawn({
-            let overlay = overlay.clone();
-            async move |this, cx| {
-                let image = drawn.await;
-                let _ = this.update(cx, |this, cx| {
-                    // A later picture was asked for while this one was drawn.
-                    if this.drawing.as_ref().map(|(asked, _)| asked) != Some(&overlay) {
-                        return;
-                    }
-                    if let Some((_, task)) = this.drawing.take() {
+        if !self.drawing.iter().any(|(asked, _)| *asked == overlay) {
+            let drawn = cx.background_executor().spawn({
+                let overlay = overlay.clone();
+                async move { crate::device_art::render(&overlay) }
+            });
+            let task = cx.spawn({
+                let overlay = overlay.clone();
+                async move |this, cx| {
+                    let image = drawn.await;
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(at) = this.drawing.iter().position(|(asked, _)| *asked == overlay)
+                        else {
+                            return;
+                        };
                         // This task is the one running; let it finish.
-                        task.detach();
-                    }
-                    this.stale
-                        .extend(this.overlay.take().map(|(_, image)| image));
-                    this.overlay = image.map(|image| (overlay, image));
-                    cx.notify();
-                });
+                        this.drawing.remove(at).1.detach();
+                        if let Some(image) = image {
+                            this.overlays.push((overlay, image));
+                        }
+                        if this.overlays.len() > OVERLAYS_KEPT {
+                            let (_, image) = this.overlays.remove(0);
+                            this.stale.push(image);
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+            self.drawing.push((overlay.clone(), task));
+            if self.drawing.len() > OVERLAYS_KEPT {
+                // Dropping a task stops it: a size passed in a resize.
+                drop(self.drawing.remove(0));
             }
-        });
-        self.drawing = Some((overlay, task));
+        }
+        let any_size = |overlay: &Overlay| Overlay {
+            width: 0,
+            height: 0,
+            ..overlay.clone()
+        };
+        let look = any_size(&overlay);
+        self.overlays
+            .iter()
+            .rev()
+            .find(|(drawn, _)| any_size(drawn) == look)
+            .map(|(_, image)| image.clone())
     }
 
     /// Sends a touch at `position`, in window coordinates, when it falls on
-    /// the screen, or ends one that left it. A touch on the frame is not the
-    /// device's.
-    fn touch(&mut self, phase: TouchPhase, position: Point<Pixels>, cx: &mut Context<Self>) {
+    /// the screen of the frame drawn at `bounds`, or ends one that left it.
+    /// A touch on the frame is not the device's.
+    fn touch(
+        &mut self,
+        phase: TouchPhase,
+        position: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(screen) = &self.screen else {
             return;
         };
-        let bounds = self.bounds.get();
         if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
             return;
         }
@@ -342,18 +377,98 @@ impl DevicePanel {
         }
     }
 
-    fn picture(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let framed = prefs::get(cx).device_frame && self.frame_available();
+    /// How many times as wide as it is tall the picture is drawn: the
+    /// screen alone when `bare`, else with the device's frame when the
+    /// setting shows it.
+    pub fn screen_aspect(&self, bare: bool, cx: &App) -> f32 {
+        let framed = !bare && prefs::get(cx).device_frame && self.frame_available();
+        let (layout, degrees, _) = self.look(framed, cx.theme().background);
+        layout.turned(degrees).aspect()
+    }
+
+    /// The radius of the screen's corners when it is drawn `width` wide,
+    /// without the device's frame.
+    pub fn screen_radius(&self, width: f32, cx: &App) -> f32 {
+        let (layout, degrees, overlay) = self.look(false, cx.theme().background);
+        let shown = layout.turned(degrees).width;
+        #[cfg(target_os = "macos")]
+        let radius = overlay.map_or(0., |overlay| overlay.radii.into_iter().fold(0., f32::max));
+        #[cfg(not(target_os = "macos"))]
+        let radius = {
+            let _ = overlay;
+            0.
+        };
+        if shown > 0. {
+            radius * width / shown
+        } else {
+            0.
+        }
+    }
+
+    /// The picture alone, as big as fits `place` with `margin` around it,
+    /// for a place other than the panel: the floating player shows the
+    /// screen `bare`, without the device's frame, and a window of its own
+    /// follows the frame setting.
+    pub fn screen(
+        &mut self,
+        place: &Place,
+        margin: f32,
+        bare: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity_id();
+        let picture = self.picture(place, margin, bare, window, cx);
+        // The stream answered with an error and is trying again; the
+        // picture shown last stays under the note.
+        let reconnecting = self.status.is_some().then(|| {
+            let theme = cx.theme();
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.muted.opacity(0.8))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(crate::l10n::t(cx).reconnecting)
+        });
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(place.measure(entity))
+            .child(picture)
+            .children(reconnecting)
+            .into_any_element()
+    }
+
+    /// The picture, as big as fits `place` with `margin` around it. A
+    /// `bare` one leaves out the device's frame.
+    fn picture(
+        &mut self,
+        place: &Place,
+        margin: f32,
+        bare: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let framed = !bare && prefs::get(cx).device_frame && self.frame_available();
         let theme = cx.theme();
         let (background, placeholder) = (theme.background, crate::theme::device_screen_off());
         let (layout, degrees, overlay) = self.look(framed, background);
         let shown = layout.turned(degrees);
-        let area = self.area.get();
+        let area = place.area.get();
         let (width, height) = if area.width > px(0.) && area.height > px(0.) {
             fit(
                 shown.aspect(),
-                f32::from(area.width) - 2. * PICTURE_MARGIN,
-                f32::from(area.height) - 2. * PICTURE_MARGIN,
+                f32::from(area.width) - 2. * margin,
+                f32::from(area.height) - 2. * margin,
             )
         } else {
             (PICTURE_WIDTH, PICTURE_WIDTH / shown.aspect())
@@ -366,7 +481,7 @@ impl DevicePanel {
         let screen = shown.screen.scaled(scale);
         self.shown = shown;
         #[cfg(target_os = "macos")]
-        let outlined = {
+        let (outlined, overlay) = {
             let pixels = window.scale_factor();
             let overlay = overlay.map(|overlay| Overlay {
                 width: (width * pixels).round() as u32,
@@ -374,11 +489,11 @@ impl DevicePanel {
                 ..overlay
             });
             let outlined = overlay.is_some();
-            self.draw_overlay(overlay, cx);
+            let image = self.overlay_for(overlay, cx);
             for image in self.stale.drain(..) {
                 let _ = window.drop_image(image);
             }
-            outlined
+            (outlined, image)
         };
         #[cfg(not(target_os = "macos"))]
         let outlined = {
@@ -411,7 +526,6 @@ impl DevicePanel {
                     .object_fit(ObjectFit::Fill),
             )
         });
-        let bounds = self.bounds.clone();
         let frame = div()
             .id("device-picture")
             .relative()
@@ -421,9 +535,9 @@ impl DevicePanel {
         // The frame, with the screen's outline cut out of it, lies over the
         // video: a video surface takes no rounded corners.
         #[cfg(target_os = "macos")]
-        let frame = frame.when_some(self.overlay.as_ref(), |this, (_, image)| {
+        let frame = frame.when_some(overlay, |this, image| {
             this.child(
-                img(image.clone())
+                img(image)
                     .absolute()
                     .top_0()
                     .left_0()
@@ -431,30 +545,62 @@ impl DevicePanel {
                     .object_fit(ObjectFit::Fill),
             )
         });
+        let (down, moved, up) = (
+            place.bounds.clone(),
+            place.bounds.clone(),
+            place.bounds.clone(),
+        );
         frame
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.touch(TouchPhase::Begin, event.position, cx)
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.touch(TouchPhase::Begin, event.position, down.get(), cx)
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.touch(TouchPhase::Move, event.position, cx)
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.touch(TouchPhase::Move, event.position, moved.get(), cx)
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    this.touch(TouchPhase::End, event.position, cx)
+                cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                    this.touch(TouchPhase::End, event.position, up.get(), cx)
                 }),
             )
-            .child(
-                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-            )
+            .child(place.track())
             .into_any_element()
+    }
+}
+
+impl DevicePanel {
+    /// The header's overflow menu: floating the screen, and a window of
+    /// its own, which it offers to close while one is open.
+    fn render_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = cx.weak_entity();
+        let in_window = self.in_window;
+        look::icon_button("device-more", Lucide::Ellipsis, crate::l10n::t(cx).more).dropdown_menu(
+            move |menu, _, cx| {
+                let t = crate::l10n::t(cx);
+                let (float, open) = (panel.clone(), panel.clone());
+                menu.item(
+                    PopupMenuItem::new(t.float)
+                        .icon(Lucide::PictureInPicture2)
+                        .on_click(move |_, _, cx| {
+                            let _ = float.update(cx, |_, cx| cx.emit(Float));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(if in_window {
+                        t.close_window
+                    } else {
+                        t.open_in_window
+                    })
+                    .icon(Lucide::AppWindow)
+                    .on_click(move |_, _, cx| {
+                        let _ = open.update(cx, |_, cx| cx.emit(OpenWindow));
+                    }),
+                )
+            },
+        )
     }
 }
 
@@ -472,9 +618,9 @@ impl Render for DevicePanel {
         };
         let available = self.frame_available();
         let framed = prefs::get(cx).device_frame && available;
-        let area = self.area.clone();
+        let place = self.place.clone();
         let panel = cx.entity_id();
-        let picture = self.picture(window, cx);
+        let picture = self.picture(&place, PICTURE_MARGIN, false, window, cx);
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -512,6 +658,11 @@ impl Render for DevicePanel {
                             .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
                     )
                     .child(
+                        look::icon_button("device-float", Lucide::PictureInPicture2, t.float)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Float))),
+                    )
+                    .child(self.render_more(cx))
+                    .child(
                         look::icon_button(
                             "device-frame",
                             Lucide::Smartphone,
@@ -535,22 +686,8 @@ impl Render for DevicePanel {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // Measures the space so the picture fits it; a new size
-                    // lays out the panel again, and nothing else.
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                if area.replace(bounds.size) != bounds.size {
-                                    cx.notify(panel);
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
+                    // Measures the space so the picture fits it.
+                    .child(place.measure(panel))
                     .child(picture)
                     .context_menu(move |menu, _, cx| {
                         let t = crate::l10n::t(cx);

@@ -23,6 +23,7 @@ mod mac_app;
 mod mac_app_panel;
 mod mutes;
 mod notifications;
+mod place;
 mod prefs;
 mod pull_request_panel;
 mod saved;

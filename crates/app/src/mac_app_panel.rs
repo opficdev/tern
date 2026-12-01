@@ -14,7 +14,9 @@ use gpui_kit::*;
 use tern_client::device::fit;
 use tern_client::mac_app::{Picture, capture_size, key_code, key_press};
 
+use crate::look::{self, Lucide};
 use crate::mac_app::{self, AppWindow, Button as MouseKind, Capture, Modifiers, Mouse, Target};
+use crate::place::{Float, Place};
 
 gpui_kit::actions!(
     tern,
@@ -39,10 +41,10 @@ pub struct MacAppPanel {
     marked: Option<String>,
     /// The button held down on the picture.
     pressed: Option<MouseKind>,
-    /// The space the picture can take, as last laid out.
-    area: Rc<Cell<gpui_kit::Size<Pixels>>>,
-    /// Where the picture was last drawn, in window coordinates.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the panel draws the picture.
+    place: Place,
+    /// How wide the picture was last drawn, in any place, to capture at.
+    drawn: Rc<Cell<Pixels>>,
     _tasks: Vec<Task<()>>,
 }
 
@@ -81,8 +83,8 @@ impl MacAppPanel {
             error: None,
             marked: None,
             pressed: None,
-            area: Rc::default(),
-            bounds: Rc::default(),
+            place: Place::default(),
+            drawn: Rc::default(),
             _tasks: vec![follow],
         }
     }
@@ -168,7 +170,7 @@ impl MacAppPanel {
     /// Reads the mirrored window's frame again, and captures at the size its
     /// picture is drawn, after the window or the panel was resized.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let drawn = f32::from(self.bounds.get().size.width);
+        let drawn = f32::from(self.drawn.get());
         let Some(mirror) = &mut self.mirror else {
             return;
         };
@@ -200,40 +202,47 @@ impl MacAppPanel {
         })
     }
 
-    /// Where `position`, in window coordinates, falls in the mirrored window.
-    fn to_window(&self, position: Point<Pixels>) -> Option<(f64, f64)> {
+    /// Where `position`, in window coordinates, falls in the mirrored window
+    /// drawn at `bounds`.
+    fn to_window(&self, position: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<(f64, f64)> {
         let mirror = self.mirror.as_ref()?;
-        let bounds = self.bounds.get();
         picture(bounds).to_window(
             (mirror.window.frame.width, mirror.window.frame.height),
             (f32::from(position.x), f32::from(position.y)),
         )
     }
 
-    fn on_picture(&self, position: Point<Pixels>) -> bool {
-        picture(self.bounds.get()).contains((f32::from(position.x), f32::from(position.y)))
+    fn on_picture(position: Point<Pixels>, bounds: Bounds<Pixels>) -> bool {
+        picture(bounds).contains((f32::from(position.x), f32::from(position.y)))
     }
 
     fn mouse(
         &mut self,
         kind: Mouse,
         position: Point<Pixels>,
+        bounds: Bounds<Pixels>,
         clicks: usize,
         modifiers: &gpui_kit::Modifiers,
     ) {
-        let (Some(target), Some(at)) = (self.target(), self.to_window(position)) else {
+        let (Some(target), Some(at)) = (self.target(), self.to_window(position, bounds)) else {
             return;
         };
         mac_app::mouse(&target, kind, at, clicks as i64, held(modifiers));
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let button = match event.button {
             MouseButton::Left => MouseKind::Left,
             MouseButton::Right => MouseKind::Right,
             _ => return,
         };
-        if !self.on_picture(event.position) {
+        if !Self::on_picture(event.position, bounds) {
             return;
         }
         window.focus(&self.focus, cx);
@@ -241,35 +250,44 @@ impl MacAppPanel {
         self.mouse(
             Mouse::Down(button),
             event.position,
+            bounds,
             event.click_count,
             &event.modifiers,
         );
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, bounds: Bounds<Pixels>) {
         match self.pressed {
-            Some(button) => self.mouse(Mouse::Drag(button), event.position, 1, &event.modifiers),
-            None if self.on_picture(event.position) => {
-                self.mouse(Mouse::Move, event.position, 1, &event.modifiers)
+            Some(button) => self.mouse(
+                Mouse::Drag(button),
+                event.position,
+                bounds,
+                1,
+                &event.modifiers,
+            ),
+            None if Self::on_picture(event.position, bounds) => {
+                self.mouse(Mouse::Move, event.position, bounds, 1, &event.modifiers)
             }
             None => {}
         }
     }
 
-    fn mouse_up(&mut self, event: &MouseUpEvent) {
+    fn mouse_up(&mut self, event: &MouseUpEvent, bounds: Bounds<Pixels>) {
         let Some(button) = self.pressed.take() else {
             return;
         };
         self.mouse(
             Mouse::Up(button),
             event.position,
+            bounds,
             event.click_count,
             &event.modifiers,
         );
     }
 
-    fn scroll(&mut self, event: &ScrollEvent, window: &Window) {
-        let (Some(target), Some(at)) = (self.target(), self.to_window(event.position)) else {
+    fn scroll(&mut self, event: &ScrollEvent, bounds: Bounds<Pixels>, window: &Window) {
+        let (Some(target), Some(at)) = (self.target(), self.to_window(event.position, bounds))
+        else {
             return;
         };
         let delta = event.delta.pixel_delta(window.line_height());
@@ -362,19 +380,108 @@ impl MacAppPanel {
             .into_any_element()
     }
 
-    fn render_mirror(&self, mirror: &Mirror, cx: &mut Context<Self>) -> AnyElement {
-        let area = self.area.get();
+    /// How many times as wide as it is tall the mirrored window is, while
+    /// one is mirrored.
+    pub fn aspect(&self) -> Option<f32> {
+        let frame = &self.mirror.as_ref()?.window.frame;
+        Some((frame.width / frame.height.max(1.)) as f32)
+    }
+
+    /// The mirrored window alone, filling `place` and taking its clicks and
+    /// keys, for a place other than the panel. None while nothing is
+    /// mirrored.
+    pub fn screen(&mut self, place: &Place, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mirror = self.mirror.as_ref()?;
+        let entity = cx.entity_id();
+        let picture = self.render_mirror(mirror, place, 0., cx);
+        let area = div()
+            .id("mac-app-screen")
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(place.measure(entity))
+            .child(picture);
+        Some(self.take_input(area, place, cx).into_any_element())
+    }
+
+    /// Sends the clicks, scrolls and keys on `element` to the mirrored
+    /// window, placed by the picture drawn in `place`.
+    fn take_input(
+        &self,
+        element: Stateful<Div>,
+        place: &Place,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let bounds = place.bounds.clone();
+        let at = move || bounds.get();
+        let (down_left, down_right, moved, up_left, up_right, out_left, out_right, scrolled) = (
+            at.clone(),
+            at.clone(),
+            at.clone(),
+            at.clone(),
+            at.clone(),
+            at.clone(),
+            at.clone(),
+            at,
+        );
+        element
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| {
+                    this.mouse_down(event, down_left(), window, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.mouse_down(event, down_right(), window, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event, _, _| this.mouse_move(event, moved())))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, event, _, _| this.mouse_up(event, up_left())),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, event, _, _| this.mouse_up(event, up_right())),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this, event, _, _| this.mouse_up(event, out_left())),
+            )
+            .on_mouse_up_out(
+                MouseButton::Right,
+                cx.listener(move |this, event, _, _| this.mouse_up(event, out_right())),
+            )
+            .on_scroll(
+                cx.listener(move |this, event, window, _| this.scroll(event, scrolled(), window)),
+            )
+    }
+
+    fn render_mirror(
+        &self,
+        mirror: &Mirror,
+        place: &Place,
+        margin: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let area = place.area.get();
         let aspect = (mirror.window.frame.width / mirror.window.frame.height.max(1.)) as f32;
         let (width, height) = if area.width > px(0.) && area.height > px(0.) {
             fit(
                 aspect,
-                f32::from(area.width) - 2. * MARGIN,
-                f32::from(area.height) - 2. * MARGIN,
+                f32::from(area.width) - 2. * margin,
+                f32::from(area.height) - 2. * margin,
             )
         } else {
             (0., 0.)
         };
-        let bounds = self.bounds.clone();
+        let (bounds, drawn) = (place.bounds.clone(), self.drawn.clone());
         let entity = cx.entity();
         let focus = self.focus.clone();
         let picture = div()
@@ -388,7 +495,10 @@ impl MacAppPanel {
             })
             .child(
                 canvas(
-                    move |area, _, _| bounds.set(area),
+                    move |area, _, _| {
+                        bounds.set(area);
+                        drawn.set(area.size.width);
+                    },
                     move |area, _, window, cx| {
                         window.handle_input(
                             &focus,
@@ -513,6 +623,8 @@ impl EntityInputHandler for MacAppPanel {
     }
 }
 
+impl EventEmitter<Float> for MacAppPanel {}
+
 impl Focusable for MacAppPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -539,7 +651,7 @@ impl Render for MacAppPanel {
                 SharedString::default(),
             ),
         };
-        let area = self.area.clone();
+        let place = self.place.clone();
         let panel = cx.entity_id();
         let body = match &self.mirror {
             Some(mirror) => div()
@@ -550,21 +662,8 @@ impl Render for MacAppPanel {
                 .items_center()
                 .justify_center()
                 // Measures the space so the picture fits it.
-                .child(
-                    canvas(
-                        move |bounds, _, cx| {
-                            if area.replace(bounds.size) != bounds.size {
-                                cx.notify(panel);
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-                .child(self.render_mirror(mirror, cx))
+                .child(place.measure(panel))
+                .child(self.render_mirror(mirror, &place, MARGIN, cx))
                 .into_any_element(),
             None => div()
                 .flex_1()
@@ -574,37 +673,8 @@ impl Render for MacAppPanel {
         };
         let theme = cx.theme();
         let strings = &crate::l10n::t(cx).mac_app;
-        v_flex()
-            .id("mac-app-panel")
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event, window, cx| this.mouse_down(event, window, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event, window, cx| this.mouse_down(event, window, cx)),
-            )
-            .on_mouse_move(cx.listener(|this, event, _, _| this.mouse_move(event)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event, _, _| this.mouse_up(event)),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, event, _, _| this.mouse_up(event)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, event, _, _| this.mouse_up(event)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Right,
-                cx.listener(|this, event, _, _| this.mouse_up(event)),
-            )
-            .on_scroll(cx.listener(|this, event, window, _| this.scroll(event, window)))
+        let float = crate::l10n::t(cx).float_screen;
+        self.take_input(v_flex().id("mac-app-panel").size_full(), &place, cx)
             .child(
                 h_flex()
                     .flex_none()
@@ -628,6 +698,12 @@ impl Render for MacAppPanel {
                                 )
                             }),
                     )
+                    .when(self.mirror.is_some(), |this| {
+                        this.child(
+                            look::icon_button("mac-app-float", Lucide::PictureInPicture2, float)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Float))),
+                        )
+                    })
                     .map(|this| match self.mirror {
                         Some(_) => this.child(
                             Button::new("mac-app-windows-button")
