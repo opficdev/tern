@@ -10,11 +10,21 @@ use tern_client::message_rail;
 use super::*;
 
 /// What the list measured as it drew, for the rail to read on the next
-/// frame: each drawn row's height, and the conversation area.
+/// frame: each drawn row's height, by the row's id so an older page put
+/// above the rows does not hand their heights to others, and the
+/// conversation area.
 #[derive(Default)]
 pub(super) struct Measured {
-    heights: HashMap<usize, Pixels>,
+    heights: HashMap<SharedString, Pixels>,
     area: Bounds<Pixels>,
+}
+
+impl Measured {
+    /// Forgets the heights of rows that are gone.
+    pub(super) fn keep_rows(&mut self, rows: &[Row]) {
+        let ids: HashSet<&SharedString> = rows.iter().map(Row::id).collect();
+        self.heights.retain(|id, _| ids.contains(id));
+    }
 }
 
 pub(super) type Measures = Rc<RefCell<Measured>>;
@@ -24,8 +34,8 @@ pub(super) type Measures = Rc<RefCell<Measured>>;
 const GAP: f32 = 10.;
 const WIDTH: f32 = 24.;
 
-/// `row` with what it measures to, which the rail reads.
-pub(super) fn measured(row: Div, index: usize, measures: &Measures) -> Div {
+/// The row `id` with what it measures to, which the rail reads.
+pub(super) fn measured(row: Div, id: SharedString, measures: &Measures) -> Div {
     let measures = measures.clone();
     row.relative().child(
         canvas(
@@ -33,7 +43,7 @@ pub(super) fn measured(row: Div, index: usize, measures: &Measures) -> Div {
                 measures
                     .borrow_mut()
                     .heights
-                    .insert(index, bounds.size.height);
+                    .insert(id.clone(), bounds.size.height);
             },
             |_, _, _, _| {},
         )
@@ -62,23 +72,26 @@ impl ThreadView {
     /// by the heights the rows last drew at.
     fn visible_rows(&self, cx: &App) -> Option<Range<usize>> {
         let measures = self.measures.borrow();
-        let height = measures.area.size.height;
-        if height <= px(0.) || self.rows.is_empty() {
-            return None;
-        }
         let top = self.scroller.read(cx).logical_scroll_top();
-        let mut covered = -top.offset_in_item;
-        let mut end = top.item_ix;
-        while end < self.rows.len() && covered < height {
-            // A row not drawn yet is taken to fill the rest.
-            let Some(row) = measures.heights.get(&end) else {
-                end = self.rows.len();
-                break;
-            };
-            covered += *row;
-            end += 1;
-        }
-        Some(top.item_ix..end.max(top.item_ix + 1))
+        // A row not drawn yet counts as high as the drawn ones are on average.
+        let drawn = measures.heights.len().max(1) as f32;
+        let estimate = measures
+            .heights
+            .values()
+            .map(|h| f32::from(*h))
+            .sum::<f32>()
+            / drawn;
+        message_rail::visible_rows(
+            top.item_ix,
+            f32::from(top.offset_in_item),
+            self.rows.len(),
+            f32::from(measures.area.size.height),
+            if estimate > 0. { estimate } else { 100. },
+            |row| {
+                let id = self.rows.get(row)?.id();
+                measures.heights.get(id).map(|height| f32::from(*height))
+            },
+        )
     }
 
     /// The rail, or `None` when the thread has fewer than two prompts or

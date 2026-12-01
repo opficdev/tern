@@ -105,6 +105,7 @@ impl ThreadView {
             .collect();
         let kept_tail = kept.len();
         let same_tail = kept.iter().take_while(|same| **same).count();
+        self.measures.borrow_mut().keep_rows(&rows);
         self.rows = rows;
         self.scroller.update(cx, |scroller, cx| {
             if old != new || kept_tail != new - unchanged {
@@ -309,7 +310,7 @@ impl ThreadView {
                     width,
                 )
                 .pb(row_gap(&rows[index], rows.get(index + 1)));
-                rail::measured(row, index, &measures).into_any_element()
+                rail::measured(row, rows[index].id().clone(), &measures).into_any_element()
             },
         )
         // Each row keeps its own room below, as upstream's timeline rows
