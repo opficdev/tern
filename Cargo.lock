@@ -7207,6 +7207,7 @@ dependencies = [
  "image",
  "tern-conversation",
  "tern-core",
+ "tern-text",
  "tern-ui",
  "ureq",
 ]

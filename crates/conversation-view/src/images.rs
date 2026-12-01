@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::text::t;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, markdown_ast};
 use gpui_kit::component::*;
@@ -18,7 +19,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_conversation::image_viewer::{self as logic, Extent, ImageLocation, ImageMenuItem};
 use tern_core::menus::relative_path;
-use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide, Spinner};
 
 /// The largest image read from the web, so a huge download cannot fill

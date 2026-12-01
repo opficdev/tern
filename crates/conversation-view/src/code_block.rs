@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use tern_ui::l10n::t;
+use crate::text::t;
 use tern_ui::look::{self, Lucide};
 
 /// The name the conversation's code blocks parse under.

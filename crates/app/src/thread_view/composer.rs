@@ -193,7 +193,7 @@ impl ThreadView {
     /// away never moves anything. The placeholder shows only while the
     /// composer is empty, which is when the suggestion is offered.
     pub(super) fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let strings = l10n::strings(self.locale);
+        let strings = conversation_text::text(self.locale);
         // While a question waits, the composer takes the typed answer.
         let question = self.active_question().map(|active| {
             if active.question.allow_custom_answer == Some(false) {

@@ -776,7 +776,7 @@ pub(super) fn approval_row(
 /// What an approval of each kind is called, and what its prompt names.
 pub(super) fn approval_labels(
     kind: RuntimeRequestKind,
-    t: &l10n::Strings,
+    t: &conversation_text::Text,
 ) -> (&'static str, &'static str) {
     match kind {
         RuntimeRequestKind::Command => t.command_approval,

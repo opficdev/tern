@@ -6,6 +6,7 @@
 //! `upstream/apps/web/src/components/chat/McpSignInAction.tsx`.
 
 use tern_conversation::mcp::{Attempt, Outcome, Phase, SignIn};
+use tern_conversation_view::text as conversation_text;
 use tern_protocol::mcp::{
     McpSignInCompleteInput, McpSignInCompleteResult, McpSignInStartInput, McpSignInStartResult,
 };
@@ -31,9 +32,10 @@ impl Workspace {
             McpSignInDialog::new(target.clone(), notice_at, backend, thread_view, window, cx)
         });
         dialog.update(cx, |dialog, cx| dialog.begin(window, cx));
-        let title = SharedString::from((t(cx).mcp_sign_in_title)(&target.server));
+        let title =
+            SharedString::from((conversation_text::t(cx).mcp_sign_in_title)(&target.server));
         window.open_dialog(cx, move |modal, _, cx| {
-            let t = t(cx);
+            let t = conversation_text::t(cx);
             let state = dialog.read(cx);
             let callback = state.input.read(cx).value();
             let retry = state.flow.url().is_none()
@@ -225,7 +227,7 @@ fn finish_task(
 
 impl Render for McpSignInDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = t(cx);
+        let t = conversation_text::t(cx);
         let theme = cx.theme().clone();
         let starting = matches!(self.flow.phase(), Some(Phase::Starting)).then(|| {
             h_flex()

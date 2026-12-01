@@ -21,7 +21,7 @@ use tern_conversation::image_viewer::{
     self as logic, Arrow, EmptyPress, Extent, Gallery, ZoomView,
 };
 
-use tern_ui::l10n::t;
+use crate::text::t;
 use tern_ui::look::{Lucide, Spinner};
 
 use crate::images::{self, FrameBounds, ImageHost, Items, Loaded, SentImages};

@@ -46,7 +46,7 @@ pub struct Text {
     pub preparing: &'static str,
     pub send: &'static str,
     pub stop: &'static str,
-    /// The conversation shows this word too, from `tern_ui::l10n`.
+    /// The conversation shows this word too, from `tern_conversation_view::text`.
     pub stopping: &'static str,
     pub could_not_send: fn(&str) -> String,
     pub attach_error: fn(&AttachError) -> String,

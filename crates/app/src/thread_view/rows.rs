@@ -541,8 +541,9 @@ pub(super) fn row(
                         .filter(|sent| !sent.image)
                         .map(|sent| sent.name)
                         .collect();
-                    (!files.is_empty())
-                        .then(|| (l10n::strings(locale).attached)(&files.join(", ")).into())
+                    (!files.is_empty()).then(|| {
+                        (conversation_text::text(locale).attached)(&files.join(", ")).into()
+                    })
                 },
                 images: message
                     .attachments

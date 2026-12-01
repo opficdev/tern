@@ -1,6 +1,6 @@
 [package]
 name = "tern-conversation-view"
-description = "The conversation's views that stand apart from the thread view: its images and their menu, the image viewer, code blocks, and the file panel"
+description = "The conversation's views that stand apart from the thread view: its images and their menu, the image viewer, code blocks, the file panel, and its text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,7 @@ gpui-kit.workspace = true
 image.workspace = true
 tern-conversation.workspace = true
 tern-core.workspace = true
+tern-text.workspace = true
 tern-ui.workspace = true
 ureq.workspace = true
 

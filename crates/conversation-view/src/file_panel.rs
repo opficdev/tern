@@ -95,7 +95,7 @@ impl FilePanel {
     pub fn render(&mut self, file_menu: FileMenu, window: &mut Window, cx: &mut App) -> AnyElement {
         let editor = self.editor(window, cx);
         let menu_editor = editor.clone();
-        let (theme, t) = (cx.theme(), tern_ui::l10n::t(cx));
+        let (theme, t) = (cx.theme(), crate::text::t(cx));
         let detail = match (self.line, self.truncated) {
             (Some(line), true) => (t.file_line_cut_short)(line),
             (Some(line), false) => (t.file_line)(line),
@@ -137,7 +137,7 @@ impl FilePanel {
 }
 
 fn file_menu_items(menu: NativeMenu, selected: bool, file: FileMenu, cx: &App) -> NativeMenu {
-    let t = tern_ui::l10n::t(cx);
+    let t = crate::text::t(cx);
     let menu = menu
         .menu_with_disabled(t.copy, !selected, Box::new(input::Copy))
         .menu(t.select_all, Box::new(input::SelectAll))
