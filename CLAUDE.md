@@ -15,6 +15,8 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/git` (`tern-git`): the Git logic and the `git` CLI runner the stashes use. GPUI-free; a thread's recorded changes behind the `testing` feature.
 - `crates/git-view` (`tern-git-view`): the Changes and Pull Request tabs, the Git action and stash dialogs, checking a pull request out, and the Git text (`text.rs`). `cargo run -p tern-git-view --example changes` shows the Changes tab on recorded changes.
 - `crates/docker` (`tern-docker`): the Docker logic. GPUI-free.
+- `crates/scheduled` (`tern-scheduled`): scheduled tasks' schedules in words, their next runs, and the calls that change a task. GPUI-free; fake tasks behind the `testing` feature.
+- `crates/scheduled-view` (`tern-scheduled-view`): the scheduled tasks settings section, its form, and their text (`text.rs`). `cargo run -p tern-scheduled-view --example scheduled_tasks` shows the section on fakes.
 - `crates/providers` (`tern-providers`): the providers feature's logic, starting with adding an account to an agent. GPUI-free.
 - `crates/backend` (`tern-backend`): runs the server connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through, and work on the connection at its start (`on_connect`) or at once (`with_connection`). GPUI-free.
 - `crates/text` (`tern-text`): the languages tern speaks (`Locale`) and picking a table of text by them. GPUI-free.
