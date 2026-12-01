@@ -33,6 +33,7 @@ use tern_providers_view::provider_settings::ProvidersView;
 use tern_providers_view::text::t as providers_text;
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
 use tern_scheduled_view::text::t as scheduled_text;
+use tern_sidebar_view::text::{Text as SidebarText, t as sidebar_text};
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide, choices};
 
@@ -116,7 +117,7 @@ impl Section {
         let t = t(cx);
         match self {
             Section::Appearance => t.section_appearance,
-            Section::Sidebar => t.section_sidebar,
+            Section::Sidebar => sidebar_text(cx).section_sidebar,
             Section::Files => t.section_files,
             Section::Notifications => t.section_notifications,
             Section::Devices => devices_text(cx).section_devices,
@@ -150,7 +151,7 @@ impl Section {
         let t = t(cx);
         match self {
             Section::Appearance => t.section_appearance_help,
-            Section::Sidebar => t.section_sidebar_help,
+            Section::Sidebar => sidebar_text(cx).section_sidebar_help,
             Section::Files => t.section_files_help,
             Section::Notifications => t.section_notifications_help,
             Section::Devices => devices_text(cx).section_devices_help,
@@ -268,34 +269,34 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.setting_status_bar_keywords,
         ],
         Item::WorkingShelf => [
-            t.setting_working_shelf,
-            t.setting_working_shelf_help,
-            t.setting_working_shelf_keywords,
+            sidebar_text(cx).setting_working_shelf,
+            sidebar_text(cx).setting_working_shelf_help,
+            sidebar_text(cx).setting_working_shelf_keywords,
         ],
         Item::Grouping => [
-            t.setting_grouping,
-            t.setting_grouping_help,
-            t.setting_grouping_keywords,
+            sidebar_text(cx).setting_grouping,
+            sidebar_text(cx).setting_grouping_help,
+            sidebar_text(cx).setting_grouping_keywords,
         ],
         Item::ProjectOrder => [
-            t.setting_project_order,
-            t.setting_project_order_help,
-            t.setting_project_order_keywords,
+            sidebar_text(cx).setting_project_order,
+            sidebar_text(cx).setting_project_order_help,
+            sidebar_text(cx).setting_project_order_keywords,
         ],
         Item::ThreadOrder => [
-            t.setting_thread_order,
-            t.setting_thread_order_help,
-            t.setting_thread_order_keywords,
+            sidebar_text(cx).setting_thread_order,
+            sidebar_text(cx).setting_thread_order_help,
+            sidebar_text(cx).setting_thread_order_keywords,
         ],
         Item::Row(item) => [
-            row_item_label(item, t),
-            t.setting_row_item_help,
-            t.setting_row_item_keywords,
+            row_item_label(item, sidebar_text(cx)),
+            sidebar_text(cx).setting_row_item_help,
+            sidebar_text(cx).setting_row_item_keywords,
         ],
         Item::RowReset => [
-            t.setting_row_reset,
-            t.setting_row_reset_help,
-            t.setting_row_item_keywords,
+            sidebar_text(cx).setting_row_reset,
+            sidebar_text(cx).setting_row_reset_help,
+            sidebar_text(cx).setting_row_item_keywords,
         ],
         Item::OpenFiles => [
             t.setting_open_files,
@@ -1119,7 +1120,7 @@ impl SettingsPage {
             Item::Grouping => picker(
                 "grouping",
                 Grouping::ALL
-                    .map(|mode| (mode, grouping_label(mode, t).into()))
+                    .map(|mode| (mode, grouping_label(mode, sidebar_text(cx)).into()))
                     .to_vec(),
                 prefs.sidebar.grouping,
                 |mode, cx| prefs::update_sidebar(cx, |sidebar| sidebar.grouping = mode),
@@ -1129,8 +1130,8 @@ impl SettingsPage {
                 ProjectSort::ALL
                     .map(|sort| {
                         let label = match sort {
-                            ProjectSort::UpdatedAt => t.order_last_message,
-                            ProjectSort::CreatedAt => t.order_created,
+                            ProjectSort::UpdatedAt => sidebar_text(cx).order_last_message,
+                            ProjectSort::CreatedAt => sidebar_text(cx).order_created,
                         };
                         (sort, label.into())
                     })
@@ -1143,8 +1144,8 @@ impl SettingsPage {
                 ThreadSort::ALL
                     .map(|sort| {
                         let label = match sort {
-                            ThreadSort::UpdatedAt => t.order_last_message,
-                            ThreadSort::CreatedAt => t.order_created,
+                            ThreadSort::UpdatedAt => sidebar_text(cx).order_last_message,
+                            ThreadSort::CreatedAt => sidebar_text(cx).order_created,
                         };
                         (sort, label.into())
                     })
@@ -1157,7 +1158,7 @@ impl SettingsPage {
                     .into_iter()
                     // Every card needs its title.
                     .filter(|line| !(item == RowItem::Title && *line == Line::Hidden))
-                    .map(|line| (line, line_label(line, t).into()))
+                    .map(|line| (line, line_label(line, sidebar_text(cx)).into()))
                     .collect();
                 let current = prefs.sidebar.row_layout.line_of(item);
                 let id = SharedString::from(format!("row-item-{item:?}"));
@@ -1166,7 +1167,7 @@ impl SettingsPage {
             Item::RowReset => Button::new("row-reset")
                 .outline()
                 .small()
-                .label(t.row_reset)
+                .label(sidebar_text(cx).row_reset)
                 .disabled(prefs.sidebar.row_layout == Default::default())
                 .on_click(|_, _, cx| {
                     prefs::update_sidebar(cx, |sidebar| sidebar.row_layout.reset())
@@ -1587,7 +1588,7 @@ fn row(
 }
 
 /// What settings call a row layout's item.
-fn row_item_label(item: RowItem, t: &Strings) -> &'static str {
+fn row_item_label(item: RowItem, t: &SidebarText) -> &'static str {
     match item {
         RowItem::Title => t.row_item_title,
         RowItem::ProjectIcon => t.row_item_project_icon,
@@ -1601,7 +1602,7 @@ fn row_item_label(item: RowItem, t: &Strings) -> &'static str {
     }
 }
 
-fn line_label(line: Line, t: &Strings) -> &'static str {
+fn line_label(line: Line, t: &SidebarText) -> &'static str {
     match line {
         Line::Top => t.row_line_top,
         Line::Middle => t.row_line_middle,
@@ -1610,7 +1611,7 @@ fn line_label(line: Line, t: &Strings) -> &'static str {
     }
 }
 
-pub fn grouping_label(mode: Grouping, t: &Strings) -> &'static str {
+pub fn grouping_label(mode: Grouping, t: &SidebarText) -> &'static str {
     match mode {
         Grouping::Repository => t.grouping_repository,
         Grouping::RepositoryPath => t.grouping_repository_path,

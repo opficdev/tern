@@ -213,7 +213,7 @@ impl Workspace {
                     }
             )
         });
-        (searching && none_match).then_some(t(cx).no_thread_matches)
+        (searching && none_match).then_some(sidebar_text(cx).no_thread_matches)
     }
 
     /// Asks the server for the threads whose messages match the search, once
@@ -504,6 +504,7 @@ impl Workspace {
     /// row of the app's pages.
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> Div {
         let t = t(cx);
+        let st = sidebar_text(cx);
         let theme = cx.theme();
         let connected = self.backend().is_some();
         let settled = self.sidebar.settled;
@@ -574,12 +575,12 @@ impl Workspace {
                         .w_full()
                         .gap_1()
                         .justify_between()
-                        .child(div().min_w_0().child((t.undo_notice)(action, count)))
+                        .child(div().min_w_0().child((st.undo_notice)(action, count)))
                         .child(
                             Button::new("undo-thread-action")
                                 .ghost()
                                 .xsmall()
-                                .label(t.undo_with_shortcut)
+                                .label(st.undo_with_shortcut)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.undo_thread_action(cx)),
                                 ),
@@ -629,7 +630,7 @@ impl Workspace {
                 .font_medium()
                 .text_color(theme.muted_foreground)
                 .hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
-                .child(div().child(t.settled))
+                .child(div().child(st.settled))
                 .child(div().flex_1())
                 .child(div().child(settled.to_string()))
                 .child(
@@ -647,9 +648,9 @@ impl Workspace {
                 }))
         });
         let archive_tooltip = if self.archive.is_some() {
-            t.back_to_threads
+            st.back_to_threads
         } else {
-            t.archived_threads
+            st.archived_threads
         };
         // Upstream's footer: 32px buttons, 4px apart.
         let icons = h_flex()
@@ -736,10 +737,13 @@ impl Workspace {
                     .child(note)
                     .into_any_element()
             }
-            Row::FoundHeading => {
-                heading_row("heading-found".into(), t(cx).in_messages.into(), None, cx)
-                    .into_any_element()
-            }
+            Row::FoundHeading => heading_row(
+                "heading-found".into(),
+                sidebar_text(cx).in_messages.into(),
+                None,
+                cx,
+            )
+            .into_any_element(),
             Row::Found { id, lines } => {
                 let Some(key) = self.servers.active_key().cloned() else {
                     return div().into_any_element();
@@ -826,7 +830,7 @@ impl Workspace {
         heading: Heading,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = t(cx);
+        let t = sidebar_text(cx);
         // A shelf's count, whether it is open, and where that is kept.
         type Shelf = (usize, bool, fn(&mut Shelves) -> &mut bool);
         let (label, shelf): (&str, Option<Shelf>) = match heading {
@@ -1274,7 +1278,7 @@ fn heading_row(
 /// was active.
 fn time_chip(thread: &ThreadShell, now: Timestamp, locale: Locale, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let t = l10n::strings(locale);
+    let t = tern_sidebar_view::text::text(locale);
     let chip = |icon: Option<AnyElement>, label: String, color: Hsla| {
         h_flex()
             .flex_none()
@@ -1365,6 +1369,7 @@ fn thread_menu(
     cx: &mut App,
 ) -> PopupMenu {
     let t = t(cx);
+    let st = sidebar_text(cx);
     let action =
         |label: &'static str,
          act: fn(ThreadId, SharedString, WeakEntity<Workspace>, &mut Window, &mut App)| {
@@ -1374,11 +1379,11 @@ fn thread_menu(
             })
         };
     let pin = if data.pinned {
-        action(t.unpin, |id, _, workspace, _, cx| {
+        action(st.unpin, |id, _, workspace, _, cx| {
             dispatch(&workspace, command::unpin_thread(id), cx)
         })
     } else {
-        action(t.pin, |id, _, workspace, _, cx| {
+        action(st.pin, |id, _, workspace, _, cx| {
             let key = workspace
                 .upgrade()
                 .and_then(|this| pin_order::top_key(this.read(cx).shell()));
@@ -1386,22 +1391,22 @@ fn thread_menu(
         })
     };
     let settle = if data.settled {
-        action(t.unsettle, |id, _, workspace, _, cx| {
+        action(st.unsettle, |id, _, workspace, _, cx| {
             dispatch(&workspace, command::unsettle_thread(id), cx)
         })
     } else {
-        action(t.settle, |id, _, workspace, _, cx| {
+        action(st.settle, |id, _, workspace, _, cx| {
             // The workspace outlives its menus.
             let _ = workspace.update(cx, |workspace, cx| workspace.settle(id, cx));
         })
     };
-    let wake = action(t.wake, |id, _, workspace, _, cx| {
+    let wake = action(st.wake, |id, _, workspace, _, cx| {
         dispatch(&workspace, command::wake_thread(id), cx)
     });
-    let move_up = action(t.move_up, |id, _, workspace, _, cx| {
+    let move_up = action(st.move_up, |id, _, workspace, _, cx| {
         move_pin(&workspace, id, true, cx)
     });
-    let move_down = action(t.move_down, |id, _, workspace, _, cx| {
+    let move_down = action(st.move_down, |id, _, workspace, _, cx| {
         move_pin(&workspace, id, false, cx)
     });
     let (snooze_id, snooze_workspace) = (data.id.clone(), workspace.clone());
@@ -1433,7 +1438,7 @@ fn thread_menu(
                         }))
                     })
             });
-            menu.item(PopupMenuItem::submenu(t.snooze, presets))
+            menu.item(PopupMenuItem::submenu(st.snooze, presets))
         })
         .when(!destinations.is_empty(), |menu| {
             let projects = PopupMenu::build(window, cx, move |menu, _, _| {
@@ -1447,18 +1452,18 @@ fn thread_menu(
                     }))
                 })
             });
-            menu.item(PopupMenuItem::submenu(t.move_to_project, projects))
+            menu.item(PopupMenuItem::submenu(st.move_to_project, projects))
         })
         .map(|menu| menus::thread_extra_items(menu, &data.extras, workspace, window, cx))
         .item(action(t.rename, rename_thread_dialog))
         .item(
-            action(t.regenerate_title, |id, _, workspace, _, cx| {
+            action(st.regenerate_title, |id, _, workspace, _, cx| {
                 // The workspace outlives its menus.
                 let _ = workspace.update(cx, |workspace, cx| workspace.regenerate_title(id, cx));
             })
             .disabled(data.regenerating),
         )
-        .item(action(t.archive, |id, _, workspace, _, cx| {
+        .item(action(st.archive, |id, _, workspace, _, cx| {
             dispatch(&workspace, command::archive_thread(id), cx)
         }))
         .separator()

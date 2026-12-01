@@ -20,6 +20,7 @@ use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
 use tern_git_view::text::t as git_text;
 use tern_servers::saved;
+use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::ToggleTerminal;
 use tern_ui::l10n;
 use tern_ui::text;
@@ -224,15 +225,15 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.menu_add_server, AddServer),
         ]),
         Menu::new(t.menu_edit).items([
-            MenuItem::action(t.undo_thread_action, UndoThreadAction),
+            MenuItem::action(sidebar_text(cx).undo_thread_action, UndoThreadAction),
             MenuItem::separator(),
-            MenuItem::action(t.menu_find_thread, FindThread),
+            MenuItem::action(sidebar_text(cx).menu_find_thread, FindThread),
             MenuItem::action(t.menu_find_in_project, ToggleProjectSearch),
         ]),
         Menu::new(t.menu_view).items([
             MenuItem::action(t.menu_command_palette, ToggleCommandPalette),
             MenuItem::separator(),
-            MenuItem::action(t.toggle_sidebar, ToggleSidebar),
+            MenuItem::action(sidebar_text(cx).toggle_sidebar, ToggleSidebar),
             MenuItem::action(git_text(cx).changes, ToggleChanges),
             MenuItem::action(git_text(cx).pull_request, TogglePullRequest),
             MenuItem::action(git_text(cx).source_control, ToggleSourceControl),
@@ -302,15 +303,15 @@ pub(crate) fn set_menus(cx: &mut App) {
             },
         ]),
         Menu::new(t.menu_go).items([
-            MenuItem::action(t.previous_thread, PreviousThread),
-            MenuItem::action(t.next_thread, NextThread),
+            MenuItem::action(sidebar_text(cx).previous_thread, PreviousThread),
+            MenuItem::action(sidebar_text(cx).next_thread, NextThread),
             MenuItem::separator(),
             MenuItem::action(t.menu_go_to_file, ToggleFilePicker),
         ]),
         Menu::new(t.menu_thread).items([
-            MenuItem::action(t.pin_or_unpin, TogglePin),
-            MenuItem::action(t.settle_or_unsettle, ToggleSettle),
-            MenuItem::action(t.regenerate_title, RegenerateTitle),
+            MenuItem::action(sidebar_text(cx).pin_or_unpin, TogglePin),
+            MenuItem::action(sidebar_text(cx).settle_or_unsettle, ToggleSettle),
+            MenuItem::action(sidebar_text(cx).regenerate_title, RegenerateTitle),
             MenuItem::action(t.send_next_queued, SteerQueued),
             MenuItem::separator(),
             MenuItem::action(t.choose_model, ToggleModelPicker),

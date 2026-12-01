@@ -1,0 +1,360 @@
+//! The sidebar's text, in English and Korean: its list, cards and footer,
+//! its settings, a thread's menu, the archive, and the sidebar's commands in
+//! the menu bar, the key map and the palette. `docs/l10n.md` governs how it
+//! reads.
+
+use gpui_kit::App;
+use tern_core::sidebar::status::{Ago, Elapsed};
+use tern_core::undo::Action;
+use tern_text::Locale;
+
+/// The sidebar's text in the language the window shows.
+pub fn t(cx: &App) -> &'static Text {
+    tern_ui::text::pick(cx, &EN, &KO)
+}
+
+/// The sidebar's text in `locale`.
+pub fn text(locale: Locale) -> &'static Text {
+    tern_text::pick(locale, &EN, &KO)
+}
+
+pub struct Text {
+    // The menu bar, the key map and the palette: the sidebar's commands.
+    pub menu_find_thread: &'static str,
+    pub undo_thread_action: &'static str,
+    pub toggle_sidebar: &'static str,
+    pub previous_thread: &'static str,
+    pub next_thread: &'static str,
+    pub pin_or_unpin: &'static str,
+    pub settle_or_unsettle: &'static str,
+    pub regenerate_title: &'static str,
+    /// The shortcut that opens the thread listed at this place.
+    pub jump_to_thread_n: fn(usize) -> String,
+    pub close_archive: &'static str,
+
+    // The sidebar.
+    pub search_placeholder: &'static str,
+    pub no_archived_threads: &'static str,
+    pub no_thread_matches: &'static str,
+    pub archived_threads: &'static str,
+    pub back_to_threads: &'static str,
+    pub pinned: &'static str,
+    pub snoozed: &'static str,
+    pub settled: &'static str,
+    pub in_messages: &'static str,
+    /// A thread's status in the time's place on its sidebar card.
+    pub status_setting_up: &'static str,
+    pub status_working: &'static str,
+    pub status_waiting: &'static str,
+    pub status_approval: &'static str,
+    pub status_input: &'static str,
+    pub status_failed: &'static str,
+    pub status_done: &'static str,
+    /// How long work has gone on, beside the working status.
+    pub elapsed: fn(Elapsed) -> String,
+    /// How long ago a thread was active.
+    pub ago: fn(Ago) -> String,
+    /// The project menu's grouping of one project.
+    pub grouping: &'static str,
+    pub grouping_global: fn(&str) -> String,
+
+    // The sidebar's settings.
+    pub section_sidebar: &'static str,
+    pub section_sidebar_help: &'static str,
+    pub setting_working_shelf: &'static str,
+    pub setting_working_shelf_help: &'static str,
+    pub setting_working_shelf_keywords: &'static str,
+    pub setting_grouping: &'static str,
+    pub setting_grouping_help: &'static str,
+    pub setting_grouping_keywords: &'static str,
+    pub grouping_repository: &'static str,
+    pub grouping_repository_path: &'static str,
+    pub grouping_separate: &'static str,
+    pub setting_project_order: &'static str,
+    pub setting_project_order_help: &'static str,
+    pub setting_project_order_keywords: &'static str,
+    pub setting_thread_order: &'static str,
+    pub setting_thread_order_help: &'static str,
+    pub setting_thread_order_keywords: &'static str,
+    pub order_last_message: &'static str,
+    pub order_created: &'static str,
+    /// The row layout's items, where settings place them.
+    pub row_item_title: &'static str,
+    pub row_item_project_icon: &'static str,
+    pub row_item_project_name: &'static str,
+    pub row_item_environment: &'static str,
+    pub row_item_branch: &'static str,
+    pub row_item_pull_request: &'static str,
+    pub row_item_provider: &'static str,
+    pub row_item_time: &'static str,
+    pub setting_row_item_help: &'static str,
+    pub setting_row_item_keywords: &'static str,
+    pub setting_row_reset: &'static str,
+    pub setting_row_reset_help: &'static str,
+    pub row_reset: &'static str,
+    pub row_line_top: &'static str,
+    pub row_line_middle: &'static str,
+    pub row_line_bottom: &'static str,
+    pub row_line_hidden: &'static str,
+
+    // A title's regeneration, and the undo notice.
+    pub title_kept: &'static str,
+    pub title_failed: fn(Option<&str>) -> String,
+    /// What the undo notice says was done, to how many threads.
+    pub undo_notice: fn(Action, usize) -> String,
+    pub undo_with_shortcut: &'static str,
+
+    // A thread's menu, and the archive's.
+    pub pin: &'static str,
+    pub unpin: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    pub settle: &'static str,
+    pub unsettle: &'static str,
+    pub wake: &'static str,
+    pub snooze: &'static str,
+    pub move_to_project: &'static str,
+    pub archive: &'static str,
+    pub restore: &'static str,
+
+    /// The menu of several picked threads.
+    pub threads_selected: fn(usize) -> String,
+    pub mark_read_count: fn(usize) -> String,
+    pub mark_unread_count: fn(usize) -> String,
+    pub settle_count: fn(usize) -> String,
+    pub archive_count: fn(usize) -> String,
+    pub clear_selection: &'static str,
+}
+
+static EN: Text = Text {
+    menu_find_thread: "Find Thread",
+    undo_thread_action: "Undo Thread Action",
+    toggle_sidebar: "Toggle Sidebar",
+    previous_thread: "Previous Thread",
+    next_thread: "Next Thread",
+    pin_or_unpin: "Pin or Unpin",
+    settle_or_unsettle: "Settle or Unsettle",
+    regenerate_title: "Regenerate Title",
+    jump_to_thread_n: |n| format!("Open Thread {n} in the List"),
+    close_archive: "Close Archived Threads",
+
+    search_placeholder: "Search",
+    no_archived_threads: "No archived threads.",
+    no_thread_matches: "No thread matches.",
+    archived_threads: "Archived threads",
+    back_to_threads: "Back to threads",
+    pinned: "Pinned",
+    snoozed: "Snoozed",
+    settled: "Settled",
+    in_messages: "In messages",
+    status_setting_up: "Setting up",
+    status_working: "Working",
+    status_waiting: "Waiting",
+    status_approval: "Approval",
+    status_input: "Input",
+    status_failed: "Failed",
+    status_done: "Done",
+    elapsed: |elapsed| match elapsed {
+        Elapsed::Seconds(seconds) => format!("{seconds}s"),
+        Elapsed::Minutes(minutes) => format!("{minutes}m"),
+        Elapsed::HoursMinutes(hours, minutes) => format!("{hours}h {minutes}m"),
+    },
+    ago: |ago| match ago {
+        Ago::Now => "now".into(),
+        Ago::Minutes(minutes) => format!("{minutes}m"),
+        Ago::Hours(hours) => format!("{hours}h"),
+        Ago::Days(days) => format!("{days}d"),
+    },
+    grouping: "Grouping",
+    grouping_global: |mode| format!("Default ({mode})"),
+
+    section_sidebar: "Sidebar",
+    section_sidebar_help: "Thread cards, groups and their order",
+    setting_working_shelf: "Working shelf",
+    setting_working_shelf_help: "Show threads at work as cards at the top. They return to their group when they need you.",
+    setting_working_shelf_keywords: "working running shelf cards",
+    setting_grouping: "Project grouping",
+    setting_grouping_help: "Which projects share a group. A project's menu can set its own.",
+    setting_grouping_keywords: "group repository worktree folder",
+    grouping_repository: "By repository",
+    grouping_repository_path: "By repository path",
+    grouping_separate: "Keep separate",
+    setting_project_order: "Project order",
+    setting_project_order_help: "How the project groups are ordered.",
+    setting_project_order_keywords: "sort projects groups",
+    setting_thread_order: "Thread order",
+    setting_thread_order_help: "How the threads in a group are ordered.",
+    setting_thread_order_keywords: "sort threads",
+    order_last_message: "Last user message",
+    order_created: "Created at",
+    row_item_title: "Thread title",
+    row_item_project_icon: "Project icon",
+    row_item_project_name: "Project name",
+    row_item_environment: "Machine",
+    row_item_branch: "Branch",
+    row_item_pull_request: "Pull request",
+    row_item_provider: "Provider",
+    row_item_time: "Time and status",
+    setting_row_item_help: "Which line of a thread card shows it.",
+    setting_row_item_keywords: "sidebar thread rows card layout line",
+    setting_row_reset: "Card layout",
+    setting_row_reset_help: "Puts every item back on its usual line and in its usual order.",
+    row_reset: "Reset",
+    row_line_top: "Top",
+    row_line_middle: "Middle",
+    row_line_bottom: "Bottom",
+    row_line_hidden: "Hidden",
+
+    title_kept: "Title kept: the current one already fits.",
+    title_failed: |reason| {
+        format!(
+            "Could not regenerate the title: {}",
+            reason.unwrap_or("Title generation failed.")
+        )
+    },
+    undo_notice: |action, count| {
+        let done = match action {
+            Action::Settled => "Settled",
+            Action::Snoozed => "Snoozed",
+            Action::Unpinned => "Unpinned",
+            Action::Archived => "Archived",
+        };
+        let threads = if count == 1 { "thread" } else { "threads" };
+        format!("{done} {count} {threads}")
+    },
+    undo_with_shortcut: "⌘Z to undo",
+
+    pin: "Pin",
+    unpin: "Unpin",
+    move_up: "Move Up",
+    move_down: "Move Down",
+    settle: "Settle",
+    unsettle: "Unsettle",
+    wake: "Wake",
+    snooze: "Snooze",
+    move_to_project: "Move to Project",
+    archive: "Archive",
+    restore: "Restore",
+
+    threads_selected: |count| format!("{count} threads selected"),
+    mark_read_count: |count| format!("Mark {count} as Read"),
+    mark_unread_count: |count| format!("Mark {count} as Unread"),
+    settle_count: |count| format!("Settle {count}"),
+    archive_count: |count| format!("Archive {count}"),
+    clear_selection: "Clear Selection",
+};
+
+static KO: Text = Text {
+    menu_find_thread: "스레드 찾기",
+    undo_thread_action: "스레드 작업 실행 취소",
+    toggle_sidebar: "사이드바 보기/숨기기",
+    previous_thread: "이전 스레드",
+    next_thread: "다음 스레드",
+    pin_or_unpin: "고정 또는 고정 해제",
+    settle_or_unsettle: "완료 표시 또는 해제",
+    regenerate_title: "제목 다시 만들기",
+    jump_to_thread_n: |n| format!("목록의 {n}번째 스레드 열기"),
+    close_archive: "보관된 스레드 닫기",
+
+    search_placeholder: "검색",
+    no_archived_threads: "보관된 스레드가 없어요.",
+    no_thread_matches: "일치하는 스레드가 없어요.",
+    archived_threads: "보관된 스레드",
+    back_to_threads: "스레드로 돌아가기",
+    pinned: "고정됨",
+    snoozed: "미뤄 둠",
+    settled: "완료됨",
+    in_messages: "메시지에서 찾음",
+    status_setting_up: "준비 중",
+    status_working: "작업 중",
+    status_waiting: "대기 중",
+    status_approval: "승인 대기",
+    status_input: "입력 대기",
+    status_failed: "실패",
+    status_done: "완료",
+    elapsed: |elapsed| match elapsed {
+        Elapsed::Seconds(seconds) => format!("{seconds}초"),
+        Elapsed::Minutes(minutes) => format!("{minutes}분"),
+        Elapsed::HoursMinutes(hours, minutes) => format!("{hours}시간 {minutes}분"),
+    },
+    ago: |ago| match ago {
+        Ago::Now => "지금".into(),
+        Ago::Minutes(minutes) => format!("{minutes}분"),
+        Ago::Hours(hours) => format!("{hours}시간"),
+        Ago::Days(days) => format!("{days}일"),
+    },
+    grouping: "묶는 방식",
+    grouping_global: |mode| format!("기본값 ({mode})"),
+
+    section_sidebar: "사이드바",
+    section_sidebar_help: "스레드 카드와 그룹, 정렬",
+    setting_working_shelf: "작업 중인 스레드 맨 위에 표시",
+    setting_working_shelf_help: "카드로 모아 두고 확인할 일이 생기면 원래 그룹으로 돌려보내요.",
+    setting_working_shelf_keywords: "작업 실행 맨 위 카드 working shelf",
+    setting_grouping: "프로젝트 묶기",
+    setting_grouping_help: "어떤 프로젝트를 한 그룹으로 묶을지 정해요. 프로젝트 메뉴에서 따로 정할 수도 있어요.",
+    setting_grouping_keywords: "그룹 저장소 워크트리 폴더 group",
+    grouping_repository: "저장소별",
+    grouping_repository_path: "저장소 경로별",
+    grouping_separate: "묶지 않음",
+    setting_project_order: "프로젝트 순서",
+    setting_project_order_help: "프로젝트 그룹을 정렬하는 기준이에요.",
+    setting_project_order_keywords: "정렬 프로젝트 그룹 sort",
+    setting_thread_order: "스레드 순서",
+    setting_thread_order_help: "그룹 안 스레드를 정렬하는 기준이에요.",
+    setting_thread_order_keywords: "정렬 스레드 sort",
+    order_last_message: "마지막 사용자 메시지",
+    order_created: "만든 시각",
+    row_item_title: "스레드 제목",
+    row_item_project_icon: "프로젝트 아이콘",
+    row_item_project_name: "프로젝트 이름",
+    row_item_environment: "컴퓨터",
+    row_item_branch: "브랜치",
+    row_item_pull_request: "풀 리퀘스트",
+    row_item_provider: "에이전트",
+    row_item_time: "시간과 상태",
+    setting_row_item_help: "스레드 카드의 어느 줄에 보일지 정해요.",
+    setting_row_item_keywords: "사이드바 스레드 행 카드 줄 레이아웃",
+    setting_row_reset: "카드 배치",
+    setting_row_reset_help: "모든 항목을 원래 줄과 순서로 되돌려요.",
+    row_reset: "초기화",
+    row_line_top: "위",
+    row_line_middle: "가운데",
+    row_line_bottom: "아래",
+    row_line_hidden: "숨김",
+
+    title_kept: "지금 제목이 잘 맞아서 그대로 뒀어요.",
+    title_failed: |reason| match reason {
+        Some(reason) => format!("제목을 다시 만들지 못했어요: {reason}"),
+        None => "제목을 다시 만들지 못했어요.".to_owned(),
+    },
+    undo_notice: |action, count| {
+        let done = match action {
+            Action::Settled => "완료로 표시했어요",
+            Action::Snoozed => "미뤘어요",
+            Action::Unpinned => "고정 해제했어요",
+            Action::Archived => "보관했어요",
+        };
+        format!("스레드 {count}개를 {done}")
+    },
+    undo_with_shortcut: "⌘Z로 실행 취소",
+
+    pin: "고정",
+    unpin: "고정 해제",
+    move_up: "위로 이동",
+    move_down: "아래로 이동",
+    settle: "완료로 표시",
+    unsettle: "완료 해제",
+    wake: "미루기 해제",
+    snooze: "미루기",
+    move_to_project: "프로젝트로 이동",
+    archive: "보관",
+    restore: "복원",
+
+    threads_selected: |count| format!("스레드 {count}개 선택됨"),
+    mark_read_count: |count| format!("{count}개 읽음으로 표시"),
+    mark_unread_count: |count| format!("{count}개 읽지 않음으로 표시"),
+    settle_count: |count| format!("{count}개 완료로 표시"),
+    archive_count: |count| format!("{count}개 보관"),
+    clear_selection: "선택 해제",
+};

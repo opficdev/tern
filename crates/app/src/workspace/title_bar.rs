@@ -144,7 +144,7 @@ impl Workspace {
                     } else {
                         tern_ui::look::Lucide::PanelLeftClose
                     },
-                    t.toggle_sidebar,
+                    sidebar_text(cx).toggle_sidebar,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sidebar_hidden = !this.sidebar_hidden;

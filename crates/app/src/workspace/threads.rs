@@ -87,7 +87,7 @@ impl Workspace {
                 None => true,
             }
         });
-        let t = l10n::strings(self.locale);
+        let t = tern_sidebar_view::text::text(self.locale);
         for outcome in ended {
             match outcome {
                 Outcome::Renamed => {}

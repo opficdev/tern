@@ -70,17 +70,25 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         command(t.menu_add_server, t.menu_file, Box::new(AddServer)),
         command(t.menu_go_to_file, t.menu_go, Box::new(ToggleFilePicker)),
         command(
-            t.undo_thread_action,
+            sidebar_text(cx).undo_thread_action,
             t.menu_edit,
             Box::new(UndoThreadAction),
         ),
-        command(t.menu_find_thread, t.menu_edit, Box::new(FindThread)),
+        command(
+            sidebar_text(cx).menu_find_thread,
+            t.menu_edit,
+            Box::new(FindThread),
+        ),
         command(
             t.menu_find_in_project,
             t.menu_edit,
             Box::new(ToggleProjectSearch),
         ),
-        command(t.toggle_sidebar, t.menu_view, Box::new(ToggleSidebar)),
+        command(
+            sidebar_text(cx).toggle_sidebar,
+            t.menu_view,
+            Box::new(ToggleSidebar),
+        ),
         command(
             git_text(cx).toggle_changes,
             t.menu_view,
@@ -210,16 +218,32 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         ..command(t.notify_menu, t.menu_view, Box::new(ToggleNotifications))
     });
     commands.push(command(
-        t.previous_thread,
+        sidebar_text(cx).previous_thread,
         t.menu_go,
         Box::new(PreviousThread),
     ));
-    commands.push(command(t.next_thread, t.menu_go, Box::new(NextThread)));
+    commands.push(command(
+        sidebar_text(cx).next_thread,
+        t.menu_go,
+        Box::new(NextThread),
+    ));
     if thread {
         commands.extend([
-            command(t.pin_or_unpin, t.menu_thread, Box::new(TogglePin)),
-            command(t.settle_or_unsettle, t.menu_thread, Box::new(ToggleSettle)),
-            command(t.regenerate_title, t.menu_thread, Box::new(RegenerateTitle)),
+            command(
+                sidebar_text(cx).pin_or_unpin,
+                t.menu_thread,
+                Box::new(TogglePin),
+            ),
+            command(
+                sidebar_text(cx).settle_or_unsettle,
+                t.menu_thread,
+                Box::new(ToggleSettle),
+            ),
+            command(
+                sidebar_text(cx).regenerate_title,
+                t.menu_thread,
+                Box::new(RegenerateTitle),
+            ),
             command(t.send_next_queued, t.menu_thread, Box::new(SteerQueued)),
         ]);
         // Stashing runs the local git, so it is offered only for a server

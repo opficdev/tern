@@ -155,7 +155,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-f"),
         None,
         FindThread,
-        |t| t.menu_find_thread
+        |locale l| tern_sidebar_view::text::text(l).menu_find_thread
     ),
     shortcut!(
         Threads,
@@ -163,7 +163,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-["),
         None,
         PreviousThread,
-        |t| t.previous_thread
+        |locale l| tern_sidebar_view::text::text(l).previous_thread
     ),
     shortcut!(
         Threads,
@@ -171,7 +171,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-]"),
         None,
         NextThread,
-        |t| t.next_thread
+        |locale l| tern_sidebar_view::text::text(l).next_thread
     ),
     shortcut!(
         Threads,
@@ -179,7 +179,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-1"),
         None,
         JumpToThread1,
-        |t| (t.jump_to_thread_n)(1)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(1)
     ),
     shortcut!(
         Threads,
@@ -187,7 +187,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-2"),
         None,
         JumpToThread2,
-        |t| (t.jump_to_thread_n)(2)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(2)
     ),
     shortcut!(
         Threads,
@@ -195,7 +195,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-3"),
         None,
         JumpToThread3,
-        |t| (t.jump_to_thread_n)(3)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(3)
     ),
     shortcut!(
         Threads,
@@ -203,7 +203,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-4"),
         None,
         JumpToThread4,
-        |t| (t.jump_to_thread_n)(4)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(4)
     ),
     shortcut!(
         Threads,
@@ -211,7 +211,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-5"),
         None,
         JumpToThread5,
-        |t| (t.jump_to_thread_n)(5)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(5)
     ),
     shortcut!(
         Threads,
@@ -219,7 +219,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-6"),
         None,
         JumpToThread6,
-        |t| (t.jump_to_thread_n)(6)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(6)
     ),
     shortcut!(
         Threads,
@@ -227,7 +227,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-7"),
         None,
         JumpToThread7,
-        |t| (t.jump_to_thread_n)(7)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(7)
     ),
     shortcut!(
         Threads,
@@ -235,7 +235,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-8"),
         None,
         JumpToThread8,
-        |t| (t.jump_to_thread_n)(8)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(8)
     ),
     shortcut!(
         Threads,
@@ -243,7 +243,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-9"),
         None,
         JumpToThread9,
-        |t| (t.jump_to_thread_n)(9)
+        |locale l| (tern_sidebar_view::text::text(l).jump_to_thread_n)(9)
     ),
     shortcut!(
         Threads,
@@ -251,7 +251,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-p"),
         None,
         TogglePin,
-        |t| t.pin_or_unpin
+        |locale l| tern_sidebar_view::text::text(l).pin_or_unpin
     ),
     shortcut!(
         Threads,
@@ -259,7 +259,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-s"),
         None,
         ToggleSettle,
-        |t| t.settle_or_unsettle
+        |locale l| tern_sidebar_view::text::text(l).settle_or_unsettle
     ),
     // Bound in the workspace's context: a binding with no context counts as
     // the deepest, and a text field's own cmd-z, bound deeper, keeps undoing
@@ -270,7 +270,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-z"),
         Some(workspace::CONTEXT),
         UndoThreadAction,
-        |t| t.undo_thread_action
+        |locale l| tern_sidebar_view::text::text(l).undo_thread_action
     ),
     shortcut!(
         Threads,
@@ -278,7 +278,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         None,
         None,
         RegenerateTitle,
-        |t| t.regenerate_title
+        |locale l| tern_sidebar_view::text::text(l).regenerate_title
     ),
     shortcut!(
         Threads,
@@ -294,7 +294,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("escape"),
         Some(workspace::ARCHIVE_CONTEXT),
         CloseArchive,
-        |t| t.close_archive
+        |locale l| tern_sidebar_view::text::text(l).close_archive
     ),
     shortcut!(
         Threads,
@@ -377,7 +377,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-b"),
         None,
         ToggleSidebar,
-        |t| t.toggle_sidebar
+        |locale l| tern_sidebar_view::text::text(l).toggle_sidebar
     ),
     shortcut!(
         View,

@@ -66,6 +66,7 @@ use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_git_view::changes_panel::{ChangesEvent, ChangesPanel};
 use tern_git_view::text::t as git_text;
+use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::drawer::{DrawerHeight, TerminalResize};
 use tern_terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
@@ -315,7 +316,6 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(saved: saved::Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = text::locale(cx);
-        let strings = l10n::strings(locale);
         let connect_form = ConnectForm::new(locale, window, cx);
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
         // The composer shows the mode and model controls, which the
@@ -343,8 +343,8 @@ impl Workspace {
         let model_picker = model_picker::ModelPicker::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings.search_placeholder));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(sidebar_text(cx).search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
             local_settings_changed(this, window, cx);
@@ -611,7 +611,7 @@ impl Workspace {
         let strings = l10n::strings(locale);
         self.connect_form.relocalize(locale, window, cx);
         self.search.update(cx, |input, cx| {
-            input.set_placeholder(strings.search_placeholder, window, cx)
+            input.set_placeholder(sidebar_text(cx).search_placeholder, window, cx)
         });
         self.git.relocalize(
             tern_git_view::text::text(locale).search_branches,

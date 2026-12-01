@@ -152,7 +152,7 @@ pub(super) fn picked_menu(
         return menu;
     };
     let this = this.read(cx);
-    let t = t(cx);
+    let t = sidebar_text(cx);
     let bulk = menus::bulk(this.picked_rows());
     let count = this.picked.len();
     let item = |label: String, action: PickedAction| {
@@ -308,7 +308,7 @@ pub(super) fn project_menu(
     let grouping = {
         let folder = project.folder.clone();
         PopupMenu::build(window, cx, move |menu, _, cx| {
-            let t = super::t(cx);
+            let t = sidebar_text(cx);
             let sidebar = prefs::get(cx).sidebar;
             let set = sidebar
                 .grouping_overrides
@@ -340,7 +340,7 @@ pub(super) fn project_menu(
         let _ = workspace.update(cx, |this, cx| this.new_thread(id, cx));
     }))
     .item(action(t.rename, rename_project_dialog))
-    .item(PopupMenuItem::submenu(t.grouping, grouping))
+    .item(PopupMenuItem::submenu(sidebar_text(cx).grouping, grouping))
     .separator()
     .item(PopupMenuItem::new(t.copy_path).on_click(move |_, _, cx| copy_text(&folder, cx)))
     .when_some(reveal, |menu, reveal| menu.item(reveal))
