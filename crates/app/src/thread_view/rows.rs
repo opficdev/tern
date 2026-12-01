@@ -365,6 +365,7 @@ pub(super) fn row(
                     .filter(|_| !message.streaming)
                     .and_then(|at| timestamps::day_aware_now(at, locale))
                     .map(SharedString::from),
+                scheduled_task: message.scheduled_task.cloned(),
             }
         }
         Entry::Plan { id, markdown } => {
@@ -476,6 +477,7 @@ pub(super) fn render_row(
             unfinished,
             rewind,
             time,
+            scheduled_task,
         } => {
             let message = Message::new().id(id.clone());
             let target = menus::MessageTarget {
@@ -525,7 +527,62 @@ pub(super) fn render_row(
                             });
                         })
                     });
+                    // A schedule's prompt is a long runbook sent again and
+                    // again, so it folds under the task's name, as upstream
+                    // folds an automation's message.
+                    let folded = scheduled_task.as_ref().map(|task| {
+                        let open = expanded.contains(id);
+                        let summary = crate::scheduled_tasks::task_title(task, cx)
+                            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_owned());
+                        let (view, toggle) = (view.clone(), id.clone());
+                        h_flex()
+                            .id(SharedString::from(format!("fold-{id}")))
+                            .w_full()
+                            .gap_1p5()
+                            .text_xs()
+                            .cursor_pointer()
+                            .child(
+                                Icon::new(Lucide::CalendarClock)
+                                    .size_3p5()
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_medium()
+                                    .text_color(theme.muted_foreground)
+                                    .child(t(cx).scheduled.message_label),
+                            )
+                            .child(div().min_w_0().flex_1().truncate().child(summary))
+                            .child(
+                                Icon::new(if open {
+                                    Lucide::ChevronDown
+                                } else {
+                                    Lucide::ChevronRight
+                                })
+                                .size_3p5()
+                                .text_color(theme.muted_foreground),
+                            )
+                            .on_click(move |_, _, cx| {
+                                let toggle = toggle.clone();
+                                // The view outlives its list, so the update only fails while it closes.
+                                let _ = view.update(cx, |view, cx| {
+                                    view.toggle_step(toggle, Need::Nothing, index, cx)
+                                });
+                            })
+                    });
+                    let show_text = folded.is_none() || expanded.contains(id);
+                    let open_task = folded.is_some().then(|| {
+                        Button::new(SharedString::from(format!("open-task-{id}")))
+                            .ghost()
+                            .xsmall()
+                            .label(t(cx).scheduled.open_task)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
+                            })
+                    });
                     let bubble = v_flex()
+                        .when(folded.is_some(), |this| this.w(relative(0.8)))
                         .max_w(relative(0.8))
                         .gap_1()
                         .px_3p5()
@@ -536,7 +593,8 @@ pub(super) fn render_row(
                         .bg(theme.muted)
                         .text_sm()
                         .line_height(relative(1.625))
-                        .when(!text.is_empty(), |this| {
+                        .children(folded)
+                        .when(show_text && !text.is_empty(), |this| {
                             this.child(div().whitespace_normal().child(user_text(text, cx)))
                         })
                         .when_some(attachments.clone(), |this, attachments| {
@@ -557,7 +615,7 @@ pub(super) fn render_row(
                         .child(
                             h_flex()
                                 .text_xs()
-                                .child(actions.children(time).children(rewind)),
+                                .child(actions.children(open_task).children(time).children(rewind)),
                         )
                         .into_any_element()
                 }

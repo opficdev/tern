@@ -37,6 +37,11 @@ use tern_protocol::pull_request::{
     PreparePullRequestThreadInput, PreparePullRequestThreadResult, PullRequestChecks,
     PullRequestRef, PullRequestRefInput, ResolvePullRequestResult, ResolvedPullRequest,
 };
+use tern_protocol::scheduled_task::{
+    DELETE_SCHEDULED_TASK, RUN_SCHEDULED_TASK_NOW, SET_SCHEDULED_TASK_ENABLED,
+    SUBSCRIBE_SCHEDULED_TASKS, ScheduledTaskList, ScheduledTaskRef, ScheduledTaskResult,
+    SetScheduledTaskEnabled, UPSERT_SCHEDULED_TASK, UpsertScheduledTask,
+};
 use tern_protocol::search::{
     SEARCH_THREADS, SearchThreadsInput, SearchThreadsResult, ThreadSearchMatch,
 };
@@ -197,6 +202,11 @@ pub enum Event {
     PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
     /// A change to the server's list of terminals.
     TerminalMetadata(MetadataEvent),
+    /// The server's scheduled tasks, whole, each time they change.
+    ScheduledTasks(ScheduledTaskList),
+    /// The server refused or ended the scheduled task stream, as one
+    /// without scheduled tasks does.
+    ScheduledTasksUnavailable,
     /// An item of a followed terminal's stream, its output gathered into a
     /// batch a frame.
     Terminal {
@@ -272,6 +282,18 @@ enum Request {
         McpSignInCompleteInput,
         oneshot::Sender<Result<McpSignInCompleteResult, String>>,
     ),
+    ScheduledTask(ScheduledTaskCall, oneshot::Sender<Result<(), String>>),
+    FindRefs(String, oneshot::Sender<Result<ListRefsResult, String>>),
+}
+
+/// A change to a scheduled task. The list after it arrives as
+/// [`Event::ScheduledTasks`].
+#[derive(Debug)]
+pub enum ScheduledTaskCall {
+    Upsert(Box<UpsertScheduledTask>),
+    SetEnabled(SetScheduledTaskEnabled),
+    Delete(ScheduledTaskRef),
+    RunNow(ScheduledTaskRef),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -548,6 +570,22 @@ impl Backend {
         let _ = self.requests.send(Request::MutateProject(mutation));
     }
 
+    /// Changes a scheduled task. The answer says whether the server took
+    /// it.
+    pub fn scheduled_task(&self, call: ScheduledTaskCall) -> oneshot::Receiver<Result<(), String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::ScheduledTask(call, reply));
+        answer
+    }
+
+    /// Lists the branches of the repository `cwd` is in, for a caller of
+    /// its own rather than the branch picker.
+    pub fn find_refs(&self, cwd: String) -> oneshot::Receiver<Result<ListRefsResult, String>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::FindRefs(cwd, reply));
+        answer
+    }
+
     /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
     /// as [`Event::CommandFailed`].
     pub fn launch(&self, launch: LaunchThread, images: Vec<Attachment>) {
@@ -637,6 +675,14 @@ async fn session(
     let mut config = connection
         .subscribe::<ConfigStreamEvent>(SUBSCRIBE_SERVER_CONFIG, serde_json::json!({}))
         .ok();
+    // A server without scheduled tasks refuses the stream; nothing else
+    // depends on it.
+    let mut scheduled = connection
+        .subscribe::<ScheduledTaskList>(SUBSCRIBE_SCHEDULED_TASKS, serde_json::json!({}))
+        .ok();
+    if scheduled.is_none() {
+        let _ = events.send(Event::ScheduledTasksUnavailable);
+    }
 
     loop {
         tokio::select! {
@@ -698,6 +744,17 @@ async fn session(
                     config = None;
                 }
             },
+            Some(list) = next_scheduled(&mut scheduled) => match list {
+                Ok(list) => {
+                    let _ = events.send(Event::ScheduledTasks(list));
+                }
+                Err(RpcError::Decode(error)) => eprintln!("skipped a scheduled task list: {error}"),
+                Err(error) => {
+                    eprintln!("the scheduled task stream ended: {error}");
+                    scheduled = None;
+                    let _ = events.send(Event::ScheduledTasksUnavailable);
+                }
+            },
             Some(event) = next_terminal_metadata(&mut terminal_metadata) => match event {
                 Ok(event) => {
                     let _ = events.send(Event::TerminalMetadata(event));
@@ -751,6 +808,30 @@ async fn session(
                     tokio::spawn(async move {
                         let result = older_page(&endpoint, &thread, &cursor).await;
                         let _ = events.send(Event::OlderPage { thread, cursor, result });
+                    });
+                }
+                Request::ScheduledTask(call, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = match call {
+                            ScheduledTaskCall::Upsert(input) => connection
+                                .call::<ScheduledTaskResult>(UPSERT_SCHEDULED_TASK, *input)
+                                .await
+                                .map(drop),
+                            ScheduledTaskCall::SetEnabled(input) => connection
+                                .call::<ScheduledTaskResult>(SET_SCHEDULED_TASK_ENABLED, input)
+                                .await
+                                .map(drop),
+                            ScheduledTaskCall::Delete(input) => connection
+                                .call::<serde_json::Value>(DELETE_SCHEDULED_TASK, input)
+                                .await
+                                .map(drop),
+                            ScheduledTaskCall::RunNow(input) => connection
+                                .call::<ScheduledTaskResult>(RUN_SCHEDULED_TASK_NOW, input)
+                                .await
+                                .map(drop),
+                        };
+                        let _ = reply.send(result.map_err(|error| error.to_string()));
                     });
                 }
                 Request::GetArchived => {
@@ -951,6 +1032,20 @@ async fn session(
                     })));
                 }
                 Request::CancelContentSearch => _content_search = None,
+                Request::FindRefs(cwd, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let input = ListRefsInput {
+                            cwd,
+                            limit: Some(LIST_REFS_MAX_LIMIT),
+                        };
+                        let result = connection
+                            .call::<ListRefsResult>(VCS_LIST_REFS, input)
+                            .await
+                            .map_err(|error| error.to_string());
+                        let _ = reply.send(result);
+                    });
+                }
                 Request::ListRefs(cwd) => {
                     let connection = connection.clone();
                     let events = events.clone();
@@ -1327,6 +1422,18 @@ async fn next_config(
 }
 
 /// The next device state, or forever none when there is no stream.
+async fn next_scheduled(
+    stream: &mut Option<Subscription<ScheduledTaskList>>,
+) -> Option<Result<ScheduledTaskList, RpcError>> {
+    if let Some(lists) = stream {
+        if let Some(list) = lists.next().await {
+            return Some(list);
+        }
+        *stream = None;
+    }
+    std::future::pending().await
+}
+
 async fn next_terminal_metadata(
     stream: &mut Option<Subscription<MetadataEvent>>,
 ) -> Option<Result<MetadataEvent, RpcError>> {

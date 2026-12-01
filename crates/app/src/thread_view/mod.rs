@@ -26,7 +26,7 @@ use tern_client::timestamps;
 use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
-use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
+use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 use tern_protocol::mcp::McpSignInStartInput;
 use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
@@ -71,6 +71,8 @@ enum Row {
         rewind: Option<u64>,
         /// When it last changed, once it stopped streaming.
         time: Option<SharedString>,
+        /// For a user message a schedule sent, its task.
+        scheduled_task: Option<ScheduledTaskId>,
     },
     Plan {
         id: SharedString,

@@ -24,6 +24,7 @@ use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use crate::l10n::{Strings, t};
 use crate::look::{self, Lucide};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
+use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use crate::xcode::XcodeCheck;
 use search::Searchable;
@@ -40,6 +41,7 @@ enum Section {
     Devices,
     Integrations,
     LocalServer,
+    ScheduledTasks,
     Ai,
     Shortcuts,
 }
@@ -71,12 +73,14 @@ enum Item {
     LocalAutoStart,
     LocalKeepRunning,
     T3Cli,
+    /// The scheduled tasks, which the section draws itself.
+    ScheduledTasks,
     /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 9] = [
+    const ALL: [Section; 10] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
@@ -84,6 +88,7 @@ impl Section {
         Section::Devices,
         Section::Integrations,
         Section::LocalServer,
+        Section::ScheduledTasks,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -97,6 +102,7 @@ impl Section {
             Section::Devices => t.section_devices,
             Section::Integrations => t.section_integrations,
             Section::LocalServer => t.section_local_server,
+            Section::ScheduledTasks => t.scheduled.section,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -112,6 +118,7 @@ impl Section {
             Section::Devices => Lucide::Smartphone,
             Section::Integrations => Lucide::Container,
             Section::LocalServer => Lucide::Server,
+            Section::ScheduledTasks => Lucide::CalendarClock,
             Section::Ai => Lucide::Sparkles,
             Section::Shortcuts => Lucide::Keyboard,
         }
@@ -126,6 +133,7 @@ impl Section {
             Section::Devices => t.section_devices_help,
             Section::Integrations => t.section_integrations_help,
             Section::LocalServer => t.section_local_server_help,
+            Section::ScheduledTasks => t.scheduled.section_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -161,6 +169,7 @@ impl Section {
                 Item::LocalKeepRunning,
                 Item::T3Cli,
             ],
+            Section::ScheduledTasks => vec![Item::ScheduledTasks],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
@@ -183,7 +192,10 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::Integrations,
             ],
         ),
-        (t.group_server, &[Section::LocalServer, Section::Ai]),
+        (
+            t.group_server,
+            &[Section::LocalServer, Section::ScheduledTasks, Section::Ai],
+        ),
         (t.group_help, &[Section::Shortcuts]),
     ]
 }
@@ -306,6 +318,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_t3_cli_help,
             t.setting_t3_cli_keywords,
         ],
+        Item::ScheduledTasks => [
+            t.scheduled.section,
+            t.scheduled.section_help,
+            t.scheduled.keywords,
+        ],
         Item::Shortcut(_) => ["", "", ""],
     }
 }
@@ -416,6 +433,8 @@ pub struct SettingsPage {
     git_checked: Option<Option<String>>,
     git_check: GitCheck,
     _git_check_task: Option<Task<()>>,
+    /// The scheduled tasks section.
+    scheduled: Entity<ScheduledTasksView>,
     _changes: [Subscription; 9],
 }
 
@@ -539,6 +558,7 @@ impl SettingsPage {
             git_checked: None,
             git_check: GitCheck::Checking,
             _git_check_task: None,
+            scheduled: cx.new(ScheduledTasksView::new),
             _changes: [
                 typing,
                 prefs,
@@ -783,6 +803,24 @@ impl SettingsPage {
             },
             cx,
         )
+    }
+
+    /// Shows the scheduled tasks, and the form for a new one when `new`
+    /// says so.
+    pub fn show_scheduled_tasks(&mut self, new: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.chosen = Section::ScheduledTasks;
+        self.cancel_recording(cx);
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        if new {
+            // The workspace that asks is still being updated, and the form
+            // reads it.
+            let view = self.scheduled.clone();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |view, cx| view.open_form(None, window, cx))
+            });
+        }
+        cx.notify();
     }
 
     /// Takes focus, so Esc reaches the page.
@@ -1128,8 +1166,8 @@ impl SettingsPage {
                 .on_change(|on, _, cx| prefs::set_local_keep_running(*on, cx))
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
-            // The section draws its shortcuts itself.
-            Item::Shortcut(_) => return div().into_any_element(),
+            // The sections draw these themselves.
+            Item::Shortcut(_) | Item::ScheduledTasks => return div().into_any_element(),
         };
         row(label, Some(help), control, cx)
     }
@@ -1253,7 +1291,9 @@ impl Render for SettingsPage {
                     .find(|(found, _)| *found == section)
                     .map(|(_, items)| items.clone())
                     .unwrap_or_default();
-                let body: Vec<AnyElement> = if section == Section::Shortcuts {
+                let body: Vec<AnyElement> = if section == Section::ScheduledTasks {
+                    vec![self.scheduled.clone().into_any_element()]
+                } else if section == Section::Shortcuts {
                     let found: Vec<usize> = items
                         .iter()
                         .filter_map(|item| match item {

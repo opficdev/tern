@@ -11,6 +11,7 @@ gpui_kit::assets::icon_assets!(
         Archive,
         ArchiveRestore,
         ArrowDownToLine,
+        CalendarClock,
         CircleDashed,
         CircleDot,
         CircleSlash,

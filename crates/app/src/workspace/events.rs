@@ -156,6 +156,20 @@ impl Workspace {
                 }
                 return;
             }
+            Event::ScheduledTasks(list) => {
+                server.scheduled = ScheduledState::Loaded(list);
+                if active {
+                    self.show_scheduled(cx);
+                }
+                return;
+            }
+            Event::ScheduledTasksUnavailable => {
+                server.scheduled = ScheduledState::Unavailable;
+                if active {
+                    self.show_scheduled(cx);
+                }
+                return;
+            }
             // The folder browser asked the server it opened for.
             Event::Folders(folder, result) => {
                 if let Some(browser) = self.folder_browser.upgrade() {
@@ -307,6 +321,8 @@ impl Workspace {
             | Event::Config(_)
             | Event::Providers(_)
             | Event::Settings(_)
+            | Event::ScheduledTasks(_)
+            | Event::ScheduledTasksUnavailable
             | Event::DeviceState(_)
             | Event::Terminal { .. }
             | Event::TerminalMetadata(_)

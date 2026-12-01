@@ -15,9 +15,9 @@ use super::*;
 use crate::prefs::{Appearance, Language};
 use crate::{
     AppearanceDark, AppearanceLight, AppearanceSystem, LanguageEnglish, LanguageKorean,
-    LanguageSystem, OpenFilesInBrowser, OpenFilesInFinder, OpenFilesInTern,
-    OpenFilesWithDefaultApp, OpenSettings, Quit, RevealPickedFile, ToggleCommandPalette,
-    ToggleFilePicker, ToggleNotifications, ToggleStatusBar,
+    LanguageSystem, NewScheduledTask, OpenFilesInBrowser, OpenFilesInFinder, OpenFilesInTern,
+    OpenFilesWithDefaultApp, OpenScheduledTasks, OpenSettings, Quit, RevealPickedFile,
+    ToggleCommandPalette, ToggleFilePicker, ToggleNotifications, ToggleStatusBar,
 };
 
 /// The file picker's key context, where Command-Return reveals a file.
@@ -254,6 +254,18 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             )
         });
     }
+    commands.extend([
+        command(
+            t.scheduled.palette_new,
+            t.scheduled.section,
+            Box::new(NewScheduledTask),
+        ),
+        command(
+            t.scheduled.palette_open,
+            t.scheduled.section,
+            Box::new(OpenScheduledTasks),
+        ),
+    ]);
     commands.push(command(t.menu_settings, "tern", Box::new(OpenSettings)));
     commands.push(command(t.menu_quit, "tern", Box::new(Quit)));
     commands

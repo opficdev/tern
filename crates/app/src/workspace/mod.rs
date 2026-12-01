@@ -36,6 +36,7 @@ use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
+use tern_protocol::scheduled_task::ScheduledTaskList;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
@@ -79,6 +80,7 @@ mod palette;
 mod project_search;
 mod pull_requests;
 mod right_panel;
+mod scheduled;
 mod settings;
 mod sidebar;
 mod stash;
@@ -96,6 +98,10 @@ pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
+pub use scheduled::{
+    TaskChoices, call_scheduled, default_task_model, find_refs, latest_run_thread, open_thread,
+    task_choices,
+};
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -112,6 +118,8 @@ struct Server {
     device_state: DeviceServiceState,
     /// The terminals of the server's threads.
     terminals: terminals::ServerTerminals,
+    /// The server's scheduled tasks.
+    scheduled: ScheduledState,
     _follow: Task<()>,
 }
 
@@ -615,6 +623,7 @@ impl Workspace {
                 config: None,
                 device_state: DeviceServiceState::default(),
                 terminals: Default::default(),
+                scheduled: ScheduledState::Loading,
                 _follow: follow,
             },
         );
@@ -658,6 +667,7 @@ impl Workspace {
     /// Shows what the active server sent.
     fn enter_server(&mut self, cx: &mut Context<Self>) {
         self.apply_config(cx);
+        self.show_scheduled(cx);
         self.sync_docker(cx);
         self.sync_project_search(cx);
         self.sync_stashes(cx);
@@ -1202,6 +1212,23 @@ impl Render for Workspace {
 pub struct ServerSettingsShown(pub Option<ServerSettings>);
 
 impl Global for ServerSettingsShown {}
+
+/// Where a server's scheduled tasks are.
+#[derive(Debug, Clone, Default)]
+pub enum ScheduledState {
+    #[default]
+    Loading,
+    /// The server has none to offer, as an older one.
+    Unavailable,
+    Loaded(ScheduledTaskList),
+}
+
+/// The active server's scheduled tasks, where the settings page and the
+/// conversation read them. `None` with no server.
+#[derive(Default)]
+pub struct ScheduledTasksShown(pub Option<ScheduledState>);
+
+impl Global for ScheduledTasksShown {}
 
 /// Lets a link clicked in the conversation reach the workspace, which knows
 /// the thread's folder and where files open.

@@ -29,6 +29,7 @@ mod pop_out;
 mod prefs;
 mod pull_request_panel;
 mod saved;
+mod scheduled_tasks;
 mod search_panel;
 mod settings_page;
 mod surfaces;
@@ -57,6 +58,10 @@ gpui_kit::actions!(
         OpenSettings,
         /// Leaves the settings for the workspace.
         CloseSettings,
+        /// Shows the scheduled tasks in the settings.
+        OpenScheduledTasks,
+        /// Opens the form for a new scheduled task.
+        NewScheduledTask,
         /// Leaves the archive for the view it replaced.
         CloseArchive,
         /// Opens a new thread in the project on screen.
@@ -375,6 +380,23 @@ fn open_settings(cx: &mut App) {
     });
 }
 
+/// Shows the scheduled tasks in the settings, with the form for a new one
+/// when `new` says so.
+fn open_scheduled_tasks(new: bool, cx: &mut App) {
+    let (Some(MainWindow(window)), Some(workspace::Links(workspace))) = (
+        cx.try_global::<MainWindow>(),
+        cx.try_global::<workspace::Links>(),
+    ) else {
+        return;
+    };
+    let (window, workspace) = (*window, workspace.clone());
+    let _ = window.update(cx, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_scheduled_tasks(new, window, cx)
+        })
+    });
+}
+
 /// Brings tern forward on the thread a clicked notification is about.
 fn open_clicked(identifier: String, cx: &mut App) {
     cx.activate(true);
@@ -396,6 +418,10 @@ fn main() {
             // Heard wherever focus is. Deferred, because a shortcut runs while
             // its window is borrowed, and the settings open in that window.
             cx.on_action(|_: &OpenSettings, cx| cx.defer(open_settings));
+            cx.on_action(|_: &OpenScheduledTasks, cx| {
+                cx.defer(|cx| open_scheduled_tasks(false, cx))
+            });
+            cx.on_action(|_: &NewScheduledTask, cx| cx.defer(|cx| open_scheduled_tasks(true, cx)));
             cx.set_global(prefs::load());
             terminal_view::init(cx);
             keymap::apply(cx);
