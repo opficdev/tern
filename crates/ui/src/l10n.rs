@@ -2109,8 +2109,8 @@ pub static EN: Strings = Strings {
     t3_choose_prompt: "Choose the t3 command line tool",
     providers: ProviderStrings {
         section: "Providers",
-        section_help: "Sign in to Codex, Claude Code and Google, and choose the binaries they run",
-        keywords: "provider providers ai codex openai chatgpt claude anthropic google gemini antigravity acp sign in login account install runtime binary path model",
+        section_help: "Sign in to Codex, Claude Code and Google, choose the binaries they run, and keep Claude accounts",
+        keywords: "provider providers agent agents ai codex openai chatgpt claude anthropic google gemini antigravity acp sign in login account install runtime binary path model",
         loading: "Loading providers…",
         disconnected: "Connect to a server to set up providers.",
         refresh: "Refresh",
@@ -2445,7 +2445,7 @@ pub static KO: Strings = Strings {
     row_item_environment: "컴퓨터",
     row_item_branch: "브랜치",
     row_item_pull_request: "풀 리퀘스트",
-    row_item_provider: "AI 서비스",
+    row_item_provider: "에이전트",
     row_item_time: "시간과 상태",
     setting_row_item_help: "스레드 카드의 어느 줄에 보일지 정해요.",
     setting_row_item_keywords: "사이드바 스레드 행 카드 줄 레이아웃",
@@ -2505,7 +2505,7 @@ pub static KO: Strings = Strings {
     remove_ellipsis: "제거…",
     copy_title: "제목",
     copy_thread_id: "스레드 ID",
-    copy_session_id: "AI 서비스 세션 ID",
+    copy_session_id: "에이전트 세션 ID",
     copy_folder_path: "폴더 경로",
     copy_path: "경로 복사",
     mark_read: "읽음으로 표시",
@@ -2633,7 +2633,7 @@ pub static KO: Strings = Strings {
         AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
         AttachError::Unreadable(name) => format!("{name}을(를) 읽지 못했어요"),
         AttachError::Unsupported(name) => format!(
-            "{name}: AI 서비스가 받지 않는 이미지 형식이에요. GIF, JPEG, PNG, WebP 이미지를 첨부하세요"
+            "{name}: 에이전트가 받지 않는 이미지 형식이에요. GIF, JPEG, PNG, WebP 이미지를 첨부하세요"
         ),
         AttachError::TooMany => "메시지 하나에 100개까지 첨부할 수 있어요".to_owned(),
         AttachError::TooMuch => {
@@ -2664,7 +2664,7 @@ pub static KO: Strings = Strings {
         NoticeKind::NotInstalled => format!("{provider} CLI가 설치되어 있지 않아요"),
         NoticeKind::Unavailable => format!("{provider}에서 오류가 났어요"),
         NoticeKind::Limited => format!("{provider} 일부 기능이 제한돼요"),
-        NoticeKind::NoneReady => "사용할 수 있는 AI 서비스가 없어요".to_owned(),
+        NoticeKind::NoneReady => "사용할 수 있는 에이전트가 없어요".to_owned(),
     },
     provider_notice_hint: |kind, provider| match kind {
         NoticeKind::SignedOut => {
@@ -2678,7 +2678,7 @@ pub static KO: Strings = Strings {
         }
         NoticeKind::Limited => "메시지는 그대로 보낼 수 있어요".to_owned(),
         NoticeKind::NoneReady => {
-            "서버 컴퓨터에서 AI 서비스의 CLI로 로그인한 뒤 새로고침하세요".to_owned()
+            "서버 컴퓨터에서 에이전트 CLI로 로그인한 뒤 새로고침하세요".to_owned()
         }
     },
     refresh_providers: "새로고침",
@@ -2737,7 +2737,7 @@ pub static KO: Strings = Strings {
     submit_answer: "답변 보내기",
     submit_answers: "답변 보내기",
     submitting: "보내는 중…",
-    provider_gone: "AI 서비스 프로세스가 종료됐어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
+    provider_gone: "에이전트 프로세스가 종료됐어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
     waiting_for_approval: "승인 대기 중",
     command_approval: ("명령 승인", "명령"),
     file_change_approval: ("파일 변경 승인", "파일 변경"),
@@ -2787,7 +2787,7 @@ pub static KO: Strings = Strings {
         }
     },
     setting_status_bar: "상태 표시줄",
-    setting_status_bar_help: "창 아래에 AI 서비스별 사용량 한도를 표시해요.",
+    setting_status_bar_help: "창 아래에 에이전트별 사용량 한도를 표시해요.",
     setting_status_bar_keywords: "사용량 한도 usage limit",
     setting_open_files: "파일 열기",
     setting_open_files_help: "대화 속 파일 링크를 누르면 열 곳을 정해요.",
@@ -3295,11 +3295,11 @@ pub static KO: Strings = Strings {
     t3_cli_none: "t3 명령을 찾지 못했어요. t3 CLI를 설치하거나 t3 위치를 직접 선택하세요.",
     t3_choose_prompt: "t3 명령줄 도구를 선택하세요",
     providers: ProviderStrings {
-        section: "AI 서비스",
-        section_help: "Codex, Claude Code, Google에 로그인하고 실행 파일을 정해요",
-        keywords: "AI 서비스 프로바이더 코덱스 클로드 구글 제미나이 로그인 계정 설치 런타임 실행 파일 경로 모델",
-        loading: "AI 서비스를 불러오는 중…",
-        disconnected: "서버에 연결하면 AI 서비스를 설정할 수 있어요.",
+        section: "에이전트",
+        section_help: "Codex, Claude Code, Google에 로그인하고 실행 파일과 Claude 계정을 관리해요",
+        keywords: "에이전트 AI 서비스 프로바이더 코덱스 클로드 구글 제미나이 로그인 계정 설치 런타임 실행 파일 경로 모델",
+        loading: "에이전트를 불러오는 중…",
+        disconnected: "서버에 연결하면 에이전트를 설정할 수 있어요.",
         refresh: "새로고침",
         enabled: "새 스레드에 사용",
         maker_codex: "OpenAI",
@@ -3335,7 +3335,7 @@ pub static KO: Strings = Strings {
         finish_in_browser: "브라우저에서 로그인을 마치세요.",
         enter_code: "로그인 페이지에 이 코드를 입력하세요:",
         finish_in_terminal: "아래 터미널에서 로그인을 마치세요.",
-        enter_credentials: "AI 서비스가 요청하는 인증 정보를 입력하세요.",
+        enter_credentials: "에이전트가 요청하는 인증 정보를 입력하세요.",
         paste_code: "로그인 페이지를 연 뒤 받은 코드를 아래에 붙여 넣으세요.",
         submit_credentials: "계속",
         sign_in_here: "서버가 실행 중인 컴퓨터에서 로그인해요.",
@@ -3473,7 +3473,7 @@ pub static KO: Strings = Strings {
         its_checkout: "지정한 체크아웃",
         branches_from: |branch| format!("실행할 때마다 {branch}에서 분기해요."),
         model: "모델",
-        no_model: "지금 실행할 수 있는 AI 서비스가 없어요",
+        no_model: "지금 실행할 수 있는 에이전트가 없어요",
         permissions: "권한",
         plan_mode: "계획 모드",
         schedule: "일정",

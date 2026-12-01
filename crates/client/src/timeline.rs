@@ -154,10 +154,10 @@ pub fn without_steps<'a>(
 fn notice_text(message: &str, locale: Locale) -> String {
     let korean = match message {
         "Cancelled because the server restarted before the provider work completed." => {
-            "AI 서비스가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요."
+            "에이전트가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요."
         }
         "Cancelled because the server shut down before the provider work completed." => {
-            "AI 서비스가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
+            "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
         }
         _ => return message.to_owned(),
     };
@@ -620,7 +620,7 @@ fn work<'a>(
                     if failure.class == "usage_limit" {
                         say("Usage limit reached", "사용량 한도 도달")
                     } else {
-                        say("Provider error", "AI 서비스 오류")
+                        say("Provider error", "에이전트 오류")
                     }
                 },
                 str::to_owned,
@@ -1580,7 +1580,7 @@ mod tests {
             "Cancelled because the server shut down before the provider work completed.";
         assert_eq!(
             notice_text(shut_down, Locale::Korean),
-            "AI 서비스가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
+            "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
         );
         assert_eq!(notice_text(shut_down, Locale::English), shut_down);
         assert_eq!(

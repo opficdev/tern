@@ -46,7 +46,7 @@ pub const RUNTIME_MODES: [RuntimeMode; 4] = [
         label: ["Auto", "자동"],
         description: [
             "Supported providers approve routine actions; others still ask.",
-            "지원하는 AI 서비스에서는 일상적인 작업을 자동으로 승인하고 나머지는 물어봐요.",
+            "지원하는 에이전트에서는 일상적인 작업을 자동으로 승인하고 나머지는 물어봐요.",
         ],
     },
     RuntimeMode {
