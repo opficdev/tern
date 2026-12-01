@@ -32,6 +32,7 @@ tern-git-view = { path = "crates/git-view" }
 tern-protocol = { path = "crates/protocol" }
 tern-providers = { path = "crates/providers" }
 tern-providers-interface = { path = "crates/providers-interface" }
+tern-providers-view = { path = "crates/providers-view" }
 tern-scheduled = { path = "crates/scheduled" }
 tern-scheduled-view = { path = "crates/scheduled-view" }
 tern-terminal = { path = "crates/terminal" }

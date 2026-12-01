@@ -1116,7 +1116,11 @@ impl Workspace {
                 }
                 Item::Agents => div()
                     .flex_none()
-                    .child(status_bar::provider_icon(driver.as_deref(), 12., cx))
+                    .child(tern_providers_view::usage::provider_icon(
+                        driver.as_deref(),
+                        12.,
+                        cx,
+                    ))
                     .into_any_element(),
                 Item::Time => time_chip(thread, now, locale, cx),
                 Item::Spacer => div().flex_1().into_any_element(),

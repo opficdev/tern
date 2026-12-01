@@ -798,6 +798,14 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         save_device_frame: set_device_frame,
         save_xcode_path: set_xcode_path,
     });
+    cx.set_global(tern_providers_view::prefs::Prefs {
+        auto_switch_claude: prefs.auto_switch_claude,
+        claude_strategy: prefs.claude_strategy,
+        claude_return_to_first: prefs.claude_return_to_first,
+        save_auto_switch_claude: set_auto_switch_claude,
+        save_claude_strategy: set_claude_strategy,
+        save_claude_return_to_first: set_claude_return_to_first,
+    });
     cx.set_global(text::ChosenLocale(prefs.language.locale()));
     cx.set_global(prefs);
 }

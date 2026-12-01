@@ -36,8 +36,9 @@ use tern_providers::provider_settings::{
     InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
 };
 
+use crate::host::{self, ProvidersShown, ProvidersState, SetupState};
 use crate::prefs::Prefs;
-use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};
+use crate::usage::provider_icon;
 use tern_backend::SetupCall;
 use tern_ui::l10n::{ProviderStrings, t};
 use tern_ui::look::{self, Lucide};
@@ -212,7 +213,7 @@ impl ProvidersView {
             &driver_of(&state, &instance, service),
             path.as_deref(),
         );
-        workspace::save_provider_instance(&instance, value, cx);
+        host::save_provider_instance(&instance, value, cx);
     }
 
     /// Lets the user pick the service's binary, and saves it.
@@ -244,7 +245,7 @@ impl ProvidersView {
     /// did.
     fn run(&mut self, call: SetupCall, cx: &mut Context<Self>) {
         let instance = call.instance().to_owned();
-        let Some(answer) = workspace::provider_setup(call, cx) else {
+        let Some(answer) = host::provider_setup(call, cx) else {
             return;
         };
         self.busy.insert(instance.clone());
@@ -397,9 +398,7 @@ impl ProvidersView {
             AccountAction::SignOut => self.confirm_sign_out(service, instance, window, cx),
             // Claude signs in from here, in a terminal on the server, as
             // adding an account does.
-            AccountAction::RunLogin if service == Service::Claude => {
-                workspace::add_claude_account(cx)
-            }
+            AccountAction::RunLogin if service == Service::Claude => host::add_claude_account(cx),
             AccountAction::RunLogin => {
                 let binary = shown(cx).and_then(|state| saved_path(&state, service));
                 self.run_login(service, binary);
@@ -508,7 +507,7 @@ impl ProvidersView {
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
                     let (id, instance) = settings::google_to_add();
-                    workspace::save_provider_instance(id, instance, cx);
+                    host::save_provider_instance(id, instance, cx);
                     true
                 })
         });
@@ -526,7 +525,7 @@ impl ProvidersView {
                 .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
-                    workspace::remove_provider_instance(&instance, cx);
+                    host::remove_provider_instance(&instance, cx);
                     true
                 })
         });
@@ -594,7 +593,7 @@ impl ProvidersView {
                         .child(
                             Button::new("picker-continue")
                                 .primary()
-                                .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                                .icon(provider_icon(Some("codex"), 14., cx))
                                 .label(pt.picker_continue)
                                 .on_click(move |_, window, cx| {
                                     let input = AuthStartInput {
@@ -779,7 +778,7 @@ impl ProvidersView {
                         .disabled(!state.connected)
                         .on_click({
                             let id = id.clone();
-                            move |_, _, cx| workspace::refresh_provider(Some(id.clone()), cx)
+                            move |_, _, cx| host::refresh_provider(Some(id.clone()), cx)
                         }),
                     )
                     .when(service == Service::Google && primary, |this| {
@@ -817,7 +816,7 @@ impl ProvidersView {
                                     &switch_driver,
                                     *on,
                                 );
-                                workspace::save_provider_instance(&switch_id, value, cx);
+                                host::save_provider_instance(&switch_id, value, cx);
                             }),
                     ),
             );
@@ -933,7 +932,7 @@ impl ProvidersView {
                 .ok_variant(ButtonVariant::Danger)
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
-                    workspace::remove_provider_instance(&instance, cx);
+                    host::remove_provider_instance(&instance, cx);
                     true
                 })
         });
@@ -961,7 +960,7 @@ impl ProvidersView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(workspace::provider_icon(Some("antigravity"), 18., cx)),
+                    .child(provider_icon(Some("antigravity"), 18., cx)),
             )
             .child(
                 v_flex()
@@ -1043,7 +1042,7 @@ impl ProvidersView {
                     .when(!chosen && !busy, |this| {
                         this.on_click(move |_, _, cx| {
                             let value = settings::with_codex_mode(saved.as_ref(), value);
-                            workspace::save_provider_instance(&instance, value, cx);
+                            host::save_provider_instance(&instance, value, cx);
                         })
                     })
                     .child(label)
@@ -1185,8 +1184,7 @@ impl ProvidersView {
         let pt = pt(cx);
         let account = settings::account(service, provider, setup.auth.as_ref(), enabled, local);
         // Claude's sign-in waits while an account is being added, which runs it.
-        let busy =
-            busy || (service == Service::Claude && workspace::claude_add_shown(cx).is_some());
+        let busy = busy || (service == Service::Claude && host::claude_add_shown(cx).is_some());
         let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
         let line: AnyElement = match &account.line {
             AccountLine::SignedIn(Some(email)) => {
@@ -1285,7 +1283,7 @@ impl ProvidersView {
                     AccountAction::SignIn if service == Service::Codex => Button::new(id)
                         .outline()
                         .small()
-                        .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                        .icon(provider_icon(Some("codex"), 14., cx))
                         .label(pt.picker_continue),
                     AccountAction::SignIn => Button::new(id).outline().small().label(pt.sign_in),
                     AccountAction::RetrySignIn => {
@@ -1297,7 +1295,7 @@ impl ProvidersView {
                     AccountAction::ChooseAccount => Button::new(id)
                         .outline()
                         .small()
-                        .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                        .icon(provider_icon(Some("codex"), 14., cx))
                         .label(if signed_in {
                             pt.change_account
                         } else {
@@ -1697,7 +1695,7 @@ fn mark(service: Service, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(workspace::provider_icon(Some(service.driver()), 18., cx))
+        .child(provider_icon(Some(service.driver()), 18., cx))
         .into_any_element()
 }
 

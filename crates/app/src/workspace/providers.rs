@@ -1,45 +1,13 @@
 //! The active server's providers and their setup, as the AI services
 //! settings reach them.
 
-use std::collections::HashMap;
-
 use super::*;
 use tern_backend::SetupCall;
 use tern_protocol::provider_setup::{AuthState, InstallState};
 use tern_protocol::server::ServerProvider;
 use tern_providers::provider_settings::{self, Service};
+use tern_providers_view::host::{Host, ProvidersShown, ProvidersState};
 use tokio::sync::oneshot;
-
-/// Where a provider instance's setup through the server is, once the server
-/// said.
-#[derive(Debug, Clone, Default)]
-pub struct SetupState {
-    pub auth: Option<AuthState>,
-    pub install: Option<InstallState>,
-}
-
-/// The active server's providers, as the AI services settings show them.
-#[derive(Debug, Clone, Default)]
-pub struct ProvidersState {
-    /// Whether the server is connected, so a change can reach it.
-    pub connected: bool,
-    /// Whether the server runs on this Mac, so tern can run a provider's own
-    /// sign-in here.
-    pub local: bool,
-    /// `None` until the server lists them.
-    pub providers: Option<Vec<ServerProvider>>,
-    /// Each provider instance's saved settings, by instance id.
-    pub saved: serde_json::Map<String, serde_json::Value>,
-    /// By instance id.
-    pub setup: HashMap<String, SetupState>,
-}
-
-/// The active server's providers, where the settings page reads them. `None`
-/// with no server.
-#[derive(Default)]
-pub struct ProvidersShown(pub Option<ProvidersState>);
-
-impl Global for ProvidersShown {}
 
 impl Workspace {
     /// Shows the active server's providers on the settings page, and follows
@@ -149,6 +117,24 @@ fn set_up_by_server(
         .collect()
 }
 
+/// Puts the workspace's functions where the providers views reach them.
+pub fn install_providers(cx: &mut App) {
+    cx.set_global(Host {
+        save_provider_instance,
+        remove_provider_instance,
+        provider_setup,
+        refresh_provider,
+        switch_claude_account: super::accounts::switch_claude_account,
+        add_claude_account: super::accounts::add_claude_account,
+        cancel_adding_claude: super::accounts::cancel_adding_claude,
+        finish_adding_claude: super::accounts::finish_adding_claude,
+        move_claude_account: super::accounts::move_claude_account,
+        rename_claude_account: super::accounts::rename_claude_account,
+        remove_claude_account: super::accounts::remove_claude_account,
+        open_claude_accounts: super::accounts::open_claude_accounts,
+    });
+}
+
 fn workspace(cx: &App) -> Option<Entity<Workspace>> {
     cx.try_global::<Links>()
         .and_then(|Links(workspace)| workspace.upgrade())
@@ -159,14 +145,14 @@ fn backend(cx: &App) -> Option<Backend> {
 }
 
 /// Saves one provider instance's settings, whole, on the active server.
-pub fn save_provider_instance(instance: &str, settings: serde_json::Value, cx: &App) {
+fn save_provider_instance(instance: &str, settings: serde_json::Value, cx: &App) {
     if let Some(backend) = backend(cx) {
         backend.save_provider_instance(instance, settings);
     }
 }
 
 /// Forgets one provider instance's settings on the active server.
-pub fn remove_provider_instance(instance: &str, cx: &App) {
+fn remove_provider_instance(instance: &str, cx: &App) {
     if let Some(backend) = backend(cx) {
         backend.remove_provider_instance(instance);
     }
@@ -174,12 +160,12 @@ pub fn remove_provider_instance(instance: &str, cx: &App) {
 
 /// Takes a step of setting a provider up on the active server. `None` when
 /// there is no server to send it to.
-pub fn provider_setup(call: SetupCall, cx: &App) -> Option<oneshot::Receiver<Result<(), String>>> {
+fn provider_setup(call: SetupCall, cx: &App) -> Option<oneshot::Receiver<Result<(), String>>> {
     Some(backend(cx)?.provider_setup(call))
 }
 
 /// Asks the active server to check a provider again.
-pub fn refresh_provider(instance: Option<String>, cx: &App) {
+fn refresh_provider(instance: Option<String>, cx: &App) {
     if let Some(backend) = backend(cx) {
         backend.refresh_providers(instance);
     }

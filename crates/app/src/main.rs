@@ -9,7 +9,6 @@ mod mutes;
 mod notifications;
 mod perf;
 mod prefs;
-mod provider_settings;
 mod saved;
 mod search_panel;
 mod settings_page;
@@ -407,6 +406,7 @@ fn main() {
             thread_view::init(cx);
             workspace::model_picker::init(cx);
             workspace::install_scheduled(cx);
+            workspace::install_providers(cx);
             keymap::apply(cx);
             cx.set_global(mutes::load());
             cx.set_global(text::SystemLocale(text::system_locale()));

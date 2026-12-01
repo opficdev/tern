@@ -1,0 +1,250 @@
+//! What the providers views read from the app and ask of it: the active
+//! server's providers and their setup, the Claude accounts and adding one.
+//! The app sets [`ProvidersShown`], [`ClaudeAddShown`] and [`AccountsShown`]
+//! as they change and puts its functions in [`Host`].
+
+use std::collections::HashMap;
+
+use gpui_kit::{AnyView, App, Global, Window};
+use jiff::Timestamp;
+use tern_backend::SetupCall;
+use tern_protocol::ids::RunId;
+use tern_protocol::provider_setup::{AuthState, InstallState};
+use tern_protocol::server::ServerProvider;
+use tern_providers::claude_accounts::{self as logic, Account, AccountError, Accounts, Offer};
+use tern_providers::claude_add::{Choice, Phase};
+use tern_providers::claude_switch::{self as switching, Move, Strategy};
+use tokio::sync::oneshot;
+
+/// Where a provider instance's setup through the server is, once the server
+/// said.
+#[derive(Debug, Clone, Default)]
+pub struct SetupState {
+    pub auth: Option<AuthState>,
+    pub install: Option<InstallState>,
+}
+
+/// The active server's providers, as the AI services settings show them.
+#[derive(Debug, Clone, Default)]
+pub struct ProvidersState {
+    /// Whether the server is connected, so a change can reach it.
+    pub connected: bool,
+    /// Whether the server runs on this Mac, so tern can run a provider's own
+    /// sign-in here.
+    pub local: bool,
+    /// `None` until the server lists them.
+    pub providers: Option<Vec<ServerProvider>>,
+    /// Each provider instance's saved settings, by instance id.
+    pub saved: serde_json::Map<String, serde_json::Value>,
+    /// By instance id.
+    pub setup: HashMap<String, SetupState>,
+}
+
+/// The active server's providers, where the settings page reads them. `None`
+/// with no server.
+#[derive(Default)]
+pub struct ProvidersShown(pub Option<ProvidersState>);
+
+impl Global for ProvidersShown {}
+
+/// Adding a Claude account, where Claude Code's card reads it.
+#[derive(Clone, Default)]
+pub struct ClaudeAddShown(pub Option<AddShown>);
+
+impl Global for ClaudeAddShown {}
+
+#[derive(Clone)]
+pub struct AddShown {
+    pub phase: Phase,
+    /// The terminal the sign-in runs in.
+    pub terminal: Option<AnyView>,
+    /// The name of the account signed in before.
+    pub previous: Option<String>,
+    /// The name of the account added, once tern keeps it.
+    pub added: Option<String>,
+    pub can_go_back: bool,
+}
+
+/// The accounts, where the settings, the status bar and the thread read
+/// them.
+#[derive(Debug, Clone, Default)]
+pub struct AccountsShown {
+    pub accounts: Vec<Account>,
+    /// The account the CLI is signed in to.
+    pub signed_in: Option<String>,
+    /// Whether the active server runs on this Mac.
+    pub local: bool,
+    pub busy: bool,
+    pub error: Option<AccountError>,
+    /// The active server's Claude runs a usage limit stopped, whose notices
+    /// offer a switch.
+    pub limited_runs: std::collections::HashSet<RunId>,
+    /// Whether a switch away from a limit waits for Claude turns to end.
+    pub waiting: bool,
+    /// Every account is at its limit, with when tern carries on if an
+    /// account says when it resets.
+    pub all_limited: Option<Option<Timestamp>>,
+    /// The account the user switched to while Claude turns ran, until they
+    /// end.
+    pub running_notice: Option<String>,
+}
+
+impl Global for AccountsShown {}
+
+impl AccountsShown {
+    /// What to offer about a Claude limit on the active server.
+    pub fn offer(&self) -> Offer {
+        let accounts = Accounts {
+            accounts: self.accounts.clone(),
+            ..Accounts::default()
+        };
+        logic::offer(self.local, &accounts, self.signed_in.as_deref())
+    }
+
+    /// The accounts other than the one signed in, the one `strategy` picks
+    /// first, then the user's order.
+    pub fn others(&self, strategy: Strategy) -> Vec<&Account> {
+        switching::others(
+            &self.accounts,
+            self.signed_in.as_deref(),
+            Timestamp::now(),
+            strategy,
+        )
+    }
+}
+
+/// The server's answer to a setup step: done, or why it failed.
+pub type SetupAnswer = oneshot::Receiver<Result<(), String>>;
+
+/// How the providers views reach the active server and the Claude
+/// accounts, which the app puts in place.
+#[derive(Clone, Copy)]
+pub struct Host {
+    /// Saves one provider instance's settings, whole, on the active server.
+    pub save_provider_instance: fn(&str, serde_json::Value, &App),
+    /// Forgets one provider instance's settings on the active server.
+    pub remove_provider_instance: fn(&str, &App),
+    /// Takes a step of setting a provider up on the active server. `None`
+    /// when there is no server to send it to.
+    pub provider_setup: fn(SetupCall, &App) -> Option<SetupAnswer>,
+    /// Asks the active server to check a provider again.
+    pub refresh_provider: fn(Option<String>, &App),
+    /// Signs the Claude Code CLI in to an account.
+    pub switch_claude_account: fn(String, &mut App),
+    /// Adds a Claude account from the app.
+    pub add_claude_account: fn(&mut App),
+    /// Stops adding a Claude account.
+    pub cancel_adding_claude: fn(&mut App),
+    /// Ends adding a Claude account with the user's answer.
+    pub finish_adding_claude: fn(Choice, &mut App),
+    /// Moves an account one place in the user's order.
+    pub move_claude_account: fn(String, Move, &mut App),
+    /// Names an account.
+    pub rename_claude_account: fn(String, String, &mut App),
+    /// Forgets an account.
+    pub remove_claude_account: fn(String, &mut App),
+    /// Shows the Claude accounts in the settings.
+    pub open_claude_accounts: fn(&mut Window, &mut App),
+}
+
+impl Global for Host {}
+
+fn host(cx: &App) -> Option<Host> {
+    cx.try_global::<Host>().copied()
+}
+
+/// Saves one provider instance's settings, whole, on the active server.
+pub fn save_provider_instance(instance: &str, settings: serde_json::Value, cx: &App) {
+    if let Some(host) = host(cx) {
+        (host.save_provider_instance)(instance, settings, cx);
+    }
+}
+
+/// Forgets one provider instance's settings on the active server.
+pub fn remove_provider_instance(instance: &str, cx: &App) {
+    if let Some(host) = host(cx) {
+        (host.remove_provider_instance)(instance, cx);
+    }
+}
+
+/// Takes a step of setting a provider up on the active server. `None` when
+/// there is no server to send it to.
+pub fn provider_setup(call: SetupCall, cx: &App) -> Option<SetupAnswer> {
+    (host(cx)?.provider_setup)(call, cx)
+}
+
+/// Asks the active server to check a provider again.
+pub fn refresh_provider(instance: Option<String>, cx: &App) {
+    if let Some(host) = host(cx) {
+        (host.refresh_provider)(instance, cx);
+    }
+}
+
+/// Signs the Claude Code CLI in to account `id`.
+pub fn switch_claude_account(id: String, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.switch_claude_account)(id, cx);
+    }
+}
+
+/// Adds a Claude account from the app.
+pub fn add_claude_account(cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.add_claude_account)(cx);
+    }
+}
+
+/// Stops adding a Claude account.
+pub fn cancel_adding_claude(cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.cancel_adding_claude)(cx);
+    }
+}
+
+/// Ends adding a Claude account with the user's answer.
+pub fn finish_adding_claude(choice: Choice, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.finish_adding_claude)(choice, cx);
+    }
+}
+
+/// Adding a Claude account, as the workspace last showed it.
+pub fn claude_add_shown(cx: &App) -> Option<AddShown> {
+    cx.try_global::<ClaudeAddShown>()
+        .and_then(|shown| shown.0.clone())
+}
+
+/// Moves account `id` one place in the user's order.
+pub fn move_claude_account(id: String, by: Move, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.move_claude_account)(id, by, cx);
+    }
+}
+
+/// Names account `id`.
+pub fn rename_claude_account(id: String, label: String, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.rename_claude_account)(id, label, cx);
+    }
+}
+
+/// Forgets account `id`.
+pub fn remove_claude_account(id: String, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.remove_claude_account)(id, cx);
+    }
+}
+
+/// Shows the Claude accounts in the settings.
+pub fn open_claude_accounts(window: &mut Window, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        (host.open_claude_accounts)(window, cx);
+    }
+}
+
+/// The accounts, as the workspace last showed them.
+pub fn accounts_shown(cx: &App) -> AccountsShown {
+    cx.try_global::<AccountsShown>()
+        .cloned()
+        .unwrap_or_default()
+}

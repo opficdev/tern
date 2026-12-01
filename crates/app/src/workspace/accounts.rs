@@ -6,15 +6,16 @@
 use tern_protocol::ids::RunId;
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
-use tern_providers::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer};
+use tern_providers::claude_accounts::{self as logic, Accounts, AutoSwitch};
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
 use tern_providers::claude_switch::{
-    self as switching, Move, Next, Pending, ReturnToFirst, Situation, Strategy,
+    self as switching, Move, Next, Pending, ReturnToFirst, Situation,
 };
 use tern_providers::provider_settings::{self, Service};
 
 use super::*;
 use crate::claude_accounts::{self as store, AccountError, Cli};
+use tern_providers_view::host::{AccountsShown, AddShown, ClaudeAddShown};
 use tern_terminal_view::{TerminalEvent, TerminalView};
 
 /// How long tern waits after the CLI names the new account before keeping
@@ -84,71 +85,6 @@ struct AddTerminal {
     id: String,
     view: Entity<TerminalView>,
     _events: Subscription,
-}
-
-/// Adding a Claude account, where Claude Code's card reads it.
-#[derive(Clone, Default)]
-pub struct ClaudeAddShown(pub Option<AddShown>);
-
-impl Global for ClaudeAddShown {}
-
-#[derive(Clone)]
-pub struct AddShown {
-    pub phase: Phase,
-    pub terminal: Option<Entity<TerminalView>>,
-    /// The name of the account signed in before.
-    pub previous: Option<String>,
-    /// The name of the account added, once tern keeps it.
-    pub added: Option<String>,
-    pub can_go_back: bool,
-}
-
-/// The accounts, where the settings, the status bar and the thread read
-/// them.
-#[derive(Debug, Clone, Default)]
-pub struct AccountsShown {
-    pub accounts: Vec<Account>,
-    /// The account the CLI is signed in to.
-    pub signed_in: Option<String>,
-    /// Whether the active server runs on this Mac.
-    pub local: bool,
-    pub busy: bool,
-    pub error: Option<AccountError>,
-    /// The active server's Claude runs a usage limit stopped, whose notices
-    /// offer a switch.
-    pub limited_runs: std::collections::HashSet<RunId>,
-    /// Whether a switch away from a limit waits for Claude turns to end.
-    pub waiting: bool,
-    /// Every account is at its limit, with when tern carries on if an
-    /// account says when it resets.
-    pub all_limited: Option<Option<Timestamp>>,
-    /// The account the user switched to while Claude turns ran, until they
-    /// end.
-    pub running_notice: Option<String>,
-}
-
-impl Global for AccountsShown {}
-
-impl AccountsShown {
-    /// What to offer about a Claude limit on the active server.
-    pub fn offer(&self) -> Offer {
-        let accounts = Accounts {
-            accounts: self.accounts.clone(),
-            ..Accounts::default()
-        };
-        logic::offer(self.local, &accounts, self.signed_in.as_deref())
-    }
-
-    /// The accounts other than the one signed in, the one `strategy` picks
-    /// first, then the user's order.
-    pub fn others(&self, strategy: Strategy) -> Vec<&Account> {
-        switching::others(
-            &self.accounts,
-            self.signed_in.as_deref(),
-            Timestamp::now(),
-            strategy,
-        )
-    }
 }
 
 /// What [`Workspace::run_auto_switch`] decided.
@@ -248,7 +184,7 @@ impl Workspace {
                 terminal: adding
                     .terminal
                     .as_ref()
-                    .map(|terminal| terminal.view.clone()),
+                    .map(|terminal| terminal.view.clone().into()),
                 phase,
             }
         });
@@ -1012,12 +948,6 @@ pub fn finish_adding_claude(choice: Choice, cx: &mut App) {
     }
 }
 
-/// Adding a Claude account, as the workspace last showed it.
-pub fn claude_add_shown(cx: &App) -> Option<AddShown> {
-    cx.try_global::<ClaudeAddShown>()
-        .and_then(|shown| shown.0.clone())
-}
-
 /// Moves account `id` one place in the user's order.
 pub fn move_claude_account(id: String, by: Move, cx: &mut App) {
     if let Some(workspace) = workspace(cx) {
@@ -1043,86 +973,5 @@ pub fn remove_claude_account(id: String, cx: &mut App) {
 pub fn open_claude_accounts(window: &mut Window, cx: &mut App) {
     if let Some(workspace) = workspace(cx) {
         workspace.update(cx, |this, cx| this.open_claude_accounts(window, cx));
-    }
-}
-
-/// The accounts, as the workspace last showed them.
-pub fn accounts_shown(cx: &App) -> AccountsShown {
-    cx.try_global::<AccountsShown>()
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// The menu a switch opens: the other accounts, the one most likely to have
-/// room first, each with its known use, then the way to the settings.
-fn switch_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
-    let shown = accounts_shown(cx);
-    let at = &t(cx).accounts;
-    let now = Timestamp::now();
-    let strategy = prefs::get(cx).claude_strategy;
-    let menu = shown
-        .others(strategy)
-        .into_iter()
-        .fold(menu, |menu, account| {
-            let label = match account.used(now) {
-                Some(used) => format!("{} ({}%)", account.name(), usage_limits::percent(used)),
-                None => account.name().to_owned(),
-            };
-            let id = account.id.clone();
-            menu.item(
-                PopupMenuItem::new(label)
-                    .disabled(shown.busy)
-                    .on_click(move |_, _, cx| switch_claude_account(id.clone(), cx)),
-            )
-        });
-    menu.separator().item(
-        PopupMenuItem::new(at.manage).on_click(|_, window, cx| open_claude_accounts(window, cx)),
-    )
-}
-
-/// What a Claude limit offers about accounts: "Switch Account", a menu of
-/// the others, or "Add Account…" when there are none, as Orca's
-/// `usageLimitActions`. `None` for a server on another computer. `row` draws
-/// it as a button in a conversation row, else as a small ghost button.
-pub fn switch_control(id: &str, row: bool, cx: &App) -> Option<AnyElement> {
-    let shown = accounts_shown(cx);
-    let at = &t(cx).accounts;
-    let id = SharedString::from(format!("switch-account-{id}"));
-    let button = |icon: Lucide, label: &'static str| {
-        if row {
-            look::row_button(id.clone(), icon, label)
-        } else {
-            Button::new(id.clone())
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .label(label)
-        }
-    };
-    match shown.offer() {
-        Offer::Remote => None,
-        Offer::Add => Some(
-            button(Lucide::UserPlus, at.add_account)
-                .on_click(|_, window, cx| {
-                    cx.stop_propagation();
-                    open_claude_accounts(window, cx);
-                })
-                .into_any_element(),
-        ),
-        Offer::Switch => Some(
-            button(Lucide::ArrowLeftRight, at.switch_account)
-                .loading(shown.busy)
-                .dropdown_caret(true)
-                // Over the status bar, the menu opens upward.
-                .dropdown_menu_with_anchor(
-                    if row {
-                        Anchor::TopLeft
-                    } else {
-                        Anchor::BottomLeft
-                    },
-                    |menu, _, cx| switch_menu(menu, cx),
-                )
-                .into_any_element(),
-        ),
     }
 }

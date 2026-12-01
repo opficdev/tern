@@ -361,3 +361,55 @@ pub fn pill_tab(
         )
         .child(div().min_w_0().truncate().child(label))
 }
+
+/// A segmented control for `options`, as Orca's settings draw a choice of
+/// a few: the chosen one filled, the rest muted, calling `choose` with the
+/// one the user picks.
+pub fn choices<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    options: [(T, &'static str); N],
+    current: T,
+    choose: fn(T, &mut App),
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .p_0p5()
+        .gap_0p5()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background.opacity(0.5))
+        .children(
+            options
+                .into_iter()
+                .enumerate()
+                .map(|(index, (value, label))| {
+                    let chosen = value == current;
+                    div()
+                        .id((id, index))
+                        .px_2p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .text_xs()
+                        .cursor_pointer()
+                        .map(|this| {
+                            if chosen {
+                                this.bg(theme.accent)
+                                    .font_medium()
+                                    .text_color(theme.accent_foreground)
+                            } else {
+                                this.text_color(theme.muted_foreground)
+                                    .hover(|this| this.text_color(theme.foreground))
+                            }
+                        })
+                        .on_click(move |_, _, cx| {
+                            if !chosen {
+                                choose(value, cx);
+                            }
+                        })
+                        .child(label)
+                }),
+        )
+        .into_any_element()
+}

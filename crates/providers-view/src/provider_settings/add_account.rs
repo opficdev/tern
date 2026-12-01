@@ -21,7 +21,7 @@ use tern_providers::accounts;
 use tern_providers::provider_settings::{self as settings, Service};
 
 use super::{help_text, pt, server_text, shown};
-use crate::workspace::{self, ProvidersShown};
+use crate::host::{self, ProvidersShown};
 use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
@@ -138,7 +138,7 @@ impl AddAccount {
         let Some(account) = accounts::new_account(self.service, &name, &state.saved) else {
             return;
         };
-        workspace::save_provider_instance(&account.id, account.settings, cx);
+        host::save_provider_instance(&account.id, account.settings, cx);
         if self.service != Service::Codex {
             window.close_dialog(cx);
             return;
@@ -201,7 +201,7 @@ impl AddAccount {
     }
 
     fn run(&mut self, call: SetupCall, cx: &mut Context<Self>) {
-        let Some(answer) = workspace::provider_setup(call, cx) else {
+        let Some(answer) = host::provider_setup(call, cx) else {
             return;
         };
         self.error = None;

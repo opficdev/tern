@@ -23,16 +23,16 @@ use tern_core::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use tern_docker::{self as docker, Version};
 
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
-use crate::provider_settings::ProvidersView;
 use crate::workspace::{self, ServerSettingsShown};
 use search::Searchable;
 use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_git_view::text::t as git_text;
+use tern_providers_view::provider_settings::ProvidersView;
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
 use tern_scheduled_view::text::t as scheduled_text;
 use tern_ui::l10n::{Strings, t};
-use tern_ui::look::{self, Lucide};
+use tern_ui::look::{self, Lucide, choices};
 
 /// The page's key context, where Esc goes back to the app.
 pub const CONTEXT: &str = "Settings";
@@ -1666,58 +1666,6 @@ fn line_picker(
                 )
             })
         })
-        .into_any_element()
-}
-
-/// A segmented control for `options`, as Orca's settings draw a choice of
-/// a few: the chosen one filled, the rest muted, calling `choose` with the
-/// one the user picks.
-pub(crate) fn choices<T: Copy + PartialEq + 'static, const N: usize>(
-    id: &'static str,
-    options: [(T, &'static str); N],
-    current: T,
-    choose: fn(T, &mut App),
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    h_flex()
-        .p_0p5()
-        .gap_0p5()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background.opacity(0.5))
-        .children(
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (value, label))| {
-                    let chosen = value == current;
-                    div()
-                        .id((id, index))
-                        .px_2p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .text_xs()
-                        .cursor_pointer()
-                        .map(|this| {
-                            if chosen {
-                                this.bg(theme.accent)
-                                    .font_medium()
-                                    .text_color(theme.accent_foreground)
-                            } else {
-                                this.text_color(theme.muted_foreground)
-                                    .hover(|this| this.text_color(theme.foreground))
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            if !chosen {
-                                choose(value, cx);
-                            }
-                        })
-                        .child(label)
-                }),
-        )
         .into_any_element()
 }
 

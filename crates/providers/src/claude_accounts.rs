@@ -518,6 +518,50 @@ pub enum PlanError {
     Unknown,
 }
 
+/// Why a step with the accounts failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountError {
+    /// Nobody is signed in to the CLI.
+    SignedOut,
+    /// The CLI keeps the sign-in sealed in its overflow item.
+    Sealed,
+    /// The CLI's credential or `.claude.json` is not what tern can read.
+    Broken,
+    /// tern has no credential kept for the account.
+    Missing,
+    AlreadyActive,
+    Unknown,
+    /// A test run would reach the real sign-in.
+    NotInTests,
+    /// The Keychain or a file refused, as it explains it.
+    Failed(String),
+}
+
+impl From<CredentialError> for AccountError {
+    fn from(error: CredentialError) -> Self {
+        match error {
+            CredentialError::NotJson => AccountError::Broken,
+            CredentialError::SignedOut => AccountError::SignedOut,
+            CredentialError::Sealed => AccountError::Sealed,
+        }
+    }
+}
+
+impl From<PlanError> for AccountError {
+    fn from(error: PlanError) -> Self {
+        match error {
+            PlanError::AlreadyActive => AccountError::AlreadyActive,
+            PlanError::Unknown => AccountError::Unknown,
+        }
+    }
+}
+
+impl From<std::io::Error> for AccountError {
+    fn from(error: std::io::Error) -> Self {
+        AccountError::Failed(error.to_string())
+    }
+}
+
 /// How to switch to `target`, with `on_disk` signed in now. The account
 /// signed in is captured whether or not it is kept, so switching never
 /// loses a sign-in.

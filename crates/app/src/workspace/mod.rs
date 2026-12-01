@@ -108,20 +108,11 @@ use menus::FileAction;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
-pub use accounts::{
-    AccountsShown, AddShown, ClaudeAddShown, accounts_shown, add_claude_account,
-    cancel_adding_claude, claude_add_shown, finish_adding_claude, move_claude_account,
-    remove_claude_account, rename_claude_account, switch_claude_account, switch_control,
-};
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
-pub use providers::{
-    ProvidersShown, ProvidersState, SetupState, provider_setup, refresh_provider,
-    remove_provider_instance, save_provider_instance,
-};
+pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
-pub use status_bar::provider_icon;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -145,7 +136,7 @@ struct Server {
     /// The server's scheduled tasks.
     scheduled: ScheduledState,
     /// Its provider instances' sign-in and install, by instance id.
-    provider_setup: std::collections::HashMap<String, SetupState>,
+    provider_setup: std::collections::HashMap<String, tern_providers_view::host::SetupState>,
     /// The instances whose setup the backend follows.
     setup_watched: Vec<String>,
     /// Refreshes of the server's usage limits.

@@ -14,14 +14,13 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_providers::claude_accounts::Account;
+use tern_providers::claude_accounts::{Account, AccountError};
 use tern_providers::claude_add::{Choice, Phase};
 use tern_providers::claude_switch::{Move, Strategy};
 use tern_providers::usage_limits;
 
-use crate::claude_accounts::AccountError;
+use crate::host::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
 use crate::prefs::{self, Prefs};
-use crate::workspace::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
 use tern_ui::l10n::{AccountStrings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -98,7 +97,7 @@ impl ClaudeAccountsView {
         };
         if save {
             let label = input.read(cx).value().to_string();
-            workspace::rename_claude_account(id, label, cx);
+            host::rename_claude_account(id, label, cx);
         }
         cx.notify();
     }
@@ -172,7 +171,7 @@ impl ClaudeAccountsView {
             .child(at.section_help)
             .child(current)
             .into_any_element();
-        let adding = workspace::claude_add_shown(cx);
+        let adding = host::claude_add_shown(cx);
         let connected = cx
             .try_global::<ProvidersShown>()
             .and_then(|shown| shown.0.as_ref())
@@ -188,7 +187,7 @@ impl ClaudeAccountsView {
                 Some(Phase::Keeping)
             ))
             .disabled(!shown.local || !connected || shown.busy || adding.is_some())
-            .on_click(|_, _, cx| workspace::add_claude_account(cx));
+            .on_click(|_, _, cx| host::add_claude_account(cx));
         let under = v_flex()
             .gap_2()
             .children(error)
@@ -312,7 +311,7 @@ impl ClaudeAccountsView {
                 .label(at.switch)
                 .tooltip((at.switch_to)(account.name()))
                 .disabled(!shown.local || shown.busy)
-                .on_click(move |_, _, cx| workspace::switch_claude_account(id.clone(), cx))
+                .on_click(move |_, _, cx| host::switch_claude_account(id.clone(), cx))
         });
         let view = cx.weak_entity();
         let menu_account = account.clone();
@@ -332,7 +331,7 @@ impl ClaudeAccountsView {
                         .icon(Lucide::ArrowUp)
                         .disabled(index == 0)
                         .on_click(move |_, _, cx| {
-                            workspace::move_claude_account(up.clone(), Move::Up, cx)
+                            host::move_claude_account(up.clone(), Move::Up, cx)
                         }),
                 )
                 .item(
@@ -340,7 +339,7 @@ impl ClaudeAccountsView {
                         .icon(Lucide::ArrowDown)
                         .disabled(index + 1 >= count)
                         .on_click(move |_, _, cx| {
-                            workspace::move_claude_account(down.clone(), Move::Down, cx)
+                            host::move_claude_account(down.clone(), Move::Down, cx)
                         }),
                 )
                 .separator()
@@ -431,7 +430,7 @@ fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
                             .ghost()
                             .xsmall()
                             .label(t(cx).cancel)
-                            .on_click(|_, _, cx| workspace::cancel_adding_claude(cx)),
+                            .on_click(|_, _, cx| host::cancel_adding_claude(cx)),
                     ),
             )
             .child(
@@ -459,9 +458,7 @@ fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
                             .outline()
                             .small()
                             .label(at.go_back)
-                            .on_click(|_, _, cx| {
-                                workspace::finish_adding_claude(Choice::GoBack, cx)
-                            }),
+                            .on_click(|_, _, cx| host::finish_adding_claude(Choice::GoBack, cx)),
                     )
                 })
                 .child(
@@ -473,7 +470,7 @@ fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
                         } else {
                             at.done
                         })
-                        .on_click(|_, _, cx| workspace::finish_adding_claude(Choice::KeepNew, cx)),
+                        .on_click(|_, _, cx| host::finish_adding_claude(Choice::KeepNew, cx)),
                 );
             frame()
                 .child(
@@ -527,7 +524,7 @@ fn remove_dialog(account: &Account, window: &mut Window, cx: &mut App) {
             .cancel_text(t(cx).cancel)
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
-                workspace::remove_claude_account(id.clone(), cx);
+                host::remove_claude_account(id.clone(), cx);
                 true
             })
     });
@@ -535,7 +532,7 @@ fn remove_dialog(account: &Account, window: &mut Window, cx: &mut App) {
 
 impl Render for ClaudeAccountsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = workspace::accounts_shown(cx);
+        let shown = host::accounts_shown(cx);
         let at = at(cx);
         let count = shown.accounts.len();
         let accounts: Vec<AnyElement> = shown
@@ -560,7 +557,7 @@ impl Render for ClaudeAccountsView {
         let strategy = super::row(
             at.strategy,
             super::help_text(at.strategy_help, cx),
-            crate::settings_page::choices(
+            look::choices(
                 "claude-strategy",
                 Strategy::ALL.map(|strategy| {
                     let label = match strategy {

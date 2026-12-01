@@ -2101,13 +2101,13 @@ fn sign_in_action(
 /// stopped: a switch to another account, or a way to add one.
 fn switch_account_action(step: &Step, cx: &App) -> Option<AnyElement> {
     let run = step.usage_limit.as_ref()?;
-    if !crate::workspace::accounts_shown(cx)
+    if !tern_providers_view::host::accounts_shown(cx)
         .limited_runs
         .contains(run)
     {
         return None;
     }
-    crate::workspace::switch_control(&step.id, true, cx)
+    tern_providers_view::switch::switch_control(&step.id, true, cx)
 }
 
 /// Made-up MCP rows for a debug build run with `TERN_DEBUG_MCP` set, after

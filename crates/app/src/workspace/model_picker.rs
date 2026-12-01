@@ -1590,7 +1590,7 @@ fn instance_icon(
     size: f32,
     cx: &App,
 ) -> AnyElement {
-    let icon = status_bar::provider_icon(driver, size, cx);
+    let icon = tern_providers_view::usage::provider_icon(driver, size, cx);
     let listed = model_picker::providers(models)
         .into_iter()
         .map(|choice| choice.driver.as_deref());

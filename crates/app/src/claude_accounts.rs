@@ -18,60 +18,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Map, Value};
-use tern_providers::claude_accounts::{
-    self as logic, Accounts, CredentialError, Identity, PlanError,
-};
+pub use tern_providers::claude_accounts::AccountError;
+use tern_providers::claude_accounts::{self as logic, Accounts, CredentialError, Identity};
 use tern_providers::claude_sign_in;
 
 use crate::saved::{self, TokenStore};
 
-/// Why a step with the accounts failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AccountError {
-    /// Nobody is signed in to the CLI.
-    SignedOut,
-    /// The CLI keeps the sign-in sealed in its overflow item.
-    Sealed,
-    /// The CLI's credential or `.claude.json` is not what tern can read.
-    Broken,
-    /// tern has no credential kept for the account.
-    Missing,
-    AlreadyActive,
-    Unknown,
-    /// A test run would reach the real sign-in.
-    NotInTests,
-    /// The Keychain or a file refused, as it explains it.
-    Failed(String),
-}
-
-impl From<CredentialError> for AccountError {
-    fn from(error: CredentialError) -> Self {
-        match error {
-            CredentialError::NotJson => AccountError::Broken,
-            CredentialError::SignedOut => AccountError::SignedOut,
-            CredentialError::Sealed => AccountError::Sealed,
-        }
-    }
-}
-
-impl From<PlanError> for AccountError {
-    fn from(error: PlanError) -> Self {
-        match error {
-            PlanError::AlreadyActive => AccountError::AlreadyActive,
-            PlanError::Unknown => AccountError::Unknown,
-        }
-    }
-}
-
 impl From<saved::StoreError> for AccountError {
     fn from(error: saved::StoreError) -> Self {
         AccountError::Failed(error.0)
-    }
-}
-
-impl From<std::io::Error> for AccountError {
-    fn from(error: std::io::Error) -> Self {
-        AccountError::Failed(error.to_string())
     }
 }
 
