@@ -2747,7 +2747,7 @@ pub static KO: Strings = Strings {
     open_sender_thread: "스레드 열기",
     show_full_message: "전체 메시지 보기",
     steer_mark: "실행 중에 보냄",
-    steer_unread: "실행 중에 보냄 · 읽기 전",
+    steer_unread: "실행 중에 보냄 (읽기 전)",
     steer_tooltip: "진행 중인 실행에 보냈어요",
     steer_promoted_tooltip: "대기 중이던 메시지를 진행 중인 실행에 보냈어요",
     steer_unread_tooltip: "에이전트가 아직 읽지 않았어요. 실행 중인 명령이 끝나면 단계 사이에 읽어요.",
