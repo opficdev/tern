@@ -49,6 +49,7 @@ use tern_sidebar::visits::{Visit, VisitTracker};
 use tern_sidebar::{ShellSidebar as _, archive, pin_order, search, snooze};
 use tern_text::Locale;
 
+use crate::l10n::{self, t};
 use crate::prefs;
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
@@ -78,7 +79,6 @@ use tern_terminal_view::drawer::{DrawerHeight, TerminalResize};
 use tern_terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
 };
-use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
 

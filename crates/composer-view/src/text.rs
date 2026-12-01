@@ -32,11 +32,11 @@ pub struct Text {
     pub no_matching_skills: &'static str,
     pub skill_scope: fn(&str) -> String,
     pub provider_skill: &'static str,
-    /// The file picker shows this word too, from `tern_ui::l10n`.
+    /// The file picker shows this word too, from `tern_search_view::text`.
     pub searching_files: &'static str,
-    /// The file picker shows this word too, from `tern_ui::l10n`.
+    /// The file picker shows this word too, from `tern_search_view::text`.
     pub no_matching_files: &'static str,
-    /// The file picker shows this word too, from `tern_ui::l10n`.
+    /// The file picker shows this word too, from `tern_search_view::text`.
     pub no_files: &'static str,
 
     // The card's controls and attachments.
@@ -66,9 +66,9 @@ pub struct Text {
     pub edit: &'static str,
     pub edit_tooltip: &'static str,
     pub cancel_queued_tooltip: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub cancel: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub save: &'static str,
 
     // The menus, the palette and the key map.

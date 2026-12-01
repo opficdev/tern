@@ -22,6 +22,7 @@ use tern_docker::{self as docker, Version};
 use tern_sidebar::row_layout::{Item as RowItem, Line};
 use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 
+use crate::l10n::{Strings, t};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::workspace::{self, ServerSettingsShown};
 use search::Searchable;
@@ -36,7 +37,6 @@ use tern_providers_view::text::t as providers_text;
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
 use tern_scheduled_view::text::t as scheduled_text;
 use tern_sidebar_view::text::{Text as SidebarText, t as sidebar_text};
-use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide, choices};
 
 /// The page's key context, where Esc goes back to the app.

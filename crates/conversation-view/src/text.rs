@@ -31,9 +31,9 @@ pub struct Text {
     pub copy_relative_path: &'static str,
     pub copy_command: &'static str,
     pub copy_output: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub copy_path: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub reveal_in_finder: &'static str,
 
     // The file panel and its menu.
@@ -43,7 +43,7 @@ pub struct Text {
     /// Search shows this word too, from `tern_search_view::text`.
     pub copy_path_with_line: &'static str,
     pub open_with_default_app: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub select_all: &'static str,
 
     // The conversation.
@@ -57,7 +57,7 @@ pub struct Text {
     pub stopping: &'static str,
     pub attached: fn(&str) -> String,
     pub rewind_tooltip: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub copy: &'static str,
     pub copy_tooltip: &'static str,
     pub copy_code_tooltip: &'static str,
@@ -110,9 +110,9 @@ pub struct Text {
     pub files_changed: fn(u64) -> String,
     /// An approval's menu of its other choices.
     pub more: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub show_less: &'static str,
-    /// Other features show this word too, from `tern_ui::l10n`.
+    /// Other features show this word too, from the app's `l10n`.
     pub cancel: &'static str,
 
     // The context meter.

@@ -28,7 +28,7 @@ pub struct Text {
     pub docker_get: &'static str,
     pub docker_not_running: &'static str,
     pub docker_not_running_body: &'static str,
-    /// The local server's setup shows this word too, from `tern_ui::l10n`.
+    /// The local server's setup shows this word too, from `tern_servers_view::text`.
     pub docker_retry: &'static str,
     pub docker_no_containers: &'static str,
     pub docker_no_containers_body: &'static str,
@@ -65,7 +65,7 @@ pub struct Text {
     pub docker_down_body: fn(&str) -> String,
     pub docker_take_down: &'static str,
     // The docker CLI setting; the words every CLI setting shows are in
-    // `tern_ui::l10n`.
+    // the app's `l10n`.
     pub setting_docker_cli: &'static str,
     pub setting_docker_cli_help: &'static str,
     pub setting_docker_cli_keywords: &'static str,

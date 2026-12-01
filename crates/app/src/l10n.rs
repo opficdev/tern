@@ -1,4 +1,7 @@
-//! tern's own text, in English and Korean.
+//! The text of the views the app still draws, in English and Korean: the
+//! menu bar, the settings page and its shortcuts, the model picker, the status
+//! bar and the dialogs. Each feature's own text is in its view crate's
+//! `text.rs`.
 //!
 //! Each language is one [`Strings`] table, so a string missing from either
 //! does not compile. A lookup reads a `&'static str` and copies nothing.
@@ -7,7 +10,7 @@
 use gpui_kit::App;
 use tern_text::Locale;
 
-use crate::text::locale;
+use tern_ui::text::locale;
 
 /// tern's text in the language it shows now.
 pub fn t(cx: &App) -> &'static Strings {
@@ -261,12 +264,9 @@ pub struct Strings {
     pub reset_no_credit: &'static str,
     pub reset_already_used: &'static str,
     pub reset_answered: &'static str,
-    // The panel toggle, and the file picker's words the composer's `@` menu shows too.
+    // The panel toggle.
     pub show_right_panel: &'static str,
     pub hide_right_panel: &'static str,
-    pub searching_files: &'static str,
-    pub no_matching_files: &'static str,
-    pub no_files: &'static str,
     // The Integrations section, and the words every CLI setting shows.
     pub section_integrations: &'static str,
     pub section_integrations_help: &'static str,
@@ -275,7 +275,6 @@ pub struct Strings {
     pub docker_cli_failed: fn(&str, &str) -> String,
     pub docker_cli_missing: &'static str,
     pub docker_cli_not_executable: &'static str,
-    pub choose_path_ellipsis: &'static str,
     pub section_local_server: &'static str,
     pub section_local_server_help: &'static str,
     pub setting_local_auto_connect: &'static str,
@@ -513,9 +512,6 @@ pub static EN: Strings = Strings {
 
     show_right_panel: "Show Panel",
     hide_right_panel: "Hide Panel",
-    searching_files: "Searching files…",
-    no_matching_files: "No matching files.",
-    no_files: "No files found.",
     section_integrations: "Integrations",
     section_integrations_help: "Tools tern runs, such as Git and Docker",
     docker_cli_automatic: "Automatic",
@@ -523,7 +519,6 @@ pub static EN: Strings = Strings {
     docker_cli_failed: |path, error| format!("Cannot run {path}: {error}"),
     docker_cli_missing: "there is no file there",
     docker_cli_not_executable: "it is not a program",
-    choose_path_ellipsis: "Choose path…",
     section_local_server: "Local server",
     section_local_server_help: "Connecting to and running the server on this Mac",
     setting_local_auto_connect: "Connect to a local server automatically",
@@ -750,9 +745,6 @@ pub static KO: Strings = Strings {
 
     show_right_panel: "오른쪽 패널 펼치기",
     hide_right_panel: "오른쪽 패널 접기",
-    searching_files: "파일을 찾는 중…",
-    no_matching_files: "일치하는 파일이 없어요.",
-    no_files: "파일이 없어요.",
     section_integrations: "연동",
     section_integrations_help: "Git, Docker 같은 외부 도구",
     docker_cli_automatic: "자동",
@@ -760,7 +752,6 @@ pub static KO: Strings = Strings {
     docker_cli_failed: |path, error| format!("{path}을(를) 실행할 수 없어요: {error}"),
     docker_cli_missing: "그 위치에 파일이 없어요",
     docker_cli_not_executable: "실행할 수 있는 프로그램이 아니에요",
-    choose_path_ellipsis: "경로 선택…",
     section_local_server: "로컬 서버",
     section_local_server_help: "이 Mac의 서버 자동 연결과 실행",
     setting_local_auto_connect: "로컬 서버에 자동으로 연결",

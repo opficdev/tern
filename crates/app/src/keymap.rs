@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use crate::keybindings::{self, Command, Overrides};
 use gpui_kit::*;
 
+use crate::l10n::Strings;
 use crate::prefs;
 use crate::*;
 use tern_search_view::RevealPickedFile;
@@ -22,7 +23,6 @@ use tern_terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
 };
 use tern_text::Locale;
-use tern_ui::l10n::Strings;
 
 /// Where a command shows in the list of shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +77,7 @@ macro_rules! shortcut {
             group: Group::$group,
             action: || Box::new($action),
             label: |locale| {
-                let $t = tern_ui::l10n::strings(locale);
+                let $t = crate::l10n::strings(locale);
                 $label.into()
             },
         }

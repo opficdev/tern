@@ -14,9 +14,9 @@ use gpui_kit::*;
 
 use super::{ROW_HEIGHT, SHORT_ROW_HEIGHT, SettingsPage};
 use crate::keymap::{Group, SHORTCUTS, commands};
+use crate::l10n::{Strings, t};
 use crate::prefs;
 use tern_text::Locale;
-use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
 
 /// A command as the section lists it: its name and its shortcut now.

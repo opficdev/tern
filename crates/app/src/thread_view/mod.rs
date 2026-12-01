@@ -38,9 +38,9 @@ use tern_protocol::thread::{
 };
 use tern_text::Locale;
 
+use crate::l10n;
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 use tern_conversation_view::text::{self as conversation_text, t};
-use tern_ui::l10n;
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
 

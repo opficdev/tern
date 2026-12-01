@@ -2,6 +2,7 @@ mod app_nap;
 mod claude_accounts;
 mod keybindings;
 mod keymap;
+mod l10n;
 mod perf;
 mod prefs;
 mod settings_page;
@@ -20,7 +21,6 @@ use tern_search_view::{ToggleCommandPalette, ToggleFilePicker};
 use tern_servers::saved;
 use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::ToggleTerminal;
-use tern_ui::l10n;
 use tern_ui::text;
 
 use crate::prefs::{Appearance, Language, Prefs};
