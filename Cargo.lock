@@ -7086,7 +7086,6 @@ version = "0.0.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
- "futures-util",
  "gpui-kit",
  "image",
  "jiff",
@@ -7098,10 +7097,10 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-screen-capture-kit",
  "objc2-user-notifications",
- "objc2-video-toolbox",
  "raw-window-handle",
  "security-framework",
  "serde_json",
+ "tern-backend",
  "tern-client",
  "tern-devices",
  "tern-docker",
@@ -7109,6 +7108,25 @@ dependencies = [
  "tern-protocol",
  "tern-terminal",
  "tern-ui",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
+name = "tern-backend"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "jiff",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "serde_json",
+ "tern-client",
+ "tern-devices",
+ "tern-protocol",
+ "tern-terminal",
  "tokio",
  "tokio-tungstenite",
  "ureq",

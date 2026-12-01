@@ -25,7 +25,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
-use crate::backend::Event;
+use crate::Event;
 use crate::device_video::{Decoder, Rotator};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);

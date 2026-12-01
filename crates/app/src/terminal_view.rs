@@ -17,7 +17,7 @@ use tern_terminal::grid::{self, GridSize};
 use tern_terminal::keys::{self, Mods, MouseButton as TermButton};
 use tern_terminal::{CursorShape, Emulator, Frame, Palette, SelectionKind};
 
-use crate::backend::Backend;
+use tern_backend::Backend;
 use tern_ui::look::{self, Lucide};
 
 gpui_kit::actions!(

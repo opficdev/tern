@@ -32,8 +32,8 @@ use tern_protocol::scheduled_task::{
 };
 use tern_protocol::shell::ModelSelection;
 
-use crate::backend::ScheduledTaskCall;
 use crate::workspace::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
+use tern_backend::ScheduledTaskCall;
 use tern_ui::l10n::{self, ScheduledStrings, t};
 use tern_ui::look::{self, Lucide};
 

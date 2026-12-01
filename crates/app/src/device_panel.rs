@@ -56,7 +56,7 @@ pub struct DevicePanel {
     screen: Option<ScreenConfig>,
     status: Option<SharedString>,
     #[cfg(target_os = "macos")]
-    frame: Option<crate::device_video::Frame>,
+    frame: Option<tern_backend::device_video::Frame>,
     /// How the device looks, from the Xcode on this Mac.
     #[cfg(target_os = "macos")]
     art: Arc<crate::device_art::DeviceArt>,
@@ -160,7 +160,7 @@ impl DevicePanel {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn set_frame(&mut self, frame: crate::device_video::Frame, cx: &mut Context<Self>) {
+    pub fn set_frame(&mut self, frame: tern_backend::device_video::Frame, cx: &mut Context<Self>) {
         // An Android stream has no helper to report its screen: its frames
         // come upright, at the size the screen shows.
         if self.platform == DevicePlatform::Android {

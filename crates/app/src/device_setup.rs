@@ -14,8 +14,8 @@ use tern_protocol::device::{
     DeviceConfigureInput, DeviceListInput, DevicePlatform, DeviceServiceState, HostStatus,
 };
 
-use crate::backend::{Backend, DeviceCall, DeviceCallError};
 use crate::device_list::{error_text, host_label, platform_text};
+use tern_backend::{Backend, DeviceCall, DeviceCallError};
 use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 

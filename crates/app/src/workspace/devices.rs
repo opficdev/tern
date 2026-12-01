@@ -6,10 +6,10 @@ use tern_devices::{self as devices, DeviceKey};
 use tern_protocol::device::{DeviceCloseInput, DeviceServiceState};
 
 use super::*;
-use crate::backend::{DeviceCall, Watch};
 use crate::device_list::{DeviceList, DeviceListEvent};
 use crate::device_panel::ShowDevices;
 use crate::device_setup::{DeviceSetup, SetupDone};
+use tern_backend::{DeviceCall, Watch};
 
 /// The width of the setup, as upstream's wizard (`max-w-xl`).
 const SETUP_WIDTH: f32 = 576.;

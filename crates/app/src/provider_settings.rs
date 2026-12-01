@@ -31,9 +31,9 @@ use tern_protocol::provider_setup::{
 };
 use tern_protocol::server::ServerProvider;
 
-use crate::backend::SetupCall;
 use crate::prefs::Prefs;
 use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};
+use tern_backend::SetupCall;
 use tern_ui::l10n::{ProviderStrings, t};
 use tern_ui::look::{self, Lucide};
 

@@ -1,4 +1,3 @@
-mod backend;
 mod changes_panel;
 mod claude_accounts;
 #[cfg(target_os = "macos")]
@@ -6,10 +5,6 @@ mod device_art;
 mod device_list;
 mod device_panel;
 mod device_setup;
-#[cfg(target_os = "macos")]
-mod device_stream;
-#[cfg(target_os = "macos")]
-mod device_video;
 mod docker;
 mod docker_panel;
 mod file_panel;

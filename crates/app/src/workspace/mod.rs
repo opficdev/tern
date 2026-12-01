@@ -43,7 +43,6 @@ use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 
-use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
@@ -61,6 +60,7 @@ use crate::{
 };
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
+use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 

@@ -89,6 +89,10 @@ use tern_protocol::vcs::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
+#[cfg(target_os = "macos")]
+pub mod device_stream;
+#[cfg(target_os = "macos")]
+pub mod device_video;
 mod terminals;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);

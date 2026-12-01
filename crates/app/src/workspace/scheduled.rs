@@ -1,7 +1,7 @@
 //! The active server's scheduled tasks, as the settings page reaches them.
 
 use super::*;
-use crate::backend::ScheduledTaskCall;
+use tern_backend::ScheduledTaskCall;
 use tern_protocol::scheduled_task::ScheduledTask;
 use tern_protocol::vcs::ListRefsResult;
 use tokio::sync::oneshot;
