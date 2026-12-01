@@ -22,7 +22,6 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 use tern_core::models::ModelChoice;
 use tern_core::modes;
-use tern_core::scheduled_tasks::{self as schedules, Draft, Kind, Preset, Unit};
 use tern_core::timestamps;
 use tern_git::branches;
 use tern_protocol::ids::{ProjectId, ScheduledTaskId};
@@ -31,9 +30,10 @@ use tern_protocol::scheduled_task::{
     SetScheduledTaskEnabled, UpsertScheduledTask,
 };
 use tern_protocol::shell::ModelSelection;
+use tern_scheduled::schedule::{self as schedules, Draft, Kind, Preset, Unit};
+use tern_scheduled::server::ScheduledTaskCall;
 
 use crate::workspace::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
-use tern_backend::ScheduledTaskCall;
 use tern_ui::l10n::{ScheduledStrings, t};
 use tern_ui::look::{self, Lucide};
 use tern_ui::text;
@@ -117,9 +117,7 @@ impl ScheduledTasksView {
         self.error = None;
         self.busy.insert(task.clone());
         cx.spawn(async move |this, cx| {
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err("the connection closed".to_owned()));
+            let result = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy.remove(&task);
                 if let Err(error) = result {
@@ -720,9 +718,7 @@ impl TaskForm {
         self.error = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err("the connection closed".to_owned()));
+            let result = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match result {

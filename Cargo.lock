@@ -7103,6 +7103,7 @@ dependencies = [
  "tern-git-view",
  "tern-protocol",
  "tern-providers",
+ "tern-scheduled",
  "tern-terminal",
  "tern-terminal-view",
  "tern-text",
@@ -7256,6 +7257,19 @@ dependencies = [
  "tern-protocol",
  "unicode-properties",
  "uuid",
+]
+
+[[package]]
+name = "tern-scheduled"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "tern-backend",
+ "tern-core",
+ "tern-protocol",
+ "tern-text",
+ "tokio",
 ]
 
 [[package]]

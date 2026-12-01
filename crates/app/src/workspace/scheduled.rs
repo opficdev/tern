@@ -1,9 +1,9 @@
 //! The active server's scheduled tasks, as the settings page reaches them.
 
 use super::*;
-use tern_backend::ScheduledTaskCall;
 use tern_protocol::scheduled_task::ScheduledTask;
 use tern_protocol::vcs::ListRefsResult;
+use tern_scheduled::server::{self as scheduled_server, ScheduledTaskCall};
 use tokio::sync::oneshot;
 
 /// A project a task can run in.
@@ -96,7 +96,7 @@ pub fn default_task_model(project: &ProjectId, cx: &App) -> Option<ModelSelectio
 pub fn latest_run_thread(task: &ScheduledTask, cx: &App) -> Option<ThreadId> {
     let workspace = workspace(cx)?;
     let threads = &workspace.read(cx).shell().threads;
-    tern_core::scheduled_tasks::latest_run_thread(task, threads).cloned()
+    tern_scheduled::schedule::latest_run_thread(task, threads).cloned()
 }
 
 /// Sends a change to a scheduled task to the active server. `None` when
@@ -104,10 +104,10 @@ pub fn latest_run_thread(task: &ScheduledTask, cx: &App) -> Option<ThreadId> {
 pub fn call_scheduled(
     call: ScheduledTaskCall,
     cx: &App,
-) -> Option<oneshot::Receiver<Result<(), String>>> {
+) -> Option<impl Future<Output = Result<(), String>> + use<>> {
     let workspace = workspace(cx)?;
     let backend = workspace.read(cx).backend()?.clone();
-    Some(backend.scheduled_task(call))
+    Some(scheduled_server::call(&backend, call))
 }
 
 /// Lists the branches of `cwd` on the active server.
