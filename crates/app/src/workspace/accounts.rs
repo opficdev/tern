@@ -398,7 +398,7 @@ impl Workspace {
                     return;
                 }
                 self.claude.told_all_limited = Some(soonest);
-                let locale = l10n::locale(cx);
+                let locale = text::locale(cx);
                 let resets =
                     soonest.and_then(|at| usage_limits::resets_now(&at.to_string(), locale));
                 self.notice = Some((t(cx).accounts.all_limited)(resets.as_deref()).into());

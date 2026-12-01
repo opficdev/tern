@@ -38,6 +38,7 @@ use tern_text::Locale;
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
+use tern_ui::text;
 
 pub use composer_menu::{CatalogSource, CommandCatalog};
 #[cfg(debug_assertions)]
@@ -499,7 +500,7 @@ impl ThreadView {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 10)

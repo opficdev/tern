@@ -179,7 +179,7 @@ impl Workspace {
     /// much the agent may do alone, opening the runtime mode menu.
     pub(crate) fn render_mode_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.settings_target()?;
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let runtime = self.runtime_settings().map(|(_, runtime, _)| runtime);
         let label =
             modes::runtime_mode_label(runtime.as_deref().unwrap_or_default(), locale).to_owned();
@@ -200,7 +200,7 @@ impl Workspace {
         cx: &App,
     ) -> Option<AnyElement> {
         let (_, runtime, _) = self.runtime_settings()?;
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let t = t(cx);
         let label = modes::runtime_mode_label(&runtime, locale).to_owned();
         let muted = cx.theme().muted_foreground;

@@ -66,7 +66,7 @@ impl Workspace {
             .collect();
         let room = f32::from(window.viewport_size().width) - 16.;
         let resets = shown.len() as f32 * ITEM_WITH_RESET <= room;
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let workspace = cx.weak_entity();
         let focused = window.focused(cx);
         let theme = cx.theme();
@@ -610,7 +610,7 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
         .and_then(|server| server.config.as_ref())
         .and_then(|config| config.settings.provider_instances.get(instance))
         .cloned();
-    let locale = l10n::locale(cx);
+    let locale = text::locale(cx);
     let t = t(cx);
     let theme = cx.theme();
     let muted = theme.muted_foreground;

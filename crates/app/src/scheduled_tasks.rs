@@ -34,8 +34,9 @@ use tern_protocol::shell::ModelSelection;
 
 use crate::workspace::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
 use tern_backend::ScheduledTaskCall;
-use tern_ui::l10n::{self, ScheduledStrings, t};
+use tern_ui::l10n::{ScheduledStrings, t};
 use tern_ui::look::{self, Lucide};
+use tern_ui::text;
 
 /// How many coming runs the form lists.
 const PREVIEW_RUNS: usize = 3;
@@ -166,7 +167,7 @@ impl ScheduledTasksView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let st = st(cx);
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let local = TimeZone::system();
         let theme = cx.theme();
         let busy = self.busy.contains(&task.id);
@@ -671,7 +672,7 @@ impl TaskForm {
             return;
         }
         let st = st(cx);
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let title = self.name.read(cx).value().trim().to_owned();
         let prompt = self.prompt.read(cx).value().trim().to_owned();
         let model = self.model(cx);
@@ -788,7 +789,7 @@ impl TaskForm {
 
     fn render_model(&self, choices: &TaskChoices, cx: &mut Context<Self>) -> AnyElement {
         let st = st(cx);
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let chosen = self.model_choice(choices, cx).cloned();
         let label = match (&chosen, self.model(cx)) {
             (Some(choice), _) => choice.name.clone(),
@@ -947,7 +948,7 @@ impl TaskForm {
 
     fn render_schedule(&self, cx: &mut Context<Self>) -> AnyElement {
         let st = st(cx);
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let theme = cx.theme();
         let local = TimeZone::system();
         let now = Timestamp::now();

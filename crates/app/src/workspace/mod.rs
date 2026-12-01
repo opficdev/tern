@@ -64,6 +64,7 @@ use crate::{notifications, prefs, saved};
 use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
+use tern_ui::text;
 
 mod accounts;
 mod archive_page;
@@ -323,7 +324,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(saved: saved::Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let strings = l10n::strings(locale);
         let pair_server =
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.server_placeholder));
@@ -619,7 +620,7 @@ impl Workspace {
 
     /// Redraws in the language the setting names, when it changed.
     fn relocalize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         if locale == self.locale {
             return;
         }

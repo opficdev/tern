@@ -6,4 +6,5 @@ pub mod assets;
 pub mod l10n;
 pub mod look;
 pub mod surfaces;
+pub mod text;
 pub mod theme;

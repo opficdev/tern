@@ -151,7 +151,7 @@ impl ClaudeAccountsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = at(cx);
-        let locale = tern_ui::l10n::locale(cx);
+        let locale = tern_ui::text::locale(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let active = shown.signed_in.as_deref() == Some(account.id.as_str());

@@ -40,6 +40,7 @@ use gpui_kit::*;
 use tern_client::Endpoint;
 use tern_client::file_links::OpenWith;
 use tern_ui::l10n;
+use tern_ui::text;
 
 use crate::prefs::{Appearance, Language, Prefs};
 use crate::workspace::Workspace;
@@ -433,7 +434,7 @@ fn main() {
             workspace::model_picker::init(cx);
             keymap::apply(cx);
             cx.set_global(mutes::load());
-            cx.set_global(l10n::SystemLocale(l10n::system_locale()));
+            cx.set_global(text::SystemLocale(text::system_locale()));
             let choose = |choice: OpenWith| {
                 move |cx: &mut App| {
                     prefs::set_open_files_with(choice, cx);

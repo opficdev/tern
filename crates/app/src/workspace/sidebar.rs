@@ -1024,7 +1024,7 @@ impl Workspace {
                     .and_then(|provider| provider.driver.clone())
             })
         };
-        let locale = l10n::locale(cx);
+        let locale = text::locale(cx);
         let now = Timestamp::now();
         let row_lines = prefs
             .sidebar
@@ -1412,7 +1412,7 @@ fn thread_menu(
         .when(data.snoozable, |menu| {
             let presets = PopupMenu::build(window, cx, move |menu, _, cx| {
                 let now = jiff::ZonedDateTime::now();
-                snooze::presets(&now, l10n::locale(cx))
+                snooze::presets(&now, text::locale(cx))
                     .into_iter()
                     .fold(menu, |menu, preset| {
                         let (id, workspace) = (snooze_id.clone(), snooze_workspace.clone());

@@ -1313,7 +1313,7 @@ pub(super) fn render_row(
                     Some(since) => (t.working_for)(&work_log::working_for(
                         since,
                         jiff::Timestamp::now(),
-                        l10n::locale(cx),
+                        text::locale(cx),
                     ))
                     .into(),
                     None => t.working.into(),
