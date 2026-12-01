@@ -21,7 +21,6 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tern_core::activity::{self, Presence};
 use tern_core::outgoing::{Outgoing, context_records};
-use tern_core::project_search;
 use tern_core::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
 use tern_protocol::attachments::{
@@ -177,8 +176,8 @@ pub enum Event {
     /// The lines of the files that match a text search, by the ticket it
     /// was sent with, or why the search failed.
     ContentsFound {
-        ticket: project_search::Ticket,
-        result: Result<SearchContentsResult, project_search::Failure>,
+        ticket: u64,
+        result: Result<SearchContentsResult, RpcError>,
     },
     /// What a thread's runs changed between two turn counts, or why it did
     /// not load.
@@ -259,7 +258,7 @@ enum Request {
         cwd: String,
         query: String,
     },
-    SearchContents(project_search::Ticket, SearchContentsInput),
+    SearchContents(u64, SearchContentsInput),
     CancelContentSearch,
     ListRefs(String),
     SwitchRef {
@@ -664,8 +663,8 @@ impl Backend {
 
     /// Searches the text of the files under a folder, in place of any text
     /// search still out, which the server stops. The lines arrive as
-    /// [`Event::ContentsFound`].
-    pub fn search_contents(&self, ticket: project_search::Ticket, input: SearchContentsInput) {
+    /// [`Event::ContentsFound`] with `ticket`.
+    pub fn search_contents(&self, ticket: u64, input: SearchContentsInput) {
         let _ = self.requests.send(Request::SearchContents(ticket, input));
     }
 
@@ -1242,8 +1241,7 @@ async fn session(
                     _content_search = Some(AbortOnDrop(tokio::spawn(async move {
                         let result = connection
                             .call::<SearchContentsResult>(SEARCH_CONTENTS, input)
-                            .await
-                            .map_err(|error| project_search::Failure::from_rpc(&error));
+                            .await;
                         let _ = events.send(Event::ContentsFound { ticket, result });
                     })));
                 }

@@ -15,6 +15,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_core::RpcError;
 use tern_core::project_search::{
     DEBOUNCE_MS, Failure, Options, Query, Received, Results, Row, SCAN_RETRY_MS, Search, Status,
     Step, Ticket,
@@ -159,14 +160,16 @@ impl SearchPanel {
         }));
     }
 
-    /// Takes the server's answer to `ticket`.
+    /// Takes the server's answer to the search the backend sent with
+    /// `ticket`'s number.
     pub fn receive(
         &mut self,
-        ticket: Ticket,
-        result: Result<SearchContentsResult, Failure>,
+        ticket: u64,
+        result: Result<SearchContentsResult, RpcError>,
         cx: &mut Context<Self>,
     ) {
-        match self.search.receive(ticket, result) {
+        let result = result.map_err(|error| Failure::from_rpc(&error));
+        match self.search.receive(Ticket(ticket), result) {
             Received::Stale => return,
             Received::Retry(ticket) => self.send_after(ticket, SCAN_RETRY_MS, cx),
             Received::Shown => {

@@ -64,7 +64,7 @@ impl Workspace {
         match event {
             SearchEvent::Search(ticket, input) => {
                 if let Some(backend) = self.backend() {
-                    backend.search_contents(*ticket, input.clone());
+                    backend.search_contents(ticket.0, input.clone());
                 }
             }
             SearchEvent::Cancel => {

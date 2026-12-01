@@ -78,9 +78,10 @@ impl Query {
     }
 }
 
-/// Names one request, so an answer to an older one is told apart.
+/// Names one request, so an answer to an older one is told apart. The
+/// backend carries it as its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ticket(u64);
+pub struct Ticket(pub u64);
 
 /// Why a search found nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
