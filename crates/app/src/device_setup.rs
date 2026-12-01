@@ -383,7 +383,7 @@ impl DeviceSetup {
                     .child(strings.either_platform),
             )
             .child(
-                div().child(
+                h_flex().child(
                     Button::new("device-check-again")
                         .outline()
                         .small()

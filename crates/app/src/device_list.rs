@@ -305,7 +305,17 @@ impl DeviceList {
                     .flex_none()
                     .mt(px(2.)),
             )
-            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
+            // Long diagnostics scroll, as upstream's notice does.
+            .child(
+                div()
+                    .id(ElementId::Name(format!("{id}-text").into()))
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(128.))
+                    .overflow_y_scroll()
+                    .whitespace_normal()
+                    .child(text),
+            )
             .child(
                 look::row_icon_button(id, IconName::Close, t(cx).dismiss).on_click(cx.listener(
                     move |this, _, _, cx| {
