@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use tern_core::cli::{CheckError, error_text, is_executable};
 use tern_docker::{self as docker, ComposeAction, Container, ContainerAction, Project, Version};
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::process::Command;
@@ -540,17 +541,6 @@ async fn run(binary: &Path, args: &[String], timeout: Duration) -> Result<String
     }
 }
 
-/// What a failed command said, from its error output or else its output.
-pub(crate) fn error_text(stderr: &[u8], stdout: &[u8]) -> String {
-    let stderr = String::from_utf8_lossy(stderr);
-    let text = if stderr.trim().is_empty() {
-        String::from_utf8_lossy(stdout)
-    } else {
-        stderr
-    };
-    text.trim().to_owned()
-}
-
 /// Every container, read with `docker ps` and described with `docker
 /// inspect`.
 async fn list(binary: &Path) -> Result<Vec<Container>, String> {
@@ -582,13 +572,6 @@ async fn list(binary: &Path) -> Result<Vec<Container>, String> {
     Ok(containers)
 }
 
-/// Whether `path` is a file this user can run.
-pub(crate) fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    path.metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
 /// The `docker` CLI to run: the `chosen` path when it can run, else the
 /// first found on `PATH` or where the usual installers put it.
 pub fn locate(chosen: Option<&str>) -> Option<PathBuf> {
@@ -597,15 +580,6 @@ pub fn locate(chosen: Option<&str>) -> Option<PathBuf> {
     docker::binary_candidates(chosen, path.as_deref(), home.as_deref())
         .into_iter()
         .find(|candidate| is_executable(candidate))
-}
-
-/// Why a chosen CLI cannot run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckError {
-    Missing,
-    NotExecutable,
-    /// What running it said.
-    Failed(String),
 }
 
 /// Checks the CLI at `path` with `docker version`, as the settings show it.
