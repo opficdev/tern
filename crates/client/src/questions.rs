@@ -188,6 +188,44 @@ pub fn answers(
     Some(answers)
 }
 
+/// What moving on from the question shown does, as upstream's
+/// `onAdvanceActivePendingUserInput`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Advance {
+    /// Show the question at this index.
+    Next(usize),
+    /// The last question has its answer: send them all.
+    Submit,
+    /// The question shown still needs an answer.
+    Stay,
+}
+
+/// What moving on from the question at `index` of `questions` does, with
+/// `drafts` as answered so far. The last question sends the answers once
+/// every one that needs an answer has one.
+pub fn advance(
+    questions: &[UserInputQuestion],
+    drafts: &HashMap<String, Draft>,
+    index: usize,
+) -> Advance {
+    let Some(last) = questions.len().checked_sub(1) else {
+        return Advance::Stay;
+    };
+    let index = index.min(last);
+    if index == last {
+        return match answers(questions, drafts) {
+            Some(_) => Advance::Submit,
+            None => Advance::Stay,
+        };
+    }
+    let question = &questions[index];
+    match answer(question, drafts.get(&question.id)) {
+        Some(_) => Advance::Next(index + 1),
+        None if question.required == Some(false) => Advance::Next(index + 1),
+        None => Advance::Stay,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +237,25 @@ mod tests {
             description: String::new(),
             value: value.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn questions_go_one_at_a_time_and_the_last_sends() {
+        let mut first = question(vec![option("A", None), option("B", None)]);
+        first.id = "first".into();
+        let mut second = question(vec![option("C", None)]);
+        second.id = "second".into();
+        let questions = [first.clone(), second.clone()];
+        let mut drafts = HashMap::new();
+        // Nothing chosen yet: the first question stays.
+        assert_eq!(advance(&questions, &drafts, 0), Advance::Stay);
+        drafts.insert("first".to_owned(), toggle(&first, None, "A"));
+        assert_eq!(advance(&questions, &drafts, 0), Advance::Next(1));
+        // The last one sends only once it has its answer.
+        assert_eq!(advance(&questions, &drafts, 1), Advance::Stay);
+        drafts.insert("second".to_owned(), set_custom(&second, None, "my own"));
+        assert_eq!(advance(&questions, &drafts, 1), Advance::Submit);
+        assert_eq!(advance(&[], &drafts, 0), Advance::Stay);
     }
 
     fn question(options: Vec<UserInputOption>) -> UserInputQuestion {

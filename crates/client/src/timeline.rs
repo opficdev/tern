@@ -121,6 +121,30 @@ pub enum Tone {
     Error,
 }
 
+/// `entries` without the steps of the turn items in `items`, and without a
+/// group they leave empty.
+pub fn without_steps<'a>(
+    entries: Vec<Entry<'a>>,
+    items: &std::collections::HashSet<&TurnItemId>,
+) -> Vec<Entry<'a>> {
+    if items.is_empty() {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Work(steps) => {
+                let steps: Vec<Work<'a>> = steps
+                    .into_iter()
+                    .filter(|step| !items.contains(step.id))
+                    .collect();
+                (!steps.is_empty()).then_some(Entry::Work(steps))
+            }
+            entry => Some(entry),
+        })
+        .collect()
+}
+
 /// A notice the server wrote, in the user's language when tern knows it:
 /// why the server cancelled a turn (`ProviderRuntimeRecoveryService` in
 /// `upstream/apps/server`). Other notices show as the server wrote them.
@@ -1419,6 +1443,33 @@ mod tests {
                 app: true,
             })
         );
+    }
+
+    #[test]
+    fn a_waiting_requests_step_leaves_its_group() {
+        let notice = |id: &str, message: &str| {
+            let mut notice = row(TurnItemContent::SystemNotice {
+                message: message.into(),
+                level: None,
+                mcp_sign_in: None,
+            });
+            notice.item.id = TurnItemId(id.into());
+            notice
+        };
+        let rows = [notice("asked", "Asked"), notice("other", "Other")];
+        let entries = entries(&rows, none(), None, Locale::English);
+        let hidden = TurnItemId("asked".into());
+        let left = without_steps(entries.clone(), &std::collections::HashSet::from([&hidden]));
+        let ids: Vec<&str> = left
+            .iter()
+            .flat_map(|entry| match entry {
+                Entry::Work(steps) => steps.iter().map(|step| step.id.0.as_str()).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(ids, ["other"]);
+        // Nothing to hide leaves the entries as they were.
+        assert_eq!(without_steps(entries.clone(), &Default::default()), entries);
     }
 
     #[test]

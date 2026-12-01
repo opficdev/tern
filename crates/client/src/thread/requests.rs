@@ -41,10 +41,15 @@ impl Thread {
                                 reason,
                                 options,
                                 ..
-                            } if request_id == &request.id => Some((prompt, reason, options)),
+                            } if request_id == &request.id => {
+                                Some((&item.id, prompt, reason, options))
+                            }
                             _ => None,
                         });
-                let (prompt, reason, options) = item.unwrap_or((&None, &None, &None));
+                let (item, prompt, reason, options) = match item {
+                    Some((id, prompt, reason, options)) => (Some(id), prompt, reason, options),
+                    None => (None, &None, &None, &None),
+                };
                 let options = match options {
                     // A decision this client does not know cannot be sent.
                     Some(options) => options
@@ -56,6 +61,7 @@ impl Thread {
                 };
                 PendingApproval {
                     request_id: &request.id,
+                    item,
                     kind: request.kind,
                     prompt: prompt.as_deref().filter(|prompt| !prompt.is_empty()),
                     reason: reason.as_deref().filter(|reason| !reason.is_empty()),

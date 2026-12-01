@@ -103,6 +103,9 @@ pub struct QueuedMessage<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingApproval<'a> {
     pub request_id: &'a RuntimeRequestId,
+    /// The turn item that asked, whose step the approval's own row stands
+    /// for while it waits.
+    pub item: Option<&'a TurnItemId>,
     pub kind: RuntimeRequestKind,
     /// What it asks to do, such as the command to run.
     pub prompt: Option<&'a str>,
@@ -211,12 +214,19 @@ impl Thread {
         root: Option<&str>,
         locale: Locale,
     ) -> Vec<Entry<'a>> {
-        self.projection
-            .as_ref()
-            .map(|projection| {
-                timeline::entries(&projection.visible_turn_items, fetched, root, locale)
-            })
-            .unwrap_or_default()
+        let Some(projection) = self.projection.as_ref() else {
+            return Vec::new();
+        };
+        let entries = timeline::entries(&projection.visible_turn_items, fetched, root, locale);
+        // A request still waiting shows as its own row at the end, with its
+        // choices, as upstream's pending approval row; its step would say it
+        // twice.
+        let pending: std::collections::HashSet<&TurnItemId> = self
+            .pending_approvals(locale)
+            .iter()
+            .filter_map(|approval| approval.item)
+            .collect();
+        timeline::without_steps(entries, &pending)
     }
 
     /// The id the provider itself gives the conversation, such as the
