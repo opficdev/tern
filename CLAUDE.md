@@ -10,7 +10,9 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/devices` (`tern-devices`): device hub state, simulator frames, the floating player, Xcode lookup, Mac app mirroring, the device calls, and the device stream with its video decoder. GPUI-free; fakes behind the `testing` feature.
 - `crates/devices-view` (`tern-devices-view`): the device tab, its setup, the device's screen, the Xcode setting, the Mac app tab, the pop-out window, and the device text (`text.rs`). `cargo run -p tern-devices-view --example device_list` shows the list on fakes.
 - `crates/terminal` (`tern-terminal`): the thread's terminals, and drawing command output. GPUI-free; its views sit behind the `view` feature.
-- `crates/git` (`tern-git`) and `crates/docker` (`tern-docker`): the Git and Docker logic. GPUI-free.
+- `crates/git` (`tern-git`): the Git logic and the `git` CLI runner the stashes use. GPUI-free; a thread's recorded changes behind the `testing` feature.
+- `crates/git-view` (`tern-git-view`): the Changes and Pull Request tabs, the Git action and stash dialogs, checking a pull request out, and the Git text (`text.rs`). `cargo run -p tern-git-view --example changes` shows the Changes tab on recorded changes.
+- `crates/docker` (`tern-docker`): the Docker logic. GPUI-free.
 - `crates/providers` (`tern-providers`): the providers feature's logic, starting with adding an account to an agent. GPUI-free.
 - `crates/backend` (`tern-backend`): runs the server connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through. GPUI-free.
 - `crates/text` (`tern-text`): the languages tern speaks (`Locale`) and picking a table of text by them. GPUI-free.
