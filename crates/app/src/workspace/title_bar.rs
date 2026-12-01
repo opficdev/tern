@@ -4,6 +4,9 @@ use tern_client::panel::{PanelTab, ToolTab};
 
 use super::*;
 
+/// The width of the border between the sidebar and the main area.
+const DIVIDER: f32 = 1.;
+
 impl Workspace {
     /// The window's top bar, in place of the system title bar: the app and
     /// its sidebar controls beside the traffic lights, then what the main
@@ -23,7 +26,7 @@ impl Workspace {
                         .child(
                             h_flex()
                                 .flex_none()
-                                .w(px(280. - inset))
+                                .w(px(280. - inset - DIVIDER))
                                 .child(div().text_sm().font_semibold().child("tern")),
                         )
                         .child(
@@ -78,11 +81,12 @@ impl Workspace {
         let panel_toggles = self.render_panel_toggles(cx);
         let theme = cx.theme();
         // The left part lines up with the sidebar below it, past the traffic
-        // lights the title bar leaves room for.
+        // lights the title bar leaves room for. The sidebar draws its border
+        // inside its width, so the divider here starts one border earlier.
         let left = h_flex()
             .flex_none()
             .when(!self.sidebar_hidden, |this| {
-                this.w(px(self.sidebar_width(window, cx) - inset))
+                this.w(px(self.sidebar_width(window, cx) - inset - DIVIDER))
             })
             .gap_1()
             .pr_2()
