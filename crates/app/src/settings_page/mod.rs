@@ -60,6 +60,8 @@ enum Item {
     ThreadOrder,
     /// Which line of a thread card shows this item.
     Row(RowItem),
+    /// Puts the thread card's items back as they were.
+    RowReset,
     OpenFiles,
     Notifications,
     DeviceFrame,
@@ -158,6 +160,7 @@ impl Section {
             ]
             .into_iter()
             .chain(RowItem::PLACEABLE.map(Item::Row))
+            .chain([Item::RowReset])
             .collect(),
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
@@ -251,6 +254,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
         Item::Row(item) => [
             row_item_label(item, t),
             t.setting_row_item_help,
+            t.setting_row_item_keywords,
+        ],
+        Item::RowReset => [
+            t.setting_row_reset,
+            t.setting_row_reset_help,
             t.setting_row_item_keywords,
         ],
         Item::OpenFiles => [
@@ -1080,6 +1088,15 @@ impl SettingsPage {
                 let id = SharedString::from(format!("row-item-{item:?}"));
                 line_picker(id, lines, current, item)
             }
+            Item::RowReset => Button::new("row-reset")
+                .outline()
+                .small()
+                .label(t.row_reset)
+                .disabled(prefs.sidebar.row_layout == Default::default())
+                .on_click(|_, _, cx| {
+                    prefs::update_sidebar(cx, |sidebar| sidebar.row_layout.reset())
+                })
+                .into_any_element(),
             Item::OpenFiles => picker(
                 "open-files",
                 vec![
