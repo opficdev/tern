@@ -100,9 +100,9 @@ mod keychain {
     }
 }
 
-/// Off macOS, where tern only builds for CI: the tokens in a file of their
-/// own beside `server.json`, by origin, readable only by the user.
-#[cfg(not(target_os = "macos"))]
+/// The tokens in a file of their own beside `server.json`, by origin,
+/// readable only by the user: off macOS, where tern only builds for CI, and on
+/// macOS when `TERN_KEYCHAIN=off` keeps a test run out of the Keychain.
 mod token_file {
     use std::fs;
 
@@ -157,14 +157,20 @@ mod token_file {
     }
 }
 
+/// Where tokens are kept: the login Keychain, or with `TERN_KEYCHAIN=off` the
+/// token file, so a test run with a scratch `HOME` neither reads the user's
+/// tokens nor makes macOS ask for the Keychain.
 #[cfg(target_os = "macos")]
-fn store() -> keychain::Keychain {
-    keychain::Keychain::new()
+fn store() -> Box<dyn TokenStore> {
+    if std::env::var("TERN_KEYCHAIN").is_ok_and(|value| value == "off") {
+        return Box::new(token_file::TokenFile);
+    }
+    Box::new(keychain::Keychain::new())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn store() -> token_file::TokenFile {
-    token_file::TokenFile
+fn store() -> Box<dyn TokenStore> {
+    Box::new(token_file::TokenFile)
 }
 
 fn dir() -> Option<PathBuf> {
@@ -268,7 +274,7 @@ struct Loaded {
 /// Reads the saved servers from what the file holds and what `store` keeps,
 /// moving tokens the file still holds into `store`. `old_format` marks a file
 /// from a version that kept one server, which is written again as a list.
-fn load_from(file: SavedFile, old_format: bool, store: &impl TokenStore) -> Loaded {
+fn load_from(file: SavedFile, old_format: bool, store: &dyn TokenStore) -> Loaded {
     let mut saved = Saved {
         active: file.active_key().map(|key| key.origin().to_owned()),
         ..Saved::default()
@@ -316,7 +322,7 @@ pub fn load() -> Saved {
     let Some((file, old_format)) = read_file() else {
         return Saved::default();
     };
-    let loaded = load_from(file, old_format, &store());
+    let loaded = load_from(file, old_format, &*store());
     if let Some(file) = &loaded.rewrite {
         // If this fails the file keeps its old form, and the next launch
         // moves it again.

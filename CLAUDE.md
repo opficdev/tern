@@ -30,7 +30,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 
 ## Commands
 
-- Run: `cargo run -p tern`. It pairs on its own with the T3 server running on this Mac, found in `T3CODE_HOME` or `~/.t3`, and can start one with the `t3` CLI. Otherwise it shows a connect form: paste the pairing link `t3 pair` prints, or a server address and code. To test it, point `HOME` or `T3CODE_HOME` at a scratch folder, never the live one. The session token is saved in `~/Library/Application Support/tern/server.json`. For development, `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN` override it.
+- Run: `cargo run -p tern`. It pairs on its own with the T3 server running on this Mac, found in `T3CODE_HOME` or `~/.t3`, and can start one with the `t3` CLI. Otherwise it shows a connect form: paste the pairing link `t3 pair` prints, or a server address and code. To test it, point `HOME` or `T3CODE_HOME` at a scratch folder, never the live one, and set `TERN_KEYCHAIN=off` so it keeps tokens in that folder instead of the login Keychain. The session token is saved in `~/Library/Application Support/tern/server.json`. For development, `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN` override it.
 - Check before pushing: `cargo fmt --all` and `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked`.
 - There are no git hooks, on purpose. Do not add any.
 
