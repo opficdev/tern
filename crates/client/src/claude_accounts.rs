@@ -568,6 +568,11 @@ impl LimitedRuns {
     pub fn still_limited(&self, thread: &ThreadId, run: &RunId) -> bool {
         self.seen.get(thread) == Some(run)
     }
+
+    /// The runs stopped by a limit now, whose notices offer a switch.
+    pub fn runs(&self) -> impl Iterator<Item = &RunId> {
+        self.seen.values()
+    }
 }
 
 /// When tern last switched accounts on its own, which keeps it from
@@ -1021,6 +1026,7 @@ mod tests {
         let first = [thread("t1", Some("r1"), true), thread("t2", None, true)];
         assert!(runs.observe(&first, claude).is_empty());
         assert!(runs.still_limited(&ThreadId("t1".into()), &RunId("r1".into())));
+        assert_eq!(runs.runs().collect::<Vec<_>>(), vec![&RunId("r1".into())]);
         // The same run again: nothing new.
         assert!(runs.observe(&first, claude).is_empty());
         // A new limit on t2, and one on a Codex thread that does not count.
