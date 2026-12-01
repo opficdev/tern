@@ -7104,6 +7104,7 @@ dependencies = [
  "tern-protocol",
  "tern-providers",
  "tern-scheduled",
+ "tern-scheduled-view",
  "tern-terminal",
  "tern-terminal-view",
  "tern-text",
@@ -7270,6 +7271,20 @@ dependencies = [
  "tern-protocol",
  "tern-text",
  "tokio",
+]
+
+[[package]]
+name = "tern-scheduled-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "jiff",
+ "serde_json",
+ "tern-backend",
+ "tern-core",
+ "tern-protocol",
+ "tern-scheduled",
+ "tern-ui",
 ]
 
 [[package]]

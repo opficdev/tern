@@ -1,29 +1,10 @@
 //! The active server's scheduled tasks, as the settings page reaches them.
 
 use super::*;
+use tern_git::branches;
 use tern_protocol::scheduled_task::ScheduledTask;
 use tern_protocol::vcs::ListRefsResult;
-use tern_scheduled::server::{self as scheduled_server, ScheduledTaskCall};
-use tokio::sync::oneshot;
-
-/// A project a task can run in.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaskProject {
-    pub id: ProjectId,
-    pub title: String,
-    /// Its folder, where its branches are listed.
-    pub root: String,
-}
-
-/// What the task form offers on the active server.
-#[derive(Debug, Clone, Default)]
-pub struct TaskChoices {
-    /// Whether the server is connected, so a change can reach it.
-    pub connected: bool,
-    pub projects: Vec<TaskProject>,
-    /// The models of the providers that can run now.
-    pub models: Vec<ModelChoice>,
-}
+use tern_scheduled_view::host::{Host, TaskChoices, TaskProject};
 
 impl Workspace {
     /// Shows the active server's scheduled tasks on the settings page.
@@ -76,8 +57,34 @@ fn workspace(cx: &App) -> Option<Entity<Workspace>> {
         .and_then(|Links(workspace)| workspace.upgrade())
 }
 
+/// Lets the scheduled tasks section reach the active server and the
+/// threads.
+pub fn install_scheduled(cx: &mut App) {
+    cx.set_global(Host {
+        backend,
+        task_choices,
+        default_task_model,
+        latest_run_thread,
+        open_thread,
+        default_base,
+    });
+}
+
+/// The active server's backend, if there is one.
+fn backend(cx: &App) -> Option<tern_backend::Backend> {
+    workspace(cx)?.read(cx).backend().cloned()
+}
+
+/// The branch a project's runs branch from, and whether its folder is in a
+/// repository.
+fn default_base(found: ListRefsResult) -> (Option<String>, bool) {
+    let refs = branches::Refs::from(found);
+    let base = branches::default_base(&refs.refs).map(str::to_owned);
+    (base, refs.is_repo)
+}
+
 /// The projects and models a task can use on the active server.
-pub fn task_choices(cx: &App) -> TaskChoices {
+fn task_choices(cx: &App) -> TaskChoices {
     workspace(cx).map_or_else(TaskChoices::default, |workspace| {
         workspace.read(cx).task_choices()
     })
@@ -85,7 +92,7 @@ pub fn task_choices(cx: &App) -> TaskChoices {
 
 /// The model a new task in `project` starts with, as a new thread there
 /// would.
-pub fn default_task_model(project: &ProjectId, cx: &App) -> Option<ModelSelection> {
+fn default_task_model(project: &ProjectId, cx: &App) -> Option<ModelSelection> {
     let workspace = workspace(cx)?;
     let workspace = workspace.read(cx);
     new_thread::settings(workspace.shell(), project, workspace.providers())
@@ -93,31 +100,10 @@ pub fn default_task_model(project: &ProjectId, cx: &App) -> Option<ModelSelectio
 }
 
 /// The thread `task`'s latest run went to, if it is listed.
-pub fn latest_run_thread(task: &ScheduledTask, cx: &App) -> Option<ThreadId> {
+fn latest_run_thread(task: &ScheduledTask, cx: &App) -> Option<ThreadId> {
     let workspace = workspace(cx)?;
     let threads = &workspace.read(cx).shell().threads;
     tern_scheduled::schedule::latest_run_thread(task, threads).cloned()
-}
-
-/// Sends a change to a scheduled task to the active server. `None` when
-/// there is no server to send it to.
-pub fn call_scheduled(
-    call: ScheduledTaskCall,
-    cx: &App,
-) -> Option<impl Future<Output = Result<(), String>> + use<>> {
-    let workspace = workspace(cx)?;
-    let backend = workspace.read(cx).backend()?.clone();
-    Some(scheduled_server::call(&backend, call))
-}
-
-/// Lists the branches of `cwd` on the active server.
-pub fn find_refs(
-    cwd: String,
-    cx: &App,
-) -> Option<oneshot::Receiver<Result<ListRefsResult, String>>> {
-    let workspace = workspace(cx)?;
-    let backend = workspace.read(cx).backend()?.clone();
-    Some(backend.find_refs(cwd))
 }
 
 /// The title of `thread` on the server on screen, when the sidebar holds it.

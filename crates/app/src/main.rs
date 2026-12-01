@@ -11,7 +11,6 @@ mod perf;
 mod prefs;
 mod provider_settings;
 mod saved;
-mod scheduled_tasks;
 mod search_panel;
 mod settings_page;
 mod thread_view;
@@ -407,6 +406,7 @@ fn main() {
             tern_terminal_view::terminal_view::init(cx);
             thread_view::init(cx);
             workspace::model_picker::init(cx);
+            workspace::install_scheduled(cx);
             keymap::apply(cx);
             cx.set_global(mutes::load());
             cx.set_global(text::SystemLocale(text::system_locale()));

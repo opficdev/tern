@@ -36,12 +36,12 @@ use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
-use tern_protocol::scheduled_task::ScheduledTaskList;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
+use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
 use tern_text::Locale;
 
 use crate::file_panel::{self, FilePanel};
@@ -120,10 +120,7 @@ pub use providers::{
     ProvidersShown, ProvidersState, SetupState, provider_setup, refresh_provider,
     remove_provider_instance, save_provider_instance,
 };
-pub use scheduled::{
-    TaskChoices, call_scheduled, default_task_model, find_refs, latest_run_thread, open_thread,
-    task_choices, thread_title,
-};
+pub use scheduled::{install_scheduled, open_thread, thread_title};
 pub use status_bar::provider_icon;
 
 /// A server tern follows, and what it sent.
@@ -1319,23 +1316,6 @@ impl Render for Workspace {
 pub struct ServerSettingsShown(pub Option<ServerSettings>);
 
 impl Global for ServerSettingsShown {}
-
-/// Where a server's scheduled tasks are.
-#[derive(Debug, Clone, Default)]
-pub enum ScheduledState {
-    #[default]
-    Loading,
-    /// The server has none to offer, as an older one.
-    Unavailable,
-    Loaded(ScheduledTaskList),
-}
-
-/// The active server's scheduled tasks, where the settings page and the
-/// conversation read them. `None` with no server.
-#[derive(Default)]
-pub struct ScheduledTasksShown(pub Option<ScheduledState>);
-
-impl Global for ScheduledTasksShown {}
 
 /// Lets a link clicked in the conversation reach the workspace, which knows
 /// the thread's folder and where files open.

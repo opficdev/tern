@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use tern_core::models::ModelChoice;
 use tern_core::modes;
 use tern_core::timestamps;
-use tern_git::branches;
 use tern_protocol::ids::{ProjectId, ScheduledTaskId};
 use tern_protocol::scheduled_task::{
     RunStatus, Schedule, ScheduledTask, ScheduledTaskList, ScheduledTaskRef,
@@ -33,7 +32,7 @@ use tern_protocol::shell::ModelSelection;
 use tern_scheduled::schedule::{self as schedules, Draft, Kind, Preset, Unit};
 use tern_scheduled::server::ScheduledTaskCall;
 
-use crate::workspace::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
+use crate::host::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
 use tern_ui::l10n::{ScheduledStrings, t};
 use tern_ui::look::{self, Lucide};
 use tern_ui::text;
@@ -111,7 +110,7 @@ impl ScheduledTasksView {
 
     /// Sends `call` for `task`, and shows why it failed if it does.
     fn send(&mut self, task: ScheduledTaskId, call: ScheduledTaskCall, cx: &mut Context<Self>) {
-        let Some(answer) = workspace::call_scheduled(call, cx) else {
+        let Some(answer) = host::call_scheduled(call, cx) else {
             return;
         };
         self.error = None;
@@ -204,7 +203,7 @@ impl ScheduledTasksView {
             Schedule::Interval { .. } | Schedule::FixedTime { .. } | Schedule::Once { .. }
         );
         let runnable = task.schedule != Schedule::Webhook;
-        let latest = workspace::latest_run_thread(task, cx);
+        let latest = host::latest_run_thread(task, cx);
         let view = cx.weak_entity();
         let menu_task = task.clone();
         let menu = Button::new(SharedString::from(format!("task-menu-{}", task.id)))
@@ -251,7 +250,7 @@ impl ScheduledTasksView {
                         .disabled(open.is_none())
                         .on_click(move |_, window, cx| {
                             if let Some(thread) = open.clone() {
-                                workspace::open_thread(thread, window, cx);
+                                host::open_thread(thread, window, cx);
                             }
                         }),
                 )
@@ -347,7 +346,7 @@ impl Render for ScheduledTasksView {
         let state = cx
             .try_global::<ScheduledTasksShown>()
             .and_then(|shown| shown.0.clone());
-        let connected = workspace::task_choices(cx).connected;
+        let connected = host::task_choices(cx).connected;
         let now = Timestamp::now();
         let new_task = Button::new("new-scheduled-task")
             .primary()
@@ -526,7 +525,7 @@ impl TaskForm {
                 cx.notify();
             }
         }));
-        let choices = workspace::task_choices(cx);
+        let choices = host::task_choices(cx);
         let project = task
             .as_ref()
             .map(|task| task.project_id.clone())
@@ -593,7 +592,7 @@ impl TaskForm {
         let Some(project) = project else {
             return;
         };
-        let choices = workspace::task_choices(cx);
+        let choices = host::task_choices(cx);
         let Some(root) = choices
             .projects
             .iter()
@@ -602,18 +601,12 @@ impl TaskForm {
         else {
             return;
         };
-        let Some(answer) = workspace::find_refs(root, cx) else {
+        let Some(answer) = host::find_base(root, cx) else {
             return;
         };
         self._refs = Some(cx.spawn(async move |this, cx| {
-            let found = answer.await.ok().and_then(Result::ok);
+            let (base, is_repo) = answer.await;
             let _ = this.update(cx, |this, cx| {
-                let refs = found.map(branches::Refs::from);
-                let base = refs
-                    .as_ref()
-                    .and_then(|refs| branches::default_base(&refs.refs))
-                    .map(str::to_owned);
-                let is_repo = refs.as_ref().is_none_or(|refs| refs.is_repo);
                 this.refs = Some((project, base, is_repo));
                 cx.notify();
             });
@@ -625,7 +618,7 @@ impl TaskForm {
         self.model.clone().or_else(|| {
             self.project
                 .as_ref()
-                .and_then(|project| workspace::default_task_model(project, cx))
+                .and_then(|project| host::default_task_model(project, cx))
         })
     }
 
@@ -709,8 +702,7 @@ impl TaskForm {
             interaction_mode: self.interaction_mode.clone(),
             creation_source: "web",
         };
-        let Some(answer) =
-            workspace::call_scheduled(ScheduledTaskCall::Upsert(Box::new(input)), cx)
+        let Some(answer) = host::call_scheduled(ScheduledTaskCall::Upsert(Box::new(input)), cx)
         else {
             return;
         };
@@ -1155,7 +1147,7 @@ impl TaskForm {
 impl Render for TaskForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = st(cx);
-        let choices = workspace::task_choices(cx);
+        let choices = host::task_choices(cx);
         let section = |label: &'static str, control: AnyElement| {
             v_flex()
                 .gap_1p5()

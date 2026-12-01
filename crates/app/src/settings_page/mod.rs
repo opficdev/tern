@@ -24,12 +24,12 @@ use tern_docker::{self as docker, Version};
 
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::provider_settings::ProvidersView;
-use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use search::Searchable;
 use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_git_view::text::t as git_text;
+use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
 

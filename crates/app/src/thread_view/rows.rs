@@ -828,7 +828,7 @@ pub(super) fn render_row(
                         };
                         let summary: SharedString = match (fold, scheduled_task) {
                             (Fold::Automation, Some(task)) => {
-                                crate::scheduled_tasks::task_title(task, cx)
+                                tern_scheduled_view::scheduled_tasks::task_title(task, cx)
                                     .unwrap_or_else(|| user_message::fold_summary(text).to_owned())
                                     .into()
                             }
