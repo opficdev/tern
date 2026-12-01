@@ -12,6 +12,10 @@ layer = "feature"
 feature = "docker"
 part = "logic"
 
+[features]
+# A fake runtime with recorded containers, for other crates' tests and examples.
+testing = []
+
 [dependencies]
 jiff.workspace = true
 serde.workspace = true

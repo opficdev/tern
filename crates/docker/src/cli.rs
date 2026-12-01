@@ -84,6 +84,9 @@ enum Internal {
     Refresh,
 }
 
+/// What the CLI's thread reports, until the UI drops it.
+pub type Events = mpsc::UnboundedReceiver<Event>;
+
 /// The UI's handle to the CLI's thread. Dropping the event receiver stops
 /// the thread and the processes it runs.
 #[derive(Debug, Clone)]
@@ -94,7 +97,7 @@ pub struct Docker {
 impl Docker {
     /// Looks for the CLI, the `chosen` path first, and follows its
     /// containers.
-    pub fn start(chosen: Option<String>) -> (Self, mpsc::UnboundedReceiver<Event>) {
+    pub fn start(chosen: Option<String>) -> (Self, Events) {
         let (events, receiver) = mpsc::unbounded_channel();
         let (requests, pending) = mpsc::unbounded_channel();
         std::thread::Builder::new()
@@ -115,6 +118,14 @@ impl Docker {
             })
             .expect("failed to start the Docker thread");
         (Self { requests }, receiver)
+    }
+
+    /// A handle whose requests reach no CLI, for examples and tests: what
+    /// it is asked is dropped.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn detached() -> Self {
+        let (requests, _) = mpsc::unbounded_channel();
+        Self { requests }
     }
 
     /// Looks for the CLI and the engine again.

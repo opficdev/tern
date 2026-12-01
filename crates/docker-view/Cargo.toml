@@ -21,5 +21,9 @@ tern-docker.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 
+[dev-dependencies]
+# The example shows the tab on recorded containers, with no docker CLI behind it.
+tern-docker = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

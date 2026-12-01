@@ -22,7 +22,7 @@ use tern_docker::{
 };
 
 use tern_core::tone::Tone;
-use tern_docker::cli::{Docker, Event, Status as CliStatus, Target};
+use tern_docker::cli::{Docker, Event, Events, Status as CliStatus, Target};
 
 use crate::prefs;
 use crate::text::{Text, t};
@@ -63,7 +63,18 @@ pub struct DockerPanel {
 impl DockerPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let chosen = prefs::get(cx).docker_cli;
-        let (docker, follow) = start(chosen.clone(), cx);
+        let runtime = Docker::start(chosen.clone());
+        Self::on(chosen, runtime, cx)
+    }
+
+    /// The tab on a runtime already started at `chosen`, such as a fake
+    /// one.
+    pub fn on(
+        chosen: Option<String>,
+        (docker, events): (Docker, Events),
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let follow = follow(events, cx);
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CLOCK).await;
@@ -100,9 +111,9 @@ impl DockerPanel {
     /// Starts over with the CLI at `chosen`, or one found automatically.
     fn restart(&mut self, chosen: Option<String>, cx: &mut Context<Self>) {
         // Dropping the old runtime's events stops it and its processes.
-        let (docker, follow) = start(chosen.clone(), cx);
+        let (docker, events) = Docker::start(chosen.clone());
         self.docker = docker;
-        self._follow = follow;
+        self._follow = follow(events, cx);
         self.chosen = chosen;
         self.status = CliStatus::Looking;
         self.busy.clear();
@@ -770,19 +781,16 @@ impl Render for DockerPanel {
     }
 }
 
-/// Starts the CLI's runtime at `chosen` and feeds what it reports to the
-/// panel.
-fn start(chosen: Option<String>, cx: &mut Context<DockerPanel>) -> (Docker, Task<()>) {
-    let (docker, mut events) = Docker::start(chosen);
-    let follow = cx.spawn(async move |this, cx| {
+/// Feeds what the CLI's runtime reports to the panel.
+fn follow(mut events: Events, cx: &mut Context<DockerPanel>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
         while let Some(event) = events.recv().await {
             if this.update(cx, |this, cx| this.receive(event, cx)).is_err() {
                 // The panel is gone. Dropping `events` stops the runtime.
                 break;
             }
         }
-    });
-    (docker, follow)
+    })
 }
 
 /// Asks for the `docker` CLI with a file picker and keeps it in the

@@ -9,6 +9,8 @@
 //! arguments and reads their JSON.
 
 pub mod cli;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 use std::path::{Path, PathBuf};
 
