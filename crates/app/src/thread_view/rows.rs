@@ -286,26 +286,31 @@ impl ThreadView {
         let expanded = self.expanded.clone();
         let view = cx.weak_entity();
         let width = column_width(cx);
+        let measures = self.measures.clone();
         // The list asks only for rows it was told about, and `set_rows` tells it
         // in the same update that replaces `rows`. The list spans the main
-        // area, so its scrollbar sits at the edge, and each row is centered.
+        // area and each row is centered. The message rail beside the column
+        // stands in for a scrollbar.
         let scroller = MessageScroller::new(
             "conversation",
             self.scroller.clone(),
             move |index, _, cx| {
-                in_column(render_row(index, &rows[index], &expanded, &view, cx), width)
-                    .pb(row_gap(&rows[index]))
-                    .into_any_element()
+                let row = in_column(render_row(index, &rows[index], &expanded, &view, cx), width)
+                    .pb(row_gap(&rows[index]));
+                rail::measured(row, index, &measures).into_any_element()
             },
         )
         // Each row keeps its own room below, as upstream's timeline rows
         // do, in place of the list's even gap.
         .with_row_style(StyleRefinement::default().pb_0())
+        .scrollbar(false)
         .size_full();
         div()
             .relative()
             .size_full()
+            .child(rail::measure_area(&self.measures))
             .child(scroller)
+            .children(self.render_rail(cx))
             .children(self.render_older_status(cx))
             .into_any_element()
     }

@@ -48,6 +48,7 @@ mod composer;
 mod composer_menu;
 mod menus;
 mod queue;
+mod rail;
 mod requests;
 mod rewind;
 mod rows;
@@ -266,6 +267,10 @@ pub struct ThreadView {
     folder: Option<SharedString>,
     /// Redraws the working time each second while a run is under way.
     clock: Option<Task<()>>,
+    /// What the list measured as it drew, for the message rail.
+    measures: rail::Measures,
+    /// The rail's tick under the pointer, whose prompt shows beside it.
+    rail_hover: Option<usize>,
     /// Turn items fetched whole, and those asked for.
     fetched: HashMap<TurnItemId, TurnItem>,
     requested: HashSet<TurnItemId>,
@@ -441,7 +446,11 @@ impl ThreadView {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // The scroller tells its observers of every scroll, which is the
         // moment to see whether the top is near.
-        let scrolling = cx.observe(&scroller, |this, _, cx| this.load_older_near_top(cx));
+        let scrolling = cx.observe(&scroller, |this, _, cx| {
+            this.load_older_near_top(cx);
+            // The message rail lights the turns that scrolled into view.
+            cx.notify();
+        });
         let column_of = |prefs: Prefs| (prefs.chat_width, prefs.text_size);
         let prefs_changes = cx.observe_global::<Prefs>(move |this: &mut Self, cx| {
             let column = column_of(prefs::get(cx));
@@ -471,6 +480,8 @@ impl ThreadView {
             open_groups: HashSet::new(),
             folder: None,
             clock: None,
+            measures: Rc::default(),
+            rail_hover: None,
             fetched: HashMap::new(),
             requested: HashSet::new(),
             live_output: HashMap::new(),
