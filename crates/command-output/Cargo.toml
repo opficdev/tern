@@ -1,0 +1,24 @@
+[package]
+name = "tern-command-output"
+description = "Command output: the ANSI parsing and the styled lines the conversation and the Docker tab show"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "core"
+
+[features]
+# Drawing the output as GPUI text highlights. Off by default, so the crate's
+# tests link without GPUI.
+view = ["dep:gpui-kit"]
+
+[dependencies]
+gpui-kit = { workspace = true, optional = true }
+tern-protocol.workspace = true
+unicode-width.workspace = true
+
+[lints]
+workspace = true

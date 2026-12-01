@@ -5,11 +5,18 @@
 //! style, a carriage return or a cursor move writes over what is there, and
 //! other escape sequences are dropped. Each frame is applied once, as it
 //! arrives, and the result is kept as styled runs per line.
+//!
+//! The conversation's command steps and the Docker tab's logs both show it,
+//! so it sits below the features in a crate of its own: an edit to it
+//! rebuilds only it and the crates that show it. [`view`] draws it as GPUI
+//! text highlights, behind the `view` feature.
 
 mod line;
 mod pen;
 mod screen;
 mod style;
+#[cfg(feature = "view")]
+pub mod view;
 
 use tern_protocol::thread::{CommandOutputFrame, OutputFrameKind};
 

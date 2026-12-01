@@ -22,6 +22,7 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tern-backend = { path = "crates/backend" }
+tern-command-output = { path = "crates/command-output" }
 tern-core = { path = "crates/core" }
 tern-devices = { path = "crates/devices" }
 tern-devices-view = { path = "crates/devices-view" }

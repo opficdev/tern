@@ -1971,7 +1971,7 @@ fn debug_output() -> Option<&'static str> {
 
 /// A command's output in its colors and styles, on the step's background.
 fn styled_output(output: &CommandText, cx: &App) -> StyledText {
-    let highlights = tern_terminal::command_output::highlights(
+    let highlights = tern_command_output::view::highlights(
         output.spans.iter().copied(),
         tern_ui::look::code_surface(cx),
         cx,

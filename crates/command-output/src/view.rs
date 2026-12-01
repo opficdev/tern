@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
+use crate::{Pen, span_style};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
-use tern_core::terminal::{Pen, span_style};
 
 /// The highlights of text made of consecutive spans, each `len` bytes long in
 /// `pen`'s style, drawn on `background`. Plain spans need none.

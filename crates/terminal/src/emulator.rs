@@ -23,7 +23,9 @@ use alacritty_terminal::vte::ansi::{
 
 use super::grid::GridSize;
 use super::keys::{KeyModes, MouseModes};
-use tern_core::terminal::Rgb;
+
+/// A color as red, green and blue.
+pub type Rgb = [u8; 3];
 
 /// How many lines of history a terminal keeps above its screen.
 pub const SCROLLBACK: usize = 10_000;

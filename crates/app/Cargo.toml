@@ -34,6 +34,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 jiff.workspace = true
 serde_json.workspace = true
 tern-backend.workspace = true
+tern-command-output = { workspace = true, features = ["view"] }
 tern-core.workspace = true
 tern-devices.workspace = true
 tern-devices-view.workspace = true
@@ -43,7 +44,7 @@ tern-git-view.workspace = true
 tern-protocol.workspace = true
 tern-providers.workspace = true
 tern-ui.workspace = true
-tern-terminal = { workspace = true, features = ["view"] }
+tern-terminal.workspace = true
 tern-text.workspace = true
 # The Docker tab runs the docker CLI and reads its output as it streams.
 tokio = { workspace = true, features = ["io-util", "process"] }

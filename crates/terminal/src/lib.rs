@@ -1,6 +1,4 @@
-//! Terminals, GPUI-free unless the `view` feature is on: the thread's
-//! interactive shells at the crate root, and `command_output`, which draws
-//! the command output that `tern_core::terminal` keeps.
+//! Terminals, GPUI-free.
 //!
 //! The crate root is the thread's interactive shells, which the server runs in the thread's
 //! folder, as upstream's thread terminal drawer has them.
@@ -12,8 +10,6 @@
 //! many cells fit, how output is batched, and the emulated screen.
 
 pub mod batch;
-#[cfg(feature = "view")]
-pub mod command_output;
 pub mod emulator;
 pub mod grid;
 pub mod keys;

@@ -7094,6 +7094,7 @@ dependencies = [
  "security-framework",
  "serde_json",
  "tern-backend",
+ "tern-command-output",
  "tern-core",
  "tern-devices",
  "tern-devices-view",
@@ -7125,6 +7126,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-command-output"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "tern-protocol",
+ "unicode-width",
+]
+
+[[package]]
 name = "tern-core"
 version = "0.0.0"
 dependencies = [
@@ -7142,7 +7152,6 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-properties",
  "unicode-script",
- "unicode-width",
  "ureq",
  "url",
  "uuid",
@@ -7199,6 +7208,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "tern-command-output",
  "tern-core",
  "tern-protocol",
 ]
@@ -7279,7 +7289,6 @@ name = "tern-terminal"
 version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
- "gpui-kit",
  "tern-core",
  "tern-protocol",
 ]

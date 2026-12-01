@@ -880,7 +880,7 @@ fn widest_line(log: &LogBuffer) -> Option<usize> {
 }
 
 /// One line of a log in its colors.
-fn log_line(line: &tern_core::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
+fn log_line(line: &tern_command_output::Line, background: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut text = String::new();
     let mut spans = Vec::with_capacity(line.runs().len());
@@ -889,7 +889,7 @@ fn log_line(line: &tern_core::terminal::Line, background: Hsla, cx: &App) -> Any
         text.push_str(&run.text.replace('\t', " "));
         spans.push((run.text.len(), run.pen));
     }
-    let highlights = tern_terminal::command_output::highlights(spans, background, cx);
+    let highlights = tern_command_output::view::highlights(spans, background, cx);
     div()
         .px_3()
         .font_family(theme.mono_font_family.clone())

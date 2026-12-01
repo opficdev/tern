@@ -12,13 +12,8 @@ layer = "feature"
 feature = "terminal"
 part = "logic"
 
-[features]
-# The GPUI views. Off by default, so the crate's tests link without GPUI.
-view = ["dep:gpui-kit"]
-
 [dependencies]
 alacritty_terminal.workspace = true
-gpui-kit = { workspace = true, optional = true }
 tern-core.workspace = true
 tern-protocol.workspace = true
 
