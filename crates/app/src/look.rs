@@ -49,19 +49,23 @@ pub fn message_surface(cx: &App) -> Hsla {
     crate::theme::message_surface(cx.theme().is_dark())
 }
 
-/// Sidebar rows and tabs, `rounded-md`.
+/// Sidebar rows, tabs and option rows, upstream's `rounded-md`
+/// (`--radius` less 2px).
 pub const RADIUS_MD: f32 = 6.;
-/// Code blocks and popovers, `rounded-lg`.
-pub const RADIUS_LG: f32 = 10.;
-/// The user's bubble, the composer and cards, `rounded-xl`.
-pub const RADIUS_XL: f32 = 14.;
-/// The user's message, `rounded-2xl`.
+/// Code blocks, popovers and cards inside a page, upstream's `rounded-lg`
+/// (`--radius`, 0.5rem). Buttons and fields take the theme's `radius`, the
+/// same 8px, upstream's `--control-radius`.
+pub const RADIUS_LG: f32 = 8.;
+/// Cards over the page and the question banner's header, upstream's
+/// `rounded-xl` (`--radius` and 4px).
+pub const RADIUS_XL: f32 = 12.;
+/// The user's message, upstream's `rounded-2xl` (`--radius` and 8px).
 pub const RADIUS_2XL: f32 = 16.;
 /// The composer card, a little rounder than other cards, as chat apps draw it.
 pub const RADIUS_COMPOSER: f32 = 16.;
 
 /// A ghost button showing only `icon`, 24px square, with `tooltip` naming
-/// what it does, as Orca's `icon-sm` buttons.
+/// what it does, as upstream's `icon-xs` buttons.
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
@@ -71,7 +75,7 @@ pub fn icon_button(
 }
 
 /// A smaller [`icon_button`], 20px square, for actions inside a row or a
-/// message.
+/// message, as upstream's `icon-micro` buttons.
 pub fn row_icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,

@@ -6,7 +6,7 @@
       "name": "tern Light",
       "mode": "light",
       "radius": 8,
-      "radius.lg": 10,
+      "radius.lg": 8,
       "colors": {
         "accent.background": "#f4f4f5",
         "accent.foreground": "#18181b",
@@ -285,7 +285,7 @@
       "name": "tern Dark",
       "mode": "dark",
       "radius": 8,
-      "radius.lg": 10,
+      "radius.lg": 8,
       "colors": {
         "accent.background": "#ffffff0a",
         "accent.foreground": "#f5f5f5",
