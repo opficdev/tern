@@ -11,6 +11,7 @@ impl ThreadView {
     /// list which rows changed.
     pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
         let _span = crate::perf::span("rows");
+        self.rows_stale = false;
         self.context = self.thread.context_usage();
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let summaries = self

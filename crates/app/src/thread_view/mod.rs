@@ -200,6 +200,9 @@ pub struct ThreadView {
     /// Why the thread's stream ended, if it did.
     closed: Option<SharedString>,
     rows: Rc<[Row]>,
+    /// Whether stream items changed the thread since the rows were built.
+    /// Items that arrive together rebuild them once, in `flush_rows`.
+    rows_stale: bool,
     /// How full the model's context is, read from the thread with its rows,
     /// as reading it walks the whole conversation.
     context: Option<tern_client::context::ContextUsage>,
@@ -405,6 +408,7 @@ impl ThreadView {
             thread: Thread::default(),
             closed: None,
             rows: Rc::from([]),
+            rows_stale: false,
             context: None,
             expanded: Rc::default(),
             fetched: HashMap::new(),
@@ -554,11 +558,20 @@ impl ThreadView {
             .retain(|request, _| pending.contains(request));
         self.question_inputs
             .retain(|(request, _), _| pending.contains(request));
-        self.set_rows(cx);
         if snapshot {
+            self.set_rows(cx);
             crate::perf::mark_with(|| format!("thread snapshot, {} rows", self.rows.len()));
+        } else {
+            self.rows_stale = true;
         }
         cx.notify();
+    }
+
+    /// Rebuilds the rows after the stream items that arrived together.
+    pub fn flush_rows(&mut self, cx: &mut Context<Self>) {
+        if self.rows_stale {
+            self.set_rows(cx);
+        }
     }
 
     pub fn close(&mut self, thread: &ThreadId, reason: String, cx: &mut Context<Self>) {

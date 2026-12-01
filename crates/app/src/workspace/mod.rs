@@ -601,8 +601,19 @@ impl Workspace {
         let (backend, mut events) = Backend::start(endpoint);
         let from = key.clone();
         let follow = cx.spawn(async move |this, cx| {
-            while let Some(event) = events.recv().await {
-                let updated = this.update(cx, |this, cx| this.receive(&from, event, cx));
+            // The events that wait together are applied in one update, and
+            // the conversation rebuilds its rows once after them instead of
+            // once per stream item. The limit keeps a flood from holding off
+            // the next frame.
+            const BATCH: usize = 256;
+            let mut batch = Vec::with_capacity(BATCH);
+            while events.recv_many(&mut batch, BATCH).await > 0 {
+                let updated = this.update(cx, |this, cx| {
+                    for event in batch.drain(..) {
+                        this.receive(&from, event, cx);
+                    }
+                    this.thread_view.update(cx, |view, cx| view.flush_rows(cx));
+                });
                 if updated.is_err() {
                     // The window is gone. Dropping `events` stops the backend.
                     break;
