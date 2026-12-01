@@ -63,6 +63,7 @@ enum Item {
     DeviceFrame,
     Xcode,
     Suggestions,
+    GitCli,
     DockerCli,
     LocalAutoConnect,
     LocalAutoStart,
@@ -151,7 +152,7 @@ impl Section {
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
             Section::Devices => vec![Item::DeviceFrame, Item::Xcode],
-            Section::Integrations => vec![Item::DockerCli],
+            Section::Integrations => vec![Item::GitCli, Item::DockerCli],
             Section::LocalServer => vec![
                 Item::LocalAutoConnect,
                 Item::LocalAutoStart,
@@ -263,6 +264,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_suggestions_help,
             t.setting_suggestions_keywords,
         ],
+        Item::GitCli => [
+            t.setting_git_cli,
+            t.setting_git_cli_help,
+            t.setting_git_cli_keywords,
+        ],
         Item::DockerCli => [
             t.setting_docker_cli,
             t.setting_docker_cli_help,
@@ -328,6 +334,36 @@ pub fn choose_t3_cli(cx: &mut App) {
     .detach();
 }
 
+/// Asks for the `git` CLI to run, and keeps the one chosen.
+pub fn choose_git_cli(cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t(cx).git_choose_prompt.into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        if let Some(path) = paths.first() {
+            let path = path.to_string_lossy().into_owned();
+            cx.update(|cx| prefs::set_git_cli(Some(path), cx));
+        }
+    })
+    .detach();
+}
+
+/// What checking the `git` CLI found.
+enum GitCheck {
+    Checking,
+    /// Its path and version.
+    Found(String, String),
+    Failed(String, crate::docker::CheckError),
+    /// Nothing chosen, and nothing found automatically.
+    NotFound,
+}
+
 /// What checking the Docker CLI found.
 enum DockerCheck {
     Checking,
@@ -362,7 +398,13 @@ pub struct SettingsPage {
     recording: Option<shortcuts::Recording>,
     /// Hears the keys pressed while a shortcut is recorded.
     _recorder: Option<Subscription>,
-    _changes: [Subscription; 8],
+    /// The `git` CLI path, as typed.
+    git_path: Entity<InputState>,
+    /// The setting the `git` CLI was last checked for.
+    git_checked: Option<Option<String>>,
+    git_check: GitCheck,
+    _git_check_task: Option<Task<()>>,
+    _changes: [Subscription; 9],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -401,6 +443,10 @@ impl SettingsPage {
             this.shortcut_search.update(cx, |search, cx| {
                 search.set_placeholder(t.shortcuts_search, window, cx)
             });
+            this.git_path.update(cx, |input, cx| {
+                input.set_placeholder(t.docker_cli_automatic, window, cx)
+            });
+            this.check_git(window, cx);
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
@@ -450,6 +496,17 @@ impl SettingsPage {
                 cx.notify();
             }
         });
+        let git_path = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(cx).docker_cli_automatic)
+                .default_value(prefs::get(cx).git_cli.unwrap_or_default())
+        });
+        let git_typing = cx.subscribe(&git_path, |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let value = input.read(cx).value().to_string();
+                prefs::set_git_cli(Some(value), cx);
+            }
+        });
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             search,
@@ -466,6 +523,10 @@ impl SettingsPage {
             shortcut_search,
             recording: None,
             _recorder: None,
+            git_path,
+            git_checked: None,
+            git_check: GitCheck::Checking,
+            _git_check_task: None,
             _changes: [
                 typing,
                 prefs,
@@ -475,10 +536,12 @@ impl SettingsPage {
                 docker_typing,
                 t3_typing,
                 shortcut_typing,
+                git_typing,
             ],
         };
         page.check_docker(window, cx);
         page.check_t3(window, cx);
+        page.check_git(window, cx);
         page
     }
 
@@ -550,6 +613,80 @@ impl SettingsPage {
                 chosen: prefs::get(cx).t3_cli.is_some(),
                 choose: choose_t3_cli,
                 reset: |cx| prefs::set_t3_cli(None, cx),
+                status,
+            },
+            cx,
+        )
+    }
+
+    /// Checks the `git` CLI the setting names, or the one found
+    /// automatically, unless it was checked already. A path chosen from the
+    /// Source Control tab shows in the field.
+    fn check_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = prefs::get(cx).git_cli;
+        if self.git_checked.as_ref() == Some(&chosen) {
+            return;
+        }
+        self.git_checked = Some(chosen.clone());
+        let typed = self.git_path.read(cx).value().to_string();
+        if typed.trim() != chosen.as_deref().unwrap_or_default() {
+            let value = chosen.clone().unwrap_or_default();
+            self.git_path
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.git_check = GitCheck::Checking;
+        let check = cx.background_spawn(async move {
+            let path = match chosen {
+                Some(chosen) => crate::git_cli::chosen_path(&chosen),
+                None => crate::git_cli::locate(None),
+            };
+            let Some(path) = path else {
+                return GitCheck::NotFound;
+            };
+            let shown = path.to_string_lossy().into_owned();
+            match crate::git_cli::check(&path) {
+                Ok(version) => GitCheck::Found(shown, version),
+                Err(error) => GitCheck::Failed(shown, error),
+            }
+        });
+        self._git_check_task = Some(cx.spawn(async move |this, cx| {
+            let result = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.git_check = result;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_git_cli(&self, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let status: (SharedString, Hsla) = match &self.git_check {
+            GitCheck::Checking => (t.docker_cli_checking.into(), theme.muted_foreground),
+            GitCheck::Found(path, version) => (
+                (t.git_cli_found)(version, path).into(),
+                theme.muted_foreground,
+            ),
+            GitCheck::Failed(path, error) => {
+                let error = match error {
+                    crate::docker::CheckError::Missing => t.docker_cli_missing,
+                    crate::docker::CheckError::NotExecutable => t.docker_cli_not_executable,
+                    crate::docker::CheckError::Failed(error) => error.as_str(),
+                };
+                ((t.docker_cli_failed)(path, error).into(), theme.danger)
+            }
+            GitCheck::NotFound => (t.git_cli_none.into(), theme.warning),
+        };
+        cli_path_setting(
+            CliPath {
+                id: "git-cli",
+                label: t.setting_git_cli,
+                help: t.setting_git_cli_help,
+                input: &self.git_path,
+                chosen: prefs::get(cx).git_cli.is_some(),
+                choose: choose_git_cli,
+                reset: |cx| prefs::set_git_cli(None, cx),
                 status,
             },
             cx,
@@ -954,6 +1091,7 @@ impl SettingsPage {
                     cx,
                 );
             }
+            Item::GitCli => return self.render_git_cli(cx),
             Item::DockerCli => return self.render_docker_cli(cx),
             Item::LocalAutoConnect => Switch::new("local-auto-connect")
                 .checked(prefs.local_auto_connect)

@@ -12,6 +12,7 @@ mod device_video;
 mod docker;
 mod docker_panel;
 mod file_panel;
+mod git_cli;
 mod keymap;
 mod l10n;
 mod local_server;

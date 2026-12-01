@@ -54,6 +54,9 @@ pub struct Prefs {
     /// The `docker` CLI the user pointed tern at, tried before tern looks
     /// for one itself.
     pub docker_cli: Option<String>,
+    /// The `git` CLI the user pointed tern at, tried before tern looks for
+    /// one itself.
+    pub git_cli: Option<String>,
     /// Whether tern pairs with the T3 server running on this Mac on its own.
     pub local_auto_connect: bool,
     /// Whether tern starts a server on this Mac when none runs: `None`
@@ -93,6 +96,7 @@ impl Default for Prefs {
             device_frame: true,
             xcode_path: None,
             docker_cli: None,
+            git_cli: None,
             local_auto_connect: true,
             local_auto_start: None,
             local_keep_running: false,
@@ -356,6 +360,10 @@ fn parse(text: &str) -> Prefs {
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
+        git_cli: key("gitCliPath")
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
         local_auto_connect: value
             .get("localServerAutoConnect")
             .and_then(serde_json::Value::as_bool)
@@ -440,6 +448,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ),
         ("deviceFrame", json!(prefs.device_frame)),
         ("dockerCliPath", json!(prefs.docker_cli)),
+        ("gitCliPath", json!(prefs.git_cli)),
         ("localServerAutoConnect", json!(prefs.local_auto_connect)),
         ("localServerKeepRunning", json!(prefs.local_keep_running)),
         ("localServerPort", json!(prefs.local_port)),
@@ -609,6 +618,17 @@ pub fn set_docker_cli(path: Option<String>, cx: &mut App) {
     }
 }
 
+/// Points tern at a `git` CLI, or lets it look for one itself with `None`,
+/// and keeps it for the next launch.
+pub fn set_git_cli(path: Option<String>, cx: &mut App) {
+    let path = path
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty());
+    if get(cx).git_cli != path {
+        update(cx, |prefs| prefs.git_cli = path);
+    }
+}
+
 /// Points tern at a `t3` CLI, or lets it look for one itself with `None`,
 /// and keeps it for the next launch.
 pub fn set_t3_cli(path: Option<String>, cx: &mut App) {
@@ -758,6 +778,7 @@ mod tests {
             device_frame: false,
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
             docker_cli: Some("/opt/docker/bin/docker".into()),
+            git_cli: Some("/opt/git/bin/git".into()),
             local_auto_connect: false,
             local_auto_start: Some(true),
             local_keep_running: true,
