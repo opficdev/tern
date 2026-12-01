@@ -928,7 +928,7 @@ impl Workspace {
                     None
                 };
                 if let Some(backend) = self.backend() {
-                    backend.dispatch(command::visit(thread.id, visited_at, opened, query));
+                    backend.dispatch(sidebar_command::visit(thread.id, visited_at, opened, query));
                 }
             }
             Visit::Wait(delay) => {

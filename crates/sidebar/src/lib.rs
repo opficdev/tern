@@ -14,6 +14,7 @@ pub mod archive;
 pub mod badge;
 pub mod command;
 pub mod groups;
+pub mod menus;
 pub mod pin_order;
 pub mod row_layout;
 pub mod search;

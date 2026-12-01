@@ -3,8 +3,9 @@
 //! the menu of a project's header.
 
 use tern_conversation::file_links::{self as links, LinkItem};
-use tern_core::menus::{self, ReadMark};
+use tern_core::menus;
 use tern_notifications_view::mutes;
+use tern_sidebar::menus::{self as thread_menus, ReadMark};
 use tern_sidebar::settings::Grouping;
 
 use super::*;
@@ -38,7 +39,7 @@ impl Workspace {
                 .active_key()
                 .map(|key| ServerThread::new(key.clone(), thread.id.clone())),
             title: thread.title.clone().into(),
-            read_mark: menus::read_mark(thread),
+            read_mark: thread_menus::read_mark(thread),
             folder: menus::thread_folder(thread, &self.shell().projects)
                 .map(|folder| folder.to_owned().into()),
             session: session.map(SharedString::from),
@@ -83,7 +84,7 @@ impl Workspace {
 
     /// Runs one action on the picked threads it changes, then drops the pick.
     fn act_on_picked(&mut self, action: PickedAction, cx: &mut Context<Self>) {
-        let bulk = menus::bulk(self.picked_rows());
+        let bulk = thread_menus::bulk(self.picked_rows());
         self.picked.clear();
         self.error = None;
         match action {
@@ -92,7 +93,7 @@ impl Workspace {
                     .mark_read
                     .iter()
                     .filter_map(|id| self.shell().threads.iter().find(|row| &row.id == id))
-                    .map(menus::mark_read)
+                    .map(thread_menus::mark_read)
                     .collect();
                 for command in commands {
                     self.send(command, cx);
@@ -155,7 +156,7 @@ pub(super) fn picked_menu(
     };
     let this = this.read(cx);
     let t = sidebar_text(cx);
-    let bulk = menus::bulk(this.picked_rows());
+    let bulk = thread_menus::bulk(this.picked_rows());
     let count = this.picked.len();
     let item = |label: String, action: PickedAction| {
         let workspace = workspace.clone();
@@ -216,7 +217,7 @@ pub(super) fn thread_extra_items(
                 let command = workspace.upgrade().and_then(|this| {
                     let this = this.read(cx);
                     let row = this.shell().threads.iter().find(|row| row.id == id)?;
-                    Some(menus::mark_read(row))
+                    Some(thread_menus::mark_read(row))
                 });
                 if let Some(command) = command {
                     dispatch(&workspace, command, cx);

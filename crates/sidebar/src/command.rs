@@ -1,5 +1,5 @@
-//! Builds the commands the sidebar sends: pins, settles, snoozes and the
-//! archive.
+//! Builds the commands the sidebar sends: pins, settles, snoozes, the
+//! archive and the visits.
 //!
 //! Ported from `dispatchThreadMessage` in
 //! `upstream/packages/client-runtime/src/operations/commands.ts`.
@@ -100,5 +100,22 @@ pub fn unarchive_thread(thread: ThreadId) -> Command {
     Command::ThreadUnarchive {
         command_id: new_id(),
         thread_id: thread,
+    }
+}
+
+/// Records that the user saw `thread`. `search_query` is the palette query
+/// that picked it, when it opened from search.
+pub fn visit(
+    thread: ThreadId,
+    visited_at: String,
+    opened: bool,
+    search_query: Option<String>,
+) -> Command {
+    Command::ThreadVisit {
+        command_id: new_id(),
+        thread_id: thread,
+        visited_at,
+        opened,
+        search_query,
     }
 }
