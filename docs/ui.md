@@ -176,7 +176,8 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 
 - **Search row:** the search field in `text_sm`, then 28px buttons to add a project and start a thread.
-- **Rows:** 8px in from the sidebar's edges, content 10px in, 6px corners (`RADIUS_MD`), 8px above and below the lines and 2px between them. The title is `text_sm font_medium`; the other items are muted `text_xs`. The selected thread is `sidebar_accent`, ringed with `sidebar_border` at 70% in light.
+- **Project header:** as upstream's `SidebarProjectFolderHeader`: 32px, 10px in, the project's 16px badge and its name 10px apart in `text_sm font_medium`, the new-thread button on hover, then the count in muted `text_xs` and a 12px chevron on the right.
+- **Rows:** 8px in from the sidebar's edges, content 10px in (36px in a project group, under the project's name, as upstream's `ps-9`), 6px corners (`RADIUS_MD`), 8px above and below the lines and 2px between them. The title is `text_sm font_medium`; the other items are muted `text_xs`. The selected thread is `sidebar_accent`, ringed with `sidebar_border` at 70% in light.
 - **Settled:** a 32px row above the footer, always there while connected, "완료됨", the count and a chevron, in muted `text_xs font_medium`.
 - **Footer:** the app's pages as 32px icon buttons 4px apart.
 - Upstream's default list is one inbox across projects, each row naming its project. tern keeps its project groups, so rows in a group leave the project out.
