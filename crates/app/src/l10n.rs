@@ -361,6 +361,12 @@ pub struct Strings {
     pub plan: &'static str,
     pub loading_output: &'static str,
     pub mcp_app_note: &'static str,
+    /// The turn under way, with how long it has worked: "Working for 12s".
+    pub working_for: fn(&str) -> String,
+    /// How many steps of a group failed, beside its summary.
+    pub steps_failed: fn(usize) -> String,
+    /// The tooltip of an image a step opened.
+    pub open_image_tooltip: &'static str,
     pub mcp_sign_in: &'static str,
     /// A sign-in notice, around the server's name, for each state.
     pub mcp_needs_sign_in: (&'static str, &'static str),
@@ -1235,6 +1241,9 @@ pub static EN: Strings = Strings {
     plan: "Plan",
     loading_output: "Loading output…",
     mcp_app_note: "This tool has an interactive view that tern can't show yet. Its result is above.",
+    working_for: |duration| format!("Working for {duration}"),
+    steps_failed: |count| format!("{count} failed"),
+    open_image_tooltip: "Open Image",
     mcp_sign_in: "Sign In",
     mcp_needs_sign_in: ("The ", " MCP server needs you to sign in"),
     mcp_signing_in: ("Signing in to the ", " MCP server…"),
@@ -2228,6 +2237,9 @@ pub static KO: Strings = Strings {
     plan: "계획",
     loading_output: "출력 불러오는 중…",
     mcp_app_note: "이 도구의 대화형 화면은 아직 tern에서 볼 수 없어요. 위에 결과만 보여요.",
+    working_for: |duration| format!("작업 중 {duration}"),
+    steps_failed: |count| format!("{count}개 실패"),
+    open_image_tooltip: "이미지 열기",
     mcp_sign_in: "로그인",
     mcp_needs_sign_in: ("", " MCP 서버에 로그인해야 해요"),
     mcp_signing_in: ("", " MCP 서버에 로그인하는 중…"),
