@@ -69,23 +69,20 @@ Every crate may use `tern-protocol` and `tern-text`; feature crates may use `ter
 | search | command palette, project search, file picker | palette, Search tab | → `tern-sidebar-interface`, `tern-conversation-interface` |
 | notifications | which changes notify, mutes | macOS notifications | → `tern-conversation-interface` |
 
-**Core**, `tern-core`: the connection with a generic call and subscribe (today `crates/backend`), `shell` (with `snooze::is_snoozed`), the `command` helpers several features send, `timestamps`, `terminal` (command output, which the conversation and Docker both show), `pull_request::Tone`, `panel` state, `cli` helpers (`is_executable`, `error_text`, `CheckError`, today in the app's `docker.rs`).
+**Core**, `tern-core`: the connection with a generic call and subscribe (today `crates/backend`), `shell` (with `shell::is_snoozed`), the `command` helpers several features send, `timestamps`, `terminal` (command output, which the conversation and Docker both show), `tone::Tone`, `panel` state, `cli` helpers (`is_executable`, `error_text`, `CheckError`).
 
 **App**, `tern`: `main`, `workspace` (layout, title bar, status bar frame, right panel, dialogs, events), `settings_page` (the frame that hosts each feature's section), `prefs`, `keymap`, `window_state`, `perf`, and the glue that hands one feature's implementation to another's interface.
 
 ## Today, and what has to change
 
-Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the whole `l10n` table); `tern-client` (everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
+Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the whole `l10n` table); `tern-core` (the connection, the shell, `terminal`, `tone` and `cli`, and everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
 
 What breaks the rules today, from the module graph:
 
-- **`tern-client` mixes features.** It splits into the feature logic crates; what remains becomes `tern-core`.
+- **`tern-core` mixes features.** It splits into the feature logic crates until only Core is left.
 - **`command.rs` builds every feature's commands.** Each function moves to the feature that sends the command; the few several features send stay in Core.
 - **The backend knows every feature's calls** (`DeviceCall`, `SetupCall`, `ScheduledTaskCall`, terminal calls) and owns the device stream. The runner moves to Core with a generic call and subscribe; each feature defines its calls and events on it; the device stream and decoder move to devices.
 - **`tern-ui` holds every feature's strings** and imports feature types to name them (`tern-git`, `tern-docker`, client types). Each feature's strings move to its crates.
-- **`tern-docker` uses `tern-git`** (`pull_request::Tone`) and **`tern-terminal`** (`terminal::{CommandOutput, Line}`). Both types move to Core.
-- **`tern-git` uses all of `tern-client`**, for `Shell`. It will use `tern-core`.
-- **`shell` asks `snooze`** whether a thread is snoozed. That predicate moves to Core.
 - **`thread` and `timeline` use each other.** Both are conversation logic and stay in one crate.
 - **Views call back into the workspace** (`open_link`, `open_thread`, `thread_title`, `link_menu`) and dispatch actions defined in `main.rs` (`SetUpDevices`, `CopyPullRequestNumber`). These become actions and traits in an interface or in the view's own crate, which the app binds.
 - **Views read `Prefs`** (`device_frame`, `xcode_path`, `docker_cli` and others). A view reads its settings through a global its crate defines; the app keeps it in step with `Prefs` in `prefs::install` and saves a change through function pointers it puts in that global.
@@ -135,14 +132,15 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 - **Done:** `tern-ui`'s text lookup no longer needs `tern-client` for `Locale`; nothing else changes.
 - **Result:** `crates/client/src/locale.rs` moved to `crates/text/src/locale.rs`. `tern_ui::text` holds `SystemLocale`, `ChosenLocale`, `system_locale`, `locale(cx)` and `pick(cx, &EN, &KO)`; `l10n::strings` picks through `tern_text::pick`. No allow-list line goes yet: `tern-ui` still uses `tern-client` for the types its strings name, until each feature takes its strings.
 
-### 3. Core: `tern-core`
+### 3. Core: `tern-core` (done)
 
 - **Scope:** rename `tern-client` to `tern-core` (crate and folder) and move into it the shared types the features need from each other: `pull_request::Tone` (from `tern-git`), the command output module `terminal` (from `tern-terminal`), the `cli` helpers (from the app's `docker.rs`), and `snooze::is_snoozed` (so `shell` no longer needs `snooze`). Merge `tern-backend`'s runner into Core as a generic call and subscribe if it can be done without changing behavior; otherwise leave `tern-backend` in Core and note it.
 - **Done:** `tern-docker` no longer depends on `tern-git` or `tern-terminal`; the allow list loses those edges.
+- **Result:** `crates/client` moved to `crates/core` (`tern-core`). `Tone` moved from `tern_git::pull_request` to `tern_core::tone`; `crates/terminal/src/terminal/` moved to `crates/core/src/terminal/`, and `tern-terminal` now uses it from Core; `is_executable`, `error_text` and `CheckError` moved from the app's `docker.rs` to `tern_core::cli`, and the app's `local_server.rs` uses that `CheckError` in place of its own copy; `snooze::is_snoozed` moved to `shell::is_snoozed`. `tern-backend` stays a separate Core crate: its runner names each feature's calls (`DeviceCall`, `SetupCall`, `ScheduledTaskCall`, the terminal calls) and uses `tern-devices` and `tern-terminal`, so Core could not take it without pointing up a layer, and a generic call and subscribe changes every caller. Stages 4 and 5 move the device stream and the terminal calls out of it, and the runner turns generic as they do. An edit to the command output now rebuilds everything above Core, as the shared types are meant to change rarely.
 
 ### 4. devices
 
-- **Scope:** `tern-devices` gains `device_stream` and `device_video` (from `tern-backend`, macOS only). Create `tern-devices-view` with `device_art`, `device_list`, `device_panel`, `device_setup`, `xcode`, `mac_app`, `mac_app_panel`, `place` and `pop_out` from `crates/app/src`, the device glue from `workspace/devices.rs`, its strings (`DeviceStrings`, `MacAppStrings` and the other device words in `l10n.rs`) in its own `text.rs`, its settings global (`device_frame`, `xcode_path`), and the `SetUpDevices` action. Its calls go through Core's call and subscribe. Add a `testing` feature with a fake device state, and an example that shows the device list on it.
+- **Scope:** `tern-devices` gains `device_stream` and `device_video` (from `tern-backend`, macOS only). Create `tern-devices-view` with `device_art`, `device_list`, `device_panel`, `device_setup`, `xcode`, `mac_app`, `mac_app_panel`, `place` and `pop_out` from `crates/app/src`, the device glue from `workspace/devices.rs`, its strings (`DeviceStrings`, `MacAppStrings` and the other device words in `l10n.rs`) in its own `text.rs`, its settings global (`device_frame`, `xcode_path`), and the `SetUpDevices` action. Its calls go through Core's call and subscribe, which this stage adds to `tern-backend` (stage 3 left the runner as it was). Add a `testing` feature with a fake device state, and an example that shows the device list on it.
 - **Partial start:** a partial start is on `wip/3c-view-crates` (view crates, prefs globals, actions and CLI runners for devices, terminal, git and docker, built on `main` before stage 1). Its strings are still in `tern-ui`, and its `tern-docker-view` uses `tern-git-view` and `tern-terminal-view` directly. Reuse it or drop it.
 - **Done:** the app holds no device view or device string; `cargo run -p tern-devices-view --example <name>` opens; the allow list loses the device edges.
 
@@ -217,8 +215,13 @@ Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. 
 | `backend.rs` | 3.5 to 4.0 s | 4.2 to 4.6 s | 3.2 to 3.4 s (`tern`) | 1.9 to 2.0 s (`tern-backend`, no tests) | `tern-backend` |
 | an app view (`device_panel.rs`) | | 3.3 s | | 3.3 s (`tern`) | before the view crates |
 | `locale.rs` | 4.9 to 7.9 s | 5.3 to 8.1 s | 4.0 to 5.5 s (`tern-client`) | 0.8 to 0.9 s (`tern-text`) | `tern-text` |
+| command output (`terminal/mod.rs`) | 3.9 to 4.6 s | 5.1 to 6.4 s | 1.5 to 1.7 s (`tern-terminal`) | 4.8 to 5.0 s (`tern-core`) | `tern-core` (stage 3) |
+| `docker/src/lib.rs` | 3.4 to 3.5 s | 3.6 to 4.2 s | 1.1 to 1.6 s (`tern-docker`) | 1.3 s (`tern-docker`) | `tern-core` (stage 3) |
+| `timestamps.rs` | 4.7 to 4.8 s | 5.4 to 5.9 s | 4.1 to 4.3 s (`tern-client`) | 4.7 to 5.1 s (`tern-core`) | `tern-core` (stage 3) |
+| `git/src/pull_request.rs` | 3.6 to 3.8 s | 3.8 to 5.7 s | 1.3 to 1.4 s (`tern-git`) | 1.6 s (`tern-git`) | `tern-core` (stage 3) |
+| `look.rs` | 3.6 s | 3.6 s | 2.6 to 2.9 s (`tern`) | 3.0 to 3.1 s (`tern`) | `tern-core` (stage 3) |
 
-An edit that reaches the app costs about 3.4 s whatever file it is in. Splitting shortens the logic's test loop most.
+An edit that reaches the app costs about 3.4 s whatever file it is in. Splitting shortens the logic's test loop most. Moving a module down into Core does the opposite for it: stage 3's command output now rebuilds everything above Core and its tests run with Core's, so only types that rarely change go down.
 
 ### Link settings (stage 1)
 
