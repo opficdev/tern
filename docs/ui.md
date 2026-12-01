@@ -171,20 +171,33 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 - **Approval or question:** a card above the composer (`popover`, `border`, `RADIUS_XL`, `shadow_xs`), headed by an icon in `warning` or `info`.
 - **Empty state:** `look::empty_state`, an icon on a `muted` tile, one line, an optional hint.
 
+### Sidebar
+
+As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
+
+- **Search row:** the search field in `text_sm`, then 28px buttons to add a project and start a thread.
+- **Rows:** 8px in from the sidebar's edges, content 10px in, 6px corners (`RADIUS_MD`), 8px above and below the lines and 2px between them. The title is `text_sm font_medium`; the other items are muted `text_xs`. The selected thread is `sidebar_accent`, ringed with `sidebar_border` at 70% in light.
+- **Settled:** a 32px row above the footer, always there while connected, "완료됨", the count and a chevron, in muted `text_xs font_medium`.
+- **Footer:** the app's pages as 32px icon buttons 4px apart.
+- Upstream's default list is one inbox across projects, each row naming its project. tern keeps its project groups, so rows in a group leave the project out.
+
 ### Top bar
 
 - **Left:** the sidebar toggle and the app's name, as wide as the sidebar below.
-- **Middle:** the thread's title, then its project and branch in muted `text_xs`, then its pull request mark.
-- **Right:** ghost icon buttons with tooltips, never text: the Git action with its menu, the plan toggle, the Changes tab (Cmd-D) and the right panel.
+- **Middle:** upstream's breadcrumb (`WorkspacePageHeader`), all `text_sm font_medium`: the project's 14px badge and name in `muted_foreground`, a muted "/", then the thread's title in `foreground`, then its pull request mark. A new thread reads "project / 새 스레드". The branch shows under the composer, not here.
+- **Right:** 28px ghost icon buttons with tooltips (upstream's `size-7`), never text: the Git action with its menu, the plan toggle, the Changes tab (Cmd-D) and the right panel.
+- **Height:** gpui-component's 34px title bar, which keeps the traffic lights where macOS puts them; upstream's desktop bar is 52px.
 - The model and permission mode live in the composer, not here.
 
 ### Right panel
 
+- **Tabs:** `look::tab_strip`, 40px with a `border` under it, of `look::pill_tab`s as upstream's `RightPanelTabs`: 24px pills 4px apart with 6px corners (`RADIUS_MD`), 6px in on the left and 8px on the right, the icon and name in `text_xs`. The shown tab is `accent` with `foreground` text; the others are `muted_foreground` with `accent` at 60% on hover. While the pointer is on a tab, its 16px close button takes the icon's place.
 - **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
 - **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
 
 ### Terminal
 
+- **Tabs:** the same `look::tab_strip` of pill tabs as the right panel, one per terminal, with New Terminal and Hide on the right.
 - **Text:** the theme's monospaced font at its mono size, rows 1.25 times the font size, each glyph in its own cell.
 - **Colors:** the page's `background` and `foreground`, the cursor in `caret`, the selection in `selection`. The 16 ANSI colors are the `terminal` object of each theme in `tern.json`; programs can still set 256 and true colors.
 - **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
