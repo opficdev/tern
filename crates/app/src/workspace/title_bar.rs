@@ -69,9 +69,8 @@ impl Workspace {
                     .iter()
                     .find(|project| &project.id == draft);
                 (
-                    project.map(|project| SharedString::from((t.new_thread_in)(&project.title))),
-                    // The title names the project already.
-                    None,
+                    Some(SharedString::from(t.new_thread)),
+                    project.map(|project| SharedString::from(project.title.clone())),
                     project.map(|project| {
                         self.render_settings(Target::Draft(project.id.clone()), cx)
                             .into_any_element()
@@ -84,14 +83,10 @@ impl Workspace {
                     .projects
                     .iter()
                     .find(|project| project.id == thread.project_id)
-                    .map(|project| project.title.clone());
-                let context = match (project, thread.branch.clone()) {
-                    (Some(project), Some(branch)) => Some(format!("{project} · {branch}")),
-                    (project, branch) => project.or(branch),
-                };
+                    .map(|project| SharedString::from(project.title.clone()));
                 (
                     Some(SharedString::from(thread.title.clone())),
-                    context.map(SharedString::from),
+                    project,
                     Some(
                         self.render_settings(Target::Thread(thread.id.clone()), cx)
                             .into_any_element(),
@@ -101,6 +96,7 @@ impl Workspace {
             (None, None) => (None, None, None),
         };
         let panel_toggles = self.render_panel_toggles(cx);
+        let crumbs = context.is_some() && title.is_some();
         let theme = cx.theme();
         // The left part lines up with the sidebar below it, past the traffic
         // lights the title bar leaves room for. The sidebar draws its border
@@ -130,7 +126,8 @@ impl Workspace {
             )
             .child(div().text_sm().font_semibold().child("tern"))
             .child(div().flex_1());
-        // As Orca's: the title, where it is in muted text, then ghost icon
+        // Upstream's breadcrumb: the project's badge and name in muted text,
+        // a slash, then the thread's title, all 14px; then 28px ghost icon
         // buttons for what acts on it and for the panels.
         TitleBar::new()
             .pl(padding)
@@ -150,24 +147,37 @@ impl Workspace {
                         .child(
                             h_flex()
                                 .min_w_0()
-                                .gap_2()
+                                .gap_3()
+                                .text_sm()
+                                .font_medium()
+                                .children(context.map(|project| {
+                                    h_flex()
+                                        .flex_shrink(1.)
+                                        .min_w_0()
+                                        .gap_1p5()
+                                        .text_color(theme.muted_foreground)
+                                        .child(
+                                            super::sidebar::project_badge(&project, cx)
+                                                .size(px(14.)),
+                                        )
+                                        .child(div().min_w_0().truncate().child(project))
+                                }))
+                                .when(crumbs, |this| {
+                                    this.child(
+                                        div()
+                                            .flex_none()
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(theme.muted_foreground)
+                                            .child("/"),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex_shrink_0()
                                         .max_w(px(TITLE_WIDTH))
                                         .truncate()
-                                        .text_sm()
-                                        .font_medium()
                                         .children(title),
                                 )
-                                .children(context.map(|context| {
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(context)
-                                }))
                                 .children(
                                     self.draft
                                         .is_none()
@@ -213,6 +223,7 @@ impl Workspace {
                 Button::new("toggle-terminal")
                     .ghost()
                     .small()
+                    .size(px(BAR_BUTTON))
                     .icon(Lucide::SquareTerminal)
                     .selected(terminal_open)
                     .disabled(self.draft.is_some() || self.thread_folder().is_none())
@@ -223,6 +234,7 @@ impl Workspace {
                 Button::new("toggle-changes")
                     .ghost()
                     .small()
+                    .size(px(BAR_BUTTON))
                     .icon(Lucide::FileDiff)
                     .selected(self.panel_tabs.is_active(&changes))
                     .tooltip_with_action(t.changes, &ToggleChanges, None)
@@ -230,6 +242,7 @@ impl Workspace {
             )
             .child(
                 look::icon_button("toggle-right-panel", icon, tooltip)
+                    .size(px(BAR_BUTTON))
                     .disabled(self.panel_tabs.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.panel_tabs.toggle_collapsed();
@@ -242,6 +255,9 @@ impl Workspace {
             )
     }
 }
+
+/// The top bar's icon buttons, upstream's `size-7`.
+pub(super) const BAR_BUTTON: f32 = 28.;
 
 /// The widest the thread's title gets, leaving room for where it is.
 const TITLE_WIDTH: f32 = 420.;

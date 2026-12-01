@@ -154,7 +154,6 @@ pub struct Strings {
     pub suggest_next_prompt: &'static str,
 
     // The top bar.
-    pub new_thread_in: fn(&str) -> String,
     pub add_project: &'static str,
     pub add_project_prompt: &'static str,
     /// The folder browser's button to the folder above.
@@ -1161,7 +1160,6 @@ pub static EN: Strings = Strings {
     choose_permissions: "Choose Permissions",
     suggest_next_prompt: "Suggest Next Prompt",
 
-    new_thread_in: |project| format!("New thread in {project}"),
     add_project: "Add project",
     add_project_prompt: "Add",
     folder_up: "Enclosing folder",
@@ -2315,7 +2313,6 @@ pub static KO: Strings = Strings {
     choose_permissions: "권한 선택",
     suggest_next_prompt: "다음 프롬프트 제안",
 
-    new_thread_in: |project| format!("{project}에 새 스레드"),
     add_project: "프로젝트 추가",
     add_project_prompt: "추가",
     folder_up: "상위 폴더",
