@@ -314,7 +314,8 @@ impl ThreadView {
             }))
             .children(attachments)
             .child(
-                div().px_1p5().pt_1().child(
+                // The text starts where the + icon below starts.
+                div().ml(px(-4.5)).pt_1().child(
                     Textarea::new(&self.composer)
                         .appearance(false)
                         .token(composer_menu::mention_chip)
