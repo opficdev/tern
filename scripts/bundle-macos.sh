@@ -38,8 +38,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Ad-hoc signature so the bundle passes Apple Silicon's code signing check.
-codesign --force --sign - "$app"
+# Sign with a certificate when there is one. The Keychain remembers "Always
+# Allow" by the app's signature: with a certificate it stays the same across
+# builds, while an ad-hoc signature changes with every build and the Keychain
+# asks again. TERN_SIGN_IDENTITY picks the certificate (its name or SHA-1);
+# otherwise the first Apple Development certificate is used, and without one
+# the bundle gets an ad-hoc signature, which Apple Silicon needs to run it.
+identity="${TERN_SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+	identity="$(security find-identity -v -p codesigning 2>/dev/null |
+		sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Development: .*"$/\1/p' | head -n 1)"
+fi
+codesign --force --sign "${identity:--}" "$app"
 
 if [[ "${1:-}" == "--install" ]]; then
 	rm -rf /Applications/tern.app
