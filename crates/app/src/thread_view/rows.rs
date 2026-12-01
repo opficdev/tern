@@ -9,6 +9,7 @@ use super::*;
 impl ThreadView {
     /// Rebuilds the rows from the thread and tells the list which ones changed.
     pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
+        let _span = crate::perf::span("rows");
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let summaries = self
             .thread
@@ -127,6 +128,7 @@ impl ThreadView {
         if self.open.as_ref() != Some(thread) {
             return;
         }
+        let _span = crate::perf::span("older page");
         match result {
             Ok(page) => {
                 if self.thread.apply_older(cursor, page) {

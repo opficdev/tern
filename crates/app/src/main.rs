@@ -23,6 +23,7 @@ mod mac_app;
 mod mac_app_panel;
 mod mutes;
 mod notifications;
+mod perf;
 mod place;
 #[cfg(target_os = "macos")]
 mod pop_out;
@@ -410,6 +411,7 @@ fn open_clicked(identifier: String, cx: &mut App) {
 }
 
 fn main() {
+    perf::init();
     gpui_kit::application()
         .with_assets(crate::assets::AppAssets)
         .run(|cx| {

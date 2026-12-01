@@ -527,6 +527,8 @@ impl ThreadView {
         if self.open.as_ref() != Some(thread) {
             return;
         }
+        let _span = crate::perf::span("thread item");
+        let snapshot = matches!(item, ThreadStreamItem::Snapshot { .. });
         self.thread.apply(item);
         if !self.thread.is_working() {
             self.stopping = false;
@@ -550,6 +552,9 @@ impl ThreadView {
         self.question_inputs
             .retain(|(request, _), _| pending.contains(request));
         self.set_rows(cx);
+        if snapshot {
+            crate::perf::mark_with(|| format!("thread snapshot, {} rows", self.rows.len()));
+        }
         cx.notify();
     }
 

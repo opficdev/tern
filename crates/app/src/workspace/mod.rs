@@ -1204,6 +1204,7 @@ impl Render for Workspace {
             })
             // Under the workspace only: the settings page has none, as in Orca.
             .when(self.settings.is_none(), |this| this.children(status_bar))
+            .children(crate::perf::frame_probe())
     }
 }
 

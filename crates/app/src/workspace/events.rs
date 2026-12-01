@@ -48,6 +48,10 @@ impl Workspace {
             }
             Event::Shell(item) => {
                 let changed = server.shell.apply(item);
+                if server.shell.synchronized {
+                    static SYNCED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+                    crate::perf::mark_once(&SYNCED, "sidebar filled");
+                }
                 // A thread that is gone takes its floating player along.
                 let present: Option<std::collections::HashSet<ThreadId>> =
                     (changed && server.shell.synchronized).then(|| {
