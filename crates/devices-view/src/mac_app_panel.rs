@@ -336,7 +336,7 @@ impl MacAppPanel {
 
     fn render_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let strings = &tern_ui::l10n::t(cx).mac_app;
+        let strings = &crate::text::t(cx).mac_app;
         let rows = self.windows.iter().enumerate().map(|(index, window)| {
             let picked = window.clone();
             div()
@@ -647,7 +647,7 @@ impl Render for MacAppPanel {
                 },
             ),
             None => (
-                tern_ui::l10n::t(cx).mac_app.tab.into(),
+                crate::text::t(cx).mac_app.tab.into(),
                 SharedString::default(),
             ),
         };
@@ -672,8 +672,8 @@ impl Render for MacAppPanel {
                 .into_any_element(),
         };
         let theme = cx.theme();
-        let strings = &tern_ui::l10n::t(cx).mac_app;
-        let float = tern_ui::l10n::t(cx).float_screen;
+        let strings = &crate::text::t(cx).mac_app;
+        let float = crate::text::t(cx).float_screen;
         self.take_input(v_flex().id("mac-app-panel").size_full(), &place, cx)
             .child(
                 h_flex()

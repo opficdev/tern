@@ -471,7 +471,7 @@ impl DevicePanel {
                 .bg(theme.muted.opacity(0.8))
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(tern_ui::l10n::t(cx).reconnecting)
+                .child(crate::text::t(cx).reconnecting)
         });
         div()
             .relative()
@@ -614,9 +614,9 @@ impl DevicePanel {
     fn render_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
         let in_window = self.in_window;
-        look::icon_button("device-more", Lucide::Ellipsis, tern_ui::l10n::t(cx).more).dropdown_menu(
+        look::icon_button("device-more", Lucide::Ellipsis, crate::text::t(cx).more).dropdown_menu(
             move |menu, _, cx| {
-                let t = tern_ui::l10n::t(cx);
+                let t = crate::text::t(cx);
                 let (float, open) = (panel.clone(), panel.clone());
                 menu.item(
                     PopupMenuItem::new(t.float)
@@ -643,7 +643,7 @@ impl DevicePanel {
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tern_ui::l10n::t(cx);
+        let t = crate::text::t(cx);
         let shown = self.screen.as_ref().map(ScreenConfig::shown);
         let fold = self.screen.as_ref().and_then(ScreenConfig::fold);
         let detail = match (&self.status, shown) {
@@ -755,7 +755,7 @@ impl Render for DevicePanel {
                     .child(place.measure(panel))
                     .child(picture)
                     .context_menu(move |menu, _, cx| {
-                        let t = tern_ui::l10n::t(cx);
+                        let t = crate::text::t(cx);
                         menu.item(
                             PopupMenuItem::new(t.show_device_frame)
                                 .checked(framed)

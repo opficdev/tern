@@ -196,7 +196,7 @@ impl Workspace {
                 .iter()
                 .find(|row| row.id == device)
                 .map(|row| row.name.clone())
-                .unwrap_or_else(|| t(cx).device.into());
+                .unwrap_or_else(|| tern_devices_view::text::t(cx).device.into());
             let panel = cx.new(|cx| DevicePanel::new(name, device.clone(), watch.platform, cx));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
                 if let Some(backend) = this.backend() {

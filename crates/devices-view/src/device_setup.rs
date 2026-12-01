@@ -16,9 +16,9 @@ use tern_protocol::device::{
 };
 
 use crate::device_list::{error_text, host_label, platform_text};
+use crate::text::t;
 use tern_backend::Backend;
 use tern_devices::server::{self as device_server, DeviceCall};
-use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
 /// The setup finished: devices can open.

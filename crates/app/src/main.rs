@@ -255,7 +255,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.pull_request, TogglePullRequest),
             MenuItem::action(t.source_control, ToggleSourceControl),
             MenuItem::action(t.docker, ToggleDocker),
-            MenuItem::action(t.devices.menu, ToggleDevices),
+            MenuItem::action(tern_devices_view::text::t(cx).devices.menu, ToggleDevices),
             MenuItem::action(t.terminal, ToggleTerminal),
             MenuItem::Action {
                 name: t.show_status_bar.into(),

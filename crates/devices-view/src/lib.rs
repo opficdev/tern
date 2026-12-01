@@ -15,6 +15,7 @@ pub mod place;
 #[cfg(target_os = "macos")]
 pub mod pop_out;
 pub mod prefs;
+pub mod text;
 pub mod xcode;
 
 gpui_kit::actions!(

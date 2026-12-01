@@ -15,6 +15,7 @@ use tern_core::keymap::{self, Binding, Keys};
 use super::{ROW_HEIGHT, SHORT_ROW_HEIGHT, SettingsPage};
 use crate::keymap::{Group, SHORTCUTS, commands};
 use crate::prefs;
+use tern_text::Locale;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -29,13 +30,13 @@ pub struct Row {
 
 /// Every command tern binds, in the list's order, with its shortcut now.
 pub fn rows(cx: &App) -> Vec<Row> {
-    let t = t(cx);
+    let locale = tern_ui::text::locale(cx);
     let overrides = prefs::get(cx).keybindings;
     SHORTCUTS
         .iter()
         .zip(keymap::resolve(commands(), &overrides))
         .map(|(shortcut, binding)| Row {
-            label: shortcut.label(t),
+            label: shortcut.label(locale),
             written: binding.keys.as_ref().map(Keys::unparse).unwrap_or_default(),
             shown: binding.keys.as_ref().map(Keys::symbols).unwrap_or_default(),
             binding,
@@ -67,10 +68,10 @@ enum Refusal {
 }
 
 /// The names of the commands with these ids, joined for a sentence.
-fn names(ids: &[&'static str], t: &Strings) -> String {
+fn names(ids: &[&'static str], locale: Locale) -> String {
     ids.iter()
         .filter_map(|id| crate::keymap::find(id))
-        .map(|shortcut| shortcut.label(t))
+        .map(|shortcut| shortcut.label(locale))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -295,7 +296,7 @@ impl SettingsPage {
                 Some((t.shortcut_unknown_key.to_owned(), theme.warning))
             }
             Some(RecordState::Taken(keys, taken)) => Some((
-                (t.shortcut_taken)(&keys.symbols(), &names(taken, t)),
+                (t.shortcut_taken)(&keys.symbols(), &names(taken, tern_ui::text::locale(cx))),
                 theme.warning,
             )),
             // Only a settings file changed by hand can leave two commands
@@ -306,7 +307,12 @@ impl SettingsPage {
                 .as_ref()
                 .map(|keys| keymap::conflicts(bindings, id, keys))
                 .filter(|taken| !taken.is_empty())
-                .map(|taken| ((t.shortcut_also_used)(&names(&taken, t)), theme.warning)),
+                .map(|taken| {
+                    (
+                        (t.shortcut_also_used)(&names(&taken, tern_ui::text::locale(cx))),
+                        theme.warning,
+                    )
+                }),
         };
         let taken = matches!(recording, Some(RecordState::Taken(..)));
         let (keys_text, keys_color): (SharedString, Hsla) = match recording {

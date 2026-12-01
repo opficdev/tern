@@ -27,6 +27,7 @@ use crate::provider_settings::ProvidersView;
 use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use search::Searchable;
+use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
@@ -105,13 +106,14 @@ impl Section {
         Section::Shortcuts,
     ];
 
-    fn title(self, t: &Strings) -> &'static str {
+    fn title(self, cx: &App) -> &'static str {
+        let t = t(cx);
         match self {
             Section::Appearance => t.section_appearance,
             Section::Sidebar => t.section_sidebar,
             Section::Files => t.section_files,
             Section::Notifications => t.section_notifications,
-            Section::Devices => t.section_devices,
+            Section::Devices => devices_text(cx).section_devices,
             Section::Integrations => t.section_integrations,
             Section::LocalServer => t.section_local_server,
             Section::ScheduledTasks => t.scheduled.section,
@@ -138,13 +140,14 @@ impl Section {
         }
     }
 
-    fn help(self, t: &Strings) -> &'static str {
+    fn help(self, cx: &App) -> &'static str {
+        let t = t(cx);
         match self {
             Section::Appearance => t.section_appearance_help,
             Section::Sidebar => t.section_sidebar_help,
             Section::Files => t.section_files_help,
             Section::Notifications => t.section_notifications_help,
-            Section::Devices => t.section_devices_help,
+            Section::Devices => devices_text(cx).section_devices_help,
             Section::Integrations => t.section_integrations_help,
             Section::LocalServer => t.section_local_server_help,
             Section::ScheduledTasks => t.scheduled.section_help,
@@ -227,7 +230,9 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
 }
 
 /// A label, what the setting does, and words it is also found by.
-fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
+fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
+    let t = t(cx);
+    let d = devices_text(cx);
     match item {
         Item::Theme => [
             t.setting_theme,
@@ -295,19 +300,19 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_notifications_keywords,
         ],
         Item::DeviceFrame => [
-            t.setting_device_frame,
-            t.setting_device_frame_help,
-            t.setting_device_frame_keywords,
+            d.setting_device_frame,
+            d.setting_device_frame_help,
+            d.setting_device_frame_keywords,
         ],
         Item::AutoFloat => [
-            t.setting_auto_float,
-            t.setting_auto_float_help,
-            t.setting_auto_float_keywords,
+            d.setting_auto_float,
+            d.setting_auto_float_help,
+            d.setting_auto_float_keywords,
         ],
         Item::Xcode => [
-            t.setting_xcode,
-            t.setting_xcode_help,
-            t.setting_xcode_keywords,
+            d.setting_xcode,
+            d.setting_xcode_help,
+            d.setting_xcode_keywords,
         ],
         Item::Suggestions => [
             t.setting_suggestions,
@@ -515,7 +520,7 @@ impl SettingsPage {
             // unless the user is typing one.
             let path = prefs::get(cx).xcode_path.unwrap_or_default();
             this.xcode.update(cx, |xcode, cx| {
-                xcode.set_placeholder(t.xcode_automatic, window, cx);
+                xcode.set_placeholder(devices_text(cx).xcode_automatic, window, cx);
                 if !xcode.focus_handle(cx).is_focused(window) && xcode.value() != path {
                     xcode.set_value(path, window, cx);
                 }
@@ -540,7 +545,7 @@ impl SettingsPage {
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
         let xcode = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(t(cx).xcode_automatic)
+                .placeholder(devices_text(cx).xcode_automatic)
                 .default_value(prefs::get(cx).xcode_path.unwrap_or_default())
         });
         let editing = cx.subscribe(&xcode, |_, input, event: &InputEvent, cx| {
@@ -954,7 +959,7 @@ impl SettingsPage {
                     .child(v_flex().gap_1().children(listed.into_iter().map(|section| {
                         let current = shown == Some(section);
                         h_flex()
-                            .id(section.title(t))
+                            .id(section.title(cx))
                             .w_full()
                             .gap_2()
                             .px_3()
@@ -984,7 +989,7 @@ impl SettingsPage {
                                 cx.notify();
                             }))
                             .child(Icon::new(section.icon()).size_4().flex_none())
-                            .child(div().min_w_0().truncate().child(section.title(t)))
+                            .child(div().min_w_0().truncate().child(section.title(cx)))
                     })))
             })
         });
@@ -1050,7 +1055,7 @@ impl SettingsPage {
     fn render_item(&self, item: Item, cx: &App) -> AnyElement {
         let t = t(cx);
         let prefs = prefs::get(cx);
-        let [label, help, _] = item_texts(item, t);
+        let [label, help, _] = item_texts(item, cx);
         let control = match item {
             Item::Theme => choices(
                 "theme",
@@ -1292,15 +1297,22 @@ impl SettingsPage {
             .and_then(|status| status.0.clone());
         let shown = |path: &std::path::Path| path.display().to_string();
         let (status, failed) = match &status {
-            None => (t.xcode_checking.to_owned(), false),
+            None => (devices_text(cx).xcode_checking.to_owned(), false),
             Some(XcodeCheck::Found {
                 app,
                 version,
                 frames,
-            }) => ((t.xcode_found)(version, &shown(app), *frames), false),
-            Some(XcodeCheck::NoFrames { app }) => ((t.xcode_no_frames)(&shown(app)), true),
-            Some(XcodeCheck::NotXcode(path)) => ((t.xcode_not_xcode)(&shown(path)), true),
-            Some(XcodeCheck::Missing) => (t.xcode_missing.to_owned(), true),
+            }) => (
+                (devices_text(cx).xcode_found)(version, &shown(app), *frames),
+                false,
+            ),
+            Some(XcodeCheck::NoFrames { app }) => {
+                ((devices_text(cx).xcode_no_frames)(&shown(app)), true)
+            }
+            Some(XcodeCheck::NotXcode(path)) => {
+                ((devices_text(cx).xcode_not_xcode)(&shown(path)), true)
+            }
+            Some(XcodeCheck::Missing) => (devices_text(cx).xcode_missing.to_owned(), true),
         };
         v_flex()
             .w_full()
@@ -1367,7 +1379,7 @@ impl Render for SettingsPage {
             .into_iter()
             .map(|section| Searchable {
                 section,
-                texts: vec![section.title(t), section.help(t)],
+                texts: vec![section.title(cx), section.help(cx)],
                 items: section
                     .items()
                     .into_iter()
@@ -1382,7 +1394,7 @@ impl Render for SettingsPage {
                                     row.shown.as_str(),
                                 ]
                             }
-                            _ => item_texts(item, t).to_vec(),
+                            _ => item_texts(item, cx).to_vec(),
                         };
                         (item, texts)
                     })
@@ -1421,7 +1433,7 @@ impl Render for SettingsPage {
                 };
                 let theme = cx.theme();
                 (
-                    Some(section.title(t)),
+                    Some(section.title(cx)),
                     v_flex()
                         .w_full()
                         .max_w(px(CONTENT_WIDTH))
@@ -1434,12 +1446,12 @@ impl Render for SettingsPage {
                             v_flex()
                                 .gap_1()
                                 .pb_2()
-                                .child(div().text_sm().font_semibold().child(section.title(t)))
+                                .child(div().text_sm().font_semibold().child(section.title(cx)))
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(section.help(t)),
+                                        .child(section.help(cx)),
                                 ),
                         )
                         .children(body)

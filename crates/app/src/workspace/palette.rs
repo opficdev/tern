@@ -93,7 +93,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(ToggleSourceControl),
         ),
         command(t.toggle_docker, t.menu_view, Box::new(ToggleDocker)),
-        command(t.devices.toggle, t.menu_view, Box::new(ToggleDevices)),
+        command(
+            tern_devices_view::text::t(cx).devices.toggle,
+            t.menu_view,
+            Box::new(ToggleDevices),
+        ),
         command(t.toggle_terminal, t.menu_view, Box::new(ToggleTerminal)),
         command(t.new_terminal, t.terminal, Box::new(NewTerminal)),
         PaletteCommand {
@@ -102,11 +106,15 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         },
     ];
     if workspace.floatable(cx).is_some() {
-        commands.push(command(t.float_screen, t.menu_view, Box::new(FloatScreen)));
+        commands.push(command(
+            tern_devices_view::text::t(cx).float_screen,
+            t.menu_view,
+            Box::new(FloatScreen),
+        ));
     }
     #[cfg(all(target_os = "macos", debug_assertions))]
     commands.push(command(
-        t.mac_app.toggle,
+        tern_devices_view::text::t(cx).mac_app.toggle,
         t.menu_view,
         Box::new(tern_devices_view::mac_app_panel::ToggleMacApp),
     ));

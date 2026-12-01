@@ -116,7 +116,7 @@ impl Screen {
         match self {
             Screen::Device(panel) => panel.read(cx).name(),
             #[cfg(all(target_os = "macos", debug_assertions))]
-            Screen::MacApp(_) => t(cx).mac_app.tab.into(),
+            Screen::MacApp(_) => tern_devices_view::text::t(cx).mac_app.tab.into(),
         }
     }
 
@@ -718,9 +718,9 @@ impl Workspace {
                     .child({
                         let source = source.clone();
                         let label = if self.in_window(&source) {
-                            t.close_window
+                            tern_devices_view::text::t(cx).close_window
                         } else {
-                            t.open_in_window
+                            tern_devices_view::text::t(cx).open_in_window
                         };
                         look::icon_button("mini-player-window", Lucide::AppWindow, label)
                             .selected(self.in_window(&source))

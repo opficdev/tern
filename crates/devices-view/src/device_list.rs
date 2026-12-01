@@ -20,9 +20,9 @@ use tern_protocol::device::{
 };
 use tern_protocol::ids::ThreadId;
 
+use crate::text::{DeviceStrings, t};
 use tern_backend::Backend;
 use tern_devices::server::{self as device_server, DeviceCall, DeviceCallError};
-use tern_ui::l10n::{DeviceStrings, t};
 use tern_ui::look::{self, Lucide};
 
 /// What the list asks of the workspace.

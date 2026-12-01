@@ -13,6 +13,7 @@ use tern_core::keymap::{self, Command, Overrides};
 
 use crate::prefs;
 use crate::*;
+use tern_text::Locale;
 use tern_ui::l10n::Strings;
 
 /// Where a command shows in the list of shortcuts.
@@ -42,13 +43,14 @@ pub struct Shortcut {
     pub command: Command,
     pub group: Group,
     action: fn() -> Box<dyn Action>,
-    label: fn(&Strings) -> String,
+    label: fn(Locale) -> String,
 }
 
 impl Shortcut {
-    /// The command's name, without the ellipsis its menu item ends with.
-    pub fn label(&self, t: &Strings) -> String {
-        let mut label = (self.label)(t);
+    /// The command's name in `locale`, without the ellipsis its menu item
+    /// ends with.
+    pub fn label(&self, locale: Locale) -> String {
+        let mut label = (self.label)(locale);
         if let Some(bare) = label.strip_suffix('…') {
             label.truncate(bare.len());
         }
@@ -66,7 +68,23 @@ macro_rules! shortcut {
             },
             group: Group::$group,
             action: || Box::new($action),
-            label: |$t| $label.into(),
+            label: |locale| {
+                let $t = tern_ui::l10n::strings(locale);
+                $label.into()
+            },
+        }
+    };
+    // A feature's own text, picked by the locale.
+    ($group:ident, $id:literal, $default:expr, $context:expr, $action:expr, |locale $locale:ident| $label:expr) => {
+        Shortcut {
+            command: Command {
+                id: $id,
+                default: $default,
+                context: $context,
+            },
+            group: Group::$group,
+            action: || Box::new($action),
+            label: |$locale| $label.into(),
         }
     };
 }
@@ -391,9 +409,9 @@ pub static SHORTCUTS: [Shortcut; 60] = [
     ),
     shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
         .toggle_docker),
-    shortcut!(View, "devices.toggle", None, None, ToggleDevices, |t| t
-        .devices
-        .toggle),
+    shortcut!(View, "devices.toggle", None, None, ToggleDevices, |locale l| {
+        tern_devices_view::text::text(l).devices.toggle
+    }),
     shortcut!(
         View,
         "terminal.toggle",
@@ -639,7 +657,7 @@ mod tests {
                 "{action} is listed twice"
             );
             for locale in [Locale::English, Locale::Korean] {
-                assert!(!shortcut.label(tern_ui::l10n::strings(locale)).is_empty());
+                assert!(!shortcut.label(locale).is_empty());
             }
         }
     }

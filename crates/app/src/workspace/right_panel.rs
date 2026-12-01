@@ -389,7 +389,10 @@ impl Workspace {
                     .map_or_else(|| path.clone().into(), FilePanel::name),
             ),
             #[cfg(all(target_os = "macos", debug_assertions))]
-            PanelTab::MacApp => (IconName::Frame.into(), t(cx).mac_app.tab.into()),
+            PanelTab::MacApp => (
+                IconName::Frame.into(),
+                tern_devices_view::text::t(cx).mac_app.tab.into(),
+            ),
             #[cfg(not(all(target_os = "macos", debug_assertions)))]
             PanelTab::MacApp => (IconName::Frame.into(), SharedString::default()),
             PanelTab::Tool(ToolTab::Changes) => (IconName::FileText.into(), t(cx).changes.into()),
@@ -413,7 +416,7 @@ impl Workspace {
             PanelTab::Tool(_) => (
                 gpui_kit::assets::IconName::Smartphone.into(),
                 self.device.as_ref().map_or_else(
-                    || t(cx).devices.menu.into(),
+                    || tern_devices_view::text::t(cx).devices.menu.into(),
                     |(_, panel, _)| panel.read(cx).name(),
                 ),
             ),
