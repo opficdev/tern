@@ -120,7 +120,9 @@ pub(super) fn remove_server_dialog(
             .show_cancel(true)
             .on_ok(move |_, _, cx| {
                 // The workspace outlives its dialogs.
-                let _ = workspace.update(cx, |this, cx| this.remove_server(&key, cx));
+                let _ = workspace.update(cx, |this, cx| {
+                    tern_servers_view::connect::remove_server(this, &key, cx)
+                });
                 true
             })
     });

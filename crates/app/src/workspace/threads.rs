@@ -2,6 +2,8 @@
 
 use tern_git::branches;
 
+use tern_servers_view::folder_browser;
+
 use super::*;
 
 impl Workspace {
@@ -10,7 +12,9 @@ impl Workspace {
     pub(super) fn pick_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         if self.folder_picker() == folders::Picker::Server {
-            folder_browser::open(self, window, cx);
+            if let Some(backend) = self.backend().cloned() {
+                self.folder_browser = folder_browser::open(backend, window, cx);
+            }
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {

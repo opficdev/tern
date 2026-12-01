@@ -39,7 +39,11 @@ use tern_providers::models::{self, ModelChoice, OptionValue};
 use tern_providers::usage_limits;
 use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
 use tern_servers::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
-use tern_servers::{folders, local_server, pairing, project, saved};
+use tern_servers::{folders, local_server, project, saved};
+use tern_servers_view::connect::{ConnectForm, add_server, render_connect};
+use tern_servers_view::folder_browser::FolderBrowser;
+use tern_servers_view::local::{LocalState, local_settings_changed, look_for_local};
+use tern_servers_view::presence::Watcher;
 use tern_text::Locale;
 
 use crate::file_panel::{self, FilePanel};
@@ -76,16 +80,13 @@ mod devices;
 mod dialogs;
 mod docker;
 mod events;
-mod folder_browser;
 mod git;
 mod git_actions;
-mod local;
 mod mcp_sign_in;
 mod menus;
 mod mini_player;
 pub mod model_picker;
 mod palette;
-mod presence;
 mod project_search;
 mod providers;
 mod pull_requests;
@@ -101,16 +102,15 @@ mod title_bar;
 pub use title_bar::TRAFFIC_LIGHT_POSITION;
 
 use dialogs::*;
-use folder_browser::FolderBrowser;
 use menus::FileAction;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
-pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
 pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
+pub use tern_servers_view::local::finish_local_server;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -154,9 +154,6 @@ pub struct Workspace {
     /// Every server tern follows. The active one is the one the window works
     /// on: the thread on screen, the pickers and the shortcuts are its.
     servers: Servers<Server>,
-    /// Whether the connect form is open in a dialog to add a server beside
-    /// the others.
-    adding_server: bool,
     /// A thread of the active server.
     selected: Option<ThreadId>,
     /// The active server's threads picked with Command-click and
@@ -297,12 +294,9 @@ pub struct Workspace {
     /// The Claude accounts tern keeps.
     claude: accounts::ClaudeAccounts,
     /// The connect form, shown while no server is connected.
-    pair_server: Entity<InputState>,
-    pair_code: Entity<InputState>,
-    pairing: bool,
-    pair_error: Option<SharedString>,
+    connect_form: ConnectForm,
     /// This Mac's server, which tern pairs with and starts on its own.
-    local: local::LocalState,
+    local: LocalState,
     _thread_view_events: Subscription,
     /// Keeps the Changes tab on the thread's turns as they end.
     _thread_view_changes: Subscription,
@@ -314,17 +308,14 @@ pub struct Workspace {
     window_active: bool,
     _window_activation: Subscription,
     /// How the window is, which each backend reports to its server.
-    presence: presence::Watcher,
+    presence: Watcher,
 }
 
 impl Workspace {
     pub fn new(saved: saved::Saved, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = text::locale(cx);
         let strings = l10n::strings(locale);
-        let pair_server =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings.server_placeholder));
-        let pair_code =
-            cx.new(|cx| InputState::new(window, cx).placeholder(strings.code_placeholder));
+        let connect_form = ConnectForm::new(locale, window, cx);
         let thread_view = cx.new(|cx| ThreadView::new(window, cx));
         // The composer shows the mode and model controls, which the
         // workspace keeps.
@@ -355,7 +346,7 @@ impl Workspace {
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
-            this.local_settings_changed(window, cx);
+            local_settings_changed(this, window, cx);
             // Such as the status bar turned on or off.
             cx.notify();
         });
@@ -427,13 +418,9 @@ impl Workspace {
             }
         });
         let mut this = Self {
-            pair_server,
-            pair_code,
-            pairing: false,
-            pair_error: None,
-            local: local::LocalState::default(),
+            connect_form,
+            local: LocalState::default(),
             servers: Servers::default(),
-            adding_server: false,
             selected: None,
             picked: Selection::default(),
             draft: None,
@@ -532,7 +519,7 @@ impl Workspace {
             _language_changes: language_changes,
             window_active: window.is_window_active(),
             _window_activation: window_activation,
-            presence: presence::Watcher::new(window, cx),
+            presence: Watcher::new(window, cx, |this: &Self| &this.presence),
         };
         for endpoint in saved.endpoints {
             this.follow(endpoint, cx);
@@ -549,12 +536,12 @@ impl Workspace {
             let error = (strings.session_unreadable)(&error.0).into();
             // With no server to show, the connect form says it.
             if this.servers.is_empty() {
-                this.pair_error = Some(error);
+                this.connect_form.error = Some(error);
             } else {
                 this.notice = Some(error);
             }
         }
-        this.look_for_local(true, window, cx);
+        look_for_local(&mut this, true, window, cx);
         this.load_claude_accounts(cx);
         this
     }
@@ -621,15 +608,10 @@ impl Workspace {
         }
         self.locale = locale;
         let strings = l10n::strings(locale);
-        for (input, placeholder) in [
-            (&self.pair_server, strings.server_placeholder),
-            (&self.pair_code, strings.code_placeholder),
-            (&self.search, strings.search_placeholder),
-        ] {
-            input.update(cx, |input, cx| {
-                input.set_placeholder(placeholder, window, cx)
-            });
-        }
+        self.connect_form.relocalize(locale, window, cx);
+        self.search.update(cx, |input, cx| {
+            input.set_placeholder(strings.search_placeholder, window, cx)
+        });
         self.git.relocalize(
             tern_git_view::text::text(locale).search_branches,
             window,
@@ -1042,7 +1024,7 @@ impl Workspace {
             return main
                 .items_center()
                 .justify_center()
-                .child(self.render_connect(cx));
+                .child(render_connect(self, cx));
         }
         if let Some(project) = self.draft.as_ref().and_then(|draft| {
             self.shell()
@@ -1131,7 +1113,7 @@ impl Render for Workspace {
                     this.file_action(FileAction::OpenWithDefaultApp, cx)
                 }),
             )
-            .on_action(cx.listener(|this, _: &AddServer, window, cx| this.add_server(window, cx)))
+            .on_action(cx.listener(|this, _: &AddServer, window, cx| add_server(this, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
                 this.open_palette(window, cx)
             }))

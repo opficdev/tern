@@ -417,26 +417,6 @@ enum T3Check {
     NotFound,
 }
 
-/// Lets the user pick the `t3` CLI, and keeps their choice.
-pub fn choose_t3_cli(cx: &mut App) {
-    let paths = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(t(cx).t3_choose_prompt.into()),
-    });
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = paths.await else {
-            return;
-        };
-        if let Some(path) = paths.first() {
-            let path = path.to_string_lossy().into_owned();
-            cx.update(|cx| prefs::set_t3_cli(Some(path), cx));
-        }
-    })
-    .detach();
-}
-
 /// Asks for the `git` CLI to run, and keeps the one chosen.
 pub fn choose_git_cli(cx: &mut App) {
     let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -729,7 +709,7 @@ impl SettingsPage {
                 help: t.setting_t3_cli_help,
                 input: &self.t3_path,
                 chosen: prefs::get(cx).t3_cli.is_some(),
-                choose: choose_t3_cli,
+                choose: tern_servers_view::local::choose_cli,
                 reset: |cx| prefs::set_t3_cli(None, cx),
                 status,
             },

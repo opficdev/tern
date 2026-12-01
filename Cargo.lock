@@ -7107,6 +7107,7 @@ dependencies = [
  "tern-scheduled",
  "tern-scheduled-view",
  "tern-servers",
+ "tern-servers-view",
  "tern-terminal",
  "tern-terminal-view",
  "tern-text",
@@ -7370,6 +7371,20 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "tern-servers-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "tern-backend",
+ "tern-core",
+ "tern-protocol",
+ "tern-servers",
+ "tern-text",
+ "tern-ui",
+ "tokio",
 ]
 
 [[package]]

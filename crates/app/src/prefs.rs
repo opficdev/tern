@@ -810,6 +810,18 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         docker_cli: prefs.docker_cli.clone(),
         save_docker_cli: set_docker_cli,
     });
+    cx.set_global(tern_servers_view::prefs::Prefs {
+        t3_cli: prefs.t3_cli.clone(),
+        local_auto_connect: prefs.local_auto_connect,
+        local_auto_start: prefs.local_auto_start,
+        local_keep_running: prefs.local_keep_running,
+        local_port: prefs.local_port,
+        dismissed_local: prefs.dismissed_local.clone(),
+        save_t3_cli: set_t3_cli,
+        save_local_auto_start: set_local_auto_start,
+        save_local_port: set_local_port,
+        save_local_dismissed: set_local_dismissed,
+    });
     cx.set_global(text::ChosenLocale(prefs.language.locale()));
     cx.set_global(prefs);
 }

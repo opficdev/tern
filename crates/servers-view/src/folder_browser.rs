@@ -3,12 +3,18 @@
 
 use std::path::Path;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::*;
+use gpui_kit::*;
+use tern_backend::Backend;
 use tern_protocol::filesystem::BrowseResult;
-use tern_servers::folders;
+use tern_servers::{folders, project};
+use tern_ui::l10n::t;
+use tern_ui::look::{Lucide, Spinner};
 
-use super::*;
-
-pub(super) struct FolderBrowser {
+pub struct FolderBrowser {
     /// The workspace's backend. The browser opens while the workspace is
     /// being updated, so it cannot reach the backend through the workspace.
     backend: Backend,
@@ -60,7 +66,7 @@ impl FolderBrowser {
 
     /// Takes the server's answer for `folder`. An answer for a folder the
     /// user has since left is out of date.
-    pub(super) fn receive(
+    pub fn receive(
         &mut self,
         folder: String,
         result: Result<BrowseResult, String>,
@@ -127,7 +133,7 @@ impl Render for FolderBrowser {
                 Button::new("folder-up")
                     .ghost()
                     .small()
-                    .icon(IconName::ArrowUp)
+                    .icon(Lucide::ArrowUp)
                     .tooltip(t.folder_up)
                     .disabled(up.is_none())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -171,7 +177,7 @@ impl Render for FolderBrowser {
                                         div()
                                             .flex_none()
                                             .text_color(theme.muted_foreground)
-                                            .child(IconName::Folder),
+                                            .child(Lucide::Folder),
                                     )
                                     .child(div().min_w_0().truncate().child(entry.name.clone()))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -197,13 +203,12 @@ impl Render for FolderBrowser {
     }
 }
 
-/// Opens the dialog that lists the server's folders, starting at its home.
-pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let Some(backend) = workspace.backend().cloned() else {
-        return;
-    };
+/// Opens the dialog that lists the folders of the server `backend` reaches,
+/// starting at its home. The browser takes the server's answers through
+/// [`FolderBrowser::receive`].
+pub fn open(backend: Backend, window: &mut Window, cx: &mut App) -> WeakEntity<FolderBrowser> {
     let browser = cx.new(|cx| FolderBrowser::new(backend, window, cx));
-    workspace.folder_browser = browser.downgrade();
+    let weak = browser.downgrade();
     let focus = std::cell::Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         if focus.replace(false) {
@@ -237,4 +242,5 @@ pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
                     ),
             )
     });
+    weak
 }

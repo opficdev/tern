@@ -545,7 +545,9 @@ impl Workspace {
                     .when(!self.servers.is_empty(), |this| {
                         this.child(
                             look::icon_button("add-server", IconName::Plus, t.add_server).on_click(
-                                cx.listener(|this, _, window, cx| this.add_server(window, cx)),
+                                cx.listener(|this, _, window, cx| {
+                                    tern_servers_view::connect::add_server(this, window, cx)
+                                }),
                             ),
                         )
                         .children(active.map(|(key, name)| {
