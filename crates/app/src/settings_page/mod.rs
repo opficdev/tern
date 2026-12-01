@@ -7,8 +7,7 @@
 //! whichever one the user changes.
 
 mod search;
-
-use std::any::TypeId;
+mod shortcuts;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -69,7 +68,7 @@ enum Item {
     LocalAutoStart,
     LocalKeepRunning,
     T3Cli,
-    /// The shortcut at this index of [`shortcuts`].
+    /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
 }
 
@@ -129,7 +128,7 @@ impl Section {
         }
     }
 
-    fn items(self, shortcuts: usize) -> Vec<Item> {
+    fn items(self) -> Vec<Item> {
         match self {
             Section::Appearance => {
                 vec![
@@ -160,7 +159,9 @@ impl Section {
                 Item::T3Cli,
             ],
             Section::Ai => vec![Item::Suggestions],
-            Section::Shortcuts => (0..shortcuts).map(Item::Shortcut).collect(),
+            Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
+                .map(Item::Shortcut)
+                .collect(),
         }
     }
 }
@@ -291,67 +292,6 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
     }
 }
 
-/// A key binding tern makes, as the shortcuts section lists it.
-struct Shortcut {
-    label: &'static str,
-    keys: SharedString,
-}
-
-/// The shortcuts tern binds, in the order `main` binds them, read from the
-/// keymap so the list cannot drift from it. The nine that open a thread of
-/// the list show as one.
-fn shortcuts(t: &Strings, cx: &App) -> Vec<Shortcut> {
-    use crate::*;
-    let labels = [
-        (TypeId::of::<Quit>(), t.menu_quit),
-        (TypeId::of::<OpenSettings>(), t.settings_title),
-        (TypeId::of::<CloseSettings>(), t.back_to_app),
-        (TypeId::of::<NewThread>(), t.menu_new_thread),
-        (TypeId::of::<FindThread>(), t.menu_find_thread),
-        (TypeId::of::<PreviousThread>(), t.previous_thread),
-        (TypeId::of::<NextThread>(), t.next_thread),
-        (TypeId::of::<ToggleSidebar>(), t.toggle_sidebar),
-        (TypeId::of::<TogglePin>(), t.pin_or_unpin),
-        (TypeId::of::<ToggleSettle>(), t.settle_or_unsettle),
-        (TypeId::of::<JumpToThread1>(), t.jump_to_thread),
-        (TypeId::of::<SteerQueued>(), t.send_next_queued),
-        (TypeId::of::<UndoThreadAction>(), t.undo_thread_action),
-        (TypeId::of::<ToggleModelPicker>(), t.choose_model),
-        (TypeId::of::<ToggleModePicker>(), t.choose_permissions),
-    ];
-    let keymap = cx.key_bindings();
-    let keymap = keymap.borrow();
-    let keys = |binding: &KeyBinding| {
-        binding
-            .keystrokes()
-            .iter()
-            .map(|keystroke| keystroke.display(OperatingSystem::Mac).to_string())
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let last_jump = keymap
-        .bindings()
-        .find(|binding| binding.action().as_any().type_id() == TypeId::of::<JumpToThread9>())
-        .map(keys);
-    keymap
-        .bindings()
-        .filter_map(|binding| {
-            let action = binding.action().as_any().type_id();
-            let (_, label) = labels.iter().find(|(id, _)| *id == action)?;
-            let mut keys = keys(binding);
-            if action == TypeId::of::<JumpToThread1>()
-                && let Some(last) = &last_jump
-            {
-                keys = format!("{keys}–{last}");
-            }
-            Some(Shortcut {
-                label,
-                keys: keys.into(),
-            })
-        })
-        .collect()
-}
-
 /// What the page asks of the workspace.
 pub enum SettingsEvent {
     /// Back to the app.
@@ -416,7 +356,13 @@ pub struct SettingsPage {
     t3_checked: Option<Option<String>>,
     t3_check: T3Check,
     _t3_check_task: Option<Task<()>>,
-    _changes: [Subscription; 7],
+    /// The search over the keyboard shortcuts.
+    shortcut_search: Entity<InputState>,
+    /// The shortcut the user is changing.
+    recording: Option<shortcuts::Recording>,
+    /// Hears the keys pressed while a shortcut is recorded.
+    _recorder: Option<Subscription>,
+    _changes: [Subscription; 8],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -452,6 +398,9 @@ impl SettingsPage {
                 input.set_placeholder(t.docker_cli_automatic, window, cx)
             });
             this.check_t3(window, cx);
+            this.shortcut_search.update(cx, |search, cx| {
+                search.set_placeholder(t.shortcuts_search, window, cx)
+            });
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
@@ -494,6 +443,13 @@ impl SettingsPage {
                 prefs::set_t3_cli(Some(value), cx);
             }
         });
+        let shortcut_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t(cx).shortcuts_search));
+        let shortcut_typing = cx.subscribe(&shortcut_search, |_, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
         let mut page = Self {
             focus_handle: cx.focus_handle(),
             search,
@@ -507,6 +463,9 @@ impl SettingsPage {
             t3_checked: None,
             t3_check: T3Check::Checking,
             _t3_check_task: None,
+            shortcut_search,
+            recording: None,
+            _recorder: None,
             _changes: [
                 typing,
                 prefs,
@@ -515,6 +474,7 @@ impl SettingsPage {
                 checked,
                 docker_typing,
                 t3_typing,
+                shortcut_typing,
             ],
         };
         page.check_docker(window, cx);
@@ -681,9 +641,17 @@ impl SettingsPage {
         self.focus_handle.focus(window, cx);
     }
 
-    /// Esc leaves the search field first, then the page.
+    /// Esc puts away a shortcut being changed first, then leaves the search
+    /// field, then the page.
     fn escape(&mut self, _: &crate::CloseSettings, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.focus_handle(cx).is_focused(window) {
+        if self.is_recording() {
+            self.cancel_recording(cx);
+            return;
+        }
+        let searching = [&self.search, &self.shortcut_search]
+            .iter()
+            .any(|search| search.focus_handle(cx).is_focused(window));
+        if searching {
             self.focus_handle.focus(window, cx);
             return;
         }
@@ -746,6 +714,7 @@ impl SettingsPage {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.chosen = section;
+                                this.cancel_recording(cx);
                                 cx.notify();
                             }))
                             .child(Icon::new(section.icon()).size_4().flex_none())
@@ -812,7 +781,7 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    fn render_item(&self, item: Item, shortcuts: &[Shortcut], cx: &App) -> AnyElement {
+    fn render_item(&self, item: Item, cx: &App) -> AnyElement {
         let t = t(cx);
         let prefs = prefs::get(cx);
         let [label, help, _] = item_texts(item, t);
@@ -1001,25 +970,8 @@ impl SettingsPage {
                 .on_change(|on, _, cx| prefs::set_local_keep_running(*on, cx))
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
-            Item::Shortcut(index) => {
-                let Some(shortcut) = shortcuts.get(index) else {
-                    return div().into_any_element();
-                };
-                return row(
-                    shortcut.label,
-                    None,
-                    div()
-                        .px_1p5()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .text_xs()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .child(shortcut.keys.clone())
-                        .into_any_element(),
-                    cx,
-                );
-            }
+            // The section draws its shortcuts itself.
+            Item::Shortcut(_) => return div().into_any_element(),
         };
         row(label, Some(help), control, cx)
     }
@@ -1105,20 +1057,25 @@ impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = t(cx);
         let query = self.search.read(cx).value().to_string();
-        let shortcuts = shortcuts(t, cx);
+        let shortcuts = shortcuts::rows(cx);
         let searchable: Vec<Searchable<Section, Item>> = Section::ALL
             .into_iter()
             .map(|section| Searchable {
                 section,
                 texts: vec![section.title(t), section.help(t)],
                 items: section
-                    .items(shortcuts.len())
+                    .items()
                     .into_iter()
                     .map(|item| {
                         let texts = match item {
                             Item::Shortcut(index) => {
-                                let shortcut = &shortcuts[index];
-                                vec![shortcut.label, shortcut.keys.as_ref()]
+                                let row = &shortcuts[index];
+                                vec![
+                                    row.label.as_str(),
+                                    row.binding.command.id,
+                                    row.written.as_str(),
+                                    row.shown.as_str(),
+                                ]
                             }
                             _ => item_texts(item, t).to_vec(),
                         };
@@ -1130,7 +1087,6 @@ impl Render for SettingsPage {
         let found = search::find(&query, &searchable);
         let shown = search::shown(self.chosen, &found);
         let sections = self.render_sections(&found, shown, cx);
-        let theme = cx.theme();
 
         let (title, content) = match shown {
             Some(section) => {
@@ -1139,6 +1095,22 @@ impl Render for SettingsPage {
                     .find(|(found, _)| *found == section)
                     .map(|(_, items)| items.clone())
                     .unwrap_or_default();
+                let body: Vec<AnyElement> = if section == Section::Shortcuts {
+                    let found: Vec<usize> = items
+                        .iter()
+                        .filter_map(|item| match item {
+                            Item::Shortcut(index) => Some(*index),
+                            _ => None,
+                        })
+                        .collect();
+                    vec![self.render_shortcuts(&found, &shortcuts, cx)]
+                } else {
+                    items
+                        .into_iter()
+                        .map(|item| self.render_item(item, cx))
+                        .collect()
+                };
+                let theme = cx.theme();
                 (
                     Some(section.title(t)),
                     v_flex()
@@ -1161,27 +1133,24 @@ impl Render for SettingsPage {
                                         .child(section.help(t)),
                                 ),
                         )
-                        .children(
-                            items
-                                .into_iter()
-                                .map(|item| self.render_item(item, &shortcuts, cx)),
-                        )
+                        .children(body)
                         .into_any_element(),
                 )
             }
             None => (
                 None,
                 div()
+                    .text_color(cx.theme().muted_foreground)
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
                     .px_8()
                     .pt_6()
                     .text_sm()
-                    .text_color(theme.muted_foreground)
                     .child((t.no_settings_found)(query.trim()))
                     .into_any_element(),
             ),
         };
+        let theme = cx.theme();
 
         h_flex()
             .key_context(CONTEXT)

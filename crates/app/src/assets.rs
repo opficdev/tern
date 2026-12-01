@@ -38,6 +38,7 @@ gpui_kit::assets::icon_assets!(
         Pencil,
         Pin,
         Regex,
+        RotateCcw,
         Sparkles,
         Server,
         ServerOff,

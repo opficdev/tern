@@ -1,0 +1,570 @@
+//! The keyboard shortcuts tern binds: each command with its default, bound
+//! in GPUI with the user's changes from the settings over the defaults.
+//!
+//! Changing a shortcut rebinds tern's commands at once and sets the menus
+//! again, so the menu bar and the command palette show the shortcut that
+//! works now.
+
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use gpui_kit::*;
+use tern_client::keymap::{self, Command, Overrides};
+
+use crate::l10n::Strings;
+use crate::prefs;
+use crate::*;
+
+/// Where a command shows in the list of shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    General,
+    Threads,
+    Composer,
+    View,
+}
+
+impl Group {
+    pub fn title(self, t: &Strings) -> &'static str {
+        match self {
+            Group::General => t.shortcut_group_general,
+            Group::Threads => t.shortcut_group_threads,
+            Group::Composer => t.shortcut_group_composer,
+            Group::View => t.shortcut_group_view,
+        }
+    }
+}
+
+/// A command tern binds, with the action it runs and its name.
+pub struct Shortcut {
+    pub command: Command,
+    pub group: Group,
+    action: fn() -> Box<dyn Action>,
+    label: fn(&Strings) -> String,
+}
+
+impl Shortcut {
+    /// The command's name, without the ellipsis its menu item ends with.
+    pub fn label(&self, t: &Strings) -> String {
+        let mut label = (self.label)(t);
+        if let Some(bare) = label.strip_suffix('…') {
+            label.truncate(bare.len());
+        }
+        label
+    }
+}
+
+macro_rules! shortcut {
+    ($group:ident, $id:literal, $default:expr, $context:expr, $action:expr, |$t:ident| $label:expr) => {
+        Shortcut {
+            command: Command {
+                id: $id,
+                default: $default,
+                context: $context,
+            },
+            group: Group::$group,
+            action: || Box::new($action),
+            label: |$t| $label.into(),
+        }
+    };
+}
+
+/// Every command tern binds, in the order the settings list them, with the
+/// shortcut tern gives it. The ids are upstream's where it has the command.
+pub static SHORTCUTS: [Shortcut; 51] = [
+    shortcut!(General, "app.quit", Some("cmd-q"), None, Quit, |t| t
+        .menu_quit),
+    shortcut!(
+        General,
+        "settings.open",
+        Some("cmd-,"),
+        None,
+        OpenSettings,
+        |t| t.open_settings
+    ),
+    shortcut!(
+        General,
+        "settings.close",
+        Some("escape"),
+        Some(settings_page::CONTEXT),
+        CloseSettings,
+        |t| t.back_to_app
+    ),
+    shortcut!(General, "server.add", None, None, AddServer, |t| t
+        .menu_add_server),
+    shortcut!(
+        General,
+        "commandPalette.toggle",
+        Some("cmd-k"),
+        None,
+        ToggleCommandPalette,
+        |t| t.menu_command_palette
+    ),
+    shortcut!(
+        General,
+        "filePicker.toggle",
+        Some("cmd-p"),
+        None,
+        ToggleFilePicker,
+        |t| t.menu_go_to_file
+    ),
+    shortcut!(
+        General,
+        "filePicker.reveal",
+        Some("cmd-enter"),
+        Some(workspace::FILE_PICKER_CONTEXT),
+        RevealPickedFile,
+        |t| t.reveal_picked_file
+    ),
+    shortcut!(
+        General,
+        "notifications.toggle",
+        None,
+        None,
+        ToggleNotifications,
+        |t| t.notify_menu
+    ),
+    shortcut!(Threads, "chat.new", Some("cmd-n"), None, NewThread, |t| t
+        .menu_new_thread),
+    shortcut!(
+        Threads,
+        "thread.find",
+        Some("cmd-f"),
+        None,
+        FindThread,
+        |t| t.menu_find_thread
+    ),
+    shortcut!(
+        Threads,
+        "thread.previous",
+        Some("cmd-shift-["),
+        None,
+        PreviousThread,
+        |t| t.previous_thread
+    ),
+    shortcut!(
+        Threads,
+        "thread.next",
+        Some("cmd-shift-]"),
+        None,
+        NextThread,
+        |t| t.next_thread
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.1",
+        Some("cmd-1"),
+        None,
+        JumpToThread1,
+        |t| (t.jump_to_thread_n)(1)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.2",
+        Some("cmd-2"),
+        None,
+        JumpToThread2,
+        |t| (t.jump_to_thread_n)(2)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.3",
+        Some("cmd-3"),
+        None,
+        JumpToThread3,
+        |t| (t.jump_to_thread_n)(3)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.4",
+        Some("cmd-4"),
+        None,
+        JumpToThread4,
+        |t| (t.jump_to_thread_n)(4)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.5",
+        Some("cmd-5"),
+        None,
+        JumpToThread5,
+        |t| (t.jump_to_thread_n)(5)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.6",
+        Some("cmd-6"),
+        None,
+        JumpToThread6,
+        |t| (t.jump_to_thread_n)(6)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.7",
+        Some("cmd-7"),
+        None,
+        JumpToThread7,
+        |t| (t.jump_to_thread_n)(7)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.8",
+        Some("cmd-8"),
+        None,
+        JumpToThread8,
+        |t| (t.jump_to_thread_n)(8)
+    ),
+    shortcut!(
+        Threads,
+        "thread.jump.9",
+        Some("cmd-9"),
+        None,
+        JumpToThread9,
+        |t| (t.jump_to_thread_n)(9)
+    ),
+    shortcut!(
+        Threads,
+        "thread.pin",
+        Some("cmd-shift-p"),
+        None,
+        TogglePin,
+        |t| t.pin_or_unpin
+    ),
+    shortcut!(
+        Threads,
+        "thread.settle",
+        Some("cmd-shift-s"),
+        None,
+        ToggleSettle,
+        |t| t.settle_or_unsettle
+    ),
+    // Bound in the workspace's context: a binding with no context counts as
+    // the deepest, and a text field's own cmd-z, bound deeper, keeps undoing
+    // typing there.
+    shortcut!(
+        Threads,
+        "thread.undo",
+        Some("cmd-z"),
+        Some(workspace::CONTEXT),
+        UndoThreadAction,
+        |t| t.undo_thread_action
+    ),
+    shortcut!(
+        Threads,
+        "thread.regenerateTitle",
+        None,
+        None,
+        RegenerateTitle,
+        |t| t.regenerate_title
+    ),
+    shortcut!(
+        Threads,
+        "thread.steerQueuedMessage",
+        Some("cmd-shift-enter"),
+        None,
+        SteerQueued,
+        |t| t.send_next_queued
+    ),
+    shortcut!(
+        Threads,
+        "archive.close",
+        Some("escape"),
+        Some(workspace::ARCHIVE_CONTEXT),
+        CloseArchive,
+        |t| t.close_archive
+    ),
+    shortcut!(
+        Threads,
+        "pullRequest.copyNumber",
+        Some("cmd-shift-k"),
+        None,
+        CopyPullRequestNumber,
+        |t| t.copy_pull_request_number
+    ),
+    shortcut!(
+        Threads,
+        "pullRequest.checkout",
+        None,
+        None,
+        OpenPullRequestInNewThread,
+        |t| t.checkout_pull_request
+    ),
+    shortcut!(
+        Composer,
+        "modelPicker.toggle",
+        Some("cmd-shift-m"),
+        None,
+        ToggleModelPicker,
+        |t| t.choose_model
+    ),
+    shortcut!(
+        Composer,
+        "composer.mode",
+        Some("cmd-shift-a"),
+        None,
+        ToggleModePicker,
+        |t| t.choose_permissions
+    ),
+    shortcut!(
+        Composer,
+        "composer.workspace",
+        Some("cmd-shift-x"),
+        None,
+        ToggleWorkspacePicker,
+        |t| t.choose_workspace
+    ),
+    shortcut!(
+        Composer,
+        "composer.branch",
+        Some("cmd-shift-g"),
+        None,
+        ToggleBranchPicker,
+        |t| t.choose_branch
+    ),
+    shortcut!(
+        Composer,
+        "composer.previousWorktree",
+        Some("cmd-shift-l"),
+        None,
+        UsePreviousWorktree,
+        |t| t.use_previous_worktree
+    ),
+    shortcut!(
+        Composer,
+        "composer.suggestions",
+        None,
+        None,
+        ToggleSuggestions,
+        |t| t.suggest_next_prompt
+    ),
+    shortcut!(
+        View,
+        "sidebar.toggle",
+        Some("cmd-b"),
+        None,
+        ToggleSidebar,
+        |t| t.toggle_sidebar
+    ),
+    shortcut!(
+        View,
+        "diff.toggle",
+        Some("cmd-d"),
+        None,
+        ToggleChanges,
+        |t| t.toggle_changes
+    ),
+    shortcut!(
+        View,
+        "projectSearch.toggle",
+        Some("cmd-shift-f"),
+        None,
+        ToggleProjectSearch,
+        |t| t.menu_find_in_project
+    ),
+    shortcut!(
+        View,
+        "pullRequest.toggle",
+        None,
+        None,
+        TogglePullRequest,
+        |t| t.toggle_pull_request
+    ),
+    shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
+        .toggle_docker),
+    shortcut!(View, "statusBar.toggle", None, None, ToggleStatusBar, |t| t
+        .show_status_bar),
+    shortcut!(
+        View,
+        "appearance.system",
+        None,
+        None,
+        AppearanceSystem,
+        |t| format!("{}: {}", t.menu_appearance, t.appearance_system)
+    ),
+    shortcut!(
+        View,
+        "appearance.light",
+        None,
+        None,
+        AppearanceLight,
+        |t| format!("{}: {}", t.menu_appearance, t.appearance_light)
+    ),
+    shortcut!(
+        View,
+        "appearance.dark",
+        None,
+        None,
+        AppearanceDark,
+        |t| format!("{}: {}", t.menu_appearance, t.appearance_dark)
+    ),
+    shortcut!(
+        View,
+        "language.system",
+        None,
+        None,
+        LanguageSystem,
+        |t| format!("{}: {}", t.menu_language, t.language_system)
+    ),
+    // Each language goes by its own name, as in the menu.
+    shortcut!(
+        View,
+        "language.en",
+        None,
+        None,
+        LanguageEnglish,
+        |t| format!("{}: English", t.menu_language)
+    ),
+    shortcut!(
+        View,
+        "language.ko",
+        None,
+        None,
+        LanguageKorean,
+        |t| format!("{}: 한국어", t.menu_language)
+    ),
+    shortcut!(
+        View,
+        "openFiles.tern",
+        None,
+        None,
+        OpenFilesInTern,
+        |t| format!("{}: {}", t.menu_open_files, t.open_in_tern)
+    ),
+    shortcut!(
+        View,
+        "openFiles.defaultApp",
+        None,
+        None,
+        OpenFilesWithDefaultApp,
+        |t| format!("{}: {}", t.menu_open_files, t.open_with_their_app)
+    ),
+    shortcut!(
+        View,
+        "openFiles.finder",
+        None,
+        None,
+        OpenFilesInFinder,
+        |t| format!("{}: {}", t.menu_open_files, t.open_in_finder)
+    ),
+    shortcut!(
+        View,
+        "openFiles.browser",
+        None,
+        None,
+        OpenFilesInBrowser,
+        |t| format!("{}: {}", t.menu_open_files, t.open_in_browser)
+    ),
+];
+
+/// The commands of [`SHORTCUTS`], in its order.
+pub fn commands() -> &'static [Command] {
+    static COMMANDS: LazyLock<Vec<Command>> =
+        LazyLock::new(|| SHORTCUTS.iter().map(|shortcut| shortcut.command).collect());
+    &COMMANDS
+}
+
+/// The shortcut tern binds for the command `id`.
+pub fn find(id: &str) -> Option<&'static Shortcut> {
+    SHORTCUTS.iter().find(|shortcut| shortcut.command.id == id)
+}
+
+/// Binds tern's commands to their shortcuts as the settings say, in place
+/// of the ones bound before. Bindings tern does not make, such as a text
+/// field's, stay as they are.
+pub fn apply(cx: &mut App) {
+    let overrides = prefs::get(cx).keybindings;
+    let ours: Vec<&'static str> = SHORTCUTS
+        .iter()
+        .map(|shortcut| (shortcut.action)().name())
+        .collect();
+    let mut bindings: Vec<KeyBinding> = cx
+        .key_bindings()
+        .borrow()
+        .bindings()
+        .filter(|binding| !ours.contains(&binding.action().name()))
+        .cloned()
+        .collect();
+    for (shortcut, binding) in SHORTCUTS
+        .iter()
+        .zip(keymap::resolve(commands(), &overrides))
+    {
+        let Some(keys) = binding.keys else {
+            continue;
+        };
+        let context = shortcut
+            .command
+            .context
+            .and_then(|context| KeyBindingContextPredicate::parse(context).ok())
+            .map(Rc::new);
+        if let Ok(binding) = KeyBinding::load(
+            &keys.unparse(),
+            (shortcut.action)(),
+            context,
+            false,
+            None,
+            cx,
+        ) {
+            bindings.push(binding);
+        }
+    }
+    cx.clear_key_bindings();
+    cx.bind_keys(bindings);
+}
+
+/// Keeps the user's shortcuts for the next launch, binds them now, and shows
+/// them in the menus.
+pub fn set(overrides: Overrides, cx: &mut App) {
+    prefs::set_keybindings(overrides, cx);
+    apply(cx);
+    crate::set_menus(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use tern_client::Locale;
+    use tern_client::keymap::{self, Overrides};
+
+    // Not a glob: gpui's own `test` would stand in for the standard one.
+    use super::{SHORTCUTS, commands};
+
+    #[test]
+    fn every_default_reads_and_none_conflict() {
+        let bindings = keymap::resolve(commands(), &Overrides::default());
+        for binding in &bindings {
+            let command = binding.command;
+            assert_eq!(
+                command.default.is_some(),
+                binding.keys.is_some(),
+                "{} does not read",
+                command.id
+            );
+            if let Some(keys) = &binding.keys {
+                let taken = keymap::conflicts(&bindings, command.id, keys);
+                assert!(taken.is_empty(), "{} conflicts with {taken:?}", command.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_has_its_own_id_action_and_name() {
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            let id = shortcut.command.id;
+            assert!(
+                SHORTCUTS[..index]
+                    .iter()
+                    .all(|other| other.command.id != id),
+                "{id} is listed twice"
+            );
+            let action = (shortcut.action)().name();
+            assert!(
+                SHORTCUTS[..index]
+                    .iter()
+                    .all(|other| (other.action)().name() != action),
+                "{action} is listed twice"
+            );
+            for locale in [Locale::English, Locale::Korean] {
+                assert!(!shortcut.label(crate::l10n::strings(locale)).is_empty());
+            }
+        }
+    }
+}

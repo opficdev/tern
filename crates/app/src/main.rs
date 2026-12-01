@@ -12,6 +12,7 @@ mod device_video;
 mod docker;
 mod docker_panel;
 mod file_panel;
+mod keymap;
 mod l10n;
 mod local_server;
 mod look;
@@ -370,49 +371,8 @@ fn main() {
             // Heard wherever focus is. Deferred, because a shortcut runs while
             // its window is borrowed, and the settings open in that window.
             cx.on_action(|_: &OpenSettings, cx| cx.defer(open_settings));
-            cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-,", OpenSettings, None),
-                KeyBinding::new("escape", CloseSettings, Some(settings_page::CONTEXT)),
-                KeyBinding::new("escape", CloseArchive, Some(workspace::ARCHIVE_CONTEXT)),
-                KeyBinding::new("cmd-n", NewThread, None),
-                KeyBinding::new("cmd-f", FindThread, None),
-                KeyBinding::new("cmd-shift-[", PreviousThread, None),
-                KeyBinding::new("cmd-shift-]", NextThread, None),
-                KeyBinding::new("cmd-b", ToggleSidebar, None),
-                KeyBinding::new("cmd-d", ToggleChanges, None),
-                KeyBinding::new("cmd-shift-f", ToggleProjectSearch, None),
-                KeyBinding::new("cmd-shift-p", TogglePin, None),
-                KeyBinding::new("cmd-shift-s", ToggleSettle, None),
-                KeyBinding::new("cmd-1", JumpToThread1, None),
-                KeyBinding::new("cmd-2", JumpToThread2, None),
-                KeyBinding::new("cmd-3", JumpToThread3, None),
-                KeyBinding::new("cmd-4", JumpToThread4, None),
-                KeyBinding::new("cmd-5", JumpToThread5, None),
-                KeyBinding::new("cmd-6", JumpToThread6, None),
-                KeyBinding::new("cmd-7", JumpToThread7, None),
-                KeyBinding::new("cmd-8", JumpToThread8, None),
-                KeyBinding::new("cmd-9", JumpToThread9, None),
-                KeyBinding::new("cmd-shift-enter", SteerQueued, None),
-                // A binding with no context counts as the deepest, so this one
-                // names the workspace's, and a text field's own cmd-z, bound
-                // deeper, keeps undoing typing there.
-                KeyBinding::new("cmd-z", UndoThreadAction, Some(workspace::CONTEXT)),
-                KeyBinding::new("cmd-shift-m", ToggleModelPicker, None),
-                KeyBinding::new("cmd-shift-a", ToggleModePicker, None),
-                KeyBinding::new("cmd-shift-x", ToggleWorkspacePicker, None),
-                KeyBinding::new("cmd-shift-g", ToggleBranchPicker, None),
-                KeyBinding::new("cmd-shift-l", UsePreviousWorktree, None),
-                KeyBinding::new("cmd-shift-k", CopyPullRequestNumber, None),
-                KeyBinding::new("cmd-k", ToggleCommandPalette, None),
-                KeyBinding::new("cmd-p", ToggleFilePicker, None),
-                KeyBinding::new(
-                    "cmd-enter",
-                    RevealPickedFile,
-                    Some(workspace::FILE_PICKER_CONTEXT),
-                ),
-            ]);
             cx.set_global(prefs::load());
+            keymap::apply(cx);
             cx.set_global(mutes::load());
             cx.set_global(l10n::SystemLocale(l10n::system_locale()));
             let choose = |choice: OpenWith| {

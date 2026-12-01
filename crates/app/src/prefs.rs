@@ -11,6 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
 use tern_client::file_links::OpenWith;
+use tern_client::keymap::Overrides;
 use tern_client::panel::{ToolLayout, ToolTab};
 use tern_client::sidebar::{SidebarSettings, width};
 use tern_client::usage_limits::ProviderChoices;
@@ -68,6 +69,8 @@ pub struct Prefs {
     /// The origins of servers on this Mac the user removed from tern, which
     /// tern does not pair with again on its own.
     pub dismissed_local: BTreeSet<String>,
+    /// The keyboard shortcuts the user changed from tern's defaults.
+    pub keybindings: Overrides,
 }
 
 impl Default for Prefs {
@@ -96,6 +99,7 @@ impl Default for Prefs {
             local_port: None,
             t3_cli: None,
             dismissed_local: BTreeSet::new(),
+            keybindings: Overrides::default(),
         }
     }
 }
@@ -375,6 +379,7 @@ fn parse(text: &str) -> Prefs {
         dismissed_local: strings(value.get("localServersDismissed"))
             .map(str::to_owned)
             .collect(),
+        keybindings: Overrides::read(value.get("keybindings"), crate::keymap::commands()),
     }
 }
 
@@ -457,6 +462,12 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         Some(path) => object.insert("xcodePath".to_owned(), json!(path)),
         None => object.remove("xcodePath"),
     };
+    // Left out while every shortcut is tern's default.
+    if prefs.keybindings.is_empty() {
+        object.remove("keybindings");
+    } else {
+        object.insert("keybindings".to_owned(), prefs.keybindings.write());
+    }
     // Left out until the user answers, so tern asks.
     match prefs.local_auto_start {
         Some(on) => object.insert("localServerAutoStart".to_owned(), json!(on)),
@@ -648,6 +659,11 @@ pub fn set_local_dismissed(origin: &str, dismissed: bool, cx: &mut App) {
     }
 }
 
+/// Keeps the keyboard shortcuts the user changed for the next launch.
+pub fn set_keybindings(overrides: Overrides, cx: &mut App) {
+    update(cx, |prefs| prefs.keybindings = overrides);
+}
+
 fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     let mut prefs = get(cx);
     change(&mut prefs);
@@ -748,6 +764,10 @@ mod tests {
             local_port: Some(59527),
             t3_cli: Some("/opt/t3/bin/t3".into()),
             dismissed_local: ["ws://127.0.0.1:3773".to_owned()].into(),
+            keybindings: Overrides::read(
+                Some(&json!({"sidebar.toggle": "cmd-shift-b", "chat.new": null})),
+                crate::keymap::commands(),
+            ),
             ..Prefs::default()
         };
         let text = merged(Some(r#"{"future": [1], "chatWidth": "wide"}"#), &prefs);
@@ -765,6 +785,14 @@ mod tests {
         let text = merged(Some(&text), &automatic);
         assert!(!text.contains("xcodePath"));
         assert_eq!(parse(&text), automatic);
+        // Going back to every default shortcut leaves none behind.
+        let defaults = Prefs {
+            keybindings: Overrides::default(),
+            ..automatic
+        };
+        let text = merged(Some(&text), &defaults);
+        assert!(!text.contains("keybindings"));
+        assert_eq!(parse(&text), defaults);
     }
 
     #[test]
