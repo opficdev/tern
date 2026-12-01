@@ -71,7 +71,7 @@ fn same_folder(a: &str, b: &str) -> bool {
 }
 
 fn continue_in(thread: &ThreadShell, project: &ProjectId, environment: &str) -> LaunchThread {
-    let label = label(&thread.title);
+    let label = context_label(&thread.title, "thread");
     let context_id = format!("thread_{}", thread.id.as_str());
     let text = format!(
         "Continue the work of [{label}](t3-context://v1/thread/{context_id}) here, in this project's folder."
@@ -107,10 +107,11 @@ fn continue_in(thread: &ThreadShell, project: &ProjectId, environment: &str) -> 
 }
 
 /// A title as a context link's label: on one line, without the brackets
-/// that would end the link, and not too long.
+/// that would end the link, and not too long. An empty one is `kind`, such
+/// as `thread`.
 ///
 /// Ported from `sanitizeComposerContextLabel`.
-fn label(title: &str) -> String {
+pub(crate) fn context_label(title: &str, kind: &str) -> String {
     let flat: String = title
         .chars()
         .map(|c| {
@@ -128,11 +129,7 @@ fn label(title: &str) -> String {
         .chars()
         .take(LABEL_MAX_CHARS)
         .collect();
-    if label.is_empty() {
-        "thread".into()
-    } else {
-        label
-    }
+    if label.is_empty() { kind.into() } else { label }
 }
 
 /// A message's text as people read it: each context link, such as an
