@@ -882,15 +882,22 @@ pub(super) fn render_row(
                         .content(
                             MessageContent::new().bubble(
                                 Bubble::new().with_variant(BubbleVariant::Ghost).child(
-                                    markdown(id.clone(), text.clone(), cx)
-                                        .on_link_click(|href, event, _, cx| {
-                                            if menus::is_right_click(event) {
-                                                menus::note_link(href, cx)
-                                            } else {
-                                                crate::workspace::open_link(href, cx)
-                                            }
-                                        })
-                                        .stream_fade(*streaming),
+                                    // The answer's text sits a step under the
+                                    // foreground, as upstream's.
+                                    markdown(
+                                        id.clone(),
+                                        text.clone(),
+                                        cx.theme().foreground.opacity(0.9),
+                                        cx,
+                                    )
+                                    .on_link_click(|href, event, _, cx| {
+                                        if menus::is_right_click(event) {
+                                            menus::note_link(href, cx)
+                                        } else {
+                                            crate::workspace::open_link(href, cx)
+                                        }
+                                    })
+                                    .motion(stream_fade(*streaming)),
                                 ),
                             ),
                         )
@@ -948,7 +955,7 @@ pub(super) fn render_row(
                         .child(Icon::new(Lucide::ListTodo).size_3p5())
                         .child(t(cx).plan),
                 )
-                .child(markdown(id.clone(), text.clone(), cx))
+                .child(markdown(id.clone(), text.clone(), theme.foreground, cx))
                 .into_any_element()
         }
         Row::Changes {
@@ -1594,39 +1601,73 @@ pub(super) const MESSAGE_GROUP: &str = "message";
 /// Markdown as the conversation shows it, as upstream's `.chat-markdown`
 /// (`index.css`): selectable, code blocks drawn by [`code_block`], tables
 /// with only a rule between rows under a semibold header, and inline code on
-/// the text color at 10%.
-pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextView {
+/// the text color at 10%. The body text is `foreground`.
+///
+/// It is Base's text view with the style written out whole, as Component's
+/// theme gives it: Component's text view keeps the theme's foreground once
+/// it is given a style of its own, whatever the color around it.
+pub(super) fn markdown(
+    id: SharedString,
+    text: SharedString,
+    foreground: Hsla,
+    cx: &App,
+) -> base::text::TextView {
     let theme = cx.theme();
-    let style = gpui_kit::component::text::TextViewStyle::default()
-        .table(
+    let radius = theme.semantic_tokens().radius.md;
+    let style = base::text::TextViewStyle::default()
+        .with_foreground(foreground)
+        .with_muted_foreground(theme.muted_foreground)
+        .with_link(theme.link)
+        .with_selection(theme.selection)
+        .with_code_background(theme.muted)
+        .with_border(theme.border)
+        .with_paragraph_gap(gpui_kit::component::text::TextViewStyle::default().paragraph_gap)
+        .with_code_block(StyleRefinement::default().rounded(radius))
+        .with_table(
             StyleRefinement::default()
+                .rounded(radius)
                 .border_0()
                 .bg(transparent_black()),
         )
-        .table_head(
+        .with_table_head(
             StyleRefinement::default()
                 .bg(transparent_black())
                 .text_color(theme.foreground)
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .table_cell(
+        .with_table_cell(
             StyleRefinement::default()
                 .pl_0()
                 .pr_3()
                 .border_color(transparent_black()),
         )
-        .inline_code(HighlightStyle {
+        .with_table_row_hover(theme.table_hover)
+        .with_inline_code(HighlightStyle {
             background_color: Some(theme.foreground.opacity(0.1)),
             ..HighlightStyle::default()
-        });
+        })
+        .with_dark(theme.is_dark());
     let message = id.clone();
-    TextView::markdown(id, text)
+    base::text::TextView::markdown(id, text)
         .selectable(true)
         .style(style)
         .markdown_block_parser(code_block::parse)
         .markdown_block_renderer(code_block::NAME, move |node, window, cx| {
             code_block::render(&message, node, window, cx)
         })
+}
+
+/// How the answer's text fades in as it streams, as Component's
+/// `stream_fade`.
+fn stream_fade(streaming: bool) -> base::text::TextViewMotion {
+    let motion = base::text::TextViewMotion::default();
+    if !streaming {
+        return motion;
+    }
+    motion
+        .with_stream_fade(std::time::Duration::from_millis(280))
+        .with_stream_fade_stagger(std::time::Duration::from_millis(10))
+        .with_stream_fade_easing(base::Easing::EaseOut)
 }
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
