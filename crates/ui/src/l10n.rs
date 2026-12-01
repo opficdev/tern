@@ -2915,6 +2915,7 @@ pub struct AccountStrings {
     pub switched_while_running: fn(&str) -> String,
     pub went_back: fn(&str) -> String,
     pub all_limited: fn(Option<&str>) -> String,
+    pub limit_reset: fn(bool) -> String,
     pub error_signed_out: &'static str,
     pub error_sealed: &'static str,
     pub error_broken: &'static str,
@@ -2980,9 +2981,16 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
         )
     },
     went_back: |name| format!("Went back to {name}, whose limit reset."),
-    all_limited: |resets| match resets {
-        Some(resets) => format!("Every Claude account is at its limit. The soonest {resets}."),
-        None => "Every Claude account is at its limit.".to_owned(),
+    all_limited: |when| match when {
+        Some(when) => format!("Every Claude account is at its limit. tern carries on {when}."),
+        None => "Every Claude account is at its limit. tern carries on once one resets.".to_owned(),
+    },
+    limit_reset: |resuming| {
+        if resuming {
+            "Claude's limit reset. The stopped turns carry on.".to_owned()
+        } else {
+            "Claude's limit reset.".to_owned()
+        }
     },
     error_signed_out: "The Claude Code CLI is not signed in.",
     error_sealed: "Claude Code keeps this sign-in sealed. Sign in again with `claude auth login`.",
@@ -3049,11 +3057,16 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
         )
     },
     went_back: |name| format!("{name} 계정의 한도가 풀려서 다시 이 계정으로 바꿨어요."),
-    all_limited: |resets| match resets {
-        Some(resets) => {
-            format!("모든 Claude 계정이 한도에 도달했어요. 가장 빠른 계정은 {resets}돼요.")
+    all_limited: |when| match when {
+        Some(when) => format!("모든 Claude 계정이 한도에 도달했어요. {when}에 이어서 해요."),
+        None => "모든 Claude 계정이 한도에 도달했어요. 한도가 풀리면 이어서 해요.".to_owned(),
+    },
+    limit_reset: |resuming| {
+        if resuming {
+            "Claude 한도가 풀려서 멈춘 실행을 이어서 해요.".to_owned()
+        } else {
+            "Claude 한도가 풀렸어요.".to_owned()
         }
-        None => "모든 Claude 계정이 한도에 도달했어요.".to_owned(),
     },
     error_signed_out: "Claude Code CLI에 로그인되어 있지 않아요.",
     error_sealed: "Claude Code가 이 로그인 정보를 암호화해 두었어요. `claude auth login`으로 다시 로그인하세요.",
