@@ -214,7 +214,7 @@ impl TerminalView {
             SessionStatus::Error => Status::Failed(
                 snapshot
                     .error
-                    .unwrap_or_else(|| tern_ui::l10n::t(cx).terminal_failed.to_owned())
+                    .unwrap_or_else(|| crate::text::t(cx).terminal_failed.to_owned())
                     .into(),
             ),
             SessionStatus::Exited => {
@@ -706,7 +706,7 @@ impl Render for TerminalView {
                     .bg(theme.background)
                     .child(look::empty_state(
                         Lucide::SquareTerminal,
-                        tern_ui::l10n::t(cx).terminal_failed,
+                        crate::text::t(cx).terminal_failed,
                         Some(message),
                         cx,
                     ))

@@ -102,8 +102,16 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             t.menu_view,
             Box::new(ToggleDevices),
         ),
-        command(t.toggle_terminal, t.menu_view, Box::new(ToggleTerminal)),
-        command(t.new_terminal, t.terminal, Box::new(NewTerminal)),
+        command(
+            tern_terminal_view::text::t(cx).toggle_terminal,
+            t.menu_view,
+            Box::new(ToggleTerminal),
+        ),
+        command(
+            tern_terminal_view::text::t(cx).new_terminal,
+            tern_terminal_view::text::t(cx).terminal,
+            Box::new(NewTerminal),
+        ),
         PaletteCommand {
             checked: prefs.status_bar,
             ..command(t.show_status_bar, t.menu_view, Box::new(ToggleStatusBar))

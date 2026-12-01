@@ -243,7 +243,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(git_text(cx).source_control, ToggleSourceControl),
             MenuItem::action(t.docker, ToggleDocker),
             MenuItem::action(tern_devices_view::text::t(cx).devices.menu, ToggleDevices),
-            MenuItem::action(t.terminal, ToggleTerminal),
+            MenuItem::action(tern_terminal_view::text::t(cx).terminal, ToggleTerminal),
             MenuItem::Action {
                 name: t.show_status_bar.into(),
                 action: Box::new(ToggleStatusBar),

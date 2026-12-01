@@ -7304,6 +7304,7 @@ dependencies = [
  "tern-backend",
  "tern-protocol",
  "tern-terminal",
+ "tern-text",
  "tern-ui",
 ]
 

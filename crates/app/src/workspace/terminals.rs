@@ -279,7 +279,7 @@ impl Workspace {
         let sessions = &self.servers.active()?.terminals.sessions;
         let tabs = sessions.tabs(&thread).to_vec();
         let active = sessions.active(&thread).map(str::to_owned);
-        let t = t(cx);
+        let t = tern_terminal_view::text::t(cx);
         let selected = tabs
             .iter()
             .position(|tab| Some(&tab.id) == active.as_ref())

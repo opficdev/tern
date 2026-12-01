@@ -435,6 +435,6 @@ fn group_heading(group: Group, t: &Strings, cx: &App) -> AnyElement {
         .text_size(px(11.))
         .font_medium()
         .text_color(cx.theme().muted_foreground)
-        .child(group.title(t))
+        .child(group.title(t, tern_ui::text::locale(cx)))
         .into_any_element()
 }

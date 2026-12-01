@@ -4,6 +4,7 @@
 
 pub mod drawer;
 pub mod terminal_view;
+pub mod text;
 
 pub use terminal_view::{CONTEXT, TerminalEvent, TerminalView};
 

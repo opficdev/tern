@@ -1,0 +1,55 @@
+//! The terminal views' text, in English and Korean. `docs/l10n.md` governs
+//! how it reads.
+
+use gpui_kit::App;
+use tern_text::Locale;
+
+/// The terminal views' text in the language the window shows.
+pub fn t(cx: &App) -> &'static Text {
+    tern_ui::text::pick(cx, &EN, &KO)
+}
+
+/// The terminal views' text in `locale`.
+pub fn text(locale: Locale) -> &'static Text {
+    tern_text::pick(locale, &EN, &KO)
+}
+
+/// The terminal drawer under the conversation, its commands and its screen.
+pub struct Text {
+    pub terminal: &'static str,
+    pub toggle_terminal: &'static str,
+    pub hide_terminal: &'static str,
+    pub new_terminal: &'static str,
+    pub close_terminal: &'static str,
+    pub next_terminal: &'static str,
+    pub previous_terminal: &'static str,
+    pub terminal_n: fn(u32) -> String,
+    pub terminal_failed: &'static str,
+    pub shortcut_group_terminal: &'static str,
+}
+
+static EN: Text = Text {
+    terminal: "Terminal",
+    toggle_terminal: "Toggle Terminal",
+    hide_terminal: "Hide Terminal",
+    new_terminal: "New Terminal",
+    close_terminal: "Close Terminal",
+    next_terminal: "Next Terminal",
+    previous_terminal: "Previous Terminal",
+    terminal_n: |n| format!("Terminal {n}"),
+    terminal_failed: "The terminal could not start",
+    shortcut_group_terminal: "Terminal",
+};
+
+static KO: Text = Text {
+    terminal: "터미널",
+    toggle_terminal: "터미널 보기/숨기기",
+    hide_terminal: "터미널 숨기기",
+    new_terminal: "새 터미널",
+    close_terminal: "터미널 닫기",
+    next_terminal: "다음 터미널",
+    previous_terminal: "이전 터미널",
+    terminal_n: |n| format!("터미널 {n}"),
+    terminal_failed: "터미널을 시작하지 못했어요",
+    shortcut_group_terminal: "터미널",
+};

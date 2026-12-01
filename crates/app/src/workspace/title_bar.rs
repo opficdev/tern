@@ -259,7 +259,11 @@ impl Workspace {
                     .icon(Lucide::SquareTerminal)
                     .selected(terminal_open)
                     .disabled(self.draft.is_some() || self.thread_folder().is_none())
-                    .tooltip_with_action(t.terminal, &ToggleTerminal, None)
+                    .tooltip_with_action(
+                        tern_terminal_view::text::t(cx).terminal,
+                        &ToggleTerminal,
+                        None,
+                    )
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
             )
             .child(

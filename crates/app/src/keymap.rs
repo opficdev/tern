@@ -30,13 +30,13 @@ pub enum Group {
 }
 
 impl Group {
-    pub fn title(self, t: &Strings) -> &'static str {
+    pub fn title(self, t: &Strings, locale: Locale) -> &'static str {
         match self {
             Group::General => t.shortcut_group_general,
             Group::Threads => t.shortcut_group_threads,
             Group::Composer => t.shortcut_group_composer,
             Group::View => t.shortcut_group_view,
-            Group::Terminal => t.shortcut_group_terminal,
+            Group::Terminal => tern_terminal_view::text::text(locale).shortcut_group_terminal,
         }
     }
 }
@@ -422,7 +422,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-j"),
         None,
         ToggleTerminal,
-        |t| t.toggle_terminal
+        |locale l| tern_terminal_view::text::text(l).toggle_terminal
     ),
     shortcut!(View, "statusBar.toggle", None, None, ToggleStatusBar, |t| t
         .show_status_bar),
@@ -515,7 +515,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-t"),
         Some(tern_terminal_view::CONTEXT),
         NewTerminal,
-        |t| t.new_terminal
+        |locale l| tern_terminal_view::text::text(l).new_terminal
     ),
     shortcut!(
         Terminal,
@@ -523,7 +523,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-w"),
         Some(tern_terminal_view::CONTEXT),
         CloseTerminal,
-        |t| t.close_terminal
+        |locale l| tern_terminal_view::text::text(l).close_terminal
     ),
     shortcut!(
         Terminal,
@@ -531,7 +531,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("ctrl-tab"),
         Some(tern_terminal_view::CONTEXT),
         NextTerminal,
-        |t| t.next_terminal
+        |locale l| tern_terminal_view::text::text(l).next_terminal
     ),
     shortcut!(
         Terminal,
@@ -539,7 +539,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("ctrl-shift-tab"),
         Some(tern_terminal_view::CONTEXT),
         PreviousTerminal,
-        |t| t.previous_terminal
+        |locale l| tern_terminal_view::text::text(l).previous_terminal
     ),
 ];
 
