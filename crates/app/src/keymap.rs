@@ -71,7 +71,7 @@ macro_rules! shortcut {
 
 /// Every command tern binds, in the order the settings list them, with the
 /// shortcut tern gives it. The ids are upstream's where it has the command.
-pub static SHORTCUTS: [Shortcut; 51] = [
+pub static SHORTCUTS: [Shortcut; 53] = [
     shortcut!(General, "app.quit", Some("cmd-q"), None, Quit, |t| t
         .menu_quit),
     shortcut!(
@@ -281,6 +281,8 @@ pub static SHORTCUTS: [Shortcut; 51] = [
         CopyPullRequestNumber,
         |t| t.copy_pull_request_number
     ),
+    shortcut!(Threads, "git.stash", None, None, StashChanges, |t| t
+        .stash_changes_ellipsis),
     shortcut!(
         Threads,
         "pullRequest.checkout",
@@ -368,6 +370,14 @@ pub static SHORTCUTS: [Shortcut; 51] = [
         None,
         TogglePullRequest,
         |t| t.toggle_pull_request
+    ),
+    shortcut!(
+        View,
+        "sourceControl.toggle",
+        None,
+        None,
+        ToggleSourceControl,
+        |t| t.toggle_source_control
     ),
     shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
         .toggle_docker),

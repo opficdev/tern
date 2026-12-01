@@ -54,10 +54,10 @@ use crate::{
     AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
     JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
     NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread, RegenerateTitle,
-    SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette, ToggleDocker,
-    ToggleFilePicker, ToggleModePicker, ToggleModelPicker, TogglePin, ToggleProjectSearch,
-    TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSourceControl, ToggleSuggestions,
-    ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
+    StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette,
+    ToggleDocker, ToggleFilePicker, ToggleModePicker, ToggleModelPicker, TogglePin,
+    ToggleProjectSearch, TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSourceControl,
+    ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
 };
 use crate::{notifications, prefs, saved};
 
@@ -1005,6 +1005,7 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &ToggleSourceControl, _, cx| this.toggle_source_control(cx)),
             )
+            .on_action(cx.listener(|this, _: &StashChanges, window, cx| this.ask_stash(window, cx)))
             .on_action(cx.listener(|this, _: &CopyPullRequestNumber, _, cx| {
                 this.copy_pull_request_number(cx)
             }))

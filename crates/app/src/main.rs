@@ -79,6 +79,8 @@ gpui_kit::actions!(
         ToggleDocker,
         /// Shows the stashes of the thread's folder beside it, or hides them.
         ToggleSourceControl,
+        /// Asks for a message, then stashes the thread's working changes.
+        StashChanges,
         /// Copies the number of the thread's pull request.
         CopyPullRequestNumber,
         /// Checks a pull request out and opens a new thread on it.

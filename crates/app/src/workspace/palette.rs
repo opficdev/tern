@@ -192,6 +192,15 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             command(t.regenerate_title, t.menu_thread, Box::new(RegenerateTitle)),
             command(t.send_next_queued, t.menu_thread, Box::new(SteerQueued)),
         ]);
+        // Stashing runs the local git, so it is offered only for a server
+        // on this Mac.
+        if workspace.offers_stashes() {
+            commands.push(command(
+                t.stash_changes_ellipsis,
+                t.menu_thread,
+                Box::new(StashChanges),
+            ));
+        }
     }
     if thread || draft {
         commands.extend([
