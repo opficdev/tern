@@ -230,6 +230,10 @@ impl Workspace {
         event: AttachEvent,
         cx: &mut Context<Self>,
     ) {
+        if let Some(view) = self.claude_add_terminal(from, &thread, &terminal) {
+            view.update(cx, |view, cx| view.receive(event, cx));
+            return;
+        }
         let Some(server) = self.servers.get(from) else {
             return;
         };

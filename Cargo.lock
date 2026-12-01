@@ -7106,6 +7106,7 @@ dependencies = [
  "tern-docker",
  "tern-git",
  "tern-protocol",
+ "tern-providers",
  "tern-terminal",
  "tern-text",
  "tern-ui",

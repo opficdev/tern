@@ -128,6 +128,11 @@ pub struct TerminalView {
     selecting: bool,
     /// Wheel movement short of a whole line, kept for the next turn.
     scroll_rest: f32,
+    /// The provider instance whose environment the shell starts with.
+    provider_instance: Option<String>,
+    /// A command typed once the shell first shows, as upstream's sign-in
+    /// terminal types the login command.
+    typed_on_start: Option<String>,
 }
 
 impl TerminalView {
@@ -154,7 +159,17 @@ impl TerminalView {
             marked: None,
             selecting: false,
             scroll_rest: 0.,
+            provider_instance: None,
+            typed_on_start: None,
         }
+    }
+
+    /// Starts the shell with `instance`'s environment, and types `command`
+    /// into it once it shows.
+    pub fn run_for_provider(mut self, instance: String, command: String) -> Self {
+        self.provider_instance = Some(instance);
+        self.typed_on_start = Some(command);
+        self
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -166,6 +181,9 @@ impl TerminalView {
         match event {
             AttachEvent::Snapshot { snapshot } | AttachEvent::Restarted { snapshot } => {
                 self.start_over(snapshot, cx);
+                if let Some(command) = self.typed_on_start.take() {
+                    self.write(&command, cx);
+                }
             }
             AttachEvent::Output { data } => {
                 self.emulator.feed(&data);
@@ -258,7 +276,7 @@ impl TerminalView {
                 rows: Some(size.rows),
                 resume: None,
                 max_history_bytes: None,
-                provider_instance_id: None,
+                provider_instance_id: self.provider_instance.clone(),
             });
             return;
         }

@@ -104,8 +104,9 @@ use menus::FileAction;
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 pub use accounts::{
-    AccountsShown, accounts_shown, remove_claude_account, rename_claude_account,
-    switch_claude_account, switch_control,
+    AccountsShown, AddShown, ClaudeAddShown, accounts_shown, add_claude_account,
+    cancel_adding_claude, claude_add_shown, finish_adding_claude, remove_claude_account,
+    rename_claude_account, switch_claude_account, switch_control,
 };
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use local::finish_local_server;

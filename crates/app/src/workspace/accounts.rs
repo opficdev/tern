@@ -3,12 +3,22 @@
 //! to switch to and when is decided in `tern_core::claude_accounts`.
 
 use tern_core::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer, Pick};
+use tern_core::provider_settings::{self, Service};
 use tern_protocol::ids::RunId;
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
+use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
 
 use super::*;
 use crate::claude_accounts::{self as store, AccountError, Cli};
+use crate::terminal_view::{TerminalEvent, TerminalView};
+
+/// How long tern waits after the CLI names the new account before keeping
+/// it, so the CLI has written its credential as well as `.claude.json`.
+const KEEP_ADDED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long tern waits after ending the sign-in before reading which
+/// account the CLI is on, so a sign-in that was finishing has finished.
+const SETTLE_AFTER_CANCEL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The driver of Claude Code providers.
 pub(super) const CLAUDE: &str = "claudeAgent";
@@ -32,6 +42,41 @@ pub(super) struct ClaudeAccounts {
     /// The soonest reset tern last said, so it says it once.
     told_all_limited: Option<Option<Timestamp>>,
     _resume: Option<Task<()>>,
+    /// Adding an account from the app, while it lasts.
+    adding: Option<Adding>,
+    /// Keeping the account a sign-in added, which outlives the adding.
+    _keep_added: Option<Task<()>>,
+}
+
+/// Adding a Claude account from the app: the decisions, and the terminal
+/// on the server that runs `claude auth login`.
+struct Adding {
+    flow: AddClaude,
+    terminal: Option<AddTerminal>,
+}
+
+struct AddTerminal {
+    server: ServerKey,
+    id: String,
+    view: Entity<TerminalView>,
+    _events: Subscription,
+}
+
+/// Adding a Claude account, where Claude Code's card reads it.
+#[derive(Clone, Default)]
+pub struct ClaudeAddShown(pub Option<AddShown>);
+
+impl Global for ClaudeAddShown {}
+
+#[derive(Clone)]
+pub struct AddShown {
+    pub phase: Phase,
+    pub terminal: Option<Entity<TerminalView>>,
+    /// The name of the account signed in before.
+    pub previous: Option<String>,
+    /// The name of the account added, once tern keeps it.
+    pub added: Option<String>,
+    pub can_go_back: bool,
 }
 
 /// The accounts, where the settings, the status bar and the thread read
@@ -133,6 +178,30 @@ impl Workspace {
             .map(|server| server.limited_runs.runs().cloned().collect())
             .unwrap_or_default();
         let claude = &self.claude;
+        let name = |id: &str| {
+            claude
+                .list
+                .as_ref()
+                .and_then(|list| list.get(id))
+                .map(|account| account.name().to_owned())
+        };
+        let adding = claude.adding.as_ref().map(|adding| {
+            let phase = adding.flow.phase().clone();
+            AddShown {
+                added: match &phase {
+                    Phase::Finished { added } => name(added),
+                    _ => None,
+                },
+                previous: adding.flow.previous().and_then(name),
+                can_go_back: adding.flow.can_go_back(),
+                terminal: adding
+                    .terminal
+                    .as_ref()
+                    .map(|terminal| terminal.view.clone()),
+                phase,
+            }
+        });
+        cx.set_global(ClaudeAddShown(adding));
         cx.set_global(AccountsShown {
             accounts: claude
                 .list
@@ -164,6 +233,7 @@ impl Workspace {
             self.record_shown_limits(cx);
             self.show_accounts(cx);
         }
+        self.claude_add_signed_in(cx);
         self.keep_claude_sign_in(cx);
     }
 
@@ -173,7 +243,9 @@ impl Workspace {
     /// ([`Accounts::should_keep`]).
     fn keep_claude_sign_in(&mut self, cx: &mut Context<Self>) {
         let claude = &mut self.claude;
-        if claude.busy || !claude.watched {
+        // Adding an account keeps both accounts itself, once the CLI has
+        // written the new one whole.
+        if claude.busy || !claude.watched || claude.adding.is_some() {
             return;
         }
         let Some(list) = claude.list.as_mut() else {
@@ -251,6 +323,221 @@ impl Workspace {
             },
             cx,
         );
+    }
+
+    /// Adds a Claude account from the app: keeps the account signed in
+    /// now, then runs `claude auth login` in a terminal on the server.
+    fn add_claude_in_app(&mut self, cx: &mut Context<Self>) {
+        let claude = &mut self.claude;
+        if claude.adding.is_some() || claude.busy || claude.list.is_none() {
+            return;
+        }
+        let flow = AddClaude::start(claude.signed_in.as_deref());
+        let keeping = *flow.phase() == Phase::Keeping;
+        claude.adding = Some(Adding {
+            flow,
+            terminal: None,
+        });
+        if !keeping {
+            self.open_add_terminal(cx);
+            return;
+        }
+        self.account_step(
+            |cli, list| {
+                Ok(match store::add_current(cli, list) {
+                    Ok(identity) => (Kept::Kept(identity.id), None),
+                    Err(AccountError::SignedOut) => (Kept::SignedOut, None),
+                    Err(error) => (Kept::Failed, Some(error)),
+                })
+            },
+            |this, (kept, error), cx| {
+                this.claude.error = error;
+                let go = this
+                    .claude
+                    .adding
+                    .as_mut()
+                    .is_some_and(|adding| adding.flow.kept(kept));
+                if go {
+                    this.open_add_terminal(cx);
+                } else {
+                    this.claude.adding = None;
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Opens the terminal that signs the CLI in, on the active server, with
+    /// Claude Code's environment and the binary the user set.
+    fn open_add_terminal(&mut self, cx: &mut Context<Self>) {
+        let opened = (|| {
+            let key = self.servers.active_key()?.clone();
+            let server = self.servers.active()?;
+            let config = server.config.as_ref();
+            let instance = Service::Claude.default_instance();
+            let saved = config.and_then(|config| config.settings.provider_instances.get(instance));
+            let binary = provider_settings::binary_path(saved);
+            let command = provider_settings::login_command(Service::Claude, binary.as_deref())?;
+            let cwd = config
+                .and_then(|config| config.cwd.clone())
+                .or_else(|| std::env::var("HOME").ok())
+                .unwrap_or_else(|| "/".to_owned());
+            let backend = server.backend.clone();
+            let id = format!("claude-login-{}", Timestamp::now().as_millisecond());
+            let thread = ThreadId(add::TERMINAL_THREAD.to_owned());
+            let terminal_id = id.clone();
+            let view = cx.new(|cx| {
+                TerminalView::new(thread, terminal_id, cwd, None, backend, cx)
+                    .run_for_provider(instance.to_owned(), format!("{command}\r"))
+            });
+            let events = cx.subscribe(&view, |this, _, event, cx| match event {
+                TerminalEvent::Exited => this.add_terminal_exited(cx),
+            });
+            Some(AddTerminal {
+                server: key,
+                id,
+                view,
+                _events: events,
+            })
+        })();
+        match (opened, self.claude.adding.as_mut()) {
+            (Some(terminal), Some(adding)) => adding.terminal = Some(terminal),
+            _ => self.claude.adding = None,
+        }
+        self.show_accounts(cx);
+    }
+
+    /// The view of the sign-in terminal `terminal` of `thread` on `from`,
+    /// which takes that terminal's stream.
+    pub(super) fn claude_add_terminal(
+        &self,
+        from: &ServerKey,
+        thread: &ThreadId,
+        terminal: &str,
+    ) -> Option<Entity<TerminalView>> {
+        let open = self.claude.adding.as_ref()?.terminal.as_ref()?;
+        (thread.as_str() == add::TERMINAL_THREAD && open.server == *from && open.id == terminal)
+            .then(|| open.view.clone())
+    }
+
+    /// Ends the sign-in's shell on its server.
+    fn close_add_terminal(&mut self, terminal: Option<AddTerminal>) {
+        let Some(terminal) = terminal else {
+            return;
+        };
+        if let Some(server) = self.servers.get(&terminal.server) {
+            server
+                .backend
+                .close_terminal(ThreadId(add::TERMINAL_THREAD.to_owned()), terminal.id);
+        }
+    }
+
+    /// The shell ended before the sign-in did, as when the user typed
+    /// `exit`: the adding ends as if cancelled.
+    fn add_terminal_exited(&mut self, cx: &mut Context<Self>) {
+        let signing_in = self
+            .claude
+            .adding
+            .as_ref()
+            .is_some_and(|adding| *adding.flow.phase() == Phase::SigningIn);
+        if signing_in {
+            self.cancel_adding_claude(cx);
+        }
+    }
+
+    /// Takes in the account the sign-in watch sees, for the adding: once
+    /// the CLI is on another account, the terminal goes and tern keeps
+    /// the account, after the CLI has written it whole.
+    fn claude_add_signed_in(&mut self, cx: &mut Context<Self>) {
+        let now = self.claude.signed_in.clone();
+        let Some(adding) = self.claude.adding.as_mut() else {
+            return;
+        };
+        let Some(added) = adding.flow.signed_in(now.as_deref()) else {
+            return;
+        };
+        let terminal = adding.terminal.take();
+        self.close_add_terminal(terminal);
+        self.claude._keep_added = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEEP_ADDED_AFTER).await;
+            loop {
+                let started = this
+                    .update(cx, |this, cx| this.keep_added(added.clone(), cx))
+                    .unwrap_or(true);
+                if started {
+                    break;
+                }
+                // Another step is on its way; try again after it.
+                cx.background_executor().timer(SETTLE_AFTER_CANCEL).await;
+            }
+        }));
+        self.show_accounts(cx);
+    }
+
+    /// Keeps the account the sign-in added, even one the user removed
+    /// before, since adding it again asks for it. Returns false when
+    /// another step is on its way.
+    fn keep_added(&mut self, added: String, cx: &mut Context<Self>) -> bool {
+        if self.claude.busy {
+            return false;
+        }
+        self.account_step(
+            move |cli, list| {
+                if list.declined.as_deref() == Some(added.as_str()) {
+                    list.declined = None;
+                }
+                store::add_current(cli, list)
+            },
+            |this, _, cx| this.record_shown_limits(cx),
+            cx,
+        );
+        true
+    }
+
+    /// Stops adding: the sign-in's shell ends, and the CLI goes back to the
+    /// account it had when it left it.
+    fn cancel_adding_claude(&mut self, cx: &mut Context<Self>) {
+        let Some(mut adding) = self.claude.adding.take() else {
+            return;
+        };
+        let terminal = adding.terminal.take();
+        self.close_add_terminal(terminal);
+        self.show_accounts(cx);
+        let flow = adding.flow;
+        if flow.previous().is_none() {
+            return;
+        }
+        // Read the CLI's account itself: the watch looks only every few
+        // seconds, and the sign-in may have finished just now.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE_AFTER_CANCEL).await;
+            let now = cx
+                .background_spawn(async move {
+                    Cli::here()
+                        .and_then(|cli| cli.identity().ok().flatten())
+                        .map(|identity| identity.id)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(previous) = flow.cancel(now.as_deref()) {
+                    this.switch_claude_account(previous, Vec::new(), false, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Ends adding with the user's answer.
+    fn finish_adding_claude(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        let Some(mut adding) = self.claude.adding.take() else {
+            return;
+        };
+        let terminal = adding.terminal.take();
+        self.close_add_terminal(terminal);
+        if let Some(target) = adding.flow.choose(choice, self.claude.signed_in.as_deref()) {
+            self.switch_claude_account(target, Vec::new(), false, cx);
+        }
+        self.show_accounts(cx);
     }
 
     /// Signs the CLI in to account `id`, and resumes `resume` once the
@@ -461,6 +748,33 @@ pub fn switch_claude_account(id: String, cx: &mut App) {
             this.switch_claude_account(id, Vec::new(), false, cx)
         });
     }
+}
+
+/// Adds a Claude account from the app.
+pub fn add_claude_account(cx: &mut App) {
+    if let Some(workspace) = workspace(cx) {
+        workspace.update(cx, |this, cx| this.add_claude_in_app(cx));
+    }
+}
+
+/// Stops adding a Claude account.
+pub fn cancel_adding_claude(cx: &mut App) {
+    if let Some(workspace) = workspace(cx) {
+        workspace.update(cx, |this, cx| this.cancel_adding_claude(cx));
+    }
+}
+
+/// Ends adding a Claude account with the user's answer.
+pub fn finish_adding_claude(choice: Choice, cx: &mut App) {
+    if let Some(workspace) = workspace(cx) {
+        workspace.update(cx, |this, cx| this.finish_adding_claude(choice, cx));
+    }
+}
+
+/// Adding a Claude account, as the workspace last showed it.
+pub fn claude_add_shown(cx: &App) -> Option<AddShown> {
+    cx.try_global::<ClaudeAddShown>()
+        .and_then(|shown| shown.0.clone())
 }
 
 /// Names account `id`.

@@ -1,8 +1,9 @@
 //! The Claude accounts, as rows of Claude Code's card in the providers
 //! settings: the account the CLI is signed in to, each account kept with
 //! its last known limits, a switch and a menu to rename or remove it, then
-//! whether tern switches on a usage limit. tern keeps the account the CLI
-//! signs in to on its own, so there is no button to add one.
+//! whether tern switches on a usage limit. "Add Account" signs the CLI in
+//! to another account in a terminal on the server, then asks whether to
+//! keep using it ([`tern_providers::claude_add`]).
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -14,10 +15,11 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use tern_core::claude_accounts::Account;
 use tern_core::usage_limits;
+use tern_providers::claude_add::{Choice, Phase};
 
 use crate::claude_accounts::AccountError;
 use crate::prefs::{self, Prefs};
-use crate::workspace::{self, AccountsShown};
+use crate::workspace::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
 use tern_ui::l10n::{AccountStrings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -56,6 +58,7 @@ impl ClaudeAccountsView {
             anchor,
             _subscriptions: vec![
                 cx.observe_global_in::<AccountsShown>(window, |_, _, cx| cx.notify()),
+                cx.observe_global_in::<ClaudeAddShown>(window, |_, _, cx| cx.notify()),
                 cx.observe_global_in::<Prefs>(window, |_, _, cx| cx.notify()),
             ],
         }
@@ -131,27 +134,18 @@ impl ClaudeAccountsView {
                 .child(Icon::new(Lucide::Info).size_3p5().flex_none())
                 .child(at.remote)
         });
-        // Signing in with the CLI is how an account is added.
-        let hint = |text: &str| {
+        let list = if accounts.is_empty() {
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(look::with_code(text, cx))
+                .child(at.empty)
                 .into_any_element()
-        };
-        let list = if accounts.is_empty() {
-            hint(at.empty)
         } else {
             v_flex()
-                .gap_2()
-                .child(
-                    v_flex()
-                        .rounded(px(look::RADIUS_XL))
-                        .border_1()
-                        .border_color(theme.border)
-                        .children(accounts),
-                )
-                .child(hint(at.add_hint))
+                .rounded(px(look::RADIUS_XL))
+                .border_1()
+                .border_color(theme.border)
+                .children(accounts)
                 .into_any_element()
         };
         let help = v_flex()
@@ -161,13 +155,31 @@ impl ClaudeAccountsView {
             .child(at.section_help)
             .child(current)
             .into_any_element();
+        let adding = workspace::claude_add_shown(cx);
+        let connected = cx
+            .try_global::<ProvidersShown>()
+            .and_then(|shown| shown.0.as_ref())
+            .is_some_and(|state| state.connected);
+        let add = Button::new("add-claude-account")
+            .outline()
+            .small()
+            .icon(Lucide::UserPlus)
+            .label(at.add)
+            .tooltip(at.add_help)
+            .loading(matches!(
+                adding.as_ref().map(|adding| &adding.phase),
+                Some(Phase::Keeping)
+            ))
+            .disabled(!shown.local || !connected || shown.busy || adding.is_some())
+            .on_click(|_, _, cx| workspace::add_claude_account(cx));
         let under = v_flex()
             .gap_2()
             .children(error)
             .children(remote)
+            .children(adding.map(|adding| render_adding(adding, cx)))
             .child(list)
             .into_any_element();
-        super::row(at.section, help, div().into_any_element(), Some(under), cx)
+        super::row(at.section, help, add.into_any_element(), Some(under), cx)
     }
 
     /// One account: its name, whether it is in use, who it is and its
@@ -321,6 +333,132 @@ impl ClaudeAccountsView {
             )
             .child(h_flex().flex_none().gap_1().children(switch).child(menu))
             .into_any_element()
+    }
+}
+
+/// Adding an account: what it waits for, with the sign-in's terminal, or
+/// the question it ends with, as upstream's onboarding terminal sits in a
+/// bordered box with a strip above it.
+fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
+    let at = at(cx);
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let frame = || {
+        v_flex()
+            .w_full()
+            .rounded(px(look::RADIUS_LG))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .overflow_hidden()
+    };
+    match (&adding.phase, adding.terminal) {
+        (Phase::Keeping, _) => div()
+            .text_xs()
+            .text_color(muted)
+            .child(at.keeping)
+            .into_any_element(),
+        (Phase::SigningIn, terminal) => frame()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .child(div().text_color(theme.foreground).child(at.signing_in))
+                            .child(div().text_color(muted).child(at.terminal_hint)),
+                    )
+                    .child(
+                        Button::new("cancel-adding-claude")
+                            .ghost()
+                            .xsmall()
+                            .label(t(cx).cancel)
+                            .on_click(|_, _, cx| workspace::cancel_adding_claude(cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(256.))
+                    .w_full()
+                    .children(terminal.map(|terminal| terminal.into_any_element())),
+            )
+            .into_any_element(),
+        (Phase::Finished { .. }, _) => {
+            let Some(added) = adding.added else {
+                return div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(at.keeping_added)
+                    .into_any_element();
+            };
+            let previous = adding.previous.filter(|_| adding.can_go_back);
+            let buttons = h_flex()
+                .gap_1p5()
+                .flex_none()
+                .when_some(previous.as_ref(), |this, _| {
+                    this.child(
+                        Button::new("adding-claude-go-back")
+                            .outline()
+                            .small()
+                            .label(at.go_back)
+                            .on_click(|_, _, cx| {
+                                workspace::finish_adding_claude(Choice::GoBack, cx)
+                            }),
+                    )
+                })
+                .child(
+                    Button::new("adding-claude-keep")
+                        .primary()
+                        .small()
+                        .label(if previous.is_some() {
+                            at.keep_new
+                        } else {
+                            at.done
+                        })
+                        .on_click(|_, _, cx| workspace::finish_adding_claude(Choice::KeepNew, cx)),
+                );
+            frame()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_4()
+                        .px_4()
+                        .py_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_sm()
+                                        .font_medium()
+                                        .child(
+                                            Icon::new(Lucide::UserCheck)
+                                                .size_4()
+                                                .text_color(theme.success),
+                                        )
+                                        .child((at.added)(&added)),
+                                )
+                                .children(previous.map(|previous| {
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child((at.finish_help)(&previous))
+                                })),
+                        )
+                        .child(buttons),
+                )
+                .into_any_element()
+        }
     }
 }
 
