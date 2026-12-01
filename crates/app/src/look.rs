@@ -33,6 +33,17 @@ pub fn code_surface(cx: &App) -> Hsla {
     }
 }
 
+/// The border of [`code_surface`]: `border` at 70% in light, none in dark,
+/// as upstream's `border-border/70 dark:border-transparent`.
+pub fn code_border(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        transparent_black()
+    } else {
+        theme.border.opacity(0.7)
+    }
+}
+
 /// The fill of the user's message, T3 Code's `--message-surface`.
 pub fn message_surface(cx: &App) -> Hsla {
     crate::theme::message_surface(cx.theme().is_dark())
@@ -42,6 +53,8 @@ pub fn message_surface(cx: &App) -> Hsla {
 pub const RADIUS_LG: f32 = 10.;
 /// The user's bubble, the composer and cards, `rounded-xl`.
 pub const RADIUS_XL: f32 = 14.;
+/// The user's message, `rounded-2xl`.
+pub const RADIUS_2XL: f32 = 16.;
 /// The composer card, a little rounder than other cards, as chat apps draw it.
 pub const RADIUS_COMPOSER: f32 = 16.;
 

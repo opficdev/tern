@@ -38,6 +38,7 @@ impl ThreadView {
             .as_ref()
             .map(|projection| projection.runs.as_slice())
             .unwrap_or_default();
+        let closing = work_log::closing_answers(&entries);
         let shown = work_log::rows(
             entries,
             work_log::Context {
@@ -70,6 +71,7 @@ impl ThreadView {
                 self.rows.get(rows.len()),
                 shown,
                 &rewinds,
+                &closing,
                 &self.mcp_notices,
                 self.locale,
             );
@@ -306,7 +308,7 @@ impl ThreadView {
                     render_row(index, &rows[index], &expanded, &view, &images, cx),
                     width,
                 )
-                .pb(row_gap(&rows[index]));
+                .pb(row_gap(&rows[index], rows.get(index + 1)));
                 rail::measured(row, index, &measures).into_any_element()
             },
         )
@@ -385,19 +387,21 @@ impl ThreadView {
 }
 
 /// The room under a row, as upstream's timeline gives each kind: steps sit
-/// close together and close to the messages around them.
-fn row_gap(row: &Row) -> Pixels {
+/// close together, and the last before something else keeps `pb-2` under it.
+fn row_gap(row: &Row, next: Option<&Row>) -> Pixels {
     match row {
-        // A message's actions row under it already keeps some room.
+        // Upstream's `pb-4` under the user's message and its actions, and
+        // `pb-2` under the assistant's.
         Row::Message {
             author: Author::User,
             ..
-        } => px(4.),
-        Row::Message { .. } => px(0.),
+        } => px(16.),
+        Row::Message { .. } => px(8.),
         Row::Plan { .. } => px(16.),
         Row::Changes { .. } => px(12.),
         Row::Turn { .. } | Row::Working { .. } => px(6.),
-        Row::Work(_) => px(0.),
+        Row::Work(_) if matches!(next, Some(Row::Work(_))) => px(0.),
+        Row::Work(_) => px(8.),
     }
 }
 
@@ -473,6 +477,7 @@ pub(super) fn row(
     old: Option<&Row>,
     shown: work_log::Row<'_>,
     rewinds: &std::collections::HashMap<&TurnItemId, u64>,
+    closing: &HashSet<&TurnItemId>,
     notices: &Notices,
     locale: Locale,
 ) -> Row {
@@ -520,6 +525,7 @@ pub(super) fn row(
                     .and_then(|at| timestamps::day_aware_now(at, locale))
                     .map(SharedString::from),
                 scheduled_task: message.scheduled_task.cloned(),
+                closing: closing.contains(message.id),
             }
         }
         work_log::Row::Plan { id, markdown } => {
@@ -683,6 +689,7 @@ pub(super) fn render_row(
             rewind,
             time,
             scheduled_task,
+            closing,
         } => {
             let message = Message::new().id(id.clone());
             let target = menus::MessageTarget {
@@ -694,7 +701,7 @@ pub(super) fn render_row(
             let theme = cx.theme();
             let copy = (!*streaming && !text.is_empty()).then(|| {
                 let copied = text.clone();
-                look::row_icon_button(
+                look::icon_button(
                     SharedString::from(format!("copy-{id}")),
                     Lucide::Copy,
                     t(cx).copy_tooltip,
@@ -704,13 +711,11 @@ pub(super) fn render_row(
                 })
             });
             // The actions and the time show while the pointer is on the
-            // message, or a control in it has focus, as Orca's do. They keep
-            // their room, so the row's height does not change.
+            // message, as upstream's do. They keep their room, so the row's
+            // height does not change.
             let actions = h_flex()
-                .gap_0p5()
                 .invisible()
-                .group_hover(MESSAGE_GROUP, |style| style.visible())
-                .children(copy);
+                .group_hover(MESSAGE_GROUP, |style| style.visible());
             let time = time
                 .clone()
                 .map(|time| div().px_1().text_color(theme.muted_foreground).child(time));
@@ -719,7 +724,7 @@ pub(super) fn render_row(
                 Author::User => {
                     let rewind = rewind.map(|turn_count| {
                         let (view, text) = (view.clone(), text.clone());
-                        look::row_icon_button(
+                        look::icon_button(
                             SharedString::from(format!("rewind-{id}")),
                             Lucide::Undo2,
                             t(cx).rewind_tooltip,
@@ -798,11 +803,8 @@ pub(super) fn render_row(
                         .when(folded.is_some(), |this| this.w(relative(0.8)))
                         .max_w(relative(0.8))
                         .gap_1()
-                        .px_3p5()
-                        .py_2p5()
-                        .rounded(px(look::RADIUS_XL))
-                        .border_1()
-                        .border_color(theme.border)
+                        .p_3()
+                        .rounded(px(look::RADIUS_2XL))
                         .bg(look::message_surface(cx))
                         .text_sm()
                         .line_height(relative(1.625))
@@ -826,17 +828,23 @@ pub(super) fn render_row(
                         .gap_1()
                         .children(shown_images)
                         .when(has_bubble, |this| this.child(bubble))
+                        // Upstream's order: the time, then the buttons close
+                        // together (`gap-0.5`).
                         .child(
-                            h_flex()
-                                .text_xs()
-                                .child(actions.children(open_task).children(time).children(rewind)),
+                            h_flex().text_xs().child(
+                                actions
+                                    .gap_2()
+                                    .children(open_task)
+                                    .children(time)
+                                    .child(h_flex().gap_0p5().children(rewind).children(copy)),
+                            ),
                         )
                         .into_any_element()
                 }
                 Author::Assistant => {
                     let fork = fork.clone().map(|(thread, run)| {
                         let view = view.clone();
-                        look::row_icon_button(
+                        look::icon_button(
                             SharedString::from(format!("fork-{id}")),
                             Lucide::GitFork,
                             t(cx).fork_tooltip,
@@ -864,22 +872,36 @@ pub(super) fn render_row(
                                 ),
                             ),
                         )
-                        .footer(
-                            MessageFooter::new()
-                                .font_normal()
-                                .children(unfinished.map(|status| {
-                                    h_flex()
-                                        .gap_1()
-                                        .px_1p5()
-                                        .h_5()
-                                        .rounded_full()
-                                        .bg(theme.warning.opacity(0.1))
-                                        .text_color(theme.warning)
-                                        .child(Icon::new(Lucide::CircleAlert).size_3())
-                                        .child(status)
-                                }))
-                                .child(actions.children(fork).children(time)),
-                        )
+                        // Only the answer that closes its response shows its
+                        // actions, as upstream's `showAssistantMeta`, and an
+                        // answer with nothing under it has no footer to keep
+                        // room for.
+                        .when(*closing || unfinished.is_some(), |this| {
+                            this.footer(
+                                MessageFooter::new()
+                                    .font_normal()
+                                    .children(unfinished.map(|status| {
+                                        h_flex()
+                                            .gap_1()
+                                            .px_1p5()
+                                            .h_5()
+                                            .rounded_full()
+                                            .bg(theme.warning.opacity(0.1))
+                                            .text_color(theme.warning)
+                                            .child(Icon::new(Lucide::CircleAlert).size_3())
+                                            .child(status)
+                                    }))
+                                    .when(*closing, |this| {
+                                        this.child(
+                                            actions
+                                                .gap_2()
+                                                .children(copy)
+                                                .children(fork)
+                                                .children(time),
+                                        )
+                                    }),
+                            )
+                        })
                         .into_any_element()
                 }
             };
@@ -962,10 +984,12 @@ pub(super) fn render_row(
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("turn-{key}")))
+                        .h_6()
                         .gap_1()
                         .px_1()
                         .rounded_md()
                         .text_sm()
+                        .line_height(relative(1.625))
                         .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.text_color(theme.foreground))
@@ -1085,7 +1109,6 @@ fn render_group(
     };
     let show_steps = header.is_none() || group.open;
     v_flex()
-        .pb_2()
         .children(header)
         .when(show_steps, |this| this.children(steps()))
         .when(!group.images.is_empty(), |this| {
@@ -1119,6 +1142,7 @@ fn group_line(
         .min_w_0()
         .min_h_6()
         .px(px(2.))
+        .py_0p5()
         .rounded_md()
         .text_sm()
         .line_height(relative(1.625))
@@ -1299,6 +1323,7 @@ pub(super) fn render_step(
         .min_w_0()
         .min_h_6()
         .px(px(2.))
+        .py_0p5()
         .rounded_md()
         .text_sm()
         .line_height(relative(1.625))
@@ -1393,8 +1418,8 @@ pub(super) fn render_step(
             .py_2()
             .rounded(px(look::RADIUS_LG))
             .border_1()
-            .border_color(theme.border)
-            .bg(crate::look::code_surface(cx))
+            .border_color(look::code_border(cx))
+            .bg(look::code_surface(cx))
             .text_xs()
             .whitespace_normal();
         match detail {
@@ -1525,34 +1550,71 @@ pub(super) fn render_step(
 /// The hover group of a message, whose actions show while it is pointed at.
 pub(super) const MESSAGE_GROUP: &str = "message";
 
-/// Markdown as the conversation shows it: selectable, with a copy button
-/// in the corner of each code block.
+/// Markdown as the conversation shows it, as upstream's `.chat-markdown`
+/// (`index.css`) and `MarkdownCodeBlock`: selectable, code blocks at 13px on
+/// the code surface under a row with the language and a copy button, tables
+/// with only a rule between rows under a semibold header, and inline code on
+/// the text color at 10%.
 pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextView {
-    let surface = crate::look::code_surface(cx);
+    let theme = cx.theme();
+    let style = gpui_kit::component::text::TextViewStyle::default()
+        .code_block(
+            StyleRefinement::default()
+                .rounded(px(look::RADIUS_LG))
+                .bg(look::code_surface(cx))
+                .border_color(look::code_border(cx))
+                .text_size(rems(0.8125))
+                .line_height(relative(1.375))
+                // Upstream's header row (30px) over the code's own
+                // `py-[0.8rem] px-[0.9rem]`.
+                .pt(px(CODE_HEADER_HEIGHT + 12.8))
+                .pb(px(12.8))
+                .px(px(14.4)),
+        )
+        .table(
+            StyleRefinement::default()
+                .border_0()
+                .bg(transparent_black()),
+        )
+        .table_head(
+            StyleRefinement::default()
+                .bg(transparent_black())
+                .text_color(theme.foreground)
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .table_cell(
+            StyleRefinement::default()
+                .pl_0()
+                .pr_3()
+                .border_color(transparent_black()),
+        )
+        .inline_code(HighlightStyle {
+            background_color: Some(theme.foreground.opacity(0.1)),
+            ..HighlightStyle::default()
+        });
     TextView::markdown(id, text)
         .selectable(true)
-        .style(
-            gpui_kit::component::text::TextViewStyle::default().code_block(
-                StyleRefinement::default()
-                    .rounded(px(look::RADIUS_LG))
-                    .bg(surface)
-                    .text_xs(),
-            ),
-        )
-        // The language sits beside the button, where the block shows it
-        // without actions.
+        .style(style)
+        // gpui-component pins a code block's actions to its top right corner,
+        // so the language sits there beside the copy button, where upstream
+        // puts its badge on the left of the same row.
         .code_block_actions(|block, _, cx| {
             let code = block.code();
+            let theme = cx.theme();
             h_flex()
                 .gap_1()
                 .children(block.lang().filter(|lang| !lang.is_empty()).map(|lang| {
                     div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .px_1()
+                        .rounded(px(4.))
+                        .bg(theme.foreground.opacity(0.06))
+                        .text_size(px(11.))
+                        .line_height(px(14.))
+                        .text_color(theme.muted_foreground)
                         .child(lang)
                 }))
                 .child(
-                    look::row_icon_button("copy", Lucide::Copy, t(cx).copy_tooltip).on_click(
+                    look::icon_button("copy", Lucide::Copy, t(cx).copy_tooltip).on_click(
                         move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
                         },
@@ -1560,6 +1622,10 @@ pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextVi
                 )
         })
 }
+
+/// The height of the row over a code block, upstream's
+/// `chat-markdown-codeblock-header`.
+const CODE_HEADER_HEIGHT: f32 = 30.;
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
 /// output that every finished command shows in place of its own, to check how
