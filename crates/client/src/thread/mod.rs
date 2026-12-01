@@ -88,13 +88,13 @@ impl<'a> SentAttachment<'a> {
 }
 
 /// A message waiting for the run under way to end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedMessage<'a> {
     /// The run it starts, which cancelling it drops.
     pub run: &'a RunId,
     pub text: &'a str,
-    /// Whether it carries attachments, such as images.
-    pub attachments: bool,
+    /// What it carries, such as images, which show as thumbnails.
+    pub attachments: Vec<SentAttachment<'a>>,
     /// The run under way it can join now instead of waiting, when the
     /// provider can take it.
     pub steer_into: Option<&'a RunId>,

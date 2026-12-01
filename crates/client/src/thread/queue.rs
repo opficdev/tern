@@ -26,7 +26,11 @@ impl Thread {
                     QueuedMessage {
                         run: &run.id,
                         text: &message.text,
-                        attachments: !message.attachments.is_empty(),
+                        attachments: message
+                            .attachments
+                            .iter()
+                            .filter_map(SentAttachment::from_value)
+                            .collect(),
                         steer_into: steer_target.filter(|_| !run.fresh_context),
                     },
                 ))

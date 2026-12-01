@@ -284,7 +284,7 @@ pub fn edit_queued(
     message: &crate::QueuedMessage<'_>,
     text: &str,
 ) -> Option<Command> {
-    if text == message.text || (text.trim().is_empty() && !message.attachments) {
+    if text == message.text || (text.trim().is_empty() && message.attachments.is_empty()) {
         return None;
     }
     Some(Command::QueuedRunEdit {
@@ -389,10 +389,15 @@ mod tests {
     #[test]
     fn an_edit_needs_new_text_or_something_attached() {
         let run = RunId("run".into());
-        let queued = |attachments| crate::QueuedMessage {
+        let image = crate::SentAttachment {
+            id: "a",
+            name: "a.png",
+            image: true,
+        };
+        let queued = |attached: bool| crate::QueuedMessage {
             run: &run,
             text: "old",
-            attachments,
+            attachments: if attached { vec![image] } else { Vec::new() },
             steer_into: None,
         };
         assert_eq!(edit_queued(thread(), &queued(false), "old"), None);

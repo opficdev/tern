@@ -1,5 +1,5 @@
 //! An answer's Markdown as the text it reads as, for copying without the
-//! markup.
+//! markup, and the images it shows on lines of their own.
 
 use markdown::mdast::Node;
 use markdown::{ParseOptions, to_mdast};
@@ -137,6 +137,58 @@ fn push_lines(text: &str, indent: &str, out: &mut String) {
     }
 }
 
+/// An image an answer shows on a line of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownImage {
+    pub src: String,
+    pub alt: String,
+    /// Where it starts in the source, which names it among the others.
+    pub offset: usize,
+}
+
+/// Whether a paragraph of `children` holds only images, which the
+/// conversation draws as media rather than as text.
+pub fn only_images(children: &[Node]) -> bool {
+    children.iter().any(|node| matches!(node, Node::Image(_)))
+        && children.iter().all(|node| match node {
+            Node::Image(_) | Node::Break(_) => true,
+            Node::Text(text) => text.value.trim().is_empty(),
+            _ => false,
+        })
+}
+
+/// The images of `source` on lines of their own, in order, which the
+/// viewer steps through together, as upstream's gallery of a message.
+pub fn standalone_images(source: &str) -> Vec<MarkdownImage> {
+    let mut images = Vec::new();
+    if let Ok(root) = to_mdast(source, &ParseOptions::gfm()) {
+        collect_images(&root, &mut images);
+    }
+    images
+}
+
+fn collect_images(node: &Node, images: &mut Vec<MarkdownImage>) {
+    match node {
+        Node::Paragraph(paragraph) => {
+            if only_images(&paragraph.children) {
+                images.extend(paragraph.children.iter().filter_map(|node| match node {
+                    Node::Image(image) => Some(MarkdownImage {
+                        src: image.url.clone(),
+                        alt: image.alt.clone(),
+                        offset: image.position.as_ref().map_or(0, |at| at.start.offset),
+                    }),
+                    _ => None,
+                }));
+            }
+        }
+        node => {
+            for child in node.children().map_or(&[][..], Vec::as_slice) {
+                collect_images(child, images);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +223,15 @@ mod tests {
             plain_text("| a | b |\n| - | - |\n| 1 | **2** |"),
             "a\tb\n1\t2"
         );
+    }
+
+    #[test]
+    fn only_images_on_lines_of_their_own_are_media() {
+        let source = "Before ![inline](a.png) after.\n\n![one](b.png)\n![two](https://x.dev/c.png)\n\n- ![listed](d.png)";
+        let images = standalone_images(source);
+        let srcs: Vec<&str> = images.iter().map(|image| image.src.as_str()).collect();
+        assert_eq!(srcs, ["b.png", "https://x.dev/c.png", "d.png"]);
+        assert_eq!(images[0].alt, "one");
+        assert_eq!(&source[images[0].offset..images[0].offset + 2], "![");
     }
 }

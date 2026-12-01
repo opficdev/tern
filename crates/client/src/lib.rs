@@ -25,6 +25,7 @@ pub mod file_links;
 pub mod file_picker;
 pub mod folders;
 pub mod git_actions;
+pub mod image_viewer;
 pub mod keymap;
 pub mod local_server;
 pub mod locale;
