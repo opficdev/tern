@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "app"
+
 [dependencies]
 # Code blocks in the conversation are colored as upstream's, for the
 # languages agents write most.
