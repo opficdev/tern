@@ -469,6 +469,9 @@ pub struct Run {
     /// ISO 8601. `None` until the run leaves the queue and starts.
     #[serde(default)]
     pub started_at: Option<String>,
+    /// ISO 8601. `None` until the run ends.
+    #[serde(default)]
+    pub completed_at: Option<String>,
     /// Where a queued run waits, if moved from where it was sent.
     #[serde(default)]
     pub queue_position: Option<u64>,
@@ -766,6 +769,9 @@ pub struct TurnItem {
     /// What the provider calls this step, when it names it.
     #[serde(default)]
     pub title: Option<String>,
+    /// ISO 8601: when the item started.
+    #[serde(default)]
+    pub started_at: Option<String>,
     /// Why a tool did not run, such as `declined`.
     #[serde(default)]
     pub tool_non_execution_kind: Option<String>,
@@ -888,6 +894,10 @@ pub enum TurnItemContent {
     DynamicTool {
         #[serde(default)]
         tool_name: Option<String>,
+        /// The image the tool opened, such as a screenshot a read looked at,
+        /// as the path the provider gave.
+        #[serde(default)]
+        viewed_image_path: Option<String>,
         #[serde(default)]
         input: Option<Value>,
         /// What it returned. The stream leaves it out and sets

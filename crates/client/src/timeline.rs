@@ -814,6 +814,7 @@ mod tests {
         let tool = |output: Option<serde_json::Value>, omitted: Option<bool>| {
             row(TurnItemContent::DynamicTool {
                 tool_name: Some("Read".into()),
+                viewed_image_path: None,
                 input: Some(serde_json::json!({ "path": "a.rs" })),
                 output,
                 output_omitted: omitted,
@@ -846,6 +847,7 @@ mod tests {
     ) -> ProjectedTurnItem {
         row(TurnItemContent::DynamicTool {
             tool_name: Some(name.into()),
+            viewed_image_path: None,
             input: Some(input),
             output,
             output_omitted: None,
