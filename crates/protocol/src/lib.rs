@@ -11,6 +11,7 @@ pub mod diff;
 pub mod filesystem;
 pub mod git;
 pub mod ids;
+pub mod mcp;
 pub mod project;
 pub mod pull_request;
 pub mod rpc;

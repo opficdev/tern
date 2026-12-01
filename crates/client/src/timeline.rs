@@ -358,7 +358,7 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
             };
             (label, None, Tone::Info)
         }
-        TurnItemContent::SystemNotice { message, level } => (
+        TurnItemContent::SystemNotice { message, level, .. } => (
             message.clone(),
             None,
             match level {

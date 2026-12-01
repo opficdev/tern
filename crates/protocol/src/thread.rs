@@ -902,10 +902,14 @@ pub enum TurnItemContent {
     ProposedPlan {
         markdown: String,
     },
+    #[serde(rename_all = "camelCase")]
     SystemNotice {
         message: String,
         #[serde(default)]
         level: Option<NoticeLevel>,
+        /// Set when the notice says an MCP server needs the user to sign in.
+        #[serde(default)]
+        mcp_sign_in: Option<McpSignInNotice>,
     },
     Error {
         failure: ProviderFailure,
@@ -927,6 +931,12 @@ pub enum TurnItemContent {
     /// An item type tern does not show yet, or one a newer server added.
     #[serde(other)]
     Other,
+}
+
+/// The MCP server a notice asks the user to sign in to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpSignInNotice {
+    pub server: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
