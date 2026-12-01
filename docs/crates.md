@@ -75,7 +75,7 @@ Every crate may use `tern-protocol` and `tern-text`; feature crates may use `ter
 
 ## Today, and what has to change
 
-Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the whole `l10n` table); `tern-core` (the connection, the shell, `terminal`, `tone` and `cli`, and everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
+Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the whole `l10n` table); `tern-core` (the connection, the shell, `terminal`, `tone` and `cli`, and everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-providers` (adding an account to an agent, the start of stage 9); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
 
 What breaks the rules today, from the module graph:
 
@@ -169,7 +169,7 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 
 ### 9. providers
 
-- **Scope:** `tern-providers` with `models`, `model_picker`, `provider_settings`, `provider_status`, `usage_limits`, `claude_sign_in` and `claude_accounts` from `crates/core/src`; `tern-providers-view` with `provider_settings.rs`, `claude_accounts.rs`, `workspace/model_picker.rs`, `providers.rs`, `mcp_sign_in.rs`, the usage items of `status_bar.rs`, `ProviderStrings`; `tern-providers-interface` with what the composer needs of provider status.
+- **Scope:** `tern-providers` (which already holds `claude_add`, `accounts` and `account_setup`) gains `models`, `model_picker`, `provider_settings`, `provider_status`, `usage_limits`, `claude_sign_in` and `claude_accounts` from `crates/core/src`; `tern-providers-view` with `provider_settings.rs`, `claude_accounts.rs`, `workspace/model_picker.rs`, `providers.rs`, `mcp_sign_in.rs`, the usage items of `status_bar.rs`, `ProviderStrings`; `tern-providers-interface` with what the composer needs of provider status.
 - **Done:** as for devices.
 
 ### 10. servers

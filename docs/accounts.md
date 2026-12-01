@@ -1,6 +1,6 @@
 # Claude accounts
 
-tern keeps several Claude accounts and switches the Claude Code CLI on this Mac between them. When one hits its usage limit, the user can switch to another and carry on in the same sessions, as signing out and back in with the CLI does. The logic is in `crates/core/src/claude_accounts.rs`, the file and Keychain work in `crates/app/src/claude_accounts.rs`.
+tern keeps several Claude accounts and switches the Claude Code CLI on this Mac between them. When one hits its usage limit, the user can switch to another and carry on in the same sessions, as signing out and back in with the CLI does. The logic is in `crates/core/src/claude_accounts.rs` and, for adding an account from the app, `crates/providers/src/claude_add.rs`; the file and Keychain work is in `crates/app/src/claude_accounts.rs`.
 
 ## Where Claude Code keeps its sign-in on macOS
 
@@ -36,7 +36,14 @@ The CLI caches what it read from the Keychain for 30 seconds, then reads the ite
 
 ## What tern does
 
-- **Accounts.** tern keeps the account the CLI is signed in to on its own: when the sign-in watch sees an `oauthAccount` it does not keep yet, it captures the account's sections of the credential and its `oauthAccount`, so signing in with `claude auth login` adds the account with no button. The list names it by the user's name for it, or else its email, organization or id. An account the user removes while the CLI is still signed in to it is not kept again until the CLI leaves it, by signing out or in to another account, and signs in to it again (`Accounts::should_keep` in `crates/core`). The sections go in tern's own Keychain items (service `tern-claude-accounts`, account the account id), and the list, with names and last known limits, in `claude-accounts.json` in tern's folder. With `TERN_KEYCHAIN=off` the sections go in `claude-credentials.json` there instead, as tokens do.
+- **Accounts.** tern keeps the account the CLI is signed in to on its own: when the sign-in watch sees an `oauthAccount` it does not keep yet, it captures the account's sections of the credential and its `oauthAccount`, so signing in with `claude auth login` adds the account with no button. The list names it by the user's name for it, or else its email, organization or id. An account the user removes while the CLI is still signed in to it is not kept again until the CLI leaves it, by signing out or in to another account, and signs in to it again (`Accounts::should_keep` in `crates/client`). The sections go in tern's own Keychain items (service `tern-claude-accounts`, account the account id), and the list, with names and last known limits, in `claude-accounts.json` in tern's folder. With `TERN_KEYCHAIN=off` the sections go in `claude-credentials.json` there instead, as tokens do.
+- **Adding an account from the app.** "계정 추가" in Claude Code's card (`tern_providers::claude_add`):
+  1. Keep the account the CLI is signed in to now, as a switch does. If it cannot be kept (a sealed or broken sign-in), the sign-in does not start, since it would replace it.
+  2. Open a terminal on the server with Claude Code's environment (`terminal.attach` with `providerInstanceId`, under upstream's onboarding thread `onboarding-agent-setup`) and type `claude auth login`, with the binary the user set. Upstream's server has no provider sign-in flow for Claude; its onboarding signs Claude in this way. The CLI opens the browser, and the user picks the other account there.
+  3. When the sign-in watch sees the CLI on an account other than before, the terminal closes and tern keeps the new account 2 seconds later, once the CLI has written its credential as well as `.claude.json`. Signing out on the way is not an end. An account the user removed before is kept again, since adding it asked for it.
+  4. tern asks whether to keep using it or switch back to the account before, which is a switch.
+  - Cancelling, or the shell ending first, closes the terminal and reads the CLI's account itself half a second later. When the CLI has left the account it had, tern switches back to it, keeping the account it was on.
+  - Automatic keeping waits while an account is being added, so the new account is kept once, whole.
 - **Switching.**
   1. Capture the active account's credential back into tern's store, since the CLI refreshes and rotates its tokens while it is in use and tern's copy goes stale. An account signed in with the CLI that tern does not keep yet is kept, so a switch never loses a sign-in.
   2. Write the target's sections into the CLI's item, keeping the folder's sections.
@@ -49,3 +56,5 @@ The CLI caches what it read from the Keychain for 30 seconds, then reads the ite
 ## Testing
 
 Never touch the real credential or `~/.claude.json`. Point `HOME` and `CLAUDE_CONFIG_DIR` at scratch folders, so the CLI's service gets a hash suffix that differs from the real one, and in a debug build set `TERN_CLAUDE_KEYCHAIN` to a scratch keychain file made with `security create-keychain`, so nothing reaches the login Keychain. Run tern with `TERN_KEYCHAIN=off`.
+
+To test adding an account, run the scratch server with the same `HOME` and `CLAUDE_CONFIG_DIR`, and put a stub `open` (and a `claude` wrapper that puts it first on `PATH`) in a folder that the scratch `HOME`'s `.zshrc` puts first on `PATH`, since the terminal's login shell runs `path_helper` and `claude auth login` opens the browser with `open`. The real sign-in cannot finish in a test: write a fake credential into the scratch keychain and an `oauthAccount` into the scratch `.claude.json` to stand for it. A debug build with `TERN_NO_BROWSER` set prints the pages it would open, such as Codex's ChatGPT sign-in, instead of opening them.

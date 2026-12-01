@@ -10,6 +10,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/devices` (`tern-devices`): device hub state, simulator frames, the floating player, Xcode lookup and Mac app mirroring. GPUI-free.
 - `crates/terminal` (`tern-terminal`): the thread's terminals, and drawing command output. GPUI-free; its views sit behind the `view` feature.
 - `crates/git` (`tern-git`) and `crates/docker` (`tern-docker`): the Git and Docker logic. GPUI-free.
+- `crates/providers` (`tern-providers`): the providers feature's logic, starting with adding an account to an agent. GPUI-free.
 - `crates/backend` (`tern-backend`): runs the server connection off the UI thread, with the device stream and its video decoder. GPUI-free.
 - `crates/text` (`tern-text`): the languages tern speaks (`Locale`) and picking a table of text by them. GPUI-free.
 - `crates/ui` (`tern-ui`): the look shared by every view: theme, controls, icons, surfaces, the language a window shows (`text.rs`), and the English and Korean text (`l10n.rs`).
