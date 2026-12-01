@@ -21,6 +21,8 @@ pub mod selection;
 pub mod settings;
 pub mod snooze;
 pub mod status;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod title;
 pub mod undo;
 pub mod visits;
