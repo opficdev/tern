@@ -54,7 +54,7 @@ From the module graph of `crates/client` and `crates/app` at the time of writing
 
 **`Strings` names every feature's types.** `l10n.rs` is one table and imports client types (`attachments`, `docker`, `git_actions`, `pairing`, `provider_status`, `sidebar`, `undo`) to name their variants. A view crate cannot depend on the binary for its text. Done in stage 3a: the whole table moved to `tern-ui`, which depends on those logic crates, below every view crate. It read the chosen language from `Prefs`; now the binary keeps `l10n::ChosenLocale` in step with `Prefs` (`prefs::install`). Later: each feature crate owns its sub-table, as `DeviceStrings`, `ProviderStrings` and `ScheduledStrings` already are, so a change to one feature's text rebuilds only that feature.
 
-**The backend is one enum of every feature's calls.** `backend.rs` holds `DeviceCall`, `SetupCall`, `ScheduledTaskCall` and terminal calls, and owns the device stream, while `device_stream` sends `backend::Event` back. `backend.rs` uses no GPUI and nothing else from the app. First fix (stage 3b): the runner, the device stream and the video decoder move together to `tern-backend`, below the view crates, which breaks the cycle without changing code. Later: the server interface in `tern-client` offers a generic call and subscribe; each feature defines its own calls on it and its own event type, which the runner's `Event` wraps.
+**The backend is one enum of every feature's calls.** `backend.rs` holds `DeviceCall`, `SetupCall`, `ScheduledTaskCall` and terminal calls, and owns the device stream, while `device_stream` sends `backend::Event` back. `backend.rs` uses no GPUI and nothing else from the app. Done in stage 3b: the runner, the device stream and the video decoder moved together to `tern-backend`, below the view crates, which breaks the cycle without changing code. Later: the server interface in `tern-client` offers a generic call and subscribe; each feature defines its own calls on it and its own event type, which the runner's `Event` wraps.
 
 **The look reaches into the workspace.** `surfaces` reads `workspace::TOP_BAR_HEIGHT`. Done in stage 3a: the constant moved to `tern_ui::look`.
 
@@ -72,7 +72,7 @@ One PR per stage, leaves first. Each stage moves code without changing behavior,
 2. Done: `tern-git` and `tern-docker`, their GPUI-free logic from `crates/client`. `tern-client` no longer depends on `tern-terminal`. The app's `git` and `docker` CLI runners (`git_cli.rs`, `docker.rs`) stay in the app for now: the settings page and `local_server` use them and their shared CLI helpers, and those areas wait for the work in flight (stage 3).
 3. The leaves' views, in three PRs:
    - 3a, done: `tern-ui` with `look`, `theme` (and `themes/tern.json`), `assets`, `surfaces` and `l10n`.
-   - 3b: `tern-backend` with `backend`, `device_stream` and `device_video`.
+   - 3b, done: `tern-backend` with `backend` (its root), `device_stream` and `device_video`.
    - 3c: `tern-devices-view`, `tern-terminal-view` (with `command_output`), `tern-git-view` and `tern-docker-view`, each view reading its settings through a global the binary keeps in step with `Prefs`; the `git` and `docker` CLI runners join their logic crates, and the shared CLI helpers move to `tern-client`.
 4. `tern-scheduled`, `tern-providers`, `tern-sidebar`, `tern-composer`, `tern-conversation`, each with its views, after the backend and workspace fixes above.
 
@@ -90,6 +90,8 @@ Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. 
 | `look.rs` | 3.3 to 3.6 s | 4.0 to 4.3 s | 3.1 to 3.3 s (`tern`) | 3.5 to 4.0 s (`tern`) | 3a |
 | `l10n.rs` | 3.4 s | 4.0 to 4.1 s | 3.1 to 3.2 s (`tern`) | 3.5 to 3.7 s (`tern`) | 3a |
 | an app view (`device_list.rs`) | 3.5 to 3.6 s | 3.3 to 3.4 s | 2.7 to 3.3 s (`tern`) | 3.1 to 3.4 s (`tern`) | 3a |
+| `backend.rs` | 3.5 to 4.0 s | 4.2 to 4.6 s | 3.2 to 3.4 s (`tern`) | 1.9 to 2.0 s (`tern-backend`, no tests yet) | 3b |
+| `device_stream.rs` | 3.7 s | 4.4 to 4.7 s | 3.1 to 3.6 s (`tern`) | 2.0 to 2.1 s (`tern-backend`, no tests yet) | 3b |
 
 Other builds ran on the Mac during the stage 1 runs (load average 16 to 26 on 8 cores), so expect noise. "Before" is the file in `crates/client`, tested with `cargo test -p tern-client`; docker was not measured before its split, so the client rows stand in for it.
 
