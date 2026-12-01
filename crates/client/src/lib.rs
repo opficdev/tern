@@ -8,6 +8,7 @@ pub mod archive;
 pub mod attachments;
 pub mod branches;
 pub mod changes;
+pub mod claude_sign_in;
 pub mod command;
 pub mod composer_attachments;
 pub mod composer_menu;

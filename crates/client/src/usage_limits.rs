@@ -435,10 +435,60 @@ impl LimitsRefresh {
         self.running.take().unwrap_or(false)
     }
 
+    /// Whether to send the refresh tern starts as a window resets, which
+    /// does not wait out [`AUTO_REFRESH_INTERVAL`]: the numbers shown are
+    /// wrong from that moment.
+    pub fn start_at_reset(&mut self) -> bool {
+        if self.running.is_some() {
+            return false;
+        }
+        self.running = Some(false);
+        true
+    }
+
     /// Whether a refresh the user asked for is out.
     pub fn is_shown(&self) -> bool {
         self.running == Some(true)
     }
+}
+
+/// How long after a window resets tern reads the limits again, so the
+/// provider has started the new window by then.
+pub const AFTER_RESET: Duration = Duration::from_secs(2);
+
+/// The soonest time after `now` at which a window of `providers` resets.
+pub fn next_reset(providers: &[ServerProvider], now: Timestamp) -> Option<Timestamp> {
+    providers
+        .iter()
+        .filter_map(|provider| provider.usage_limits.as_ref())
+        .flat_map(|limits| &limits.windows)
+        .filter_map(|window| window.resets_at.as_deref()?.parse::<Timestamp>().ok())
+        .filter(|at| *at > now)
+        .min()
+}
+
+/// Shows the windows of `providers` whose reset time has passed by `now` as
+/// reset, with nothing used, until the server reads them again: the old
+/// numbers are wrong from that moment. Returns whether any window changed.
+pub fn clear_passed_resets(providers: &mut [ServerProvider], now: Timestamp) -> bool {
+    let mut changed = false;
+    for window in providers
+        .iter_mut()
+        .filter_map(|provider| provider.usage_limits.as_mut())
+        .flat_map(|limits| &mut limits.windows)
+    {
+        let passed = window
+            .resets_at
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .is_some_and(|at| at <= now);
+        if passed {
+            window.used_percent = 0.;
+            window.resets_at = None;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The time left until `at`, as [`duration`] spells it, or `None` when `at`
@@ -873,6 +923,60 @@ mod tests {
         let list = [signed_out("grok"), reporting("claudeAgent")];
         choices.set("claudeAgent", true);
         assert_eq!(visible(&list, &choices), ["claudeAgent"]);
+    }
+
+    #[test]
+    fn the_next_reset_is_the_soonest_one_still_ahead() {
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
+        let window = |id: &str, used: f64, resets: &str| json!({ "id": id, "kind": "session", "label": id, "usedPercent": used, "resetsAt": resets });
+        let mut providers = vec![
+            provider(
+                json!({ "usageLimits": { "checkedAt": "2026-12-01T09:00:00Z", "windows": [
+                window("five_hour", 100., "2026-12-01T10:00:00Z"),
+                window("seven_day", 40., "2026-12-05T10:00:00Z"),
+            ] } }),
+            ),
+            provider(json!({ "instanceId": "codex", "usageLimits": {
+                "checkedAt": "2026-12-01T09:00:00Z",
+                "windows": [window("primary", 20., "2026-12-01T09:30:00Z")],
+            } })),
+        ];
+        let now = at("2026-12-01T09:10:00Z");
+        assert_eq!(
+            next_reset(&providers, now),
+            Some(at("2026-12-01T09:30:00Z"))
+        );
+        // Nothing passed yet, so nothing changes.
+        assert!(!clear_passed_resets(&mut providers, now));
+
+        // At 10:05 Codex's and Claude's sessions have reset; the week has not.
+        let later = at("2026-12-01T10:05:00Z");
+        assert_eq!(
+            next_reset(&providers, later),
+            Some(at("2026-12-05T10:00:00Z"))
+        );
+        assert!(clear_passed_resets(&mut providers, later));
+        let used: Vec<f64> = providers
+            .iter()
+            .flat_map(|provider| &provider.usage_limits.as_ref().unwrap().windows)
+            .map(|window| window.used_percent)
+            .collect();
+        assert_eq!(used, [0., 40., 0.]);
+        assert!(!clear_passed_resets(&mut providers, later));
+    }
+
+    #[test]
+    fn a_refresh_at_a_reset_does_not_wait_out_the_interval() {
+        let now = Instant::now();
+        let mut refresh = LimitsRefresh::default();
+        assert!(refresh.start_automatic(now));
+        refresh.finish(now);
+        // An automatic one waits; the one at a reset does not.
+        assert!(!refresh.start_automatic(now));
+        assert!(refresh.start_at_reset());
+        // One out answers for both.
+        assert!(!refresh.start_at_reset());
+        assert!(!refresh.start_automatic(now + AUTO_REFRESH_INTERVAL));
     }
 
     #[test]
