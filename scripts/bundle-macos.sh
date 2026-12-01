@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# Builds target/release/tern.app from a release build.
+# Builds tern.app in the release folder of cargo's target directory, which
+# follows CARGO_TARGET_DIR or a local .cargo/config.toml.
 # Pass --install to copy it to /Applications. A locally built app carries no
 # quarantine attribute, so it runs without Developer ID signing or notarization.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)"
-app="$root/target/release/tern.app"
+target="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" |
+	python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+app="$target/release/tern.app"
 
 cargo build --release --locked -p tern --manifest-path "$root/Cargo.toml"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp "$root/target/release/tern" "$app/Contents/MacOS/tern"
+cp "$target/release/tern" "$app/Contents/MacOS/tern"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

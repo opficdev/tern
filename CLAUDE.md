@@ -45,7 +45,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 
 - Versions are `0.YYYYMMDD.N`: the release date, then the release count for that day starting at 0. Tags add a `v` prefix (`v0.20261130.0`).
 - Bump with `./scripts/bump-version.sh`. It updates `Cargo.toml` and `Cargo.lock`. Do not edit the version by hand.
-- There is no CD. `./scripts/bundle-macos.sh` builds `target/release/tern.app`, and `--install` copies it to `/Applications`.
+- There is no CD. `./scripts/bundle-macos.sh` builds `tern.app` in the release folder of cargo's target directory, and `--install` copies it to `/Applications`.
 
 ## Git
 
