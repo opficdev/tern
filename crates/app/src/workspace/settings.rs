@@ -256,6 +256,12 @@ impl Workspace {
         let workspace = cx.weak_entity();
         let opened = workspace.clone();
         let models = self.models.clone();
+        // The kind of each provider, for its mark over its models.
+        let drivers: Vec<(String, Option<String>)> = self
+            .providers()
+            .iter()
+            .map(|provider| (provider.instance_id.clone(), provider.driver.clone()))
+            .collect();
         let button = Button::new("model-picker")
             .ghost()
             .small()
@@ -272,20 +278,36 @@ impl Workspace {
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 // Only providers that can run offer models, as upstream's
                 // picker leaves the rest out. The trigger still names a
-                // thread's model from one that cannot.
-                let menu = models.iter().fold(menu, |menu, choice| {
-                    let (next, workspace, target) =
-                        (choice.selection(), workspace.clone(), target.clone());
-                    menu.item(
-                        PopupMenuItem::new(format!("{} · {}", choice.provider, choice.name))
-                            .checked(current.as_ref() == Some(choice))
-                            .on_click(move |_, _, cx| {
-                                let (next, target) = (next.clone(), target.clone());
-                                let _ = workspace
-                                    .update(cx, |this, cx| this.set_model(target, next, cx));
-                            }),
-                    )
-                });
+                // thread's model from one that cannot. Each provider's models
+                // sit under its name, once, even when it is the only one.
+                let menu = models.iter().enumerate().fold(
+                    menu.scrollable(true),
+                    |menu, (index, choice)| {
+                        let first =
+                            index == 0 || models[index - 1].instance_id != choice.instance_id;
+                        let menu = if first {
+                            let menu = if index == 0 { menu } else { menu.separator() };
+                            let driver = drivers
+                                .iter()
+                                .find(|(instance, _)| instance == &choice.instance_id)
+                                .and_then(|(_, driver)| driver.clone());
+                            menu.item(provider_heading(choice.provider.clone(), driver))
+                        } else {
+                            menu
+                        };
+                        let (next, workspace, target) =
+                            (choice.selection(), workspace.clone(), target.clone());
+                        menu.item(
+                            PopupMenuItem::new(choice.name.clone())
+                                .checked(current.as_ref() == Some(choice))
+                                .on_click(move |_, _, cx| {
+                                    let (next, target) = (next.clone(), target.clone());
+                                    let _ = workspace
+                                        .update(cx, |this, cx| this.set_model(target, next, cx));
+                                }),
+                        )
+                    },
+                );
                 let (Some(choice), Some(selection)) = (&current, &selection) else {
                     return menu;
                 };
@@ -384,6 +406,21 @@ impl Workspace {
         }
         cx.notify();
     }
+}
+
+/// The heading over a provider's models in the model menu: its mark and its
+/// name in muted text, which cannot be picked.
+fn provider_heading(name: String, driver: Option<String>) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        h_flex()
+            .gap_1p5()
+            .text_xs()
+            .font_medium()
+            .text_color(cx.theme().muted_foreground)
+            .child(status_bar::provider_icon(driver.as_deref(), 13., cx))
+            .child(name.clone())
+    })
+    .disabled(true)
 }
 
 /// The entries of the model menu for one option of the current model: a
