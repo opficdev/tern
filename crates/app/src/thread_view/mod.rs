@@ -187,6 +187,9 @@ struct Step {
     server: Option<SharedString>,
     /// For a notice that an MCP server needs the user to sign in.
     sign_in: Option<StepSignIn>,
+    /// For the error of a run a usage limit stopped, the run, whose notice
+    /// offers to switch Claude accounts while it stays stopped.
+    usage_limit: Option<RunId>,
 }
 
 /// An MCP server a notice asks the user to sign in to.

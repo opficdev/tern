@@ -45,6 +45,9 @@ impl Workspace {
     /// Shows the active server's providers on the settings page, and follows
     /// the setup of those the server sets up itself.
     pub(super) fn show_providers(&mut self, cx: &mut Context<Self>) {
+        // Whether the active server is on this Mac decides what the
+        // accounts offer too.
+        self.show_accounts(cx);
         let connected = self.status() == Some(&ConnectionStatus::Connected);
         let local = self
             .servers

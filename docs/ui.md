@@ -225,6 +225,7 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **At a reset:** when a window's reset time passes, the bar shows it reset, with nothing used, and tern reads the server's limits again 2 seconds later, without waiting out the 5 minutes between the refreshes it starts on its own.
 - **Sign-in:** for a server on this Mac, tern looks at Claude Code's account in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) every 2 seconds and, when the account or its organization changes, asks the server to check its Claude providers again past what it cached (`refreshModels`).
 - **During a run:** the rate limits a running session reports reach the bar as the server's provider updates.
+- **Claude accounts:** the Claude card ends with "계정 전환" or "계정 추가…", or says why a remote server cannot switch. The accounts and switching are in `docs/accounts.md`.
 
 ### Settings
 
@@ -233,6 +234,7 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **Column:** at most 784px, `px_8 pt_6`, headed by the section's title in `text_sm font_semibold` and its help in muted `text_xs`.
 - **Rows:** the label in `text_sm font_medium` and the help in muted `text_xs` on the left, the control against the right edge, a `border` under each. A row with help is at least 64px, one without 44px, whatever its control.
 - **Controls:** a choice of two or three is a segmented control (`text_xs`, the chosen one `accent`), a longer one a select ending in a chevron, and on or off a switch.
+- **Claude accounts:** the auto-switch row, the account signed in now with "현재 계정 추가", then the accounts kept in one bordered list (`RADIUS_XL`), each with its name, an "사용 중" badge on the one in use, who it is, its last known limits and when a full window resets, an outline "전환" and a ⋯ menu to rename or remove it.
 - **Providers:** a card each for Codex, Claude Code and Google (`RADIUS_XL`, `border`), as upstream's provider cards hold: the mark, name, maker and version, a status dot with a short headline and the sign-in method as a muted label beside it, the switch, then rows for the run mode (Codex), the runtime, the account, the models and the binary path. A signed-out provider is a `warning` dot whatever the server's status says; `danger` is for one that is not installed or fails. Google connects only over ACP, shown as a muted detail on its card and in one sentence of the add dialog. Server messages tern knows are shown in the user's language.
 
 ### Composer

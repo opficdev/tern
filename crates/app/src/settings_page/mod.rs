@@ -6,6 +6,7 @@
 //! same calls the menu items use, so the page and the menus stay in step
 //! whichever one the user changes.
 
+mod accounts;
 mod search;
 mod shortcuts;
 
@@ -45,6 +46,7 @@ enum Section {
     LocalServer,
     ScheduledTasks,
     Providers,
+    ClaudeAccounts,
     Ai,
     Shortcuts,
 }
@@ -83,12 +85,15 @@ enum Item {
     ScheduledTasks,
     /// The AI service cards, which the section draws itself.
     Providers,
+    AutoSwitchClaude,
+    /// The Claude accounts, which a view of their own draws.
+    ClaudeAccounts,
     /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 11] = [
+    const ALL: [Section; 12] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
@@ -98,6 +103,7 @@ impl Section {
         Section::LocalServer,
         Section::ScheduledTasks,
         Section::Providers,
+        Section::ClaudeAccounts,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -113,6 +119,7 @@ impl Section {
             Section::LocalServer => t.section_local_server,
             Section::ScheduledTasks => t.scheduled.section,
             Section::Providers => t.providers.section,
+            Section::ClaudeAccounts => t.accounts.section,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -130,6 +137,7 @@ impl Section {
             Section::LocalServer => Lucide::Server,
             Section::ScheduledTasks => Lucide::CalendarClock,
             Section::Providers => Lucide::Bot,
+            Section::ClaudeAccounts => Lucide::UsersRound,
             Section::Ai => Lucide::Sparkles,
             Section::Shortcuts => Lucide::Keyboard,
         }
@@ -146,6 +154,7 @@ impl Section {
             Section::LocalServer => t.section_local_server_help,
             Section::ScheduledTasks => t.scheduled.section_help,
             Section::Providers => t.providers.section_help,
+            Section::ClaudeAccounts => t.accounts.section_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -184,6 +193,7 @@ impl Section {
             ],
             Section::ScheduledTasks => vec![Item::ScheduledTasks],
             Section::Providers => vec![Item::Providers],
+            Section::ClaudeAccounts => vec![Item::AutoSwitchClaude, Item::ClaudeAccounts],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu, Item::FollowUp],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
@@ -212,6 +222,7 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::LocalServer,
                 Section::ScheduledTasks,
                 Section::Providers,
+                Section::ClaudeAccounts,
                 Section::Ai,
             ],
         ),
@@ -357,6 +368,16 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.providers.section_help,
             t.providers.keywords,
         ],
+        Item::AutoSwitchClaude => [
+            t.accounts.auto_switch,
+            t.accounts.auto_switch_help,
+            t.accounts.keywords,
+        ],
+        Item::ClaudeAccounts => [
+            t.accounts.section,
+            t.accounts.section_help,
+            t.accounts.keywords,
+        ],
         Item::Shortcut(_) => ["", "", ""],
     }
 }
@@ -471,6 +492,8 @@ pub struct SettingsPage {
     scheduled: Entity<ScheduledTasksView>,
     /// The providers section.
     providers: Entity<ProvidersView>,
+    /// The Claude accounts section.
+    accounts: Entity<accounts::ClaudeAccountsView>,
     _changes: [Subscription; 9],
 }
 
@@ -596,6 +619,7 @@ impl SettingsPage {
             _git_check_task: None,
             scheduled: cx.new(ScheduledTasksView::new),
             providers: cx.new(|cx| ProvidersView::new(window, cx)),
+            accounts: cx.new(|cx| accounts::ClaudeAccountsView::new(window, cx)),
             _changes: [
                 typing,
                 prefs,
@@ -840,6 +864,15 @@ impl SettingsPage {
             },
             cx,
         )
+    }
+
+    /// Shows the Claude accounts.
+    pub fn show_claude_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chosen = Section::ClaudeAccounts;
+        self.cancel_recording(cx);
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        cx.notify();
     }
 
     /// Shows the scheduled tasks, and the form for a new one when `new`
@@ -1225,6 +1258,11 @@ impl SettingsPage {
                 .on_change(|on, _, cx| prefs::set_local_keep_running(*on, cx))
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
+            Item::AutoSwitchClaude => Switch::new("auto-switch-claude")
+                .checked(prefs.auto_switch_claude)
+                .on_change(|on, _, cx| prefs::set_auto_switch_claude(*on, cx))
+                .into_any_element(),
+            Item::ClaudeAccounts => return self.accounts.clone().into_any_element(),
             // The sections draw these themselves.
             Item::Shortcut(_) | Item::ScheduledTasks | Item::Providers => {
                 return div().into_any_element();

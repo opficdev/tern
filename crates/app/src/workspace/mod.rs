@@ -64,6 +64,7 @@ use crate::{
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
 
+mod accounts;
 mod archive_page;
 mod connect;
 mod devices;
@@ -100,6 +101,10 @@ use menus::FileAction;
 
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
+pub use accounts::{
+    AccountsShown, accounts_shown, add_claude_account, remove_claude_account,
+    rename_claude_account, switch_claude_account, switch_control,
+};
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use local::finish_local_server;
 pub use palette::FILE_PICKER_CONTEXT;
@@ -122,6 +127,8 @@ struct Server {
     shell: Shell,
     /// Decides when the server's threads notify.
     notifier: Notifier,
+    /// The server's Claude runs a usage limit stopped.
+    limited_runs: tern_client::claude_accounts::LimitedRuns,
     /// What the server can run, once it said.
     config: Option<ServerConfig>,
     /// The server's devices and which thread has which open.
@@ -290,6 +297,8 @@ pub struct Workspace {
     _clock: Task<()>,
     /// Looks for a sign-in or sign-out with the Claude Code CLI.
     _claude_sign_in: Task<()>,
+    /// The Claude accounts tern keeps.
+    claude: accounts::ClaudeAccounts,
     /// The connect form, shown while no server is connected.
     pair_server: Entity<InputState>,
     pair_code: Entity<InputState>,
@@ -490,6 +499,7 @@ impl Workspace {
             file_picker: WeakEntity::new_invalid(),
             visit_query: None,
             _claude_sign_in: status_bar::watch_claude_sign_in(cx),
+            claude: Default::default(),
             _clock: cx.spawn(async move |this, cx| {
                 let mut ticks = 0u32;
                 loop {
@@ -548,6 +558,7 @@ impl Workspace {
             }
         }
         this.look_for_local(true, window, cx);
+        this.load_claude_accounts(cx);
         this
     }
 
@@ -678,6 +689,7 @@ impl Workspace {
                 status: ConnectionStatus::Connecting,
                 shell: Shell::default(),
                 notifier: Notifier::default(),
+                limited_runs: Default::default(),
                 config: None,
                 device_state: DeviceServiceState::default(),
                 device_state_loaded: false,

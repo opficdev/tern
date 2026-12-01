@@ -706,6 +706,7 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>, notices: &Notices) -> St
         server: work
             .server
             .map(|server| share(old.and_then(|old| old.server.as_ref()), server)),
+        usage_limit: work.run.filter(|_| work.usage_limit).cloned(),
         sign_in: work.sign_in.map(|notice| StepSignIn {
             target: McpSignInStartInput {
                 thread_id: notice.thread.clone(),
@@ -1643,6 +1644,9 @@ pub(super) fn render_step(
                 .and_then(|sign_in| sign_in_action(row, sign_in, view, cx)),
             |this, action| this.child(action),
         )
+        .when_some(switch_account_action(step, cx), |this, action| {
+            this.child(action)
+        })
         .when(step.detail.is_some() || step.fetch, |this| {
             let need = if step.fetch {
                 Need::Fetch
@@ -2089,6 +2093,19 @@ fn sign_in_action(
             })
             .into_any_element(),
     )
+}
+
+/// On the notice of a Claude run a usage limit stopped, while it stays
+/// stopped: a switch to another account, or a way to add one.
+fn switch_account_action(step: &Step, cx: &App) -> Option<AnyElement> {
+    let run = step.usage_limit.as_ref()?;
+    if !crate::workspace::accounts_shown(cx)
+        .limited_runs
+        .contains(run)
+    {
+        return None;
+    }
+    crate::workspace::switch_control(&step.id, true, cx)
 }
 
 /// Made-up MCP rows for a debug build run with `TERN_DEBUG_MCP` set, after

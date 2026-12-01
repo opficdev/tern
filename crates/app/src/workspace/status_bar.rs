@@ -228,6 +228,7 @@ impl Workspace {
     /// time has passed as reset, since the numbers they carry are no longer
     /// true, and readies a refresh for the moment the next one resets.
     pub(super) fn limits_arrived(&mut self, from: &ServerKey, cx: &mut Context<Self>) {
+        self.claude_limits_arrived(from, cx);
         let now = Timestamp::now();
         let Some(server) = self.servers.get_mut(from) else {
             return;
@@ -726,6 +727,14 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
                 .on_click(move |_, _, cx| cx.open_url(&external.url))
         });
 
+    // Claude's limits are the account's, so the card offers another one.
+    let accounts =
+        (item.driver == Some(accounts::CLAUDE)).then(|| {
+            match accounts::switch_control("usage-card", false, cx) {
+                Some(control) => h_flex().child(control).into_any_element(),
+                None => note(t.accounts.remote.into()).into_any_element(),
+            }
+        });
     let workspace = workspace.clone();
     v_flex()
         .id("usage-card")
@@ -744,6 +753,13 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
                 .child(credits)
         }))
         .children(external.map(|external| h_flex().child(external)))
+        .children(accounts.map(|accounts| {
+            v_flex()
+                .pt_2()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(accounts)
+        }))
         .into_any_element()
 }
 
@@ -972,7 +988,9 @@ pub(super) fn watch_claude_sign_in(cx: &mut Context<Workspace>) -> Task<()> {
                 })
                 .await;
             watch = back;
+            let signed_in = watch.signed_in().map(str::to_owned);
             let alive = this.update(cx, |this, cx| {
+                this.claude_signed_in(signed_in, cx);
                 if changed {
                     this.claude_sign_in_changed(cx);
                 }

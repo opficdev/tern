@@ -41,6 +41,9 @@ pub struct Prefs {
     /// The providers the user chose to show in the status bar or hide from
     /// it.
     pub usage_providers: ProviderChoices,
+    /// Whether tern switches to another Claude account on its own when the
+    /// one signed in hits a usage limit.
+    pub auto_switch_claude: bool,
     /// What the sidebar shows and in what order.
     pub sidebar: SidebarSettings,
     /// The keys of the sidebar's project groups the user folded.
@@ -98,6 +101,7 @@ impl Default for Prefs {
             panel_tools: ToolLayout::default(),
             status_bar: true,
             usage_providers: ProviderChoices::default(),
+            auto_switch_claude: false,
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
             sidebar_width: width::DEFAULT as u16,
@@ -343,6 +347,10 @@ fn parse(text: &str) -> Prefs {
             .get("statusBar")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
+        auto_switch_claude: value
+            .get("autoSwitchClaudeAccount")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         usage_providers: ProviderChoices::from_keys(
             strings(value.get("usageProvidersShown")),
             strings(value.get("usageProvidersHidden")),
@@ -463,6 +471,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
             ),
         ),
         ("statusBar", json!(prefs.status_bar)),
+        ("autoSwitchClaudeAccount", json!(prefs.auto_switch_claude)),
         ("usageProvidersShown", json!(prefs.usage_providers.shown())),
         (
             "usageProvidersHidden",
@@ -541,6 +550,12 @@ pub fn set_notifications(on: bool, cx: &mut App) {
 /// Shows or hides the status bar, and keeps it for the next launch.
 pub fn set_status_bar(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.status_bar = on);
+}
+
+/// Turns switching Claude accounts on a usage limit on or off, and keeps it
+/// for the next launch.
+pub fn set_auto_switch_claude(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.auto_switch_claude = on);
 }
 
 /// Shows or hides the device's frame in the device panel, and keeps it for
@@ -816,6 +831,7 @@ mod tests {
             panel_tools: ToolLayout::from_keys(["device"], ["explorer"]),
             status_bar: false,
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
+            auto_switch_claude: true,
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
             device_frame: false,
