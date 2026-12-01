@@ -92,6 +92,7 @@ mod status_bar;
 mod terminals;
 mod threads;
 mod title_bar;
+pub use title_bar::{TOP_BAR_HEIGHT, TRAFFIC_LIGHT_POSITION};
 
 use dialogs::*;
 use folder_browser::FolderBrowser;
@@ -1071,7 +1072,7 @@ impl Render for Workspace {
             Some(_) => None,
             None => self.render_terminal_drawer(window, cx),
         };
-        let title_bar = self.render_title_bar(window, cx);
+        let title_bar = self.render_title_bar(right_panel.is_some(), window, cx);
         let status_bar = self.render_status_bar(window, cx);
         let sidebar = (self.settings.is_none() && !self.sidebar_hidden)
             .then(|| self.render_sidebar(window, cx));

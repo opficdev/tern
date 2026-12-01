@@ -193,7 +193,7 @@ impl Workspace {
     }
 
     /// How wide the panel is drawn: as it is being dragged, else as saved.
-    fn panel_width(&self, cx: &App) -> Pixels {
+    pub(super) fn panel_width(&self, cx: &App) -> Pixels {
         px(self
             .dragged_panel_width
             .unwrap_or_else(|| prefs::get(cx).panel_width)
@@ -248,20 +248,7 @@ impl Workspace {
             // Later PRs fill the other tools.
             _ => return None,
         };
-        let selected = self
-            .panel_tabs
-            .tabs()
-            .iter()
-            .position(|tab| *tab == active)
-            .unwrap_or_default();
-        let tabs: Vec<AnyElement> = self
-            .panel_tabs
-            .tabs()
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| self.render_panel_tab(index, tab, index == selected, cx))
-            .collect();
-        let strip = look::tab_strip("panel-tabs", tabs, None, cx);
+        // The panel's tabs are in the top bar, over it.
         let theme = cx.theme();
         Some(
             v_flex()
@@ -271,7 +258,6 @@ impl Workspace {
                 .h_full()
                 .border_l_1()
                 .border_color(theme.border)
-                .child(strip)
                 .child(div().flex_1().min_h_0().child(content))
                 .child(
                     // The panel's left edge, dragged to resize it.
@@ -288,6 +274,101 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The panel's tabs, then upstream's "+" with the tools the panel can
+    /// add, for the top bar over the panel, as upstream's right panel tab
+    /// bar sits in the top bar's row.
+    pub(super) fn render_panel_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.panel_tabs.active().cloned();
+        let tabs: Vec<AnyElement> = self
+            .panel_tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| self.render_panel_tab(index, tab, Some(tab) == active.as_ref(), cx))
+            .collect();
+        h_flex()
+            .id("panel-tabs")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap_1()
+            .overflow_x_scroll()
+            .children(tabs)
+            .child(self.render_add_tool(cx))
+            .into_any_element()
+    }
+
+    /// Upstream's "+" after the panel's tabs: a menu of the tools the panel
+    /// can show here, each opened, or brought forward when it is open.
+    fn render_add_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = t(cx);
+        let tools: Vec<(ToolTab, Icon, &'static str)> = [
+            (ToolTab::Changes, IconName::FileText.into(), t.changes),
+            (ToolTab::Search, IconName::Search.into(), t.search),
+            (
+                ToolTab::SourceControl,
+                Icon::empty().path("icons/git-branch.svg"),
+                t.source_control,
+            ),
+            (
+                ToolTab::PullRequest,
+                Icon::empty().path("icons/git-pull-request.svg"),
+                t.pull_request,
+            ),
+            (
+                ToolTab::Docker,
+                gpui_kit::assets::IconName::Container.into(),
+                t.docker,
+            ),
+        ]
+        .into_iter()
+        .filter(|(tool, _, _)| match tool {
+            ToolTab::PullRequest => self.thread_pull_request().is_some(),
+            ToolTab::Docker => self.on_this_mac(),
+            _ => true,
+        })
+        .collect();
+        let view = cx.entity().downgrade();
+        Button::new("add-panel-tool")
+            .ghost()
+            .xsmall()
+            .flex_none()
+            .icon(Icon::new(IconName::Plus).size_3p5())
+            .tooltip(t.add_panel_tool)
+            .dropdown_menu(move |menu, _, _| {
+                tools.iter().fold(menu, |menu, (tool, icon, label)| {
+                    let (view, tool) = (view.clone(), *tool);
+                    menu.item(PopupMenuItem::new(*label).icon(icon.clone()).on_click(
+                        move |_, window, cx| {
+                            // The view outlives its menus.
+                            let _ = view.update(cx, |this, cx| this.add_tool(tool, window, cx));
+                        },
+                    ))
+                })
+            })
+    }
+
+    /// Shows `tool` in the panel: opens it, or brings its tab forward.
+    fn add_tool(&mut self, tool: ToolTab, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = PanelTab::Tool(tool);
+        if self.panel_tabs.contains(&tab) {
+            self.panel_tabs.activate(&tab);
+            if self.panel_tabs.is_collapsed() {
+                self.panel_tabs.toggle_collapsed();
+            }
+            cx.notify();
+            return;
+        }
+        match tool {
+            ToolTab::Changes => self.open_changes(None, cx),
+            ToolTab::Search => self.toggle_project_search(window, cx),
+            ToolTab::SourceControl => self.open_source_control(cx),
+            ToolTab::PullRequest => self.open_pull_request(window, cx),
+            ToolTab::Docker => self.toggle_docker(cx),
+            ToolTab::Explorer | ToolTab::Device => {}
+        }
     }
 
     fn render_panel_tab(

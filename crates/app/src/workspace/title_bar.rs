@@ -22,7 +22,16 @@ impl Workspace {
     /// The window's top bar, in place of the system title bar: the app and
     /// its sidebar controls beside the traffic lights, then what the main
     /// view shows, with its settings.
-    pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    ///
+    /// While the right panel shows, the bar's part over it holds the
+    /// panel's tabs and the panel buttons, as upstream's right panel tab bar
+    /// sits in the top bar's row.
+    pub(super) fn render_title_bar(
+        &self,
+        panel_open: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = t(cx);
         // Where the bar's content starts. Full screen hides the traffic
         // lights, and gpui-component then pads the content itself, so tern
@@ -40,6 +49,7 @@ impl Workspace {
         // The settings page has a column of its own below, and no thread.
         if self.settings.is_some() {
             return TitleBar::new()
+                .h(px(TOP_BAR_HEIGHT))
                 .pl(padding)
                 .child(
                     h_flex()
@@ -96,6 +106,22 @@ impl Workspace {
             (None, None) => (None, None, None),
         };
         let panel_toggles = self.render_panel_toggles(cx);
+        let (middle_toggles, panel_part) = if panel_open {
+            let part = h_flex()
+                .flex_none()
+                .w(self.panel_width(cx))
+                .h_full()
+                .pl_2()
+                .pr_2()
+                .gap_1()
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .child(self.render_panel_tabs(cx))
+                .child(panel_toggles);
+            (None, Some(part))
+        } else {
+            (Some(panel_toggles), None)
+        };
         let crumbs = context.is_some() && title.is_some();
         let theme = cx.theme();
         // The left part lines up with the sidebar below it, past the traffic
@@ -130,70 +156,75 @@ impl Workspace {
         // a slash, then the thread's title, all 14px; then 28px ghost icon
         // buttons for what acts on it and for the panels.
         TitleBar::new()
+            .h(px(TOP_BAR_HEIGHT))
             .pl(padding)
             .child(
-                h_flex().size_full().child(left).child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .pl_3()
-                        .pr_2()
-                        .gap_2()
-                        .justify_between()
-                        .when(!self.sidebar_hidden, |this| {
-                            this.border_l_1().border_color(theme.border)
-                        })
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap_3()
-                                .text_sm()
-                                .font_medium()
-                                .children(context.map(|project| {
-                                    h_flex()
-                                        .flex_shrink(1.)
-                                        .min_w_0()
-                                        .gap_1p5()
-                                        .text_color(theme.muted_foreground)
-                                        .child(
-                                            super::sidebar::project_badge(&project, cx)
-                                                .size(px(14.)),
-                                        )
-                                        .child(div().min_w_0().truncate().child(project))
-                                }))
-                                .when(crumbs, |this| {
-                                    this.child(
-                                        div()
-                                            .flex_none()
-                                            .font_weight(FontWeight::NORMAL)
+                h_flex()
+                    .size_full()
+                    .child(left)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .pl_3()
+                            .pr_2()
+                            .gap_2()
+                            .justify_between()
+                            .when(!self.sidebar_hidden, |this| {
+                                this.border_l_1().border_color(theme.border)
+                            })
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_3()
+                                    .text_sm()
+                                    .font_medium()
+                                    .children(context.map(|project| {
+                                        h_flex()
+                                            .flex_shrink(1.)
+                                            .min_w_0()
+                                            .gap_1p5()
                                             .text_color(theme.muted_foreground)
-                                            .child("/"),
+                                            .child(
+                                                super::sidebar::project_badge(&project, cx)
+                                                    .size(px(14.)),
+                                            )
+                                            .child(div().min_w_0().truncate().child(project))
+                                    }))
+                                    .when(crumbs, |this| {
+                                        this.child(
+                                            div()
+                                                .flex_none()
+                                                .font_weight(FontWeight::NORMAL)
+                                                .text_color(theme.muted_foreground)
+                                                .child("/"),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(TITLE_WIDTH))
+                                            .truncate()
+                                            .children(title),
                                     )
-                                })
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .max_w(px(TITLE_WIDTH))
-                                        .truncate()
-                                        .children(title),
-                                )
-                                .children(
-                                    self.draft
-                                        .is_none()
-                                        .then(|| self.render_pull_request_mark(cx))
-                                        .flatten(),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .gap_1()
-                                .children(self.render_git_actions(cx))
-                                .children(settings)
-                                .child(panel_toggles),
-                        ),
-                ),
+                                    .children(
+                                        self.draft
+                                            .is_none()
+                                            .then(|| self.render_pull_request_mark(cx))
+                                            .flatten(),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap_1()
+                                    .children(self.render_git_actions(cx))
+                                    .children(settings)
+                                    .children(middle_toggles),
+                            ),
+                    )
+                    .children(panel_part),
             )
             .into_any_element()
     }
@@ -255,6 +286,14 @@ impl Workspace {
             )
     }
 }
+
+/// The top bar's height, upstream's `--workspace-topbar-height`.
+pub const TOP_BAR_HEIGHT: f32 = 52.;
+
+/// Where macOS draws the traffic lights in the window, as upstream's
+/// desktop app places them: 16px in, centered in the top bar (the buttons
+/// are 14px across).
+pub const TRAFFIC_LIGHT_POSITION: (f32, f32) = (16., TOP_BAR_HEIGHT / 2. - 7.);
 
 /// The top bar's icon buttons, upstream's `size-7`.
 pub(super) const BAR_BUTTON: f32 = 28.;

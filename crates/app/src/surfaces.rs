@@ -8,7 +8,7 @@
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::{AlertDialog, Dialog, DialogEntrance};
-use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, Theme};
+use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 
 /// The corners of palettes and dialogs, `rounded-2xl`.
@@ -31,7 +31,7 @@ fn palette_top(height: Pixels) -> Pixels {
     (vh * 25.)
         .min(vh * 90. - px(PALETTE_MAX_HEIGHT))
         .max(vh * 10.)
-        .max(TITLE_BAR_HEIGHT + px(8.))
+        .max(px(crate::workspace::TOP_BAR_HEIGHT + 8.))
 }
 
 /// `dialog` as a palette: centered on the window, a quarter of the way down.

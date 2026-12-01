@@ -522,9 +522,15 @@ fn main() {
             // Opens as it was left, full screen, maximized or windowed.
             let (window_bounds, display_id) = window_state::restore(fallback, cx);
             // The app draws its own top bar beside the traffic lights.
+            let (x, y) = workspace::TRAFFIC_LIGHT_POSITION;
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
                 display_id,
+                // The traffic lights sit centered in the taller top bar.
+                titlebar: Some(TitlebarOptions {
+                    traffic_light_position: Some(point(px(x), px(y))),
+                    ..gpui_kit::component::TitleBar::title_bar_options()
+                }),
                 ..gpui_kit::component::TitleBar::window_options()
             };
             let servers = servers();
