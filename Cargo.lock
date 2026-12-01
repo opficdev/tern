@@ -7109,9 +7109,12 @@ dependencies = [
  "tern-providers-view",
  "tern-scheduled",
  "tern-scheduled-view",
+ "tern-search",
+ "tern-search-view",
  "tern-servers",
  "tern-servers-view",
  "tern-sidebar",
+ "tern-sidebar-interface",
  "tern-sidebar-view",
  "tern-terminal",
  "tern-terminal-view",
@@ -7365,6 +7368,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-search"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-search-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "jiff",
+ "tern-backend",
+ "tern-core",
+ "tern-protocol",
+ "tern-search",
+ "tern-sidebar-interface",
+ "tern-text",
+ "tern-ui",
+]
+
+[[package]]
 name = "tern-server"
 version = "0.0.0"
 dependencies = [
@@ -7433,6 +7461,13 @@ dependencies = [
  "unicode-properties",
  "unicode-script",
  "uuid",
+]
+
+[[package]]
+name = "tern-sidebar-interface"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
 ]
 
 [[package]]

@@ -53,11 +53,9 @@ use crate::file_panel::{self, FilePanel};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
-    AddServer, CopyPullRequestNumber, FindThread, FloatScreen, JumpToThread1, JumpToThread2,
-    JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8,
-    JumpToThread9, NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread,
-    RegenerateTitle, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
-    ToggleCommandPalette, ToggleDevices, ToggleDocker, ToggleFilePicker, ToggleModePicker,
+    AddServer, CopyPullRequestNumber, FindThread, FloatScreen, NewThread, NextThread,
+    OpenPullRequestInNewThread, PreviousThread, RegenerateTitle, StashChanges, SteerQueued,
+    ToggleBranchPicker, ToggleChanges, ToggleDevices, ToggleDocker, ToggleModePicker,
     ToggleModelPicker, TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle,
     ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
     UsePreviousWorktree,
@@ -68,6 +66,13 @@ use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_git_view::changes_panel::{ChangesEvent, ChangesPanel};
 use tern_git_view::text::t as git_text;
+use tern_search_view::palette::{FilePicker, Host as _};
+use tern_search_view::search_panel::SearchPanel;
+use tern_search_view::{ToggleCommandPalette, ToggleFilePicker};
+use tern_sidebar_interface::{
+    JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6,
+    JumpToThread7, JumpToThread8, JumpToThread9,
+};
 use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::drawer::{DrawerHeight, TerminalResize};
 use tern_terminal_view::{
@@ -111,7 +116,6 @@ use menus::FileAction;
 /// The workspace's key context, for shortcuts a focused field should win.
 pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
-pub use palette::FILE_PICKER_CONTEXT;
 pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
 pub use tern_servers_view::local::finish_local_server;
@@ -254,7 +258,7 @@ pub struct Workspace {
     /// The Docker engine's containers, while their tab is open.
     docker: Option<Entity<tern_docker_view::docker_panel::DockerPanel>>,
     /// The search of the thread's files, while its tab is open.
-    project_search: Option<(Entity<crate::search_panel::SearchPanel>, Subscription)>,
+    project_search: Option<(Entity<SearchPanel>, Subscription)>,
     /// The panel's width while its edge is dragged, until the drag ends.
     dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
@@ -287,7 +291,7 @@ pub struct Workspace {
     /// The open folder browser, which the server's listings go to.
     folder_browser: WeakEntity<FolderBrowser>,
     /// The open file picker, which the server's searches go to.
-    file_picker: WeakEntity<palette::FilePicker>,
+    file_picker: WeakEntity<FilePicker<Workspace>>,
     /// The palette query that picked the thread being opened, for the visit
     /// that tells the server it opened.
     visit_query: Option<String>,

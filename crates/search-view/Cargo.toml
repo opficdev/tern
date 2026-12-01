@@ -1,0 +1,27 @@
+[package]
+name = "tern-search-view"
+description = "Search's views: the command palette, the file picker and the Search tab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "search"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+jiff.workspace = true
+tern-backend.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+tern-search.workspace = true
+tern-sidebar-interface.workspace = true
+tern-text.workspace = true
+tern-ui.workspace = true
+
+[lints]
+workspace = true

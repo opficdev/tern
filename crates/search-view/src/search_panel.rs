@@ -16,12 +16,12 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_core::RpcError;
-use tern_core::project_search::{
-    DEBOUNCE_MS, Failure, Options, Query, Received, Results, Row, SCAN_RETRY_MS, Search, Status,
-    Step, Ticket,
-};
 use tern_protocol::project::{
     SEARCH_CONTENTS_QUERY_MAX_LENGTH, SearchContentsInput, SearchContentsResult,
+};
+use tern_search::project_search::{
+    DEBOUNCE_MS, Failure, Options, Query, Received, Results, Row, SCAN_RETRY_MS, Search, Status,
+    Step, Ticket,
 };
 use tern_text::Locale;
 
@@ -471,7 +471,7 @@ impl Render for SearchPanel {
 /// A click folds its lines away or back.
 fn file_row(
     at: usize,
-    group: &tern_core::project_search::FileGroup,
+    group: &tern_search::project_search::FileGroup,
     collapsed: bool,
     panel: &WeakEntity<SearchPanel>,
     cx: &App,
@@ -538,7 +538,7 @@ fn file_row(
 /// click opens the file at that line.
 fn line_row(
     at: usize,
-    group: &tern_core::project_search::FileGroup,
+    group: &tern_search::project_search::FileGroup,
     (file, line): (usize, usize),
     selected: bool,
     digits: usize,
@@ -614,7 +614,7 @@ fn path_menu(
         .upgrade()
         .and_then(|panel| panel.read(cx).folder().map(str::to_owned))
         .unwrap_or_default();
-    let absolute = tern_core::project_search::absolute_path(&folder, path);
+    let absolute = tern_search::project_search::absolute_path(&folder, path);
     let menu = menu
         .item(
             PopupMenuItem::new(t.link_open_in_tern)

@@ -6,7 +6,6 @@ mod mutes;
 mod notifications;
 mod perf;
 mod prefs;
-mod search_panel;
 mod settings_page;
 mod thread_view;
 #[cfg(target_os = "macos")]
@@ -20,6 +19,7 @@ use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
 use tern_git_view::text::t as git_text;
+use tern_search_view::{ToggleCommandPalette, ToggleFilePicker};
 use tern_servers::saved;
 use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::ToggleTerminal;
@@ -84,24 +84,6 @@ gpui_kit::actions!(
         RegenerateTitle,
         /// Settles the thread on screen and opens the next, or unsettles it.
         ToggleSettle,
-        /// Opens the thread listed first in the sidebar.
-        JumpToThread1,
-        /// Opens the thread listed second in the sidebar.
-        JumpToThread2,
-        /// Opens the thread listed third in the sidebar.
-        JumpToThread3,
-        /// Opens the thread listed fourth in the sidebar.
-        JumpToThread4,
-        /// Opens the thread listed fifth in the sidebar.
-        JumpToThread5,
-        /// Opens the thread listed sixth in the sidebar.
-        JumpToThread6,
-        /// Opens the thread listed seventh in the sidebar.
-        JumpToThread7,
-        /// Opens the thread listed eighth in the sidebar.
-        JumpToThread8,
-        /// Opens the thread listed ninth in the sidebar.
-        JumpToThread9,
         /// Sends the next queued message into the run under way.
         SteerQueued,
         /// Undoes the latest settle, snooze, unpin or archive.
@@ -145,12 +127,6 @@ gpui_kit::actions!(
         ToggleNotifications,
         /// Shows or hides the status bar with the providers' usage limits.
         ToggleStatusBar,
-        /// Opens the command palette, or closes it.
-        ToggleCommandPalette,
-        /// Opens the picker of the files of the thread on screen, or closes it.
-        ToggleFilePicker,
-        /// Shows the file highlighted in the file picker in Finder.
-        RevealPickedFile,
     ]
 );
 

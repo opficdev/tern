@@ -5,7 +5,7 @@
 use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
-use crate::search_panel::{SearchEvent, SearchPanel};
+use tern_search_view::search_panel::{SearchEvent, SearchPanel};
 
 impl Workspace {
     /// Shows the Search tab with the cursor in its query, as Cmd-Shift-F
@@ -78,7 +78,7 @@ impl Workspace {
                     .as_ref()
                     .and_then(|(panel, _)| panel.read(cx).folder().map(str::to_owned));
                 if let (Some(backend), Some(folder)) = (self.backend(), folder) {
-                    let absolute = tern_core::project_search::absolute_path(&folder, path);
+                    let absolute = tern_search::project_search::absolute_path(&folder, path);
                     backend.read_file(folder, absolute, Some(*line));
                 }
             }

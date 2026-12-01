@@ -13,6 +13,11 @@ use tern_core::keymap::{self, Command, Overrides};
 
 use crate::prefs;
 use crate::*;
+use tern_search_view::RevealPickedFile;
+use tern_sidebar_interface::{
+    JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6,
+    JumpToThread7, JumpToThread8, JumpToThread9,
+};
 use tern_terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
 };
@@ -135,7 +140,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         General,
         "filePicker.reveal",
         Some("cmd-enter"),
-        Some(workspace::FILE_PICKER_CONTEXT),
+        Some(tern_search_view::palette::FILE_PICKER_CONTEXT),
         RevealPickedFile,
         |t| t.reveal_picked_file
     ),

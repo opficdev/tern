@@ -1,0 +1,22 @@
+[package]
+name = "tern-search"
+description = "Search: finding commands, threads and projects in the command palette, and the text search of a thread's folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "search"
+part = "logic"
+
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+
+[lints]
+workspace = true

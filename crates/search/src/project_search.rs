@@ -16,7 +16,7 @@ use tern_protocol::project::{
     SEARCH_INDEX_SCAN_TIMED_OUT, SearchContentsInput, SearchContentsResult,
 };
 
-use crate::RpcError;
+use tern_core::RpcError;
 
 /// How long typing must pause before the query goes to the server.
 pub const DEBOUNCE_MS: u64 = 120;
