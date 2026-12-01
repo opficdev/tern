@@ -920,6 +920,7 @@ impl Workspace {
         if let Some(backend) = self.backend() {
             backend.update_settings(SettingsPatch {
                 prompt_suggestions_enabled: Some(on),
+                ..SettingsPatch::default()
             });
         }
     }

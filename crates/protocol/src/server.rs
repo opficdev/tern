@@ -3,6 +3,8 @@
 //! Ported from `ServerConfig` in `upstream/packages/contracts/src/server.ts`.
 //! Only the fields tern reads are here.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::usage_limits::{self, UsageLimits};
@@ -74,6 +76,34 @@ pub struct ServerSettings {
     /// so a change to one field can send the rest back as they were.
     #[serde(default)]
     pub provider_instances: serde_json::Map<String, serde_json::Value>,
+    /// The models the user starred, in the order they starred them. `None`
+    /// until the server took them over from an older client's own settings.
+    #[serde(default)]
+    pub favorites: Option<Vec<ModelFavorite>>,
+    /// Each provider instance's hidden models and model order, by instance
+    /// id.
+    #[serde(default)]
+    pub provider_model_preferences: Option<BTreeMap<String, ModelPreferences>>,
+}
+
+/// A starred model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelFavorite {
+    /// The provider instance's id.
+    pub provider: String,
+    pub model: String,
+}
+
+/// How the user arranged one provider's models.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPreferences {
+    #[serde(default)]
+    pub hidden_models: Vec<String>,
+    /// Slugs in the order to list them. Models it leaves out follow, in the
+    /// server's order.
+    #[serde(default)]
+    pub model_order: Vec<String>,
 }
 
 /// Takes an [`UpdateSettingsInput`] and returns the [`ServerSettings`] after
@@ -126,6 +156,17 @@ impl UpdateSettingsInput {
 pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_suggestions_enabled: Option<bool>,
+    /// Stars or unstars models. Each change says the state it wants, so two
+    /// clients starring the same model do not undo each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_model_favorites: Option<Vec<FavoriteChange>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FavoriteChange {
+    pub provider: String,
+    pub model: String,
+    pub favorite: bool,
 }
 
 /// One provider instance, such as Codex or Claude.
@@ -253,8 +294,14 @@ pub struct ProviderModel {
     /// What a model selection names it by.
     pub slug: String,
     pub name: String,
+    /// A shorter name for tight places, such as `Opus 5.5`.
+    #[serde(default)]
+    pub short_name: Option<String>,
     #[serde(default)]
     pub is_default: Option<bool>,
+    /// An older model, which the picker lists under Show More.
+    #[serde(default)]
+    pub is_legacy: Option<bool>,
     #[serde(default)]
     pub capabilities: Option<ModelCapabilities>,
 }
@@ -272,6 +319,15 @@ pub struct ModelCapabilities {
 pub struct OptionDescriptor {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The value the provider uses when a selection leaves the option out:
+    /// a choice's id, or a flag.
+    #[serde(default)]
+    pub current_value: Option<serde_json::Value>,
+    /// `reasoning` marks an agent's own reasoning control.
+    #[serde(default)]
+    pub role: Option<String>,
     #[serde(flatten)]
     pub kind: OptionKind,
 }
@@ -280,7 +336,13 @@ pub struct OptionDescriptor {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OptionKind {
     /// One of several choices.
-    Select { options: Vec<OptionChoice> },
+    Select {
+        options: Vec<OptionChoice>,
+        /// Choices only the prompt sets, such as Ultrathink, which pickers
+        /// do not offer.
+        #[serde(default, rename = "promptInjectedValues")]
+        prompt_injected_values: Vec<String>,
+    },
     /// On or off.
     Boolean,
     /// A kind a newer server added. tern does not offer it.
@@ -293,6 +355,8 @@ pub enum OptionKind {
 pub struct OptionChoice {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     pub is_default: Option<bool>,
 }

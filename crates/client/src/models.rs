@@ -134,12 +134,12 @@ pub fn option_value(selection: &ModelSelection, option: &OptionDescriptor) -> Op
         .find(|(id, _)| id == &option.id)
         .and_then(|(_, value)| OptionValue::from_json(&value));
     match (&option.kind, set) {
-        (OptionKind::Select { options }, Some(OptionValue::Choice(choice)))
+        (OptionKind::Select { options, .. }, Some(OptionValue::Choice(choice)))
             if options.iter().any(|candidate| candidate.id == choice) =>
         {
             OptionValue::Choice(choice)
         }
-        (OptionKind::Select { options }, _) => OptionValue::Choice(
+        (OptionKind::Select { options, .. }, _) => OptionValue::Choice(
             options
                 .iter()
                 .find(|choice| choice.is_default == Some(true))

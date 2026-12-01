@@ -243,7 +243,7 @@ impl Workspace {
             .zip(selection.as_ref())
             .and_then(|(choice, selection)| {
                 choice.options.iter().find_map(|option| {
-                    let OptionKind::Select { options } = &option.kind else {
+                    let OptionKind::Select { options, .. } = &option.kind else {
                         return None;
                     };
                     let OptionValue::Choice(value) = models::option_value(selection, option) else {
@@ -448,7 +448,7 @@ fn option_items(
         }
     };
     match (&option.kind, value) {
-        (OptionKind::Select { options }, OptionValue::Choice(current)) => options.iter().fold(
+        (OptionKind::Select { options, .. }, OptionValue::Choice(current)) => options.iter().fold(
             menu.separator()
                 .label(crate::l10n::option_name(cx, &option.id, &option.label)),
             |menu, choice| {
