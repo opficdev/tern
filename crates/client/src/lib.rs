@@ -16,6 +16,7 @@ mod connection;
 pub mod context;
 pub mod device;
 pub mod device_frame;
+pub mod devices;
 pub mod diff;
 pub mod docker;
 pub mod drafts;

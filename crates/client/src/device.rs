@@ -616,6 +616,182 @@ pub fn hub_urls(origin: &str, base_path: &str, device: &str) -> HubUrls {
     }
 }
 
+/// Where the hub serves an Android device: one socket for its video and its
+/// input, with each frame's header so keyframes are known.
+pub fn android_hub_url(origin: &str, base_path: &str, device: &str) -> String {
+    let ws = origin
+        .replacen("http://", "ws://", 1)
+        .replacen("https://", "wss://", 1);
+    format!(
+        "{}{}/vendor/serve-emu/ws?device={}&frame-meta=1",
+        ws.trim_end_matches('/'),
+        base_path.trim_end_matches('/'),
+        encode(device)
+    )
+}
+
+/// `SEMU`, the tag of a frame's header on the Android socket.
+const SEMU_MAGIC: u32 = 0x5345_4d55;
+const SEMU_HEADER_BYTES: usize = 16;
+
+/// A frame from the Android socket: Annex B H.264, and whether it is a
+/// keyframe when its header says.
+fn semu_packet(raw: &[u8]) -> (&[u8], Option<bool>) {
+    if raw.len() > SEMU_HEADER_BYTES
+        && u32::from_be_bytes(raw[..4].try_into().expect("four bytes")) == SEMU_MAGIC
+        && raw[4] == 1
+    {
+        return (&raw[SEMU_HEADER_BYTES..], Some(raw[5] & 1 != 0));
+    }
+    (raw, None)
+}
+
+/// The NAL units of an Annex B stream, without their start codes.
+fn nal_units(stream: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 2 < stream.len() {
+        if stream[i] == 0 && stream[i + 1] == 0 && stream[i + 2] == 1 {
+            starts.push((i, i + 3));
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, &(_, from))| {
+            let to = starts
+                .get(index + 1)
+                .map_or(stream.len(), |&(next, _)| next);
+            // A four-byte start code leaves a zero before the next three.
+            let mut unit = &stream[from..to];
+            while let [rest @ .., 0] = unit {
+                unit = rest;
+            }
+            unit
+        })
+        .filter(|unit| !unit.is_empty())
+        .collect()
+}
+
+/// The avcC record for one sequence and one picture parameter set, with
+/// four-byte lengths before each NAL unit.
+fn avcc_record(sps: &[u8], pps: &[u8]) -> Vec<u8> {
+    let mut record = vec![
+        1,
+        *sps.get(1).unwrap_or(&0),
+        *sps.get(2).unwrap_or(&0),
+        *sps.get(3).unwrap_or(&0),
+        0xff,
+        0xe1,
+    ];
+    record.extend((sps.len() as u16).to_be_bytes());
+    record.extend(sps);
+    record.push(1);
+    record.extend((pps.len() as u16).to_be_bytes());
+    record.extend(pps);
+    record
+}
+
+/// Turns the Android socket's Annex B frames into what the iOS stream
+/// sends: an avcC description whenever the parameter sets change, then
+/// frames with lengths before their NAL units.
+#[derive(Debug, Default)]
+pub struct AnnexbFeed {
+    sps: Option<Vec<u8>>,
+    pps: Option<Vec<u8>>,
+    described: Option<Vec<u8>>,
+}
+
+impl AnnexbFeed {
+    /// Takes one message of the socket and returns what it carries.
+    pub fn push(&mut self, raw: &[u8]) -> Vec<AvccChunk> {
+        let (stream, flagged) = semu_packet(raw);
+        let mut frame = Vec::new();
+        let mut idr = false;
+        for unit in nal_units(stream) {
+            match unit[0] & 0x1f {
+                7 => self.sps = Some(unit.to_vec()),
+                8 => self.pps = Some(unit.to_vec()),
+                // Access unit delimiters carry nothing to decode.
+                9 => {}
+                kind => {
+                    idr |= kind == 5;
+                    frame.extend((unit.len() as u32).to_be_bytes());
+                    frame.extend(unit);
+                }
+            }
+        }
+        let mut chunks = Vec::new();
+        if let (Some(sps), Some(pps)) = (&self.sps, &self.pps) {
+            let record = avcc_record(sps, pps);
+            if self.described.as_ref() != Some(&record) {
+                self.described = Some(record.clone());
+                chunks.push(AvccChunk::Description(record));
+            }
+        }
+        if !frame.is_empty() {
+            chunks.push(match flagged.unwrap_or(idr) {
+                true => AvccChunk::Keyframe(frame),
+                false => AvccChunk::Delta(frame),
+            });
+        }
+        chunks
+    }
+
+    /// The encoder restarted, such as at a new size: the next parameter
+    /// sets describe the stream again.
+    pub fn restart(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// Whether a text message from the Android socket says the encoder
+/// restarted, so a new description and keyframe follow.
+pub fn is_video_session(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|message| message["type"] == "video-session")
+}
+
+/// Asks the Android socket for a keyframe, so a new decoder can start.
+pub fn android_keyframe_request() -> Vec<u8> {
+    json!({ "type": "reset-video", "ack": false })
+        .to_string()
+        .into_bytes()
+}
+
+/// A touch at `(x, y)` on an Android screen, each from 0 to 1. Its frames
+/// come upright, so nothing turns.
+pub fn android_touch_message(phase: TouchPhase, x: f32, y: f32) -> Vec<u8> {
+    let action = match phase {
+        TouchPhase::Begin => "down",
+        TouchPhase::Move => "move",
+        TouchPhase::End => "up",
+    };
+    json!({ "type": "touch", "action": action, "x": x.clamp(0., 1.), "y": y.clamp(0., 1.) })
+        .to_string()
+        .into_bytes()
+}
+
+/// An Android device's navigation buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidButton {
+    Home,
+    Back,
+    Recents,
+}
+
+pub fn android_button_message(button: AndroidButton) -> Vec<u8> {
+    let kind = match button {
+        AndroidButton::Home => "home",
+        AndroidButton::Back => "back",
+        AndroidButton::Recents => "recents",
+    };
+    json!({ "type": kind }).to_string().into_bytes()
+}
+
 fn encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
@@ -990,5 +1166,83 @@ mod tests {
             "http://127.0.0.1:4317/api/device-hub/vendor/serve-sim/helper/D/panel/3/stream.avcc"
         );
         assert_eq!(hinge_message(180.)[0], 0x0f);
+    }
+
+    fn semu(key: bool, annexb: &[u8]) -> Vec<u8> {
+        let mut packet = SEMU_MAGIC.to_be_bytes().to_vec();
+        packet.extend([1, u8::from(key), 0, 0]);
+        packet.extend(0u64.to_be_bytes());
+        packet.extend(annexb);
+        packet
+    }
+
+    #[test]
+    fn android_frames_become_what_the_decoder_takes() {
+        let sps = [0x67, 0x42, 0xc0, 0x1f, 0xaa];
+        let pps = [0x68, 0xce, 0x3c];
+        let idr = [0x65, 0x88, 0x84];
+        let slice = [0x41, 0x9a, 0x02];
+        let start = |unit: &[u8], long: bool| {
+            let mut bytes = if long {
+                vec![0, 0, 0, 1]
+            } else {
+                vec![0, 0, 1]
+            };
+            bytes.extend(unit);
+            bytes
+        };
+        let keyframe = [
+            start(&[0x09, 0xf0], true),
+            start(&sps, true),
+            start(&pps, false),
+            start(&idr, true),
+        ]
+        .concat();
+        let mut feed = AnnexbFeed::default();
+        let chunks = feed.push(&semu(true, &keyframe));
+        let mut lengthed = 3u32.to_be_bytes().to_vec();
+        lengthed.extend(idr);
+        assert_eq!(chunks.len(), 2);
+        let AvccChunk::Description(record) = &chunks[0] else {
+            panic!("expected a description first, got {:?}", chunks[0]);
+        };
+        let config = decoder_config(record).expect("a record the decoder reads");
+        assert_eq!(
+            (
+                config.nal_length_size,
+                &config.sps[0][..],
+                &config.pps[0][..]
+            ),
+            (4, &sps[..], &pps[..])
+        );
+        assert_eq!(chunks[1], AvccChunk::Keyframe(lengthed));
+        // The same parameter sets again describe nothing new.
+        assert_eq!(feed.push(&semu(true, &keyframe)).len(), 1);
+        // Without a header, the slice's type says it is not a keyframe.
+        let delta = feed.push(&start(&slice, true));
+        assert!(matches!(&delta[..], [AvccChunk::Delta(_)]));
+        // After a restart, as at a new size, the stream is described again.
+        feed.restart();
+        assert!(matches!(feed.push(&keyframe)[0], AvccChunk::Description(_)));
+    }
+
+    #[test]
+    fn android_input_and_its_socket() {
+        assert_eq!(
+            android_hub_url("ws://127.0.0.1:4317", "/api/device-hub", "Pixel 9"),
+            "ws://127.0.0.1:4317/api/device-hub/vendor/serve-emu/ws?device=Pixel%209&frame-meta=1"
+        );
+        let touch: serde_json::Value =
+            serde_json::from_slice(&android_touch_message(TouchPhase::Begin, 1.5, 0.25)).unwrap();
+        assert_eq!(
+            touch,
+            json!({ "type": "touch", "action": "down", "x": 1.0, "y": 0.25 })
+        );
+        assert_eq!(
+            android_button_message(AndroidButton::Recents),
+            br#"{"type":"recents"}"#
+        );
+        assert!(is_video_session(r#"{"type":"video-session","width":1080}"#));
+        assert!(!is_video_session("ack"));
     }
 }
