@@ -7413,6 +7413,7 @@ dependencies = [
  "tern-core",
  "tern-protocol",
  "tern-search",
+ "tern-sidebar",
  "tern-sidebar-interface",
  "tern-text",
  "tern-ui",

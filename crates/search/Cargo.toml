@@ -12,6 +12,10 @@ layer = "feature"
 feature = "search"
 part = "logic"
 
+[features]
+# A fake project's files and a text search over them, for the views' example.
+testing = []
+
 [dependencies]
 jiff.workspace = true
 serde_json.workspace = true

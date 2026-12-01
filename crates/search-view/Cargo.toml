@@ -23,5 +23,12 @@ tern-sidebar-interface.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 
+[dev-dependencies]
+# The example answers the Search tab from a fake project and lists a fake
+# server's threads.
+tern-backend = { workspace = true, features = ["testing"] }
+tern-search = { workspace = true, features = ["testing"] }
+tern-sidebar = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

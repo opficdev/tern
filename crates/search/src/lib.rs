@@ -5,3 +5,5 @@
 
 pub mod palette;
 pub mod project_search;
+#[cfg(feature = "testing")]
+pub mod testing;
