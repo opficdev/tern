@@ -1,5 +1,5 @@
-//! The menu typing `@` or `/` opens over the composer: the project's files
-//! to mention, or the commands to run.
+//! The menu typing `@`, `/` or `$` opens over the composer: the project's
+//! files to mention, the commands to run, or the skills to use.
 //!
 //! Ported in behavior from `ComposerCommandMenu` and `onSelectComposerItem`
 //! in `upstream/apps/web/src/components/chat/ChatComposer.tsx`. The menu is
@@ -174,7 +174,7 @@ impl ThreadView {
                     message_start: text[..trigger.range.start].trim().is_empty(),
                     whole_message: text[trigger.range.end..].trim().is_empty()
                         && self.attachments.is_empty(),
-                    skills: true,
+                    skills: prefs::get(cx).skills_in_slash_menu,
                 };
                 let catalog = composer_menu::Catalog {
                     commands: &catalog.commands,
@@ -186,7 +186,36 @@ impl ThreadView {
                     .map(MenuRow::Command)
                     .collect()
             }
-            TriggerKind::Skill => Vec::new(),
+            TriggerKind::Skill => {
+                let catalog = self
+                    .command_catalog
+                    .as_ref()
+                    .map(|source| source(cx))
+                    .unwrap_or_default();
+                let t = t(cx);
+                let catalog_ref = composer_menu::Catalog {
+                    commands: &catalog.commands,
+                    skills: &catalog.skills,
+                };
+                composer_menu::skills(catalog_ref, &trigger.query)
+                    .into_iter()
+                    .take(MAX_ROWS)
+                    .map(|skill| {
+                        MenuRow::Command(CommandItem {
+                            action: CommandAction::Skill(skill.name.clone()),
+                            label: composer_menu::skill_label(skill).to_owned(),
+                            description: Some(
+                                skill
+                                    .short_description
+                                    .clone()
+                                    .or_else(|| skill.description.clone())
+                                    .or_else(|| skill.scope.as_deref().map(t.skill_scope))
+                                    .unwrap_or_else(|| t.provider_skill.to_owned()),
+                            ),
+                        })
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -304,7 +333,8 @@ impl ThreadView {
         let theme = cx.theme();
         let empty = rows.is_empty().then(|| {
             let text: SharedString = match trigger.kind {
-                TriggerKind::Command | TriggerKind::Skill => t.no_matching_commands.into(),
+                TriggerKind::Command => t.no_matching_commands.into(),
+                TriggerKind::Skill => t.no_matching_skills.into(),
                 TriggerKind::Path => self.files_empty_text(&trigger, cx),
             };
             div()

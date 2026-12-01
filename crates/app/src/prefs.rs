@@ -51,6 +51,8 @@ pub struct Prefs {
     /// Whether a device floats over the conversation on its own: when the
     /// thread opens one, and when its tab closes while it is live.
     pub auto_float: bool,
+    /// Whether the composer's `/` menu lists skills too. `$` always does.
+    pub skills_in_slash_menu: bool,
     /// The Xcode app the user chose to read simulator art from; `None` finds
     /// it as `xcrun` does.
     pub xcode_path: Option<String>,
@@ -98,6 +100,7 @@ impl Default for Prefs {
             sidebar_width: width::DEFAULT as u16,
             device_frame: true,
             auto_float: true,
+            skills_in_slash_menu: true,
             xcode_path: None,
             docker_cli: None,
             git_cli: None,
@@ -361,6 +364,10 @@ fn parse(text: &str) -> Prefs {
             .get("autoShowFloatingPreview")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
+        skills_in_slash_menu: value
+            .get("showSkillsInSlashMenu")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
         xcode_path: key("xcodePath")
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
@@ -456,6 +463,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ),
         ("deviceFrame", json!(prefs.device_frame)),
         ("autoShowFloatingPreview", json!(prefs.auto_float)),
+        ("showSkillsInSlashMenu", json!(prefs.skills_in_slash_menu)),
         ("dockerCliPath", json!(prefs.docker_cli)),
         ("gitCliPath", json!(prefs.git_cli)),
         ("localServerAutoConnect", json!(prefs.local_auto_connect)),
@@ -537,6 +545,12 @@ pub fn set_device_frame(on: bool, cx: &mut App) {
 /// it for the next launch.
 pub fn set_auto_float(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.auto_float = on);
+}
+
+/// Lists skills in the composer's `/` menu, or leaves them to `$`, and
+/// keeps it for the next launch.
+pub fn set_skills_in_slash_menu(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.skills_in_slash_menu = on);
 }
 
 /// Sets the Xcode to read simulator art from, or `None` to find it as
@@ -792,6 +806,7 @@ mod tests {
             sidebar_width: 320,
             device_frame: false,
             auto_float: false,
+            skills_in_slash_menu: false,
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
             docker_cli: Some("/opt/docker/bin/docker".into()),
             git_cli: Some("/opt/git/bin/git".into()),

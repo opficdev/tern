@@ -64,6 +64,7 @@ enum Item {
     AutoFloat,
     Xcode,
     Suggestions,
+    SkillsInSlashMenu,
     GitCli,
     DockerCli,
     LocalAutoConnect,
@@ -160,7 +161,7 @@ impl Section {
                 Item::LocalKeepRunning,
                 Item::T3Cli,
             ],
-            Section::Ai => vec![Item::Suggestions],
+            Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
                 .collect(),
@@ -269,6 +270,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_suggestions,
             t.setting_suggestions_help,
             t.setting_suggestions_keywords,
+        ],
+        Item::SkillsInSlashMenu => [
+            t.setting_skills_in_slash_menu,
+            t.setting_skills_in_slash_menu_help,
+            t.setting_skills_in_slash_menu_keywords,
         ],
         Item::GitCli => [
             t.setting_git_cli,
@@ -1101,6 +1107,10 @@ impl SettingsPage {
                     cx,
                 );
             }
+            Item::SkillsInSlashMenu => Switch::new("skills-in-slash-menu")
+                .checked(prefs.skills_in_slash_menu)
+                .on_change(|on, _, cx| prefs::set_skills_in_slash_menu(*on, cx))
+                .into_any_element(),
             Item::GitCli => return self.render_git_cli(cx),
             Item::DockerCli => return self.render_docker_cli(cx),
             Item::LocalAutoConnect => Switch::new("local-auto-connect")
