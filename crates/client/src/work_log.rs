@@ -187,6 +187,31 @@ pub fn rows<'a>(entries: Vec<Entry<'a>>, context: Context<'a>) -> Vec<Row<'a>> {
     rows
 }
 
+/// The answers that close their response, which alone show their actions
+/// and time: the last answer of each run, and of the answers with no run,
+/// the last one after each prompt. As `deriveTerminalAssistantMessageIds` in
+/// `upstream/apps/web/src/components/chat/MessagesTimeline.logic.ts`.
+pub fn closing_answers<'a>(entries: &[Entry<'a>]) -> HashSet<&'a TurnItemId> {
+    let mut last: HashMap<(Option<&RunId>, usize), &'a TurnItemId> = HashMap::new();
+    let mut prompts = 0;
+    for entry in entries {
+        let Entry::Message(message) = entry else {
+            continue;
+        };
+        match message.author {
+            Author::User => prompts += 1,
+            Author::Assistant => {
+                let key = match message.run {
+                    Some(run) => (Some(run), 0),
+                    None => (None, prompts),
+                };
+                last.insert(key, message.id);
+            }
+        }
+    }
+    last.into_values().collect()
+}
+
 /// The entries one prompt led to.
 struct TurnSpan<'a> {
     /// The first entry after the prompt.
@@ -868,6 +893,39 @@ mod tests {
 
     fn korean(steps: &[Work<'_>]) -> Summary {
         summary(steps, Locale::Korean)
+    }
+
+    #[test]
+    fn only_the_last_answer_of_a_run_closes_it() {
+        let answer = |name: &str, run_id: Option<&'static RunId>| match message(
+            name,
+            Author::Assistant,
+            "2026-12-01T09:00:00Z",
+        ) {
+            Entry::Message(message) => Entry::Message(Message {
+                run: run_id,
+                ..message
+            }),
+            entry => entry,
+        };
+        let entries = [
+            message("p1", Author::User, "2026-12-01T09:00:00Z"),
+            answer("a1", Some(run("r1"))),
+            Entry::Work(vec![step("s1", Action::Read)]),
+            answer("a2", Some(run("r1"))),
+            message("p2", Author::User, "2026-12-01T09:01:00Z"),
+            answer("b1", Some(run("r2"))),
+            // Answers with no run close after each prompt.
+            message("p3", Author::User, "2026-12-01T09:02:00Z"),
+            answer("c1", None),
+            answer("c2", None),
+            message("p4", Author::User, "2026-12-01T09:03:00Z"),
+            answer("d1", None),
+        ];
+        let closing = closing_answers(&entries);
+        let mut names: Vec<&str> = closing.iter().map(|id| id.0.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["a2", "b1", "c2", "d1"]);
     }
 
     #[test]
