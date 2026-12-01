@@ -22,6 +22,7 @@ pub enum Group {
     Threads,
     Composer,
     View,
+    Terminal,
 }
 
 impl Group {
@@ -31,6 +32,7 @@ impl Group {
             Group::Threads => t.shortcut_group_threads,
             Group::Composer => t.shortcut_group_composer,
             Group::View => t.shortcut_group_view,
+            Group::Terminal => t.shortcut_group_terminal,
         }
     }
 }
@@ -71,7 +73,7 @@ macro_rules! shortcut {
 
 /// Every command tern binds, in the order the settings list them, with the
 /// shortcut tern gives it. The ids are upstream's where it has the command.
-pub static SHORTCUTS: [Shortcut; 53] = [
+pub static SHORTCUTS: [Shortcut; 58] = [
     shortcut!(General, "app.quit", Some("cmd-q"), None, Quit, |t| t
         .menu_quit),
     shortcut!(
@@ -381,6 +383,14 @@ pub static SHORTCUTS: [Shortcut; 53] = [
     ),
     shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
         .toggle_docker),
+    shortcut!(
+        View,
+        "terminal.toggle",
+        Some("cmd-j"),
+        None,
+        ToggleTerminal,
+        |t| t.toggle_terminal
+    ),
     shortcut!(View, "statusBar.toggle", None, None, ToggleStatusBar, |t| t
         .show_status_bar),
     shortcut!(
@@ -463,6 +473,40 @@ pub static SHORTCUTS: [Shortcut; 53] = [
         None,
         OpenFilesInBrowser,
         |t| format!("{}: {}", t.menu_open_files, t.open_in_browser)
+    ),
+    // Bound where a terminal has focus, which is the terminal's own
+    // context; the rest of the app keeps these keys.
+    shortcut!(
+        Terminal,
+        "terminal.new",
+        Some("cmd-t"),
+        Some(terminal_view::CONTEXT),
+        NewTerminal,
+        |t| t.new_terminal
+    ),
+    shortcut!(
+        Terminal,
+        "terminal.close",
+        Some("cmd-w"),
+        Some(terminal_view::CONTEXT),
+        CloseTerminal,
+        |t| t.close_terminal
+    ),
+    shortcut!(
+        Terminal,
+        "terminal.next",
+        Some("ctrl-tab"),
+        Some(terminal_view::CONTEXT),
+        NextTerminal,
+        |t| t.next_terminal
+    ),
+    shortcut!(
+        Terminal,
+        "terminal.previous",
+        Some("ctrl-shift-tab"),
+        Some(terminal_view::CONTEXT),
+        PreviousTerminal,
+        |t| t.previous_terminal
     ),
 ];
 

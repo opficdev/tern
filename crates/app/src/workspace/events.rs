@@ -119,6 +119,22 @@ impl Workspace {
                 }
                 return;
             }
+            // A terminal keeps running while its server or thread is not on screen.
+            Event::Terminal {
+                thread,
+                terminal,
+                event,
+                read,
+            } => {
+                self.receive_terminal(from, thread, terminal, event, cx);
+                // The screen has the output now; the backend may read on.
+                drop(read);
+                return;
+            }
+            Event::TerminalMetadata(event) => {
+                self.receive_terminal_metadata(from, event, cx);
+                return;
+            }
             Event::DeviceState(state) => {
                 server.device_state = state;
                 if active {
@@ -278,6 +294,8 @@ impl Workspace {
             | Event::Providers(_)
             | Event::Settings(_)
             | Event::DeviceState(_)
+            | Event::Terminal { .. }
+            | Event::TerminalMetadata(_)
             | Event::Folders(..)
             | Event::Entries { .. } => {
                 return;

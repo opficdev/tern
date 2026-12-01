@@ -41,3 +41,58 @@ pub fn claude_mark() -> Hsla {
 pub fn device_screen_off() -> Hsla {
     black()
 }
+
+/// The 16 standard terminal colors of the light or dark theme, from the
+/// `terminal` object of each theme in `tern.json`, in the order black, red,
+/// green, yellow, blue, magenta, cyan, white, then the bright ones.
+pub fn terminal_ansi(dark: bool) -> Ansi {
+    static PALETTES: std::sync::LazyLock<[Ansi; 2]> =
+        std::sync::LazyLock::new(|| [read_ansi(LIGHT), read_ansi(DARK)]);
+    PALETTES[usize::from(dark)]
+}
+
+/// The 16 standard terminal colors, as RGB.
+pub type Ansi = [[u8; 3]; 16];
+
+const ANSI_NAMES: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
+
+fn read_ansi(theme: &str) -> Ansi {
+    let json: serde_json::Value = serde_json::from_str(THEMES).unwrap_or_default();
+    let colors = json["themes"]
+        .as_array()
+        .and_then(|themes| themes.iter().find(|entry| entry["name"] == theme))
+        .map(|entry| entry["terminal"].clone())
+        .unwrap_or_default();
+    ANSI_NAMES.map(|name| {
+        let parsed = colors[name].as_str().and_then(parse_hex);
+        // The JSON is part of the binary, so this only fails while it is edited.
+        debug_assert!(parsed.is_some(), "{theme} has no terminal color {name}");
+        parsed.unwrap_or_default()
+    })
+}
+
+fn parse_hex(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}

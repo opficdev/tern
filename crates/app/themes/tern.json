@@ -222,6 +222,24 @@
             "color": "#C5060B"
           }
         }
+      },
+      "terminal": {
+        "black": "#24292f",
+        "red": "#cf222e",
+        "green": "#116329",
+        "yellow": "#7d4e00",
+        "blue": "#0550ae",
+        "magenta": "#8250df",
+        "cyan": "#1b7c83",
+        "white": "#6e7781",
+        "bright_black": "#57606a",
+        "bright_red": "#a40e26",
+        "bright_green": "#1a7f37",
+        "bright_yellow": "#633c01",
+        "bright_blue": "#0969da",
+        "bright_magenta": "#6639ba",
+        "bright_cyan": "#3192aa",
+        "bright_white": "#8c959f"
       }
     },
     {
@@ -453,6 +471,24 @@
             "color": "#419CFF"
           }
         }
+      },
+      "terminal": {
+        "black": "#3b4048",
+        "red": "#f47067",
+        "green": "#57ab5a",
+        "yellow": "#c69026",
+        "blue": "#539bf5",
+        "magenta": "#b083f0",
+        "cyan": "#39c5cf",
+        "white": "#adbac7",
+        "bright_black": "#768390",
+        "bright_red": "#ff938a",
+        "bright_green": "#6bc46d",
+        "bright_yellow": "#daaa3f",
+        "bright_blue": "#6cb6ff",
+        "bright_magenta": "#dcbdfb",
+        "bright_cyan": "#56d4dd",
+        "bright_white": "#cdd9e5"
       }
     }
   ]

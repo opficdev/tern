@@ -59,6 +59,7 @@ use crate::{
     ToggleProjectSearch, TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSourceControl,
     ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
 };
+use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
 
 mod archive_page;
@@ -79,6 +80,7 @@ mod settings;
 mod sidebar;
 mod stash;
 mod status_bar;
+mod terminals;
 mod threads;
 mod title_bar;
 
@@ -105,6 +107,8 @@ struct Server {
     config: Option<ServerConfig>,
     /// The server's devices and which thread has which open.
     device_state: DeviceServiceState,
+    /// The terminals of the server's threads.
+    terminals: terminals::ServerTerminals,
     _follow: Task<()>,
 }
 
@@ -201,6 +205,11 @@ pub struct Workspace {
     panel_tabs: tern_client::panel::Tabs,
     /// The files open in the panel, by the path the server read them at.
     files: std::collections::HashMap<String, FilePanel>,
+    /// The terminal drawer's height.
+    terminal_height: terminals::DrawerHeight,
+    /// Set when the terminal on screen ended, so the next frame gives focus
+    /// to the tab beside it or the conversation.
+    refocus_after_terminal: bool,
     /// What the thread's runs changed, while its tab is open.
     changes: Option<(Entity<ChangesPanel>, Subscription)>,
     /// The thread's pull request, while its tab is open.
@@ -398,6 +407,8 @@ impl Workspace {
             message_search: None,
             panel_tabs: Default::default(),
             files: Default::default(),
+            terminal_height: Default::default(),
+            refocus_after_terminal: false,
             changes: None,
             pull_request: None,
             #[cfg(all(target_os = "macos", debug_assertions))]
@@ -586,6 +597,7 @@ impl Workspace {
                 notifier: Notifier::default(),
                 config: None,
                 device_state: DeviceServiceState::default(),
+                terminals: Default::default(),
                 _follow: follow,
             },
         );
@@ -911,7 +923,7 @@ impl Workspace {
         }
     }
 
-    fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&self, drawer: Option<AnyElement>, cx: &mut Context<Self>) -> impl IntoElement {
         let main = v_flex().flex_1().min_w_0().h_full();
         if self.servers.is_empty() {
             return main
@@ -933,7 +945,8 @@ impl Workspace {
         if self.selected_thread().is_some() {
             return main
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()))
-                .children(self.render_git_line(cx).map(|line| in_column(line, cx)));
+                .children(self.render_git_line(cx).map(|line| in_column(line, cx)))
+                .children(drawer);
         }
         let t = t(cx);
         let shell = self.shell();
@@ -956,6 +969,10 @@ impl Render for Workspace {
         let right_panel = match self.archive {
             Some(_) => None,
             None => self.render_right_panel(window, cx),
+        };
+        let drawer = match self.archive {
+            Some(_) => None,
+            None => self.render_terminal_drawer(window, cx),
         };
         let title_bar = self.render_title_bar(window, cx);
         let status_bar = self.render_status_bar(window, cx);
@@ -1013,6 +1030,23 @@ impl Render for Workspace {
                 this.toggle_pull_request(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDocker, _, cx| this.toggle_docker(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                    this.toggle_terminal(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &NewTerminal, window, cx| this.new_terminal(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CloseTerminal, window, cx| {
+                this.close_active_terminal(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &NextTerminal, window, cx| this.step_terminal(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousTerminal, window, cx| {
+                this.step_terminal(-1, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ToggleProjectSearch, window, cx| {
                 this.toggle_project_search(window, cx)
             }))
@@ -1084,7 +1118,9 @@ impl Render for Workspace {
                         .children(sidebar)
                         .map(|this| match &self.archive {
                             Some(archive) => this.child(self.render_archive_page(archive, cx)),
-                            None => this.child(self.render_main(cx)).children(right_panel),
+                            None => this
+                                .child(self.render_main(drawer, cx))
+                                .children(right_panel),
                         })
                         .on_drag_move(cx.listener(
                             |this, event: &DragMoveEvent<right_panel::PanelResize>, window, cx| {
@@ -1094,6 +1130,16 @@ impl Render for Workspace {
                         .on_drop(
                             cx.listener(|this, _: &right_panel::PanelResize, window, cx| {
                                 this.end_panel_drag(window, cx)
+                            }),
+                        )
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<terminals::TerminalResize>, window, cx| {
+                                this.drag_terminal_edge(event.event.position.y, window, cx)
+                            },
+                        ))
+                        .on_drop(
+                            cx.listener(|this, _: &terminals::TerminalResize, window, cx| {
+                                this.end_terminal_drag(window, cx)
                             }),
                         )
                         .on_drag_move(cx.listener(

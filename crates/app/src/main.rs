@@ -29,6 +29,7 @@ mod saved;
 mod search_panel;
 mod settings_page;
 mod surfaces;
+mod terminal_view;
 mod theme;
 mod thread_view;
 #[cfg(target_os = "macos")]
@@ -79,6 +80,17 @@ gpui_kit::actions!(
         ToggleDocker,
         /// Shows the stashes of the thread's folder beside it, or hides them.
         ToggleSourceControl,
+        /// Shows the terminals of the thread on screen under the
+        /// conversation, starting one if it has none, or puts them away.
+        ToggleTerminal,
+        /// Starts another terminal in the thread on screen.
+        NewTerminal,
+        /// Ends the terminal on screen.
+        CloseTerminal,
+        /// Shows the thread's next terminal.
+        NextTerminal,
+        /// Shows the thread's previous terminal.
+        PreviousTerminal,
         /// Asks for a message, then stashes the thread's working changes.
         StashChanges,
         /// Copies the number of the thread's pull request.
@@ -243,6 +255,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.pull_request, TogglePullRequest),
             MenuItem::action(t.source_control, ToggleSourceControl),
             MenuItem::action(t.docker, ToggleDocker),
+            MenuItem::action(t.terminal, ToggleTerminal),
             MenuItem::Action {
                 name: t.show_status_bar.into(),
                 action: Box::new(ToggleStatusBar),
@@ -378,6 +391,7 @@ fn main() {
             // its window is borrowed, and the settings open in that window.
             cx.on_action(|_: &OpenSettings, cx| cx.defer(open_settings));
             cx.set_global(prefs::load());
+            terminal_view::init(cx);
             keymap::apply(cx);
             cx.set_global(mutes::load());
             cx.set_global(l10n::SystemLocale(l10n::system_locale()));

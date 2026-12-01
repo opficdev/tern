@@ -44,6 +44,9 @@ use tern_protocol::shell::{
     ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
     SubscribeShellInput,
 };
+use tern_protocol::terminal::{
+    AttachEvent, AttachInput, MetadataEvent, ResizeInput, SUBSCRIBE_TERMINAL_METADATA, WriteInput,
+};
 use tern_protocol::thread::{
     CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult,
     ORCHESTRATION_PROTOCOL_HEADER, PromptSuggestion, SUBSCRIBE_COMMAND_OUTPUT,
@@ -61,6 +64,8 @@ use tern_protocol::vcs::{
     VCS_REFRESH_STATUS, VCS_SWITCH_REF, VcsStatus,
 };
 use tokio::sync::{mpsc, oneshot};
+
+mod terminals;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a page of older history may take, as upstream allows.
@@ -186,6 +191,18 @@ pub enum Event {
     /// A pull request's checks, `None` when the host reports none, or why
     /// they did not load.
     PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
+    /// A change to the server's list of terminals.
+    TerminalMetadata(MetadataEvent),
+    /// An item of a followed terminal's stream, its output gathered into a
+    /// batch a frame.
+    Terminal {
+        thread: ThreadId,
+        terminal: String,
+        event: AttachEvent,
+        /// Dropped once the UI has taken a batch of output, which lets the
+        /// backend read the stream on.
+        read: Option<oneshot::Sender<()>>,
+    },
 }
 
 #[derive(Debug)]
@@ -239,6 +256,10 @@ enum Request {
     ),
     GitStatus(String),
     RunGitAction(RunStackedActionInput),
+    AttachTerminal(AttachInput),
+    WriteTerminal(WriteInput),
+    ResizeTerminal(ResizeInput),
+    CloseTerminal(ThreadId, String),
 }
 
 /// The UI's handle to the backend thread. Dropping the event receiver stops
@@ -295,6 +316,27 @@ impl Backend {
     /// the command ends.
     pub fn follow_output(&self, thread: ThreadId, item: TurnItemId) {
         let _ = self.requests.send(Request::FollowOutput(thread, item));
+    }
+
+    /// Follows a terminal, opening it if it is new. Its stream arrives as
+    /// [`Event::Terminal`], starting with a snapshot, and is followed again
+    /// after a reconnect.
+    pub fn attach_terminal(&self, input: AttachInput) {
+        let _ = self.requests.send(Request::AttachTerminal(input));
+    }
+
+    /// Types into a terminal.
+    pub fn write_terminal(&self, input: WriteInput) {
+        let _ = self.requests.send(Request::WriteTerminal(input));
+    }
+
+    pub fn resize_terminal(&self, input: ResizeInput) {
+        let _ = self.requests.send(Request::ResizeTerminal(input));
+    }
+
+    /// Ends a terminal's shell and stops following it.
+    pub fn close_terminal(&self, thread: ThreadId, terminal: String) {
+        let _ = self.requests.send(Request::CloseTerminal(thread, terminal));
     }
 
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
@@ -490,6 +532,7 @@ async fn run(
     // Kept across connections, so a reconnect picks the thread up again.
     let mut open = None;
     let mut device = Watched::default();
+    let mut terminals = terminals::Terminals::default();
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
@@ -502,6 +545,7 @@ async fn run(
                     requests,
                     &mut open,
                     &mut device,
+                    &mut terminals,
                 )
                 .await
             }
@@ -525,6 +569,7 @@ async fn session(
     requests: &mut mpsc::UnboundedReceiver<Request>,
     open: &mut Option<ThreadId>,
     device: &mut Watched,
+    terminals: &mut terminals::Terminals,
 ) -> String {
     // Each session starts from full snapshots, which replace what the UI
     // holds, so nothing has to be resumed after a reconnect.
@@ -541,6 +586,11 @@ async fn session(
         Err(error) => return error.to_string(),
     };
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
+    // A server without terminals refuses the list; nothing else depends on it.
+    let mut terminal_metadata = connection
+        .subscribe::<MetadataEvent>(SUBSCRIBE_TERMINAL_METADATA, serde_json::json!({}))
+        .ok();
+    terminals.connect(&connection, events);
     // The text search out now. Aborting it drops its call, which stops it
     // on the server.
     let mut _content_search: Option<AbortOnDrop> = None;
@@ -615,7 +665,20 @@ async fn session(
                     config = None;
                 }
             },
+            Some(event) = next_terminal_metadata(&mut terminal_metadata) => match event {
+                Ok(event) => {
+                    let _ = events.send(Event::TerminalMetadata(event));
+                }
+                Err(RpcError::Decode(error)) => eprintln!("skipped a terminal list item: {error}"),
+                Err(_) => terminal_metadata = None,
+            },
             Some(request) = requests.recv() => match request {
+                Request::AttachTerminal(input) => terminals.attach(&connection, input, events),
+                Request::WriteTerminal(input) => terminals.write(input),
+                Request::ResizeTerminal(input) => terminals.resize(input),
+                Request::CloseTerminal(thread, terminal) => {
+                    terminals.close(&connection, thread, terminal);
+                }
                 Request::WatchDevice(id) => device.watch(endpoint, id, events),
                 Request::DeviceInput(message) => device.send(message),
                 Request::Open(id) => {
@@ -1211,6 +1274,18 @@ async fn next_config(
 }
 
 /// The next device state, or forever none when there is no stream.
+async fn next_terminal_metadata(
+    stream: &mut Option<Subscription<MetadataEvent>>,
+) -> Option<Result<MetadataEvent, RpcError>> {
+    if let Some(items) = stream {
+        if let Some(item) = items.next().await {
+            return Some(item);
+        }
+        *stream = None;
+    }
+    std::future::pending().await
+}
+
 async fn next_device_state(
     states: &mut Option<Subscription<DeviceServiceState>>,
 ) -> Option<Result<DeviceServiceState, RpcError>> {

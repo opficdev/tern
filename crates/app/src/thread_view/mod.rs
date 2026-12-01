@@ -310,6 +310,11 @@ enum Need {
 impl EventEmitter<ThreadViewEvent> for ThreadView {}
 
 impl ThreadView {
+    /// Puts the caret in the composer.
+    pub fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+        self.composer.focus_handle(cx).focus(window, cx);
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = l10n::locale(cx);
         let composer = cx.new(|cx| {

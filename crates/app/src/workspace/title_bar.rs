@@ -172,9 +172,26 @@ impl Workspace {
         } else {
             (Lucide::PanelRightClose, t.hide_right_panel)
         };
+        let terminal_open = self.selected.as_ref().is_some_and(|thread| {
+            self.draft.is_none()
+                && self
+                    .servers
+                    .active()
+                    .is_some_and(|server| server.terminals.is_open(thread))
+        });
         h_flex()
             .flex_none()
             .gap_1()
+            .child(
+                Button::new("toggle-terminal")
+                    .ghost()
+                    .small()
+                    .icon(Lucide::SquareTerminal)
+                    .selected(terminal_open)
+                    .disabled(self.draft.is_some() || self.thread_folder().is_none())
+                    .tooltip_with_action(t.terminal, &ToggleTerminal, None)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx))),
+            )
             .child(
                 Button::new("toggle-changes")
                     .ghost()
