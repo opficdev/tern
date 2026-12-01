@@ -6,6 +6,8 @@
 //! `usageLimitsCopy.ts`, in English and Korean. The window an item shows and
 //! the colors follow Orca's status bar.
 
+use std::time::{Duration, Instant};
+
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 use tern_protocol::server::{AuthStatus, ServerProvider};
@@ -353,9 +355,9 @@ fn weekday_ko(at: &ZonedDateTime) -> &'static str {
     }
 }
 
-/// When the limits were last read: "checked just now", "checked 5m ago",
-/// "checked 2h ago", then the day and time. `None` when `checked_at` does not
-/// parse.
+/// When the limits were last read: "checked just now", "checked 30s ago",
+/// "checked 5m ago", "checked 2h ago", then the day and time. `None` when
+/// `checked_at` does not parse.
 pub fn checked(
     checked_at: &str,
     now: Timestamp,
@@ -365,9 +367,11 @@ pub fn checked(
     let at = checked_at.parse::<Timestamp>().ok()?;
     let ago = now.as_second() - at.as_second();
     Some(match locale {
-        Locale::English if ago < MINUTE => "Checked just now".to_owned(),
+        Locale::English if ago < 1 => "Checked just now".to_owned(),
+        Locale::English if ago < MINUTE => format!("Checked {ago}s ago"),
         Locale::English if ago < DAY => format!("Checked {} ago", duration(ago, locale)),
-        Locale::Korean if ago < MINUTE => "방금 확인".to_owned(),
+        Locale::Korean if ago < 1 => "방금 확인".to_owned(),
+        Locale::Korean if ago < MINUTE => format!("{ago}초 전 확인"),
         Locale::Korean if ago < DAY => format!("{} 전 확인", duration(ago, locale)),
         _ => {
             let when = timestamps::day_aware(checked_at, now, zone, locale)?;
@@ -387,6 +391,54 @@ pub fn resets_now(resets_at: &str, locale: Locale) -> Option<String> {
 /// [`checked`] for now, in the system's time zone.
 pub fn checked_now(checked_at: &str, locale: Locale) -> Option<String> {
     checked(checked_at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
+/// How long after a refresh of a server's limits the details may refresh
+/// them again on their own, as upstream's usage page waits. Each refresh
+/// reads the providers' sign-ins again, so they do not run more often.
+pub const AUTO_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// Refreshes of one server's limits: one runs at a time, and those tern
+/// starts on its own wait [`AUTO_REFRESH_INTERVAL`] after the last one, as
+/// `refreshUsageLimits` in `upstream/packages/client-runtime/src/state/usage.ts`
+/// does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LimitsRefresh {
+    /// The refresh out now, and whether the user asked for it.
+    running: Option<bool>,
+    /// When one may start on its own again.
+    automatic_after: Option<Instant>,
+}
+
+impl LimitsRefresh {
+    /// Whether to send a refresh the user asked for. One already out answers
+    /// for it, and its end then shows as theirs.
+    pub fn start(&mut self) -> bool {
+        let send = self.running.is_none();
+        self.running = Some(true);
+        send
+    }
+
+    /// Whether to send a refresh tern starts on its own at `now`.
+    pub fn start_automatic(&mut self, now: Instant) -> bool {
+        if self.running.is_some() || self.automatic_after.is_some_and(|after| now < after) {
+            return false;
+        }
+        self.running = Some(false);
+        true
+    }
+
+    /// Notes the refresh out ending at `now`. Returns whether the user asked
+    /// for it, so its failure is theirs to see.
+    pub fn finish(&mut self, now: Instant) -> bool {
+        self.automatic_after = Some(now + AUTO_REFRESH_INTERVAL);
+        self.running.take().unwrap_or(false)
+    }
+
+    /// Whether a refresh the user asked for is out.
+    pub fn is_shown(&self) -> bool {
+        self.running == Some(true)
+    }
 }
 
 /// The time left until `at`, as [`duration`] spells it, or `None` when `at`
@@ -633,8 +685,16 @@ mod tests {
         let now = "2026-11-30T03:00:00Z".parse().unwrap();
         let shown = |at, locale| checked(at, now, &zone, locale);
         assert_eq!(
-            shown("2026-11-30T02:59:30Z", Locale::English).as_deref(),
+            shown("2026-11-30T03:00:00Z", Locale::English).as_deref(),
             Some("Checked just now")
+        );
+        assert_eq!(
+            shown("2026-11-30T02:59:30Z", Locale::English).as_deref(),
+            Some("Checked 30s ago")
+        );
+        assert_eq!(
+            shown("2026-11-30T02:59:59Z", Locale::Korean).as_deref(),
+            Some("1초 전 확인")
         );
         assert_eq!(
             shown("2026-11-30T02:55:00Z", Locale::Korean).as_deref(),
@@ -644,6 +704,46 @@ mod tests {
             shown("2026-11-28T05:04:00Z", Locale::English).as_deref(),
             Some("Checked 11/28 2:04 PM")
         );
+    }
+
+    #[test]
+    fn automatic_refreshes_wait_after_the_last_one() {
+        let start = Instant::now();
+        let mut refresh = LimitsRefresh::default();
+        assert!(refresh.start_automatic(start));
+        // One runs at a time.
+        assert!(!refresh.start_automatic(start));
+        assert!(!refresh.finish(start));
+        let soon = start + AUTO_REFRESH_INTERVAL - Duration::from_secs(1);
+        assert!(!refresh.start_automatic(soon));
+        assert!(refresh.start_automatic(start + AUTO_REFRESH_INTERVAL));
+    }
+
+    #[test]
+    fn the_user_can_refresh_at_any_time() {
+        let start = Instant::now();
+        let mut refresh = LimitsRefresh::default();
+        assert!(refresh.start());
+        assert!(refresh.is_shown());
+        assert!(refresh.finish(start));
+        assert!(!refresh.is_shown());
+        // Even right after another.
+        assert!(refresh.start());
+        // And it holds off the automatic one after it.
+        assert!(refresh.finish(start));
+        assert!(!refresh.start_automatic(start + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn asking_during_an_automatic_refresh_waits_for_it() {
+        let start = Instant::now();
+        let mut refresh = LimitsRefresh::default();
+        assert!(refresh.start_automatic(start));
+        assert!(!refresh.is_shown());
+        // Not sent again, but its end is the user's.
+        assert!(!refresh.start());
+        assert!(refresh.is_shown());
+        assert!(refresh.finish(start));
     }
 
     fn provider(value: serde_json::Value) -> ServerProvider {
