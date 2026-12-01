@@ -1315,8 +1315,8 @@ pub static EN: Strings = Strings {
     context_after_compaction: "Measured after the last compaction.",
 
     edit_queued_message: "Edit queued message",
-    queued_paused: "Queued, paused after the stop",
-    queued_waiting: "Queued, sent when the run ends",
+    queued_paused: "Queued. Held since the stop.",
+    queued_waiting: "Queued. Sends when the run ends.",
     resume: "Resume",
     resume_tooltip: "Send the queued messages",
     send_now: "Send now",
@@ -1456,7 +1456,7 @@ pub static EN: Strings = Strings {
         } else {
             format!("{frames} device frames")
         };
-        format!("Xcode {version} at {app}, {frames}")
+        format!("Xcode {version} at {app}. {frames}.")
     },
     xcode_no_frames: |app| {
         format!(
@@ -1498,8 +1498,8 @@ pub static EN: Strings = Strings {
         }
     },
     reset_option: |label, count, expires| match expires {
-        Some(expires) => format!("{label}, {count} left, expires in {expires}"),
-        None => format!("{label}, {count} left"),
+        Some(expires) => format!("{label}. {count} left. Expires in {expires}."),
+        None => format!("{label}. {count} left."),
     },
     use_reset: "Reset Now",
     use_reset_title: "Use a reset credit?",
@@ -1916,7 +1916,7 @@ pub static EN: Strings = Strings {
         none_hint: "Create one to send a prompt on a schedule.",
         unavailable: "This server can't schedule tasks.",
         disconnected: "Connect to a server to see its scheduled tasks.",
-        zone_note: |zone| format!("Times of day run in the server's time zone, {zone}."),
+        zone_note: |zone| format!("Times of day use the server's time zone ({zone})."),
         next_run: |when| format!("next run {when}"),
         due: "due now",
         paused: "paused",
@@ -2324,8 +2324,8 @@ pub static KO: Strings = Strings {
     context_after_compaction: "마지막 압축 이후 기준이에요.",
 
     edit_queued_message: "대기 중인 메시지 편집",
-    queued_paused: "대기 중, 중지해서 보류됨",
-    queued_waiting: "대기 중, 실행이 끝나면 보내요",
+    queued_paused: "대기 중. 중지해서 보류했어요.",
+    queued_waiting: "대기 중. 실행이 끝나면 보내요.",
     resume: "재개",
     resume_tooltip: "대기 중인 메시지 보내기",
     send_now: "지금 보내기",
@@ -2459,7 +2459,7 @@ pub static KO: Strings = Strings {
     choose_ellipsis: "선택…",
     reset_to_automatic: "자동으로 되돌리기",
     xcode_checking: "Xcode를 찾는 중…",
-    xcode_found: |version, app, frames| format!("{app}의 Xcode {version}, 기기 프레임 {frames}개"),
+    xcode_found: |version, app, frames| format!("{app}의 Xcode {version}. 기기 프레임 {frames}개."),
     xcode_no_frames: |app| {
         format!(
             "{app}에 설치된 기기 프레임이 없어요. Xcode를 한 번 열어 시뮬레이터 구성 요소를 설치하세요."
@@ -2493,8 +2493,8 @@ pub static KO: Strings = Strings {
         (_, None) => format!("재설정 크레딧 {count}개"),
     },
     reset_option: |label, count, expires| match expires {
-        Some(expires) => format!("{label}, {count}개 남음, {expires} 후 만료"),
-        None => format!("{label}, {count}개 남음"),
+        Some(expires) => format!("{label}. {count}개 남음. {expires} 후 만료."),
+        None => format!("{label}. {count}개 남음."),
     },
     use_reset: "지금 재설정",
     use_reset_title: "재설정 크레딧을 사용할까요?",
