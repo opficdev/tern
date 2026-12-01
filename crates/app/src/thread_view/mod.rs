@@ -9,7 +9,6 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::message::{Message, MessageContent, MessageFooter};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -34,7 +33,7 @@ use tern_protocol::thread::{
 };
 
 use crate::l10n::{self, t};
-use crate::look::{self, Lucide};
+use crate::look::{self, Lucide, Spinner};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 
 pub use composer_menu::{CatalogSource, CommandCatalog};

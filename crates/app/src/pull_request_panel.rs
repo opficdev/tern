@@ -7,7 +7,6 @@
 //! its checks are asked for when the tab shows it.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,7 +20,7 @@ use tern_protocol::pull_request::{
 
 use crate::changes_panel;
 use crate::l10n::{Strings, t};
-use crate::look;
+use crate::look::{self, Spinner};
 
 /// What the panel asks of the workspace.
 pub enum PullRequestEvent {

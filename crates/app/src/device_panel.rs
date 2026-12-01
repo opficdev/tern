@@ -513,7 +513,7 @@ impl DevicePanel {
         #[cfg(target_os = "macos")]
         let picture = picture.when(self.frame.is_none(), |this| {
             this.flex().items_center().justify_center().child(
-                gpui_kit::component::spinner::Spinner::new()
+                crate::look::Spinner::new()
                     .small()
                     .color(cx.theme().muted_foreground),
             )

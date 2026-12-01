@@ -2,9 +2,13 @@
 //! controls and the sizes the screens agree on. The colors are the theme's,
 //! in `crates/app/themes/tern.json`.
 
+use std::time::Duration;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, IconNamed as _, Sizable, Size, StyledExt as _,
+    resolve_icon_path,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -85,6 +89,59 @@ pub fn panel_header(cx: &App) -> Div {
 
 /// The height of [`panel_header`].
 pub const PANEL_HEADER_HEIGHT: f32 = 40.;
+
+/// A loading spinner, drawn as gpui-component's: its loader icon turning
+/// once every 0.8s, easing in and out. The window turns it between frames,
+/// so a spinner on screen does not render the views around it again on
+/// every frame, as an element animation does.
+#[derive(IntoElement)]
+pub struct Spinner {
+    size: Size,
+    color: Option<Hsla>,
+}
+
+impl Spinner {
+    pub fn new() -> Self {
+        Self {
+            size: Size::Medium,
+            color: None,
+        }
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl Sizable for Spinner {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.size = size.into();
+        self
+    }
+}
+
+impl RenderOnce for Spinner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const TURN: Duration = Duration::from_millis(800);
+        let color = self.color.unwrap_or(window.text_style().color);
+        let icon = svg()
+            .flex_shrink_0()
+            .text_color(color)
+            .path(resolve_icon_path(IconName::Loader.path(), cx))
+            .with_timed_transformation(
+                TimedTransformation::rotation(TURN, Transformation::default())
+                    .with_rotation_easing(Easing::EaseInOut),
+            );
+        div().child(match self.size {
+            Size::Size(size) => icon.size(size),
+            Size::XSmall => icon.size_3(),
+            Size::Small => icon.size_3p5(),
+            Size::Medium => icon.size_4(),
+            Size::Large => icon.size_6(),
+        })
+    }
+}
 
 /// What a screen shows while it loads: a spinner and a line, centered as
 /// [`empty_state`] is.

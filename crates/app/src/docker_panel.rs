@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,7 +22,8 @@ use tern_client::docker::{
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};
 use crate::l10n::{Strings, t};
-use crate::{look, prefs, pull_request_panel};
+use crate::look::{self, Spinner};
+use crate::{prefs, pull_request_panel};
 
 /// Where Docker's own page says how to install Docker Desktop on a Mac.
 const INSTALL_URL: &str = "https://docs.docker.com/desktop/setup/install/mac-install/";
