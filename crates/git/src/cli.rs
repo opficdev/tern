@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tern_git::stash::{self, Done, Failure, Op, Stash};
-
 use tern_core::cli::{CheckError, is_executable};
+
+use crate::stash::{self, Done, Failure, Op, Stash};
 
 /// How long a stash command may take. Stashing a large tree writes every
 /// changed file.

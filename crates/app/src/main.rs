@@ -3,7 +3,6 @@ mod claude_accounts;
 mod docker;
 mod docker_panel;
 mod file_panel;
-mod git_cli;
 mod keymap;
 mod local_server;
 mod mutes;

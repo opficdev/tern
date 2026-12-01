@@ -751,14 +751,14 @@ impl SettingsPage {
         self.git_check = GitCheck::Checking;
         let check = cx.background_spawn(async move {
             let path = match chosen {
-                Some(chosen) => crate::git_cli::chosen_path(&chosen),
-                None => crate::git_cli::locate(None),
+                Some(chosen) => tern_git::cli::chosen_path(&chosen),
+                None => tern_git::cli::locate(None),
             };
             let Some(path) = path else {
                 return GitCheck::NotFound;
             };
             let shown = path.to_string_lossy().into_owned();
-            match crate::git_cli::check(&path) {
+            match tern_git::cli::check(&path) {
                 Ok(version) => GitCheck::Found(shown, version),
                 Err(error) => GitCheck::Failed(shown, error),
             }

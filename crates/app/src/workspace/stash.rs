@@ -11,10 +11,10 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use tern_core::panel::{PanelTab, ToolTab};
 use tern_core::sidebar::status::Ago;
+use tern_git::cli as git_cli;
 use tern_git::stash::{self, Action, Blocked, Done, Failure, Op, Stash};
 
 use super::*;
-use crate::git_cli;
 
 /// The stashes of the thread's folder, and the command running on them.
 #[derive(Default)]
