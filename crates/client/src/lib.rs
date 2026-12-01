@@ -18,6 +18,7 @@ pub mod device;
 pub mod device_frame;
 pub mod devices;
 pub mod diff;
+pub mod dispatch;
 pub mod docker;
 pub mod drafts;
 pub mod file_links;

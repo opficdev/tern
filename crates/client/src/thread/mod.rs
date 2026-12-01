@@ -13,7 +13,8 @@ use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
     ProviderSession, ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus,
     RuntimeRequestKind, RuntimeRequestStatus, ThreadChange, ThreadProjection, ThreadStreamItem,
-    TurnItem, TurnItemContent, TurnItemVisibility, UserInputQuestion, UserMessageInputIntent,
+    TurnCapabilities, TurnItem, TurnItemContent, TurnItemStatus, TurnItemVisibility,
+    UserInputQuestion, UserMessageInputIntent,
 };
 
 mod history;

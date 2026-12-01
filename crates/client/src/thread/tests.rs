@@ -374,6 +374,7 @@ fn restarts() -> TurnCapabilities {
         supports_active_steering: false,
         supports_interrupt: true,
         supports_steering_by_interrupt_restart: true,
+        ..TurnCapabilities::default()
     }
 }
 
@@ -403,6 +404,77 @@ fn a_stopped_run_or_a_fresh_start_cannot_be_joined() {
     let projection = fresh.projection.as_mut().unwrap();
     projection.runs.last_mut().unwrap().fresh_context = true;
     assert_eq!(steer_into(&fresh), None);
+}
+
+#[test]
+fn a_message_sent_now_steers_only_a_run_that_can_take_it() {
+    assert!(running_with_queue(restarts()).can_steer());
+    let cannot = TurnCapabilities {
+        supports_steering_by_interrupt_restart: false,
+        ..restarts()
+    };
+    assert!(!running_with_queue(cannot).can_steer());
+
+    let mut stopped = running_with_queue(restarts());
+    let projection = stopped.projection.as_mut().unwrap();
+    let mut request = projection.turn_items[0].clone();
+    request.id = TurnItemId("interrupt".into());
+    request.run_id = Some(RunId("active".into()));
+    request.content = TurnItemContent::RunInterruptRequest;
+    projection.turn_items.push(request);
+    assert!(!stopped.can_steer());
+}
+
+/// `thread` with a compaction of the run under way in `status`.
+fn compacting(mut thread: Thread, status: TurnItemStatus) -> Thread {
+    let projection = thread.projection.as_mut().unwrap();
+    let mut compaction = projection.turn_items[0].clone();
+    compaction.id = TurnItemId("compaction".into());
+    compaction.run_id = Some(RunId("active".into()));
+    compaction.status = status;
+    compaction.content = TurnItemContent::Compaction {
+        summary: None,
+        after_token_count: None,
+    };
+    projection.turn_items.push(compaction);
+    thread
+}
+
+#[test]
+fn a_compaction_takes_a_steer_only_where_the_provider_keeps_it_running() {
+    let running = compacting(running_with_queue(restarts()), TurnItemStatus::Running);
+    assert!(!running.can_steer());
+    let keeps_running = TurnCapabilities {
+        active_steering_during_compaction: true,
+        ..restarts()
+    };
+    let running = compacting(running_with_queue(keeps_running), TurnItemStatus::Running);
+    assert!(running.can_steer());
+    let done = compacting(running_with_queue(restarts()), TurnItemStatus::Completed);
+    assert!(done.can_steer());
+}
+
+#[test]
+fn a_compact_command_takes_no_steer_until_it_settles() {
+    let with_command = |status| {
+        let mut thread = running_with_queue(TurnCapabilities {
+            active_steering_during_compaction: true,
+            ..restarts()
+        });
+        let projection = thread.projection.as_mut().unwrap();
+        let mut message = projection.messages[0].clone();
+        message.id = tern_protocol::ids::MessageId("compact".into());
+        message.run_id = Some(RunId("active".into()));
+        message.text = " /Compact ".into();
+        projection.messages.push(message);
+        match status {
+            Some(status) => compacting(thread, status),
+            None => thread,
+        }
+    };
+    assert!(!with_command(None).can_steer());
+    assert!(!with_command(Some(TurnItemStatus::Running)).can_steer());
+    assert!(with_command(Some(TurnItemStatus::Completed)).can_steer());
 }
 
 #[test]

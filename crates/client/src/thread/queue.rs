@@ -61,6 +61,41 @@ impl Thread {
         (current && !waiting).then_some(suggestion)
     }
 
+    /// Whether a run is under way that a message sent now would meet, as
+    /// upstream's composer reads `phase === "running" || "connecting"`.
+    pub fn run_under_way(&self) -> bool {
+        self.projection
+            .as_ref()
+            .is_some_and(|projection| active_run(projection).is_some())
+    }
+
+    /// Whether a message sent now can steer the run under way, or must wait
+    /// for it.
+    ///
+    /// Ported from `threadCanSteer` in
+    /// `upstream/packages/client-runtime/src/state/threadWorkflows.ts`.
+    pub fn can_steer(&self) -> bool {
+        let Some(projection) = &self.projection else {
+            return true;
+        };
+        let Some(active) = active_run(projection) else {
+            return true;
+        };
+        let turns = provider_session(projection, active).map(|session| &session.capabilities.turns);
+        // A steer sent before the session attaches can wait for its turn.
+        if turns.is_some_and(|turns| !supports_steering(turns)) {
+            return false;
+        }
+        if stop_requested(projection, active) {
+            return false;
+        }
+        !compaction_blocks_steering(
+            projection,
+            active,
+            turns.is_some_and(|turns| turns.active_steering_during_compaction),
+        )
+    }
+
     /// Whether queued messages wait for the user to resume the queue, as they
     /// do after a stop.
     pub fn queue_held(&self) -> bool {
@@ -77,25 +112,12 @@ impl Thread {
 /// `upstream/packages/client-runtime/src/state/threadWorkflows.ts`, short of
 /// compaction, which tern does not start.
 pub(super) fn steer_target(projection: &ThreadProjection) -> Option<&RunId> {
-    let active = projection.runs.iter().rev().find(|run| {
-        matches!(
-            run.status,
-            RunStatus::Preparing | RunStatus::Starting | RunStatus::Running | RunStatus::Waiting
-        )
-    })?;
-    // The server refuses to steer into a run that Stop has reached.
-    let stop_requested = projection
-        .turn_items
-        .iter()
-        .any(|item| item.run_id.as_ref() == Some(&active.id) && is_interrupt_request(item));
-    if stop_requested {
+    let active = active_run(projection)?;
+    if stop_requested(projection, active) {
         return None;
     }
     let turns = provider_session(projection, active).map(|session| &session.capabilities.turns);
-    let can_steer = turns.is_some_and(|turns| {
-        turns.supports_active_steering
-            || (turns.supports_interrupt && turns.supports_steering_by_interrupt_restart)
-    });
+    let can_steer = turns.is_some_and(supports_steering);
     let steerable_turn = active.status == RunStatus::Running
         && active.active_attempt_id.as_ref().is_some_and(|attempt| {
             projection.provider_turns.iter().any(|turn| {
@@ -106,6 +128,81 @@ pub(super) fn steer_target(projection: &ThreadProjection) -> Option<&RunId> {
     // Before the session attaches, a steer can wait for its provider turn.
     let allowed = (starting && (turns.is_none() || can_steer)) || (steerable_turn && can_steer);
     allowed.then_some(&active.id)
+}
+
+/// The run under way: the latest one preparing, starting, running or
+/// waiting.
+fn active_run(projection: &ThreadProjection) -> Option<&Run> {
+    projection.runs.iter().rev().find(|run| {
+        matches!(
+            run.status,
+            RunStatus::Preparing | RunStatus::Starting | RunStatus::Running | RunStatus::Waiting
+        )
+    })
+}
+
+/// Whether the provider takes new input into a turn, as it goes or by
+/// interrupting and starting it again.
+fn supports_steering(turns: &TurnCapabilities) -> bool {
+    turns.supports_active_steering
+        || (turns.supports_interrupt && turns.supports_steering_by_interrupt_restart)
+}
+
+/// Whether Stop has reached `run`. The server refuses to steer into it,
+/// though it still reads as running.
+fn stop_requested(projection: &ThreadProjection, run: &Run) -> bool {
+    projection
+        .turn_items
+        .iter()
+        .any(|item| item.run_id.as_ref() == Some(&run.id) && is_interrupt_request(item))
+}
+
+/// Whether a compaction keeps `active` from taking a steer: a `/compact` the
+/// user sent until it settles, and an automatic one unless the provider says
+/// a steer leaves it running. A run that is itself a `/compact` takes none.
+///
+/// Ported from `compactionBlocksSteering` in
+/// `upstream/packages/client-runtime/src/state/composerDispatch.ts`, with the
+/// two states `ChatView.tsx` reads from the turn items.
+fn compaction_blocks_steering(
+    projection: &ThreadProjection,
+    active: &Run,
+    steers_during_compaction: bool,
+) -> bool {
+    let compactions = || {
+        projection.turn_items.iter().filter(|item| {
+            item.run_id.as_ref() == Some(&active.id)
+                && matches!(item.content, TurnItemContent::Compaction { .. })
+        })
+    };
+    let settled = compactions().any(|item| {
+        matches!(
+            item.status,
+            TurnItemStatus::Completed
+                | TurnItemStatus::Failed
+                | TurnItemStatus::Interrupted
+                | TurnItemStatus::Cancelled
+        )
+    });
+    let running = compactions().any(|item| item.status == TurnItemStatus::Running);
+    let compact_command = projection.messages.iter().any(|message| {
+        message.role == MessageRole::User
+            && message.run_id.as_ref() == Some(&active.id)
+            && message.attachments.is_empty()
+            && is_compact_command(&message.text)
+    });
+    if compact_command && !settled {
+        return true;
+    }
+    running && (!steers_during_compaction || compact_command)
+}
+
+/// Whether `text` asks the provider to compact, as `/compact` at its start.
+fn is_compact_command(text: &str) -> bool {
+    let text = text.trim();
+    text.get(..8)
+        .is_some_and(|command| command.eq_ignore_ascii_case("/compact"))
+        && text[8..].chars().next().is_none_or(char::is_whitespace)
 }
 
 /// The provider session serving `active`, or else the thread's latest live

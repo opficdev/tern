@@ -13,17 +13,35 @@ use tern_protocol::shell::ModelSelection;
 use tern_protocol::thread::ApprovalDecision;
 use uuid::Uuid;
 
+use crate::dispatch;
+
 /// The command that sends `text` to `thread`, or `None` when there is nothing
 /// to send. The text goes as typed, blank lines and all.
 ///
-/// It sends the web client's default: start now, and let the server decide
-/// whether a message that arrives during a run steers it or waits for it.
+/// `mode` says what it does to a run under way, as upstream's
+/// `dispatchThreadMessage`: a queued message waits for the run and starts
+/// after it; any other starts now and steers the run, or, with `Auto`, lets
+/// the server choose.
 ///
 /// With `images`, an empty text is enough: the images are the message.
-pub fn send_message(thread: ThreadId, text: &str, images: bool) -> Option<Command> {
+pub fn send_message(
+    thread: ThreadId,
+    text: &str,
+    images: bool,
+    mode: dispatch::DispatchMode,
+) -> Option<Command> {
     if text.trim().is_empty() && !images {
         return None;
     }
+    let (dispatch_mode, delivery_intent) = match mode {
+        dispatch::DispatchMode::Auto => {
+            (DispatchMode::StartImmediately, Some(DeliveryIntent::Auto))
+        }
+        dispatch::DispatchMode::Steer => {
+            (DispatchMode::StartImmediately, Some(DeliveryIntent::Steer))
+        }
+        dispatch::DispatchMode::Queue => (DispatchMode::QueueAfterActive, None),
+    };
     Some(Command::MessageDispatch {
         command_id: CommandId(Uuid::new_v4().to_string()),
         thread_id: thread,
@@ -33,8 +51,8 @@ pub fn send_message(thread: ThreadId, text: &str, images: bool) -> Option<Comman
         context: None,
         created_by: CreatedBy::User,
         creation_source: CreationSource::Web,
-        dispatch_mode: DispatchMode::StartImmediately,
-        delivery_intent: DeliveryIntent::Auto,
+        dispatch_mode,
+        delivery_intent,
     })
 }
 
@@ -316,6 +334,7 @@ pub fn answer_questions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dispatch::DispatchMode::{Auto, Queue, Steer};
 
     fn thread() -> ThreadId {
         ThreadId("thread".into())
@@ -389,23 +408,44 @@ mod tests {
 
     #[test]
     fn blank_text_is_not_sent() {
-        assert_eq!(send_message(thread(), "", false), None);
-        assert_eq!(send_message(thread(), " \n\t ", false), None);
+        assert_eq!(send_message(thread(), "", false, Auto), None);
+        assert_eq!(send_message(thread(), " \n\t ", false, Auto), None);
     }
 
     #[test]
     fn images_need_no_text() {
-        assert!(send_message(thread(), "", true).is_some());
+        assert!(send_message(thread(), "", true, Auto).is_some());
     }
 
     #[test]
     fn text_goes_as_typed() {
         let Some(Command::MessageDispatch { text, .. }) =
-            send_message(thread(), "\n  hi  \n", false)
+            send_message(thread(), "\n  hi  \n", false, Auto)
         else {
             panic!("expected a message");
         };
         assert_eq!(text, "\n  hi  \n");
+    }
+
+    #[test]
+    fn a_queued_message_waits_for_the_run_and_a_steer_joins_it() {
+        let modes = |mode| match send_message(thread(), "hi", false, mode) {
+            Some(Command::MessageDispatch {
+                dispatch_mode,
+                delivery_intent,
+                ..
+            }) => (dispatch_mode, delivery_intent),
+            other => panic!("expected a message, got {other:?}"),
+        };
+        assert_eq!(modes(Queue), (DispatchMode::QueueAfterActive, None));
+        assert_eq!(
+            modes(Steer),
+            (DispatchMode::StartImmediately, Some(DeliveryIntent::Steer))
+        );
+        assert_eq!(
+            modes(Auto),
+            (DispatchMode::StartImmediately, Some(DeliveryIntent::Auto))
+        );
     }
 
     #[test]
@@ -418,8 +458,8 @@ mod tests {
             }) => (command_id, message_id),
             other => panic!("expected a message, got {other:?}"),
         };
-        let (first_command, first_message) = ids(send_message(thread(), "hi", false));
-        let (second_command, second_message) = ids(send_message(thread(), "hi", false));
+        let (first_command, first_message) = ids(send_message(thread(), "hi", false, Auto));
+        let (second_command, second_message) = ids(send_message(thread(), "hi", false, Auto));
         assert_ne!(first_command, second_command);
         assert_ne!(first_message, second_message);
     }
