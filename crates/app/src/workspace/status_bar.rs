@@ -4,7 +4,7 @@
 //! its details, a click keeps them open, and right-clicking the bar chooses
 //! which providers show.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::popover::Popover;
@@ -35,6 +35,12 @@ pub(super) struct UsageCard {
     over_card: bool,
     /// Shows or hides the details once the pointer has rested.
     _timer: Option<Task<()>>,
+}
+
+impl UsageCard {
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
 }
 
 impl Workspace {
@@ -170,7 +176,22 @@ impl Workspace {
         let next = card.over_item.clone().map(|instance| (instance, false));
         if card.open != next {
             card.open = next;
+            self.usage_card_shown(cx);
             cx.notify();
+        }
+    }
+
+    /// Reads the limits again as their details come up, unless that was done
+    /// a short while ago, as upstream's usage page does when it opens.
+    fn usage_card_shown(&mut self, _: &mut Context<Self>) {
+        if !self.usage_card.is_open() {
+            return;
+        }
+        if let Some(server) = self.servers.active_mut()
+            && server.status == ConnectionStatus::Connected
+            && server.limits_refresh.start_automatic(Instant::now())
+        {
+            server.backend.refresh_limits();
         }
     }
 
@@ -192,6 +213,7 @@ impl Workspace {
             None if open => Some((instance.to_owned(), true)),
             None => card.open.take(),
         };
+        self.usage_card_shown(cx);
         cx.notify();
     }
 
@@ -204,17 +226,35 @@ impl Workspace {
 
     /// Asks the active server to read every provider's limits again.
     pub(super) fn refresh_limits(&mut self, cx: &mut Context<Self>) {
-        if let Some(backend) = self.backend() {
-            backend.refresh_limits();
-            self.limits_refreshing = true;
+        if let Some(server) = self.servers.active_mut() {
+            if server.limits_refresh.start() {
+                server.backend.refresh_limits();
+            }
             cx.notify();
         }
     }
 
-    /// Takes in how a refresh of the limits ended.
-    pub(super) fn limits_refreshed(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
-        self.limits_refreshing = false;
-        if let Err(error) = result {
+    /// Whether the active server is reading its usage limits again because
+    /// the user asked.
+    pub(super) fn limits_refreshing(&self) -> bool {
+        self.servers
+            .active()
+            .is_some_and(|server| server.limits_refresh.is_shown())
+    }
+
+    /// Takes in how a refresh of the limits ended. Only a failure of one the
+    /// user asked for shows.
+    pub(super) fn limits_refreshed(
+        &mut self,
+        result: Result<(), String>,
+        asked: bool,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = result
+            && asked
+            && active
+        {
             self.error = Some(error.into());
         }
         cx.notify();
@@ -500,7 +540,7 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
     let Some(item) = usage_limits::providers(std::slice::from_ref(provider)).pop() else {
         return div().into_any_element();
     };
-    let refreshing = this.limits_refreshing;
+    let refreshing = this.limits_refreshing();
     let saved_instance = this
         .servers
         .active()

@@ -208,6 +208,12 @@ impl Workspace {
                 }
                 return;
             }
+            // A refresh ends on the server it ran on, whichever is on screen.
+            Event::LimitsRefreshed(result) => {
+                let asked = server.limits_refresh.finish(std::time::Instant::now());
+                self.limits_refreshed(result, asked, active, cx);
+                return;
+            }
             // The rest is about what the window works on, which is the
             // active server's. Another server's is out of date.
             _ if !active => return,
@@ -225,7 +231,6 @@ impl Workspace {
                     .update(cx, |view, cx| view.close(&thread, reason, cx));
                 return;
             }
-            Event::LimitsRefreshed(result) => self.limits_refreshed(result, cx),
             Event::ProvidersRefreshed(result) => self.providers_refreshed(result, cx),
             Event::ResetCreditUsed(result) => self.reset_credit_used(result, cx),
             Event::PromptSuggestion(thread, suggestion) => {
@@ -343,6 +348,7 @@ impl Workspace {
             | Event::Shell(_)
             | Event::Config(_)
             | Event::Providers(_)
+            | Event::LimitsRefreshed(_)
             | Event::Settings(_)
             | Event::ScheduledTasks(_)
             | Event::ScheduledTasksUnavailable

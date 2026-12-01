@@ -25,6 +25,7 @@ use tern_client::servers::{self, ServerKey, ServerProject, ServerThread, Servers
 use tern_client::shell::Shelves;
 use tern_client::title::{self, Outcome};
 use tern_client::undo::{self, Undos};
+use tern_client::usage_limits;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
     Endpoint, Locale, Shell, archive, command, is_settled, local_server, new_thread, pairing,
@@ -131,6 +132,8 @@ struct Server {
     provider_setup: std::collections::HashMap<String, SetupState>,
     /// The instances whose setup the backend follows.
     setup_watched: Vec<String>,
+    /// Refreshes of the server's usage limits.
+    limits_refresh: usage_limits::LimitsRefresh,
     _follow: Task<()>,
 }
 
@@ -205,8 +208,6 @@ pub struct Workspace {
     thread_view: Entity<ThreadView>,
     /// Whether the sidebar is put away, for more room.
     sidebar_hidden: bool,
-    /// Whether the active server is reading its usage limits again.
-    limits_refreshing: bool,
     /// Whether the active server is checking its providers again, from the
     /// composer's provider notice.
     providers_refreshing: bool,
@@ -439,7 +440,6 @@ impl Workspace {
             stashes: stash::ThreadStashes::default(),
             thread_view,
             sidebar_hidden: false,
-            limits_refreshing: false,
             providers_refreshing: false,
             usage_card: status_bar::UsageCard::default(),
             settings: None,
@@ -486,7 +486,10 @@ impl Workspace {
                                 .iter()
                                 .any(|thread| thread.status.is_live())
                         });
-                        if working || ticks.is_multiple_of(30) {
+                        // Each second too while a provider's details show
+                        // when its limits were checked.
+                        let checking = this.usage_card.is_open();
+                        if working || checking || ticks.is_multiple_of(30) {
                             cx.notify();
                         }
                     });
@@ -660,6 +663,7 @@ impl Workspace {
                 scheduled: ScheduledState::Loading,
                 provider_setup: Default::default(),
                 setup_watched: Vec::new(),
+                limits_refresh: Default::default(),
                 _follow: follow,
             },
         );
@@ -695,7 +699,6 @@ impl Workspace {
         self.message_search = None;
         self._search_wait = None;
         self.close_files();
-        self.limits_refreshing = false;
         self.providers_refreshing = false;
         self.thread_view.update(cx, ThreadView::reset);
     }

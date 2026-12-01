@@ -679,7 +679,7 @@ impl Workspace {
                     IconName::RefreshCw.into(),
                     t.refresh_usage,
                 )
-                .disabled(!connected || self.limits_refreshing)
+                .disabled(!connected || self.limits_refreshing())
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_limits(cx))),
             );
         v_flex()
