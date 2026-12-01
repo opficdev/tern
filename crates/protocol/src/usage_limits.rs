@@ -130,6 +130,10 @@ pub struct RefreshProvidersInput {
     pub limits_only: bool,
     /// Replies with no providers: they arrive on the config stream.
     pub omit_providers: bool,
+    /// Drops what the server cached of each provider first, such as
+    /// Claude's sign-in, which it otherwise keeps for a few minutes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub refresh_models: bool,
 }
 
 impl RefreshProvidersInput {
@@ -138,6 +142,7 @@ impl RefreshProvidersInput {
             instance_id: None,
             limits_only: true,
             omit_providers: true,
+            refresh_models: false,
         }
     }
 
@@ -148,6 +153,16 @@ impl RefreshProvidersInput {
             instance_id,
             limits_only: false,
             omit_providers: true,
+            refresh_models: false,
+        }
+    }
+
+    /// A full check of one provider instance whose sign-in changed outside
+    /// the server, past what the server cached of it.
+    pub fn sign_in(instance_id: String) -> Self {
+        Self {
+            refresh_models: true,
+            ..Self::status(Some(instance_id))
         }
     }
 }
