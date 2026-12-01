@@ -1,10 +1,12 @@
-//! The Claude accounts in the settings: the account the CLI is signed in to,
-//! with a way to keep it, then each account kept with its last known limits,
-//! a switch, and a menu to rename or remove it.
+//! The Claude accounts, as rows of Claude Code's card in the providers
+//! settings: the account the CLI is signed in to, with a way to keep it,
+//! each account kept with its last known limits, a switch and a menu to
+//! rename or remove it, then whether tern switches on a usage limit.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -13,7 +15,7 @@ use tern_client::claude_accounts::Account;
 use tern_client::usage_limits;
 
 use crate::claude_accounts::AccountError;
-use crate::prefs::Prefs;
+use crate::prefs::{self, Prefs};
 use crate::workspace::{self, AccountsShown};
 use tern_ui::l10n::{AccountStrings, t};
 use tern_ui::look::{self, Lucide};
@@ -37,17 +39,20 @@ pub fn describe(error: &AccountError, cx: &App) -> String {
     }
 }
 
-/// The accounts, as the settings page shows them.
+/// The accounts, as Claude Code's card shows them.
 pub struct ClaudeAccountsView {
     /// The account being renamed, and the field its name is typed in.
     renaming: Option<(String, Entity<InputState>)>,
+    /// Where the settings scroll to when the accounts are asked for.
+    anchor: ScrollAnchor,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ClaudeAccountsView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             renaming: None,
+            anchor,
             _subscriptions: vec![
                 cx.observe_global_in::<AccountsShown>(window, |_, _, cx| cx.notify()),
                 cx.observe_global_in::<Prefs>(window, |_, _, cx| cx.notify()),
@@ -92,15 +97,21 @@ impl ClaudeAccountsView {
         cx.notify();
     }
 
-    /// The account the CLI is signed in to, and a button that keeps it.
-    fn render_current(&self, shown: &AccountsShown, cx: &App) -> AnyElement {
+    /// The accounts and the account the CLI is signed in to, with a button
+    /// that keeps it, as one row of the card.
+    fn render_accounts(
+        &self,
+        shown: &AccountsShown,
+        accounts: Vec<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
         let at = at(cx);
         let theme = cx.theme();
         let kept = shown
             .signed_in
             .as_deref()
             .and_then(|id| shown.accounts.iter().find(|account| account.id == id));
-        let help = match (&shown.signed_in, kept) {
+        let current = match (&shown.signed_in, kept) {
             (None, _) => at.signed_out.to_owned(),
             (Some(_), Some(account)) => (at.current_help)(account.name()),
             (Some(_), None) => at.current_not_kept.to_owned(),
@@ -116,28 +127,48 @@ impl ClaudeAccountsView {
             })
             .disabled(shown.signed_in.is_none() || kept.is_some() || shown.busy || !shown.loaded)
             .on_click(|_, _, cx| workspace::add_claude_account(cx));
-        h_flex()
-            .w_full()
-            .min_h(px(64.))
-            .gap_6()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(div().text_sm().font_medium().child(at.current))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(help),
-                    ),
-            )
-            .child(div().flex_none().child(button))
-            .into_any_element()
+        let error = shown.error.as_ref().map(|error| {
+            div()
+                .text_xs()
+                .text_color(theme.danger)
+                .child(look::with_code(&describe(error, cx), cx))
+        });
+        let remote = (!shown.local).then(|| {
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(Lucide::Info).size_3p5().flex_none())
+                .child(at.remote)
+        });
+        let list = if accounts.is_empty() {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(look::with_code(at.empty, cx))
+                .into_any_element()
+        } else {
+            v_flex()
+                .rounded(px(look::RADIUS_XL))
+                .border_1()
+                .border_color(theme.border)
+                .children(accounts)
+                .into_any_element()
+        };
+        let help = v_flex()
+            .gap_0p5()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .child(at.section_help)
+            .child(current)
+            .into_any_element();
+        let under = v_flex()
+            .gap_2()
+            .children(error)
+            .children(remote)
+            .child(list)
+            .into_any_element();
+        super::row(at.section, help, button.into_any_element(), Some(under), cx)
     }
 
     /// One account: its name, whether it is in use, who it is and its
@@ -317,50 +348,27 @@ impl Render for ClaudeAccountsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = workspace::accounts_shown(cx);
         let at = at(cx);
-        let theme = cx.theme().clone();
-        let error = shown.error.as_ref().map(|error| describe(error, cx));
-        let remote = (!shown.local).then(|| {
-            h_flex()
-                .gap_2()
-                .py_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(Icon::new(Lucide::Info).size_3p5().flex_none())
-                .child(at.remote)
-        });
         let accounts: Vec<AnyElement> = shown
             .accounts
             .iter()
             .enumerate()
             .map(|(index, account)| self.render_account(index, account, &shown, window, cx))
             .collect();
-        let list = if accounts.is_empty() {
-            div()
-                .py_3()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(look::with_code(at.empty, cx))
-                .into_any_element()
-        } else {
-            v_flex()
-                .mt_4()
-                .rounded(px(look::RADIUS_XL))
-                .border_1()
-                .border_color(theme.border)
-                .children(accounts)
-                .into_any_element()
-        };
+        let auto_switch = super::row(
+            at.auto_switch,
+            super::help_text(at.auto_switch_help, cx),
+            Switch::new("auto-switch-claude")
+                .checked(prefs::get(cx).auto_switch_claude)
+                .on_change(|on, _, cx| prefs::set_auto_switch_claude(*on, cx))
+                .into_any_element(),
+            None,
+            cx,
+        );
         v_flex()
+            .id("claude-accounts")
             .w_full()
-            .children(error.map(|error| {
-                div()
-                    .py_2()
-                    .text_xs()
-                    .text_color(theme.danger)
-                    .child(look::with_code(&error, cx))
-            }))
-            .child(self.render_current(&shown, cx))
-            .children(remote)
-            .child(list)
+            .anchor_scroll(Some(self.anchor.clone()))
+            .child(self.render_accounts(&shown, accounts, cx))
+            .child(auto_switch)
     }
 }

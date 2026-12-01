@@ -1,6 +1,7 @@
 //! The providers section of the settings: a card for each of Codex, Claude
 //! Code and Google, with its status, its switch, its sign-in, its runtime,
-//! its models and its binary path.
+//! its models and its binary path. Claude Code's card also holds the Claude
+//! accounts tern keeps ([`accounts`]).
 //!
 //! Ported from `ProviderSettingsPanel.tsx`, `ProviderInstanceCard.tsx`,
 //! `ProviderAuthenticationSection.tsx`, `ProviderSetupSection.tsx`,
@@ -93,11 +94,15 @@ pub struct ProvidersView {
     busy: HashSet<Service>,
     /// Why a service's last step failed.
     errors: HashMap<Service, SharedString>,
+    /// The Claude accounts, in Claude Code's card.
+    accounts: Entity<accounts::ClaudeAccountsView>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ProvidersView {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `accounts_at` marks where the Claude accounts are, for the page to
+    /// scroll to them.
+    pub fn new(accounts_at: ScrollAnchor, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let automatic = t(cx).docker_cli_automatic;
         let paths =
             Service::ALL.map(|_| cx.new(|cx| InputState::new(window, cx).placeholder(automatic)));
@@ -154,6 +159,7 @@ impl ProvidersView {
             terminal,
             busy: HashSet::new(),
             errors: HashMap::new(),
+            accounts: cx.new(|cx| accounts::ClaudeAccountsView::new(accounts_at, window, cx)),
             _subscriptions: subscriptions,
         };
         view.fill_paths(window, cx);
@@ -697,17 +703,7 @@ impl ProvidersView {
             .gap_3()
             .px_4()
             .py_3()
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(32.))
-                    .rounded(px(look::RADIUS_LG))
-                    .bg(theme.muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(workspace::provider_icon(Some(service.driver()), 18., cx)),
-            )
+            .child(mark(service, cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -810,6 +806,9 @@ impl ProvidersView {
             );
 
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The accounts follow Claude's sign-in, or stand in for it.
+        let mut accounts =
+            (service == Service::Claude).then(|| self.accounts.clone().into_any_element());
         if let Some(provider) = provider {
             let codex_mode = settings::codex_mode(saved);
             if service == Service::Codex {
@@ -831,8 +830,10 @@ impl ProvidersView {
                 window,
                 cx,
             ));
+            rows.extend(accounts.take());
             rows.push(self.models_row(service, provider, cx));
         }
+        rows.extend(accounts);
         rows.push(self.path_row(service, provider, enabled, state.local, cx));
 
         let error = self.errors.get(&service).cloned();
@@ -1570,23 +1571,77 @@ impl ProvidersView {
     }
 }
 
+impl ProvidersView {
+    /// Claude Code's card while the providers are not known yet: its name
+    /// and the accounts, which live on this Mac.
+    fn accounts_card(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        v_flex()
+            .w_full()
+            .rounded(px(look::RADIUS_XL))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .child(mark(Service::Claude, cx))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_baseline()
+                            .child(div().text_sm().font_semibold().child(name(Service::Claude)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(maker(Service::Claude, cx)),
+                            ),
+                    ),
+            )
+            .child(self.accounts.clone())
+            .into_any_element()
+    }
+}
+
+/// A service's mark, in a tile at the start of its card.
+fn mark(service: Service, cx: &App) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(32.))
+        .rounded(px(look::RADIUS_LG))
+        .bg(cx.theme().muted)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(workspace::provider_icon(Some(service.driver()), 18., cx))
+        .into_any_element()
+}
+
 impl Render for ProvidersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pt = pt(cx);
-        let Some(state) = shown(cx) else {
-            return v_flex()
-                .py_6()
-                .child(look::empty_state(Lucide::Bot, pt.disconnected, None, cx))
-                .into_any_element();
+        let state = match shown(cx) {
+            Some(state) if state.providers.is_some() => state,
+            state => {
+                let content = if state.is_some_and(|state| state.connected) {
+                    look::loading_state(pt.loading, cx).into_any_element()
+                } else {
+                    look::empty_state(Lucide::Bot, pt.disconnected, None, cx).into_any_element()
+                };
+                return v_flex()
+                    .w_full()
+                    .gap_4()
+                    .pt_2()
+                    .child(v_flex().py_6().child(content))
+                    .child(self.accounts_card(cx))
+                    .into_any_element();
+            }
         };
-        if state.providers.is_none() {
-            let content = if state.connected {
-                look::loading_state(pt.loading, cx).into_any_element()
-            } else {
-                look::empty_state(Lucide::Bot, pt.disconnected, None, cx).into_any_element()
-            };
-            return v_flex().py_6().child(content).into_any_element();
-        }
         let cards: Vec<AnyElement> = Service::ALL
             .into_iter()
             .map(|service| self.card(service, &state, window, cx))
