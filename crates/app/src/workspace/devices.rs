@@ -2,6 +2,7 @@
 //! for the thread on screen, and closing what the user opened.
 
 use tern_core::panel::{PanelTab, ToolTab};
+use tern_devices::server::{self as device_server, DeviceCall, DeviceEvent, Watch};
 use tern_devices::{self as devices, DeviceKey};
 use tern_protocol::device::{DeviceCloseInput, DeviceServiceState};
 
@@ -9,12 +10,53 @@ use super::*;
 use crate::device_list::{DeviceList, DeviceListEvent};
 use crate::device_panel::ShowDevices;
 use crate::device_setup::{DeviceSetup, SetupDone};
-use tern_backend::{DeviceCall, Watch};
 
 /// The width of the setup, as upstream's wizard (`max-w-xl`).
 const SETUP_WIDTH: f32 = 576.;
 
 impl Workspace {
+    /// Applies what the server at `from` reported of its devices. Only the
+    /// active server's followed device reaches its panel.
+    pub(super) fn receive_device(
+        &mut self,
+        from: &ServerKey,
+        active: bool,
+        event: DeviceEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            DeviceEvent::State(state) => {
+                let Some(server) = self.servers.get_mut(from) else {
+                    return;
+                };
+                server.device_state = state;
+                server.device_state_loaded = true;
+                self.device_sessions_changed(from, cx);
+                if active {
+                    self.follow_device(cx);
+                }
+            }
+            _ if !active => {}
+            DeviceEvent::Screen(device, screen) => {
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_screen(screen, cx));
+                }
+            }
+            DeviceEvent::Status(device, status) => {
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_status(status, cx));
+                }
+            }
+            #[cfg(target_os = "macos")]
+            DeviceEvent::Frame(device, frame) => {
+                // Only the panel draws again, not the rest of the window.
+                if let Some(panel) = self.device_panel(&device) {
+                    panel.update(cx, |panel, cx| panel.set_frame(frame, cx));
+                }
+            }
+        }
+    }
+
     /// The active server's devices, once it sent them.
     fn loaded_device_state(&self) -> Option<&DeviceServiceState> {
         self.servers
@@ -176,7 +218,7 @@ impl Workspace {
             return;
         }
         if let Some(backend) = self.backend() {
-            backend.watch_device(wanted.clone());
+            device_server::watch(backend, wanted.clone());
         }
         self.device = wanted.map(|watch| {
             let device = watch.device.clone();
@@ -190,7 +232,7 @@ impl Workspace {
             let panel = cx.new(|cx| DevicePanel::new(name, device.clone(), watch.platform, cx));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
                 if let Some(backend) = this.backend() {
-                    backend.device_input(message.clone());
+                    device_server::send_input(backend, message.clone());
                 }
             });
             let float = cx.subscribe(&panel, |this, panel, _: &crate::place::Float, cx| {
@@ -208,7 +250,7 @@ impl Workspace {
                 // to open it again.
                 this.closed_device = this.device.take().map(|(device, _, _)| device);
                 if let Some(backend) = this.backend() {
-                    backend.watch_device(None);
+                    device_server::watch(backend, None);
                 }
                 this.show_devices(cx);
                 this.sync_player(cx);
@@ -229,7 +271,7 @@ impl Workspace {
             return;
         };
         if let Some(backend) = self.backend() {
-            backend.watch_device(None);
+            device_server::watch(backend, None);
         }
         let opened = self.selected.as_ref().and_then(|thread| {
             let at = self
@@ -247,7 +289,7 @@ impl Workspace {
                         device_id: key.device_id,
                     };
                     // The session's end arrives with the next state.
-                    drop(backend.device(DeviceCall::Close(input)));
+                    drop(device_server::call(backend, DeviceCall::Close(input)));
                 }
             }
             None => self.closed_device = Some(device),

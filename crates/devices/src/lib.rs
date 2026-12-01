@@ -1,6 +1,9 @@
 //! Devices, GPUI-free: the device hub's state, the screens it streams, the
 //! frames Simulator.app draws around them, the floating player, the Xcode
 //! tern reads simulator art from, and mirroring another Mac app's window.
+//! The device calls and streams go through the backend (`server`), and on
+//! macOS the followed device's video is decoded here (`device_stream`,
+//! `device_video`).
 //!
 //! The crate root is what the device tab and its setup show, from the server's device state:
 //! whether the hub is ready, what each platform needs, the devices to list,
@@ -11,8 +14,13 @@
 
 pub mod device;
 pub mod device_frame;
+#[cfg(target_os = "macos")]
+pub mod device_stream;
+#[cfg(target_os = "macos")]
+pub mod device_video;
 pub mod mac_app;
 pub mod mini_player;
+pub mod server;
 pub mod xcode;
 
 use tern_protocol::device::{

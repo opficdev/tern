@@ -7120,17 +7120,12 @@ version = "0.0.0"
 dependencies = [
  "futures-util",
  "jiff",
- "objc2-core-foundation",
- "objc2-core-media",
- "objc2-core-video",
- "objc2-video-toolbox",
+ "serde",
  "serde_json",
  "tern-core",
- "tern-devices",
  "tern-protocol",
  "tern-terminal",
  "tokio",
- "tokio-tungstenite",
  "ureq",
 ]
 
@@ -7162,9 +7157,19 @@ dependencies = [
 name = "tern-devices"
 version = "0.0.0"
 dependencies = [
+ "futures-util",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
  "serde",
  "serde_json",
+ "tern-backend",
+ "tern-core",
  "tern-protocol",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
 ]
 
 [[package]]

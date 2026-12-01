@@ -161,12 +161,9 @@ impl Workspace {
                 self.receive_terminal_metadata(from, event, cx);
                 return;
             }
-            Event::DeviceState(state) => {
-                server.device_state = state;
-                server.device_state_loaded = true;
-                self.device_sessions_changed(from, cx);
-                if active {
-                    self.follow_device(cx);
+            Event::Feature(event) => {
+                if let Ok(event) = event.downcast::<tern_devices::server::DeviceEvent>() {
+                    self.receive_device(from, active, *event, cx);
                 }
                 return;
             }
@@ -254,26 +251,6 @@ impl Workspace {
                 }
                 Err(error) => self.error = Some((t(cx).could_not_open)(&path, &error).into()),
             },
-            Event::DeviceScreen(device, screen) => {
-                if let Some(panel) = self.device_panel(&device) {
-                    panel.update(cx, |panel, cx| panel.set_screen(screen, cx));
-                }
-                return;
-            }
-            Event::DeviceStatus(device, status) => {
-                if let Some(panel) = self.device_panel(&device) {
-                    panel.update(cx, |panel, cx| panel.set_status(status, cx));
-                }
-                return;
-            }
-            #[cfg(target_os = "macos")]
-            Event::DeviceFrame(device, frame) => {
-                // Only the panel draws again, not the rest of the window.
-                if let Some(panel) = self.device_panel(&device) {
-                    panel.update(cx, |panel, cx| panel.set_frame(frame, cx));
-                }
-                return;
-            }
             Event::SearchResults(query, matches) => {
                 // A slower answer for an older query is out of date.
                 let current = search::server_query(&self.search.read(cx).value());
@@ -358,7 +335,7 @@ impl Workspace {
             | Event::ScheduledTasksUnavailable
             | Event::ProviderAuth(..)
             | Event::ProviderInstall(..)
-            | Event::DeviceState(_)
+            | Event::Feature(_)
             | Event::Terminal { .. }
             | Event::TerminalMetadata(_)
             | Event::Folders(..)

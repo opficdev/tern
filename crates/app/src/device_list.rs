@@ -20,7 +20,8 @@ use tern_protocol::device::{
 };
 use tern_protocol::ids::ThreadId;
 
-use tern_backend::{Backend, DeviceCall, DeviceCallError};
+use tern_backend::Backend;
+use tern_devices::server::{self as device_server, DeviceCall, DeviceCallError};
 use tern_ui::l10n::{DeviceStrings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -111,12 +112,10 @@ impl DeviceList {
         let Some(backend) = &self.backend else {
             return;
         };
-        let answer = backend.device(call);
+        let answer = device_server::call(backend, call);
         self._tasks.retain(|task| !task.is_ready());
         self._tasks.push(cx.spawn(async move |this, cx| {
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err(DeviceCallError::Other("the connection closed".into())));
+            let result = answer.await;
             let _ = this.update(cx, |this, cx| {
                 done(this, result, cx);
                 cx.notify();

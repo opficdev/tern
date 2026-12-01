@@ -13,6 +13,7 @@ use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 
+use crate::device::{DecoderConfig, Feed, decoder_config};
 use objc2_core_foundation::{
     CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, kCFAllocatorNull,
 };
@@ -31,7 +32,6 @@ use objc2_video_toolbox::{
     VTDecompressionSession, VTPixelRotationSession, VTSession, VTSessionSetProperty,
     kVTPixelRotationPropertyKey_Rotation, kVTRotation_180, kVTRotation_CCW90, kVTRotation_CW90,
 };
-use tern_devices::device::{DecoderConfig, Feed, decoder_config};
 
 /// A decoded frame, with the stream it came from and how far it was turned.
 /// CoreVideo buffers are reference counted and safe to hand between threads.

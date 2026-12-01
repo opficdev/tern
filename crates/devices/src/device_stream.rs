@@ -13,11 +13,8 @@ use std::sync::{Arc, Mutex, mpsc as sync_mpsc};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use tern_backend::Events;
 use tern_core::Endpoint;
-use tern_devices::device::{
-    AnnexbFeed, AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, Turns,
-    android_hub_url, android_keyframe_request, hub_urls, is_video_session, read_helper_message,
-};
 use tern_protocol::device::DevicePlatform;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -25,8 +22,12 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
-use crate::Event;
+use crate::device::{
+    AnnexbFeed, AvccChunk, AvccDemuxer, DecodeGate, Feed, HelperMessage, HubUrls, Turns,
+    android_hub_url, android_keyframe_request, hub_urls, is_video_session, read_helper_message,
+};
 use crate::device_video::{Decoder, Rotator};
+use crate::server::DeviceEvent;
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 /// How long the video waits for the hub to say whether the device folds
@@ -64,7 +65,7 @@ impl DeviceStream {
         base_path: &str,
         device: String,
         platform: DevicePlatform,
-        events: mpsc::UnboundedSender<Event>,
+        events: Events,
     ) -> Self {
         if platform == DevicePlatform::Android {
             return Self::start_android(endpoint, base_path, device, events);
@@ -102,12 +103,7 @@ impl DeviceStream {
 
     /// Follows an Android device: its socket on a task, its video decoded
     /// on a thread of its own.
-    fn start_android(
-        endpoint: &Endpoint,
-        base_path: &str,
-        device: String,
-        events: mpsc::UnboundedSender<Event>,
-    ) -> Self {
+    fn start_android(endpoint: &Endpoint, base_path: &str, device: String, events: Events) -> Self {
         let url = android_hub_url(&endpoint.origin, base_path, &device);
         let token = endpoint.bearer_token.clone();
         let shared = Arc::new(Shared::default());
@@ -143,7 +139,7 @@ fn videos(
     token: String,
     shared: Arc<Shared>,
     plans: sync_mpsc::Receiver<Vec<Feed>>,
-    events: mpsc::UnboundedSender<Event>,
+    events: Events,
     device: String,
 ) {
     let mut plan = match plans.recv_timeout(FEEDS_WAIT) {
@@ -190,7 +186,7 @@ fn video(
     token: &str,
     own: &AtomicBool,
     shared: &Shared,
-    events: &mpsc::UnboundedSender<Event>,
+    events: &Events,
     device: &str,
 ) {
     let stopped = || own.load(Ordering::Relaxed) || shared.stop.load(Ordering::Relaxed);
@@ -207,7 +203,7 @@ fn video(
         let mut response = match response {
             Ok(response) if response.status().is_success() => response,
             Ok(response) => {
-                let _ = events.send(Event::DeviceStatus(
+                events.send(DeviceEvent::Status(
                     device.to_owned(),
                     format!("The device stream answered {}.", response.status()),
                 ));
@@ -215,7 +211,7 @@ fn video(
                 continue;
             }
             Err(error) => {
-                let _ = events.send(Event::DeviceStatus(device.to_owned(), error.to_string()));
+                events.send(DeviceEvent::Status(device.to_owned(), error.to_string()));
                 std::thread::sleep(RETRY_DELAY);
                 continue;
             }
@@ -268,7 +264,7 @@ fn video(
                     None => Some(decoded),
                 };
                 if let Some(shown) = shown {
-                    let _ = events.send(Event::DeviceFrame(device.to_owned(), shown));
+                    events.send(DeviceEvent::Frame(device.to_owned(), shown));
                 }
             }
         }
@@ -282,7 +278,7 @@ async fn helper(
     token: String,
     shared: Arc<Shared>,
     planner: sync_mpsc::Sender<Vec<Feed>>,
-    events: mpsc::UnboundedSender<Event>,
+    events: Events,
     device: String,
     mut inputs: mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
@@ -315,7 +311,7 @@ async fn helper(
                                 plan = Some(feeds.clone());
                                 let _ = planner.send(feeds);
                             }
-                            let _ = events.send(Event::DeviceScreen(device.clone(), screen));
+                            events.send(DeviceEvent::Screen(device.clone(), screen));
                         }
                         HelperMessage::InputAdmitted | HelperMessage::Other => {}
                     },
@@ -346,7 +342,7 @@ async fn android_socket(
     url: String,
     token: String,
     packets: sync_mpsc::Sender<Packet>,
-    events: mpsc::UnboundedSender<Event>,
+    events: Events,
     device: String,
     mut inputs: mpsc::UnboundedReceiver<Vec<u8>>,
 ) {
@@ -361,7 +357,7 @@ async fn android_socket(
         let socket = match tokio_tungstenite::connect_async(request).await {
             Ok((socket, _)) => socket,
             Err(error) => {
-                let _ = events.send(Event::DeviceStatus(device.clone(), error.to_string()));
+                events.send(DeviceEvent::Status(device.clone(), error.to_string()));
                 tokio::time::sleep(RETRY_DELAY).await;
                 continue;
             }
@@ -406,7 +402,7 @@ fn android_video(
     packets: sync_mpsc::Receiver<Packet>,
     input: mpsc::UnboundedSender<Vec<u8>>,
     shared: &Shared,
-    events: &mpsc::UnboundedSender<Event>,
+    events: &Events,
     device: &str,
 ) {
     let mut feed = AnnexbFeed::default();
@@ -450,7 +446,7 @@ fn android_video(
                 continue;
             }
             if let Some(decoded) = decoder.as_mut().and_then(|d| d.decode(&frame, Feed::Main)) {
-                let _ = events.send(Event::DeviceFrame(device.to_owned(), decoded));
+                events.send(DeviceEvent::Frame(device.to_owned(), decoded));
             }
         }
     }

@@ -15,7 +15,8 @@ use tern_protocol::device::{
 };
 
 use crate::device_list::{error_text, host_label, platform_text};
-use tern_backend::{Backend, DeviceCall, DeviceCallError};
+use tern_backend::Backend;
+use tern_devices::server::{self as device_server, DeviceCall};
 use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
@@ -83,11 +84,9 @@ impl DeviceSetup {
     fn run(&mut self, pending: Pending, call: DeviceCall, cx: &mut Context<Self>) {
         self.pending = Some(pending);
         self.error = None;
-        let answer = self.backend.device(call);
+        let answer = device_server::call(&self.backend, call);
         self._task = Some(cx.spawn(async move |this, cx| {
-            let result = answer
-                .await
-                .unwrap_or_else(|_| Err(DeviceCallError::Other("the connection closed".into())));
+            let result = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.pending = None;
                 match result {

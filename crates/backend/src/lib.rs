@@ -3,16 +3,25 @@
 //! `tern-core` needs a Tokio runtime and GPUI has its own executor, so the
 //! connection lives on a thread of its own. It reports to the UI over one
 //! channel and takes requests from it over another.
+//!
+//! A feature sends its own calls and follows its own streams through
+//! [`Backend::call`], [`Backend::subscribe`] and [`Backend::with`], and its
+//! events reach the UI as [`Event::Feature`].
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::stream::{BoxStream, SelectAll, StreamExt as _};
 use jiff::Timestamp;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tern_core::activity::{self, Presence};
 use tern_core::composer_attachments::{self, Outgoing};
 use tern_core::project_search;
 use tern_core::{ConnectError, Connection, Endpoint, RpcError, Subscription};
-use tern_devices::device::ScreenConfig;
 use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
 use tern_protocol::attachments::{
     AssetUrl, Attachment, CREATE_ASSET_URL, CREATE_UPLOAD_URL, CreateAssetUrlInput,
@@ -22,11 +31,6 @@ use tern_protocol::attachments::{
 use tern_protocol::command::{
     Command, ContextRecord, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult,
     LaunchThread, MessageContext,
-};
-use tern_protocol::device::{
-    DEVICE_CLOSE, DEVICE_CONFIGURE, DEVICE_LIST, DEVICE_OPEN, DEVICE_SHUTDOWN, DeviceCloseInput,
-    DeviceConfigureInput, DeviceError, DeviceListInput, DeviceOpenInput, DevicePlatform,
-    DeviceServiceState, DeviceShutdownInput, SUBSCRIBE_DEVICE_STATE,
 };
 use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
@@ -89,10 +93,6 @@ use tern_protocol::vcs::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-#[cfg(target_os = "macos")]
-pub mod device_stream;
-#[cfg(target_os = "macos")]
-pub mod device_video;
 mod terminals;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -165,18 +165,10 @@ pub enum Event {
         line: Option<u32>,
         result: Result<ReadFileResult, String>,
     },
-    /// The server's devices and which thread has which open.
-    DeviceState(DeviceServiceState),
-    /// How the followed device's screen is set up now.
-    // Only the macOS device stream sends it.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    DeviceScreen(String, ScreenConfig),
-    /// Why the followed device's video is not coming.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    DeviceStatus(String, String),
-    /// A picture of the followed device, upright.
-    #[cfg(target_os = "macos")]
-    DeviceFrame(String, crate::device_video::Frame),
+    /// One of a feature's own events, from a stream it follows
+    /// ([`Backend::subscribe`]) or work it runs on the backend's thread
+    /// ([`Backend::with`]). The feature that sent it downcasts it.
+    Feature(Box<dyn Any + Send>),
     /// What the server found for a message search, with the query it ran.
     /// A search that failed finds nothing.
     SearchResults(String, Vec<ThreadSearchMatch>),
@@ -250,7 +242,6 @@ pub enum Event {
     },
 }
 
-#[derive(Debug)]
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
@@ -263,9 +254,12 @@ enum Request {
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
     SearchThreads(String),
-    WatchDevice(Option<Watch>),
-    DeviceInput(Vec<u8>),
-    Device(DeviceCall, oneshot::Sender<Result<(), DeviceCallError>>),
+    /// A feature's call, sent on the connection.
+    Call(Call),
+    /// A feature's stream, followed on this connection and each one after.
+    Subscribe(Follow),
+    /// A feature's work on its state.
+    With(Work),
     UpdateSettings(UpdateSettingsInput),
     RefreshLimits,
     RefreshProviders(Option<String>),
@@ -326,39 +320,41 @@ enum Request {
     FindRefs(String, oneshot::Sender<Result<ListRefsResult, String>>),
 }
 
-/// A device the backend follows through the hub.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Watch {
-    pub device: String,
-    pub platform: DevicePlatform,
+/// A feature's call: sends itself on the connection and answers on its own.
+type Call = Box<dyn FnOnce(&Connection) + Send>;
+
+/// A feature's work on the backend's thread, with the state each feature
+/// keeps there.
+type Work = Box<dyn FnOnce(&mut Features, &Endpoint, &Events) + Send>;
+
+/// Opens a feature's stream on a connection, or `None` when the server
+/// refuses it. Each item it reads becomes work on the feature's state.
+type Follow = Arc<dyn Fn(&Connection) -> Option<BoxStream<'static, Work>> + Send + Sync>;
+
+/// Where a feature's work on the backend's thread sends its events. They
+/// share the backend's channel, as [`Event::Feature`].
+#[derive(Debug, Clone)]
+pub struct Events(mpsc::UnboundedSender<Event>);
+
+impl Events {
+    /// Sends `event` to the UI. It is dropped once the UI has gone.
+    pub fn send(&self, event: impl Any + Send) {
+        let _ = self.0.send(Event::Feature(Box::new(event)));
+    }
 }
 
-/// A device call. The state after it arrives as [`Event::DeviceState`].
-#[derive(Debug)]
-pub enum DeviceCall {
-    Configure(DeviceConfigureInput),
-    List(DeviceListInput),
-    Open(DeviceOpenInput),
-    Close(DeviceCloseInput),
-    Shutdown(DeviceShutdownInput),
-}
+/// The state each feature keeps on the backend's thread, by its type. It
+/// lasts across connections, until the backend stops.
+#[derive(Default)]
+struct Features(HashMap<TypeId, Box<dyn Any + Send>>);
 
-/// Why a device call failed: one of the server's device errors, or another
-/// failure in its words.
-#[derive(Debug, Clone, PartialEq)]
-pub enum DeviceCallError {
-    Device(DeviceError),
-    Other(String),
-}
-
-impl From<RpcError> for DeviceCallError {
-    fn from(error: RpcError) -> Self {
-        match &error {
-            RpcError::Failed(value) => serde_json::from_value(value.clone())
-                .map(DeviceCallError::Device)
-                .unwrap_or_else(|_| DeviceCallError::Other(error.to_string())),
-            _ => DeviceCallError::Other(error.to_string()),
-        }
+impl Features {
+    fn get<S: Default + Send + 'static>(&mut self) -> &mut S {
+        self.0
+            .entry(TypeId::of::<S>())
+            .or_insert_with(|| Box::new(S::default()))
+            .downcast_mut()
+            .expect("each state is kept by its own type")
     }
 }
 
@@ -593,24 +589,66 @@ impl Backend {
         let _ = self.requests.send(Request::ReadFile { cwd, path, line });
     }
 
-    /// Follows `device` through the hub, in place of any other, or stops
-    /// following. Its pictures arrive as [`Event::DeviceFrame`] and its
-    /// screen changes as [`Event::DeviceScreen`].
-    pub fn watch_device(&self, device: Option<Watch>) {
-        let _ = self.requests.send(Request::WatchDevice(device));
-    }
-
-    /// Asks the server to set up, list, open, close or turn off devices.
-    /// The answer says whether it did.
-    pub fn device(&self, call: DeviceCall) -> oneshot::Receiver<Result<(), DeviceCallError>> {
+    /// Calls `method` with `input` on the connection, once one is up. The
+    /// answer says what the server returned.
+    pub fn call<I, O>(
+        &self,
+        method: &'static str,
+        input: I,
+    ) -> oneshot::Receiver<Result<O, RpcError>>
+    where
+        I: Serialize + Send + 'static,
+        O: DeserializeOwned + Send + 'static,
+    {
         let (reply, answer) = oneshot::channel();
-        let _ = self.requests.send(Request::Device(call, reply));
+        let call: Call = Box::new(move |connection| {
+            let connection = connection.clone();
+            tokio::spawn(async move {
+                let _ = reply.send(connection.call::<O>(method, input).await);
+            });
+        });
+        let _ = self.requests.send(Request::Call(call));
         answer
     }
 
-    /// Sends input, such as a touch, to the followed device.
-    pub fn device_input(&self, message: Vec<u8>) {
-        let _ = self.requests.send(Request::DeviceInput(message));
+    /// Follows `method`'s stream on this connection and on each one after
+    /// it. Each item goes to `item` on the backend's thread, with the
+    /// feature's state `S`, which can send it on to the UI. A stream the
+    /// server refuses or ends, or an item tern cannot read, stops it until
+    /// the next connection.
+    pub fn subscribe<I, T, S>(&self, method: &'static str, input: I, item: fn(T, &mut S, &Events))
+    where
+        I: Serialize + Clone + Send + Sync + 'static,
+        T: DeserializeOwned + Send + 'static,
+        S: Default + Send + 'static,
+    {
+        let follow: Follow = Arc::new(move |connection| {
+            let items = connection.subscribe::<T>(method, input.clone()).ok()?;
+            let items = futures_util::stream::unfold(items, |mut items| async move {
+                match items.next().await {
+                    Some(Ok(value)) => Some((value, items)),
+                    Some(Err(_)) | None => None,
+                }
+            });
+            let work = items.map(move |value| -> Work {
+                Box::new(move |features, _, events| item(value, features.get::<S>(), events))
+            });
+            Some(work.boxed())
+        });
+        let _ = self.requests.send(Request::Subscribe(follow));
+    }
+
+    /// Runs `work` on the backend's thread, once a connection is up, with
+    /// the feature's state `S`: made with `Default` the first time, and kept
+    /// across connections until the backend stops. Work that starts tasks
+    /// runs them on the backend's runtime.
+    pub fn with<S: Default + Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut S, &Endpoint, &Events) + Send + 'static,
+    ) {
+        let work: Work =
+            Box::new(move |features, endpoint, events| work(features.get::<S>(), endpoint, events));
+        let _ = self.requests.send(Request::With(work));
     }
 
     /// Searches the threads' messages for `query`. The matches arrive as
@@ -778,7 +816,8 @@ async fn run(
 ) {
     // Kept across connections, so a reconnect picks the thread up again.
     let mut open = None;
-    let mut device = Watched::default();
+    let mut features = Features::default();
+    let mut follows = Vec::new();
     let mut terminals = terminals::Terminals::default();
     let mut setup = Vec::new();
     loop {
@@ -793,7 +832,8 @@ async fn run(
                     events,
                     requests,
                     &mut open,
-                    &mut device,
+                    &mut features,
+                    &mut follows,
                     &mut terminals,
                     &mut setup,
                 );
@@ -854,7 +894,8 @@ async fn session(
     events: &mpsc::UnboundedSender<Event>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     open: &mut Option<ThreadId>,
-    device: &mut Watched,
+    features: &mut Features,
+    follows: &mut Vec<Follow>,
     terminals: &mut terminals::Terminals,
     setup: &mut Vec<String>,
 ) -> String {
@@ -885,9 +926,10 @@ async fn session(
     let mut _suggestions = follow_suggestions(&connection, events, open.as_ref());
     // Dropped with the session, which ends their streams.
     let mut _setup = follow_provider_setup(&connection, events, setup);
-    let mut device_states = connection
-        .subscribe::<DeviceServiceState>(SUBSCRIBE_DEVICE_STATE, serde_json::json!({}))
-        .ok();
+    // The features' streams. Dropped with the session, which ends them.
+    let mut followed = SelectAll::new();
+    followed.extend(follows.iter().filter_map(|follow| follow(&connection)));
+    let feature_events = Events(events.clone());
     // The config comes first, then each change to the providers and their
     // usage limits.
     let mut config = connection
@@ -934,16 +976,7 @@ async fn session(
                     }
                 }
             },
-            Some(state) = next_device_state(&mut device_states) => match state {
-                Ok(state) => {
-                    if let Some(base) = &state.hub_base_path {
-                        device.hub_base_path = base.clone();
-                    }
-                    let _ = events.send(Event::DeviceState(state));
-                }
-                // A server without devices refuses the stream; nothing else depends on it.
-                Err(_) => device_states = None,
-            },
+            Some(work) = followed.next() => work(features, endpoint, &feature_events),
             Some(event) = next_config(&mut config) => match event {
                 Ok(ConfigStreamEvent::Snapshot { config }) => {
                     let _ = events.send(Event::Config(*config));
@@ -987,7 +1020,12 @@ async fn session(
                 Request::CloseTerminal(thread, terminal) => {
                     terminals.close(&connection, thread, terminal);
                 }
-                Request::WatchDevice(id) => device.watch(endpoint, id, events),
+                Request::Call(call) => call(&connection),
+                Request::Subscribe(follow) => {
+                    followed.extend(follow(&connection));
+                    follows.push(follow);
+                }
+                Request::With(work) => work(features, endpoint, &feature_events),
                 Request::WatchProviderSetup(instances) => {
                     if *setup != instances {
                         // Dropping the old streams interrupts them on the server.
@@ -1001,30 +1039,6 @@ async fn session(
                     tokio::spawn(async move {
                         let result = provider_setup(&connection, &events, call).await;
                         let _ = reply.send(result);
-                    });
-                }
-                Request::DeviceInput(message) => device.send(message),
-                Request::Device(call, reply) => {
-                    let connection = connection.clone();
-                    tokio::spawn(async move {
-                        let result = match call {
-                            DeviceCall::Configure(input) => {
-                                connection.call::<serde_json::Value>(DEVICE_CONFIGURE, input).await
-                            }
-                            DeviceCall::List(input) => {
-                                connection.call::<serde_json::Value>(DEVICE_LIST, input).await
-                            }
-                            DeviceCall::Open(input) => {
-                                connection.call::<serde_json::Value>(DEVICE_OPEN, input).await
-                            }
-                            DeviceCall::Close(input) => {
-                                connection.call::<serde_json::Value>(DEVICE_CLOSE, input).await
-                            }
-                            DeviceCall::Shutdown(input) => {
-                                connection.call::<serde_json::Value>(DEVICE_SHUTDOWN, input).await
-                            }
-                        };
-                        let _ = reply.send(result.map(drop).map_err(DeviceCallError::from));
                     });
                 }
                 Request::Open(id) => {
@@ -1921,75 +1935,6 @@ async fn next_terminal_metadata(
         *stream = None;
     }
     std::future::pending().await
-}
-
-async fn next_device_state(
-    states: &mut Option<Subscription<DeviceServiceState>>,
-) -> Option<Result<DeviceServiceState, RpcError>> {
-    match states {
-        Some(states) => states.next().await,
-        None => std::future::pending().await,
-    }
-}
-
-/// The device being followed, kept across connections like the open thread.
-pub struct Watched {
-    // Only the macOS device stream reads it.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    hub_base_path: String,
-    id: Option<Watch>,
-    #[cfg(target_os = "macos")]
-    stream: Option<crate::device_stream::DeviceStream>,
-}
-
-impl Default for Watched {
-    fn default() -> Self {
-        Self {
-            hub_base_path: "/api/device-hub".into(),
-            id: None,
-            #[cfg(target_os = "macos")]
-            stream: None,
-        }
-    }
-}
-
-impl Watched {
-    fn watch(
-        &mut self,
-        endpoint: &Endpoint,
-        id: Option<Watch>,
-        events: &mpsc::UnboundedSender<Event>,
-    ) {
-        if self.id == id {
-            return;
-        }
-        self.id = id.clone();
-        #[cfg(target_os = "macos")]
-        {
-            // Dropping the old stream stops it before the new one starts.
-            self.stream = None;
-            self.stream = id.map(|watch| {
-                crate::device_stream::DeviceStream::start(
-                    endpoint,
-                    &self.hub_base_path,
-                    watch.device,
-                    watch.platform,
-                    events.clone(),
-                )
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (endpoint, events);
-    }
-
-    fn send(&self, message: Vec<u8>) {
-        #[cfg(target_os = "macos")]
-        if let Some(stream) = &self.stream {
-            stream.send(message);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = message;
-    }
 }
 
 /// A task that stops when its handle goes, so a stream it reads closes too.
