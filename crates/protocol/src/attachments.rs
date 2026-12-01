@@ -2,8 +2,9 @@
 //!
 //! Ported from `UploadChatImageAttachment`, `ChatFileAttachment` and
 //! `PersistChatAttachments*` in `upstream/packages/contracts/src/chatAttachment.ts`,
-//! and `AttachmentCreateUploadUrl*` in `assets.ts`. Images go to the server
-//! inline, as data URLs; other files are uploaded to a URL it hands out.
+//! and `AttachmentCreateUploadUrl*` and `AssetCreateUrl*` in `assets.ts`.
+//! Images go to the server inline, as data URLs; other files are uploaded to
+//! a URL it hands out.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -113,4 +114,44 @@ pub fn file_attachment(id: &str, file: &FileUpload) -> Value {
         "mimeType": file.mime_type,
         "sizeBytes": file.bytes.len(),
     })
+}
+
+/// Takes a [`CreateAssetUrlInput`] and returns an [`AssetUrl`]: where to GET
+/// a stored attachment, such as an image a message carries.
+pub const CREATE_ASSET_URL: &str = "assets.createUrl";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CreateAssetUrlInput {
+    pub resource: AssetResource,
+}
+
+impl CreateAssetUrlInput {
+    /// A stored attachment, to show inline.
+    pub fn attachment(id: &str) -> Self {
+        Self {
+            resource: AssetResource::Attachment {
+                attachment_id: id.to_owned(),
+                disposition: "inline",
+            },
+        }
+    }
+}
+
+/// What an asset URL is for. Only the kinds tern asks for are here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "_tag")]
+pub enum AssetResource {
+    #[serde(rename = "attachment", rename_all = "camelCase")]
+    Attachment {
+        attachment_id: String,
+        /// `inline` or `attachment`, a download.
+        disposition: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetUrl {
+    /// Such as `/api/assets/…`, on the server's HTTP origin.
+    pub relative_url: String,
 }

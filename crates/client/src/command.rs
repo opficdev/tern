@@ -30,6 +30,7 @@ pub fn send_message(thread: ThreadId, text: &str, images: bool) -> Option<Comman
         message_id: MessageId(Uuid::new_v4().to_string()),
         text: text.to_owned(),
         attachments: Vec::new(),
+        context: None,
         created_by: CreatedBy::User,
         creation_source: CreationSource::Web,
         dispatch_mode: DispatchMode::StartImmediately,

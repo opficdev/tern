@@ -31,6 +31,9 @@ pub enum Command {
         /// Attachments the server already stored, as
         /// [`PERSIST_CHAT_ATTACHMENTS`](crate::attachments::PERSIST_CHAT_ATTACHMENTS) returned them.
         attachments: Vec<Value>,
+        /// What the text's context links, such as an image's chip, refer to.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context: Option<MessageContext>,
         created_by: CreatedBy,
         creation_source: CreationSource,
         dispatch_mode: DispatchMode,
@@ -391,6 +394,29 @@ pub enum ContextRecord {
         environment_id: String,
         thread_id: ThreadId,
         title: String,
+    },
+    /// An image the message carries, which its chip in the text stands for.
+    #[serde(rename_all = "camelCase")]
+    Image {
+        version: u8,
+        context_id: String,
+        label: String,
+        /// The id of the stored attachment.
+        attachment_id: String,
+        name: String,
+        mime_type: String,
+        size_bytes: u64,
+    },
+    /// A file the message carries, which its chip in the text stands for.
+    #[serde(rename_all = "camelCase")]
+    File {
+        version: u8,
+        context_id: String,
+        label: String,
+        attachment_id: String,
+        name: String,
+        mime_type: String,
+        size_bytes: u64,
     },
 }
 
