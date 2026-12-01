@@ -2,8 +2,10 @@
 
 use serde_json::Value;
 use serde_json::json;
-use tern_protocol::server::{OptionDescriptor, OptionKind, ProviderStatus, ServerConfig};
+use tern_protocol::server::{OptionDescriptor, OptionKind, ServerConfig};
 use tern_protocol::shell::ModelSelection;
+
+use crate::provider_status;
 
 /// One model to offer, under its provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,14 +42,7 @@ pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
     config
         .providers
         .iter()
-        .filter(|provider| {
-            provider.enabled
-                && provider.installed
-                && matches!(
-                    provider.status,
-                    ProviderStatus::Ready | ProviderStatus::Warning
-                )
-        })
+        .filter(|provider| provider_status::is_usable(provider))
         .flat_map(|provider| {
             let name = provider
                 .display_name
@@ -199,6 +194,16 @@ mod tests {
                     "instanceId": "devReplay", "enabled": true, "installed": true,
                     "status": "warning", "models": [{ "slug": "showcase", "name": "Showcase" }],
                 },
+                {
+                    "instanceId": "signedOut", "enabled": true, "installed": true,
+                    "status": "ready", "auth": { "status": "unauthenticated" },
+                    "models": [{ "slug": "z", "name": "Z" }],
+                },
+                {
+                    "instanceId": "elsewhere", "enabled": true, "installed": true,
+                    "status": "ready", "availability": "unavailable",
+                    "models": [{ "slug": "w", "name": "W" }],
+                },
             ],
         }))
         .unwrap()
@@ -218,6 +223,8 @@ mod tests {
                 ("Codex".into(), "old".into()),
                 // Without a display name, a provider goes by its instance id.
                 ("devReplay".into(), "showcase".into()),
+                // A signed-out provider, and one that cannot run here, offer
+                // nothing.
             ],
         );
     }

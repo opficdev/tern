@@ -220,6 +220,7 @@ impl Workspace {
             self.shell(),
             project,
             &self.draft_overrides,
+            self.providers(),
             workspace,
             text,
             has_images,

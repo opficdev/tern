@@ -470,6 +470,14 @@ impl Workspace {
         active_shell(&self.servers)
     }
 
+    /// The active server's providers, or none before its config arrives.
+    fn providers(&self) -> &[tern_protocol::server::ServerProvider] {
+        self.servers
+            .active()
+            .and_then(|server| server.config.as_ref())
+            .map_or(&[], |config| config.providers.as_slice())
+    }
+
     /// The backend of the active server, or `None` when there is none.
     fn backend(&self) -> Option<&Backend> {
         active_backend(&self.servers)

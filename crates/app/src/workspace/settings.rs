@@ -22,9 +22,12 @@ impl Workspace {
                         thread.interaction_mode.clone(),
                     )
                 }),
-            Target::Draft(project) => {
-                new_thread::resolve(self.shell(), project, &self.draft_overrides)
-            }
+            Target::Draft(project) => new_thread::resolve(
+                self.shell(),
+                project,
+                &self.draft_overrides,
+                self.providers(),
+            ),
         }
     }
 
