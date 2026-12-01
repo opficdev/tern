@@ -45,6 +45,7 @@ pub enum Read {
     ListEntries,
     ListIgnoredFiles,
     SearchEntries,
+    SearchContents,
 }
 
 /// What the reads share across sockets.
@@ -194,6 +195,7 @@ pub async fn answer(
         Read::ListEntries => listing::list_entries(&reads, &payload),
         Read::ListIgnoredFiles => listing::list_ignored_files(&reads, &payload),
         Read::SearchEntries => index::search_entries(&reads, &payload),
+        Read::SearchContents => index::search_contents(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)

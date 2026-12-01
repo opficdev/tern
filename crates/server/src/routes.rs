@@ -68,6 +68,11 @@ pub const METHODS: &[Method] = &[
         route: Route::Rust(Handler::Read(Read::SearchEntries)),
         scope: FILESYSTEM_READ,
     },
+    Method {
+        tag: "projects.searchContents",
+        route: Route::Rust(Handler::Read(Read::SearchContents)),
+        scope: FILESYSTEM_READ,
+    },
 ];
 
 /// The method and its handler when Rust answers `tag`.
@@ -128,6 +133,11 @@ mod tests {
                 Handler::Read(Read::SearchEntries),
                 FILESYSTEM_READ,
             ),
+            (
+                "projects.searchContents",
+                Handler::Read(Read::SearchContents),
+                FILESYSTEM_READ,
+            ),
         ] {
             let (method, handler) = rust_method(tag).unwrap();
             assert_eq!(handler, expected, "{tag}");
@@ -139,7 +149,6 @@ mod tests {
             "orchestration.dispatchCommand",
             "terminal.attach",
             "projects.writeFile",
-            "projects.searchContents",
             "workspace.listFolders",
             "server.getProcessResourceHistory",
             "no.such.method",

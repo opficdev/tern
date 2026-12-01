@@ -3,6 +3,7 @@
 //! kept while in use and dropped after 15 idle minutes, as upstream keeps
 //! its own.
 
+mod contents;
 mod finder;
 mod ignore;
 mod text;
@@ -344,6 +345,64 @@ fn nested_worktree_files(cwd: &str, query: &str, indexed: &[Entry]) -> Vec<Entry
                 })
         })
         .collect()
+}
+
+pub fn search_contents(reads: &Reads, payload: &Value) -> Outcome {
+    let Some(fields) = Fields::of(payload) else {
+        return Outcome::Forward;
+    };
+    let (
+        Some(cwd),
+        Some(query),
+        Some(limit),
+        Some(case_sensitive),
+        Some(whole_word),
+        Some(use_regex),
+    ) = (
+        fields.trimmed_non_empty("cwd"),
+        // Whitespace is significant in content queries.
+        fields
+            .string("query")
+            .filter(|query| !query.is_empty() && js_length(query) <= QUERY_MAX_LENGTH),
+        fields.int("limit", 1, SEARCH_CONTENTS_MAX_LIMIT),
+        fields.boolean("caseSensitive"),
+        fields.boolean("wholeWord"),
+        fields.boolean("useRegex"),
+    )
+    else {
+        return Outcome::Forward;
+    };
+    let limit = limit as usize;
+    let error = |failure: EntriesFailure| {
+        Outcome::Failure(entries_error(
+            ErrorValue::new("ProjectSearchContentsError")
+                .field("cwd", cwd)
+                .field("queryLength", js_length(query))
+                .field("limit", limit),
+            format!("Failed to search workspace contents in '{cwd}'."),
+            failure,
+        ))
+    };
+    let root = match root_of(reads, cwd) {
+        None => return Outcome::Forward,
+        Some(Err(root_error)) => return error(root_error.into()),
+        Some(Ok(root)) => root,
+    };
+    let query = contents::Query {
+        query,
+        limit,
+        case_sensitive,
+        whole_word,
+        use_regex,
+    };
+    match reads
+        .indexes
+        .get(Variant::Content, &root)
+        .and_then(|index| contents::search(&index, &query))
+    {
+        Ok(value) => Outcome::Value(value),
+        Err(failure) => error(index_failure(failure, &root)),
+    }
 }
 
 #[cfg(test)]

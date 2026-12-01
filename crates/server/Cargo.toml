@@ -19,6 +19,7 @@ jiff.workspace = true
 # fff's watcher builds against this release candidate and breaks on 9.0.0.
 notify = "=9.0.0-rc.4"
 rayon = "1"
+regex = "1"
 rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }

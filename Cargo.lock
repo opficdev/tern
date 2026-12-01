@@ -7153,6 +7153,7 @@ dependencies = [
  "jiff",
  "notify 9.0.0-rc.4",
  "rayon",
+ "regex",
  "rustix",
  "serde",
  "serde_json",

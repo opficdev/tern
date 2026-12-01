@@ -131,6 +131,7 @@ fn read_of(method: &str) -> Read {
         "projects.listEntries" => Read::ListEntries,
         "projects.listIgnoredFiles" => Read::ListIgnoredFiles,
         "projects.searchEntries" => Read::SearchEntries,
+        "projects.searchContents" => Read::SearchContents,
         other => panic!("{other} is not a read"),
     }
 }
@@ -214,4 +215,25 @@ fn listings_answer_as_upstream() {
 #[test]
 fn entry_searches_rank_and_filter_as_upstream() {
     check("reads-search-entries.jsonl");
+}
+
+#[test]
+fn content_searches_answer_as_upstream_once_indexed() {
+    let world = World::new();
+    let calls = recorded("reads-search-contents.jsonl", &world);
+    // The recording warmed the content index first, so fff answered.
+    let warm = serde_json::json!({
+        "cwd": world.seed.clone() + "/demo",
+        "query": "warm",
+        "limit": 50,
+        "caseSensitive": false,
+        "wholeWord": false,
+        "useRegex": false,
+    });
+    world.answer(Read::SearchContents, &warm);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    for call in calls {
+        let actual = world.answer(read_of(&call.method), &call.payload);
+        assert_eq!(actual, expected(&call.exit), "{}", call.payload);
+    }
 }
