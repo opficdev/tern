@@ -253,7 +253,7 @@ pub struct Workspace {
         Subscription,
     )>,
     /// The Docker engine's containers, while their tab is open.
-    docker: Option<Entity<crate::docker_panel::DockerPanel>>,
+    docker: Option<Entity<tern_docker_view::docker_panel::DockerPanel>>,
     /// The search of the thread's files, while its tab is open.
     project_search: Option<(Entity<crate::search_panel::SearchPanel>, Subscription)>,
     /// The panel's width while its edge is dragged, until the drag ends.

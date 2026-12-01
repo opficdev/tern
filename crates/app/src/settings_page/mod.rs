@@ -882,7 +882,7 @@ impl SettingsPage {
                 help: t.setting_docker_cli_help,
                 input: &self.docker_path,
                 chosen,
-                choose: crate::docker_panel::choose_cli,
+                choose: tern_docker_view::docker_panel::choose_cli,
                 reset: |cx| prefs::set_docker_cli(None, cx),
                 status: (status, color),
             },

@@ -1,0 +1,24 @@
+[package]
+name = "tern-docker-view"
+description = "The Docker tab: the containers of the Docker engine on this Mac, their compose projects and a container's log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "docker"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+jiff.workspace = true
+tern-command-output = { workspace = true, features = ["view"] }
+tern-core.workspace = true
+tern-docker.workspace = true
+tern-ui.workspace = true
+
+[lints]
+workspace = true

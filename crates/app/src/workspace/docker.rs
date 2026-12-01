@@ -5,7 +5,7 @@
 use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
-use crate::docker_panel::DockerPanel;
+use tern_docker_view::docker_panel::DockerPanel;
 
 impl Workspace {
     /// Shows the Docker tab, or hides it when it shows. A server on another

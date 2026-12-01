@@ -21,8 +21,8 @@ use tern_docker::{
     Status,
 };
 
+use tern_core::tone::Tone;
 use tern_docker::cli::{Docker, Event, Status as CliStatus, Target};
-use tern_git_view::pull_request_panel;
 
 use crate::prefs;
 use tern_ui::l10n::{Strings, t};
@@ -526,7 +526,7 @@ impl DockerPanel {
         let t = t(cx);
         let theme = cx.theme().clone();
         let status = container.status();
-        let color = pull_request_panel::tone_color(status.tone(), cx);
+        let color = tone_color(status.tone(), cx);
         let selected = self.selected.as_deref() == Some(container.id.as_str());
         let hover = look::hover_fill(cx);
         let busy = self.busy.contains(&Target::Container(container.id.clone()));
@@ -818,6 +818,18 @@ pub fn status_label(status: Status, t: &Strings) -> String {
         Status::Exited(code) => (t.docker_exited)(code),
         Status::Dead => t.docker_dead.into(),
         Status::Removing => t.docker_removing.into(),
+    }
+}
+
+/// The color a state's tone reads in, as the Pull Request tab draws its own.
+fn tone_color(tone: Tone, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match tone {
+        Tone::Success => theme.success,
+        Tone::Warning => theme.warning,
+        Tone::Danger => theme.danger,
+        Tone::Muted => theme.muted_foreground,
+        Tone::Merged => theme.magenta,
     }
 }
 
