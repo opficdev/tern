@@ -610,7 +610,16 @@ impl Workspace {
                     .gap_1p5()
                     .min_w_0()
                     .when(slug.is_some(), |this| {
-                        this.child(status_bar::provider_icon(driver.as_deref(), 16., cx))
+                        let name = provider
+                            .and_then(|provider| provider.display_name.clone())
+                            .unwrap_or_default();
+                        this.child(instance_icon(
+                            &self.models,
+                            driver.as_deref(),
+                            &name,
+                            16.,
+                            cx,
+                        ))
                     })
                     .child(div().max_w(px(224.)).truncate().child(name))
                     .when(effort.is_some() || fast || ultracode, |this| {
@@ -949,7 +958,13 @@ fn render_rail(this: &Workspace, workspace: &WeakEntity<Workspace>, cx: &App) ->
             item(
                 format!("rail-{}", choice.instance_id).into(),
                 Tab::Provider(choice.instance_id.clone()),
-                status_bar::provider_icon(choice.driver.as_deref(), 20., cx).into_any_element(),
+                instance_icon(
+                    &this.models,
+                    choice.driver.as_deref(),
+                    &choice.provider,
+                    20.,
+                    cx,
+                ),
                 choice.provider.clone().into(),
             )
         });
@@ -1083,7 +1098,13 @@ fn render_list(
                 base.on_click(move |_, _, cx| {
                     let _ = workspace.update(cx, |this, cx| this.pick_model(index, cx));
                 })
-                .child(status_bar::provider_icon(choice.driver.as_deref(), 16., cx))
+                .child(instance_icon(
+                    &this.models,
+                    choice.driver.as_deref(),
+                    &choice.provider,
+                    16.,
+                    cx,
+                ))
                 .child(
                     h_flex()
                         .flex_1()
@@ -1555,6 +1576,54 @@ fn ultracode_control(
                         this.set_option(&id, OptionValue::Flag(!on), cx)
                     });
                 }),
+        )
+        .into_any_element()
+}
+
+/// A provider's mark, with its account's initials at its corner when
+/// another account of the same agent is listed, as upstream's instance
+/// badge tells a ChatGPT account from another.
+fn instance_icon(
+    models: &[ModelChoice],
+    driver: Option<&str>,
+    name: &str,
+    size: f32,
+    cx: &App,
+) -> AnyElement {
+    let icon = status_bar::provider_icon(driver, size, cx);
+    let listed = model_picker::providers(models)
+        .into_iter()
+        .map(|choice| choice.driver.as_deref());
+    let initials = tern_providers::accounts::initials(name);
+    if initials.is_empty() || !tern_providers::accounts::shows_badge(driver, listed) {
+        return icon.into_any_element();
+    }
+    let theme = cx.theme();
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(icon)
+        .child(
+            div()
+                .absolute()
+                .right(px(-4.))
+                .bottom(px(-4.))
+                .h(px(12.))
+                .min_w(px(12.))
+                .px(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .text_color(theme.muted_foreground)
+                .text_size(px(7.))
+                .font_semibold()
+                .line_height(px(8.))
+                .child(initials),
         )
         .into_any_element()
 }
