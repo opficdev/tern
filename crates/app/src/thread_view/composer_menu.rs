@@ -174,6 +174,7 @@ impl ThreadView {
                     message_start: text[..trigger.range.start].trim().is_empty(),
                     whole_message: text[trigger.range.end..].trim().is_empty()
                         && self.attachments.is_empty(),
+                    skills: true,
                 };
                 let catalog = composer_menu::Catalog {
                     commands: &catalog.commands,
@@ -185,6 +186,7 @@ impl ThreadView {
                     .map(MenuRow::Command)
                     .collect()
             }
+            TriggerKind::Skill => Vec::new(),
         }
     }
 
@@ -302,7 +304,7 @@ impl ThreadView {
         let theme = cx.theme();
         let empty = rows.is_empty().then(|| {
             let text: SharedString = match trigger.kind {
-                TriggerKind::Command => t.no_matching_commands.into(),
+                TriggerKind::Command | TriggerKind::Skill => t.no_matching_commands.into(),
                 TriggerKind::Path => self.files_empty_text(&trigger, cx),
             };
             div()

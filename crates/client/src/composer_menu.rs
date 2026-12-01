@@ -1,15 +1,18 @@
-//! The composer's `@` file mentions and `/` commands: when typing opens the
-//! menu, what it lists for the query, and the text a choice leaves.
+//! The composer's `@` file mentions, `/` commands and `$` skills: when
+//! typing opens the menu, what it lists for the query, and the text a choice
+//! leaves.
 //!
 //! Ported from `detectComposerTrigger` and `serializeComposerFileLink` in
 //! `upstream/packages/shared/src/composerTrigger.ts`, the slash menu of
 //! `upstream/apps/web/src/components/chat/useComposerMenuItems.ts` and
-//! `composerSlashCommandSearch.ts`, and the ranking of
+//! `composerSlashCommandSearch.ts`, `searchProviderSkills` in
+//! `upstream/apps/web/src/providerSkillSearch.ts`, and the ranking of
 //! `upstream/packages/shared/src/searchRanking.ts`.
 
 use std::ops::Range;
 
 use tern_protocol::server::{ProviderSkill, ProviderSlashCommand, ServerProvider};
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 /// What the text before the caret asks the menu for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,21 +21,25 @@ pub enum TriggerKind {
     Path,
     /// `/`: a command.
     Command,
+    /// `$`, or another currency sign: a skill.
+    Skill,
 }
 
 /// The word the menu completes, and what it searches for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trigger {
     pub kind: TriggerKind,
-    /// The word after its `@` or `/`, up to the caret.
+    /// The word after its `@`, `/` or `$`, up to the caret.
     pub query: String,
-    /// The bytes of the word, its `@` or `/` included, that a choice replaces.
+    /// The bytes of the word, its sign included, that a choice replaces.
     pub range: Range<usize>,
 }
 
 /// The menu `text` opens with the caret at byte `cursor`, if any. `@` opens
 /// files at the start of a word, and `/` opens commands at the start of a
-/// line, unless the word is a path such as `/src/a.rs`.
+/// line, unless the word is a path such as `/src/a.rs`. `$`, or any currency
+/// sign, opens skills at the start of a word, unless the word is an amount
+/// such as `$5`.
 pub fn detect(text: &str, cursor: usize) -> Option<Trigger> {
     let mut cursor = cursor.min(text.len());
     while !text.is_char_boundary(cursor) {
@@ -45,7 +52,8 @@ pub fn detect(text: &str, cursor: usize) -> Option<Trigger> {
         .find(|(_, c)| c.is_whitespace())
         .map_or(0, |(index, c)| index + c.len_utf8());
     let word = &text[start..cursor];
-    let kind = match word.chars().next()? {
+    let sign = word.chars().next()?;
+    let kind = match sign {
         '@' => TriggerKind::Path,
         '/' => {
             let line_start = before[..start].rfind('\n').map_or(0, |index| index + 1);
@@ -54,13 +62,38 @@ pub fn detect(text: &str, cursor: usize) -> Option<Trigger> {
             }
             TriggerKind::Command
         }
+        sign if sign.general_category() == GeneralCategory::CurrencySymbol => {
+            if is_amount(&word[sign.len_utf8()..]) {
+                return None;
+            }
+            TriggerKind::Skill
+        }
         _ => return None,
     };
     Some(Trigger {
         kind,
-        query: word[1..].to_owned(),
+        query: word[sign.len_utf8()..].to_owned(),
         range: start..cursor,
     })
+}
+
+/// Whether the word after a currency sign is an amount, such as `5`,
+/// `9.99`, `10k` or `5),`, as upstream's `isCurrencyAmountQuery` reads it.
+fn is_amount(query: &str) -> bool {
+    let rest = query.strip_prefix('.').unwrap_or(query);
+    let Some(rest) = rest.strip_prefix(|c: char| c.is_ascii_digit()) else {
+        return false;
+    };
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || ",._".contains(c));
+    let rest = match rest.strip_prefix(['e', 'E']) {
+        Some(exponent) if exponent.starts_with(|c: char| c.is_ascii_digit()) => {
+            exponent.trim_start_matches(|c: char| c.is_ascii_digit())
+        }
+        _ => rest
+            .strip_prefix(['k', 'K', 'm', 'M', 'b', 'B', 't', 'T'])
+            .unwrap_or(rest),
+    };
+    rest.chars().all(|c| ".,;:!?)".contains(c))
 }
 
 /// Whether the word at `start` holds a second `/` or a `\`, even after the
@@ -154,12 +187,18 @@ pub struct Place {
     /// Whether the command would be the whole message, with nothing after it
     /// or attached, which `/compact` needs.
     pub whole_message: bool,
+    /// Whether skills join the commands. They always show after `$`.
+    pub skills: bool,
 }
 
 /// The rows of the command menu for `query`, best first. `model` describes
 /// `/model` in the user's language.
 pub fn commands(catalog: Catalog, place: Place, model: &str, query: &str) -> Vec<CommandItem> {
-    let skills = menu_skills(catalog.skills);
+    let skills = if place.skills {
+        menu_skills(catalog.skills)
+    } else {
+        Vec::new()
+    };
     let mut items = vec![CommandItem {
         action: CommandAction::Model,
         label: "/model".to_owned(),
@@ -227,6 +266,38 @@ pub fn commands(catalog: Catalog, place: Place, model: &str, query: &str) -> Vec
     ranked.into_iter().map(|(_, _, item)| item).collect()
 }
 
+/// The skills of the `$` menu for `query`, the best match first.
+pub fn skills<'a>(catalog: Catalog<'a>, query: &str) -> Vec<&'a ProviderSkill> {
+    let skills = menu_skills(catalog.skills);
+    let query = query
+        .trim()
+        .trim_start_matches(|c: char| c.general_category() == GeneralCategory::CurrencySymbol)
+        .to_lowercase();
+    if query.is_empty() {
+        return skills;
+    }
+    let mut ranked: Vec<(u64, String, &ProviderSkill)> = skills
+        .into_iter()
+        .filter_map(|skill| {
+            let score = score_skill(skill, &query)?;
+            let tie = format!("{}\0{}", skill_label(skill).to_lowercase(), skill.name);
+            Some((score, tie, skill))
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, skill)| skill).collect()
+}
+
+/// What a skill is called on screen: its display name, else its name.
+pub fn skill_label(skill: &ProviderSkill) -> &str {
+    skill
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&skill.name)
+}
+
 /// The skills the user may start, once each by name.
 fn menu_skills(skills: &[ProviderSkill]) -> Vec<&ProviderSkill> {
     let mut seen: Vec<String> = Vec::new();
@@ -266,13 +337,7 @@ fn score_skill_item(skill: &ProviderSkill, query: &str) -> Option<u64> {
 
 fn score_skill(skill: &ProviderSkill, query: &str) -> Option<u64> {
     let lower = |text: Option<&String>| text.map(|text| text.to_lowercase()).unwrap_or_default();
-    let label = skill
-        .display_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&skill.name)
-        .to_lowercase();
+    let label = skill_label(skill).to_lowercase();
     let all = [' ', '-', '_', '/'];
     [
         score_match(
@@ -742,9 +807,79 @@ mod tests {
         items.iter().map(|item| item.label.as_str()).collect()
     }
 
+    #[test]
+    fn a_currency_sign_opens_skills_unless_it_is_an_amount() {
+        assert_eq!(trigger("$"), Some((TriggerKind::Skill, String::new())));
+        assert_eq!(
+            trigger("use $rev"),
+            Some((TriggerKind::Skill, "rev".into()))
+        );
+        assert_eq!(
+            trigger("€review"),
+            Some((TriggerKind::Skill, "review".into()))
+        );
+        for amount in ["$5", "$9.99", "$10k", "$1,000", "$5),", "$.5", "$2e3"] {
+            assert_eq!(trigger(amount), None, "{amount}");
+        }
+        assert_eq!(trigger("$5x"), Some((TriggerKind::Skill, "5x".into())));
+        assert_eq!(trigger("a$b"), None);
+        // The sign counts in the range a choice replaces.
+        let text = "try €re";
+        let found = detect(text, text.len()).unwrap();
+        assert_eq!(&text[found.range], "€re");
+    }
+
+    #[test]
+    fn the_skill_menu_ranks_names_first_and_hides_what_the_user_cannot_start() {
+        let mut agent_only = skill("deploy");
+        agent_only.user_invocable = Some(false);
+        let mut off = skill("lint");
+        off.enabled = false;
+        let mut described = skill("audit");
+        described.description = Some("review security".into());
+        let skills = [skill("review"), described, skill("Review"), agent_only, off];
+        let catalog = Catalog {
+            commands: &[],
+            skills: &skills,
+        };
+        let names = |query: &str| -> Vec<String> {
+            super::skills(catalog, query)
+                .into_iter()
+                .map(|skill| skill.name.clone())
+                .collect()
+        };
+        assert_eq!(names(""), ["review", "audit"]);
+        assert_eq!(names("$rev"), ["review", "audit"]);
+        assert_eq!(names("lint"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_slash_menu_can_leave_skills_out() {
+        let commands = [command("review", None)];
+        let skills = [skill("review")];
+        let catalog = Catalog {
+            commands: &commands,
+            skills: &skills,
+        };
+        let without = Place {
+            skills: false,
+            ..START
+        };
+        // A provider command a skill would have stood for comes back.
+        assert_eq!(
+            labels(&super::commands(catalog, without, "", "")),
+            ["/model", "/review"]
+        );
+        assert_eq!(
+            labels(&super::commands(catalog, START, "", "")),
+            ["/model", "/skill:review"]
+        );
+    }
+
     const START: Place = Place {
         message_start: true,
         whole_message: true,
+        skills: true,
     };
 
     #[test]
@@ -777,6 +912,7 @@ mod tests {
         let later = Place {
             message_start: false,
             whole_message: false,
+            skills: true,
         };
         assert_eq!(
             labels(&commands(catalog, later, "", "")),
@@ -785,6 +921,7 @@ mod tests {
         let with_more = Place {
             message_start: true,
             whole_message: false,
+            skills: true,
         };
         assert_eq!(
             labels(&commands(catalog, with_more, "", "")),
