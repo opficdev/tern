@@ -763,6 +763,12 @@ fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
 
 /// Holds `prefs` for the app, and tells its text which language they choose.
 pub fn install(prefs: Prefs, cx: &mut App) {
+    cx.set_global(tern_devices_view::prefs::Prefs {
+        device_frame: prefs.device_frame,
+        xcode_path: prefs.xcode_path.clone(),
+        save_device_frame: set_device_frame,
+        save_xcode_path: set_xcode_path,
+    });
     cx.set_global(text::ChosenLocale(prefs.language.locale()));
     cx.set_global(prefs);
 }

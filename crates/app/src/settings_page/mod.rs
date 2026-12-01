@@ -26,8 +26,8 @@ use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::provider_settings::ProvidersView;
 use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
-use crate::xcode::XcodeCheck;
 use search::Searchable;
+use tern_devices_view::xcode::XcodeCheck;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -548,12 +548,13 @@ impl SettingsPage {
                 let typed = input.read(cx).value().trim().to_owned();
                 let path = (!typed.is_empty()).then_some(typed);
                 if path != prefs::get(cx).xcode_path {
-                    crate::xcode::apply(path, cx);
+                    tern_devices_view::xcode::apply(path, cx);
                 }
             }
         });
-        let checked = cx.observe_global::<crate::xcode::XcodeStatus>(|_, cx| cx.notify());
-        crate::xcode::refresh(cx);
+        let checked =
+            cx.observe_global::<tern_devices_view::xcode::XcodeStatus>(|_, cx| cx.notify());
+        tern_devices_view::xcode::refresh(cx);
         let docker_path = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t(cx).docker_cli_automatic)
@@ -1192,8 +1193,10 @@ impl SettingsPage {
             Item::DeviceFrame => Switch::new("device-frame")
                 .checked(prefs.device_frame)
                 .disabled(!matches!(
-                    cx.try_global::<crate::xcode::XcodeStatus>(),
-                    Some(crate::xcode::XcodeStatus(Some(XcodeCheck::Found { .. })))
+                    cx.try_global::<tern_devices_view::xcode::XcodeStatus>(),
+                    Some(tern_devices_view::xcode::XcodeStatus(Some(
+                        XcodeCheck::Found { .. }
+                    )))
                 ))
                 .on_change(|on, _, cx| prefs::set_device_frame(*on, cx))
                 .into_any_element(),
@@ -1285,7 +1288,7 @@ impl SettingsPage {
         let theme = cx.theme();
         let automatic = prefs::get(cx).xcode_path.is_none();
         let status = cx
-            .try_global::<crate::xcode::XcodeStatus>()
+            .try_global::<tern_devices_view::xcode::XcodeStatus>()
             .and_then(|status| status.0.clone());
         let shown = |path: &std::path::Path| path.display().to_string();
         let (status, failed) = match &status {
@@ -1330,7 +1333,7 @@ impl SettingsPage {
                             .small()
                             .outline()
                             .label(t.choose_ellipsis)
-                            .on_click(|_, _, cx| crate::xcode::choose(cx)),
+                            .on_click(|_, _, cx| tern_devices_view::xcode::choose(cx)),
                     )
                     .child(
                         Button::new("automatic-xcode")
@@ -1338,7 +1341,7 @@ impl SettingsPage {
                             .ghost()
                             .label(t.reset_to_automatic)
                             .disabled(automatic)
-                            .on_click(|_, _, cx| crate::xcode::apply(None, cx)),
+                            .on_click(|_, _, cx| tern_devices_view::xcode::apply(None, cx)),
                     ),
             )
             .child(

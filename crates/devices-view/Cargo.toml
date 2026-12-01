@@ -1,0 +1,45 @@
+[package]
+name = "tern-devices-view"
+description = "Device views: the device tab, its setup, the device's screen, Xcode and Mac app mirroring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "devices"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+# The device's frame is drawn into an image.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+serde_json.workspace = true
+tern-backend.workspace = true
+tern-devices.workspace = true
+tern-protocol.workspace = true
+tern-text.workspace = true
+tern-ui.workspace = true
+tokio.workspace = true
+
+# The device panel draws the device's frame with CoreGraphics. The debug
+# "Mac app" tab captures another app's window with ScreenCaptureKit and posts
+# input to that app alone through CoreGraphics. A screen's separate window
+# stays shown while tern is in the background, which GPUI's floating panel
+# does not allow on its own.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventTypes", "CGImage", "CGPDFDocument", "CGPDFPage", "CGRemoteOperation", "CGWindow", "libc", "objc2"] }
+objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync", "objc2-core-video"] }
+objc2-core-video = "0.3"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSString", "NSValue"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+raw-window-handle = "0.6"
+
+[lints]
+workspace = true

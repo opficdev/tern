@@ -45,7 +45,6 @@ use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
 use tern_text::Locale;
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
-use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
@@ -53,7 +52,7 @@ use crate::{
     AddServer, CopyPullRequestNumber, FindThread, FloatScreen, JumpToThread1, JumpToThread2,
     JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8,
     JumpToThread9, NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread,
-    RegenerateTitle, SetUpDevices, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
+    RegenerateTitle, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
     ToggleCommandPalette, ToggleDevices, ToggleDocker, ToggleFilePicker, ToggleModePicker,
     ToggleModelPicker, TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle,
     ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
@@ -62,6 +61,8 @@ use crate::{
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
 use tern_backend::{Backend, ConnectionStatus, Event};
+use tern_devices_view::SetUpDevices;
+use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
@@ -270,9 +271,12 @@ pub struct Workspace {
     /// The device the selected thread has open, in the panel.
     device: Option<(String, Entity<DevicePanel>, [Subscription; 4])>,
     /// The server's devices, while the device tab shows them.
-    devices: Option<(Entity<crate::device_list::DeviceList>, Subscription)>,
+    devices: Option<(
+        Entity<tern_devices_view::device_list::DeviceList>,
+        Subscription,
+    )>,
     /// The setup of the server's devices, while it is open.
-    device_setup: WeakEntity<crate::device_setup::DeviceSetup>,
+    device_setup: WeakEntity<tern_devices_view::device_setup::DeviceSetup>,
     /// The devices the user opened, by thread, the latest last. Closing one
     /// closes it on the server.
     user_devices: Vec<(ThreadId, tern_devices::DeviceKey)>,
@@ -282,7 +286,7 @@ pub struct Workspace {
     floating: mini_player::Floating,
     /// The debug mirror of another Mac app's window, while its tab is open.
     #[cfg(all(target_os = "macos", debug_assertions))]
-    mac_app: Option<Entity<crate::mac_app_panel::MacAppPanel>>,
+    mac_app: Option<Entity<tern_devices_view::mac_app_panel::MacAppPanel>>,
     /// The thread whose work a new thread is starting to carry on.
     moving_from: Option<ThreadId>,
     /// What the server found in messages, and the query it ran.
@@ -1150,7 +1154,7 @@ impl Render for Workspace {
             .map(|this| {
                 #[cfg(all(target_os = "macos", debug_assertions))]
                 let this = this.on_action(cx.listener(
-                    |this, _: &crate::mac_app_panel::ToggleMacApp, window, cx| {
+                    |this, _: &tern_devices_view::mac_app_panel::ToggleMacApp, window, cx| {
                         this.toggle_mac_app(window, cx)
                     },
                 ));

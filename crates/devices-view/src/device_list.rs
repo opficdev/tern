@@ -58,6 +58,12 @@ pub struct DeviceList {
     _tasks: Vec<Task<()>>,
 }
 
+impl Default for DeviceList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DeviceList {
     pub fn new() -> Self {
         Self {

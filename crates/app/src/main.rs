@@ -1,26 +1,14 @@
 mod changes_panel;
 mod claude_accounts;
-#[cfg(target_os = "macos")]
-mod device_art;
-mod device_list;
-mod device_panel;
-mod device_setup;
 mod docker;
 mod docker_panel;
 mod file_panel;
 mod git_cli;
 mod keymap;
 mod local_server;
-#[cfg(all(target_os = "macos", debug_assertions))]
-mod mac_app;
-#[cfg(all(target_os = "macos", debug_assertions))]
-mod mac_app_panel;
 mod mutes;
 mod notifications;
 mod perf;
-mod place;
-#[cfg(target_os = "macos")]
-mod pop_out;
 mod prefs;
 mod provider_settings;
 mod pull_request_panel;
@@ -34,7 +22,6 @@ mod thread_view;
 mod user_notifications;
 mod window_state;
 mod workspace;
-mod xcode;
 
 use gpui_kit::*;
 use tern_core::Endpoint;
@@ -88,8 +75,6 @@ gpui_kit::actions!(
         /// Shows the server's devices beside the thread, or hides them. A
         /// server whose devices are not set up opens the setup first.
         ToggleDevices,
-        /// Opens the setup of the server's devices.
-        SetUpDevices,
         /// Shows the stashes of the thread's folder beside it, or hides them.
         ToggleSourceControl,
         /// Shows the terminals of the thread on screen under the

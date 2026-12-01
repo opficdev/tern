@@ -108,7 +108,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
     commands.push(command(
         t.mac_app.toggle,
         t.menu_view,
-        Box::new(crate::mac_app_panel::ToggleMacApp),
+        Box::new(tern_devices_view::mac_app_panel::ToggleMacApp),
     ));
     let appearance = t.menu_appearance;
     commands.extend([

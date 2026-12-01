@@ -104,10 +104,13 @@ impl Workspace {
         let panel = match &self.mac_app {
             Some(panel) => panel.clone(),
             None => {
-                let panel = cx.new(crate::mac_app_panel::MacAppPanel::new);
-                cx.subscribe(&panel, |this, _, _: &crate::place::Float, cx| {
-                    this.float(tern_devices::mini_player::Source::MacApp, cx)
-                })
+                let panel = cx.new(tern_devices_view::mac_app_panel::MacAppPanel::new);
+                cx.subscribe(
+                    &panel,
+                    |this, _, _: &tern_devices_view::place::Float, cx| {
+                        this.float(tern_devices::mini_player::Source::MacApp, cx)
+                    },
+                )
                 .detach();
                 self.mac_app = Some(panel.clone());
                 panel

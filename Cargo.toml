@@ -24,6 +24,7 @@ serde_json = "1"
 tern-backend = { path = "crates/backend" }
 tern-core = { path = "crates/core" }
 tern-devices = { path = "crates/devices" }
+tern-devices-view = { path = "crates/devices-view" }
 tern-docker = { path = "crates/docker" }
 tern-git = { path = "crates/git" }
 tern-protocol = { path = "crates/protocol" }
