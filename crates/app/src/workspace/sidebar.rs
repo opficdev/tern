@@ -1140,12 +1140,6 @@ impl Workspace {
             .px_2()
             .rounded(theme.radius)
             .cursor_pointer()
-            .when(working, |this| {
-                this.my_0p5()
-                    .bg(theme.sidebar_accent.opacity(0.6))
-                    .border_1()
-                    .border_color(theme.sidebar_border)
-            })
             .when(selected, |this| {
                 this.bg(theme.sidebar_accent)
                     .text_color(theme.sidebar_accent_foreground)
