@@ -12,12 +12,11 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
-use serde_json::Value;
 use tern_protocol::attachments::Attachment;
-use tern_protocol::command::ContextRecord;
 use uuid::Uuid;
 
 use crate::attachments::{self, AttachError};
+use crate::outgoing::{ChipRecord, Outgoing};
 use crate::relocate::context_label;
 
 const LINK_PREFIX: &str = "](t3-context://v1/";
@@ -179,72 +178,6 @@ pub enum Finished {
     Duplicate,
     /// It was removed while it was on its way in.
     Gone,
-}
-
-/// An attachment as it goes with a message.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Outgoing {
-    pub attachment: Attachment,
-    /// The record of its chip, when the text has one, short of the id the
-    /// server gives the stored attachment.
-    pub chip: Option<ChipRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChipRecord {
-    kind: Kind,
-    context_id: String,
-    label: String,
-    name: String,
-    mime_type: String,
-    size_bytes: u64,
-}
-
-impl ChipRecord {
-    fn record(self, attachment_id: String) -> ContextRecord {
-        let Self {
-            kind,
-            context_id,
-            label,
-            name,
-            mime_type,
-            size_bytes,
-        } = self;
-        match kind {
-            Kind::Image => ContextRecord::Image {
-                version: 1,
-                context_id,
-                label,
-                attachment_id,
-                name,
-                mime_type,
-                size_bytes,
-            },
-            Kind::File => ContextRecord::File {
-                version: 1,
-                context_id,
-                label,
-                attachment_id,
-                name,
-                mime_type,
-                size_bytes,
-            },
-        }
-    }
-}
-
-/// The records of what the chips of a message name, once the server stored
-/// its attachments. `stored` is in the order of `chips`, which is the order
-/// the attachments went in.
-pub fn context_records(chips: Vec<Option<ChipRecord>>, stored: &[Value]) -> Vec<ContextRecord> {
-    chips
-        .into_iter()
-        .zip(stored)
-        .filter_map(|(chip, stored)| {
-            let id = stored.get("id")?.as_str()?;
-            Some(chip?.record(id.to_owned()))
-        })
-        .collect()
 }
 
 /// The composer's attachments.
@@ -446,7 +379,7 @@ impl<P> ComposerAttachments<P> {
                     .iter()
                     .find(|chip| chip.context_id == context_id)
                     .map(|chip| ChipRecord {
-                        kind: item.kind,
+                        image: item.kind == Kind::Image,
                         context_id,
                         label: chip.label.clone(),
                         name: item.name,
@@ -506,7 +439,9 @@ fn fingerprint(name: &str, attachment: &Attachment) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outgoing::context_records;
     use serde_json::json;
+    use tern_protocol::command::ContextRecord;
 
     type List = ComposerAttachments<()>;
 

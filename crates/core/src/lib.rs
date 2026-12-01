@@ -24,6 +24,7 @@ pub mod message_rail;
 pub mod modes;
 pub mod new_thread;
 pub mod notifications;
+pub mod outgoing;
 pub mod palette;
 pub mod panel;
 pub mod project_search;

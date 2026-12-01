@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tern_core::activity::{self, Presence};
-use tern_core::composer_attachments::{self, Outgoing};
+use tern_core::outgoing::{Outgoing, context_records};
 use tern_core::project_search;
 use tern_core::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
@@ -1539,7 +1539,7 @@ async fn persist(
             Attachment::File(file) => stored.push(upload(connection, endpoint, file).await?),
         }
     }
-    let records = composer_attachments::context_records(chips, &stored);
+    let records = context_records(chips, &stored);
     Ok((stored, records))
 }
 
