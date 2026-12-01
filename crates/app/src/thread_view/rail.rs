@@ -19,9 +19,10 @@ pub(super) struct Measured {
 
 pub(super) type Measures = Rc<RefCell<Measured>>;
 
-/// The room between the column's edge and the rail, and the rail's width.
+/// The room between the column's edge and the rail, and the rail's width,
+/// as wide as upstream's longest strip.
 const GAP: f32 = 10.;
-const WIDTH: f32 = 20.;
+const WIDTH: f32 = 24.;
 
 /// `row` with what it measures to, which the rail reads.
 pub(super) fn measured(row: Div, index: usize, measures: &Measures) -> Div {
@@ -111,31 +112,47 @@ impl ThreadView {
             return None;
         }
         let theme = cx.theme();
-        let (lit, unlit) = (theme.foreground, theme.muted_foreground.opacity(0.4));
+        // Upstream's strips: muted at a quarter, the pointed one stronger,
+        // and those of the turns on screen in the text color over them.
+        let (unlit, pointed, lit) = (
+            theme.muted_foreground.opacity(0.25),
+            theme.muted_foreground.opacity(0.6),
+            theme.foreground.opacity(0.55),
+        );
         let top = (f32::from(area.size.height) - rail.height) / 2.;
         let reach = (rail.height / rail.ticks.len().max(2) as f32).clamp(4., 8.);
         let view = cx.weak_entity();
         let hovered = self.rail_hover.or_else(debug_hover);
         let popover = hovered.and_then(|index| rail.ticks.get(index)).map(|tick| {
-            let text = message_rail::preview(&prompts[tick.turn].1).to_owned();
-            // Beside the rail, toward the column, as a popover.
-            div()
+            let (row, text) = &prompts[tick.turn];
+            let title = message_rail::preview(text).to_owned();
+            let answer = self.answer_after(*row);
+            // Upstream's preview card: the prompt's first line, then the
+            // start of the answer, beside the rail toward the column.
+            v_flex()
                 .absolute()
-                .top(px(top + tick.top - 14.))
-                .right(px(full - right + 2.))
-                .max_w(px(320.))
-                .h(px(28.))
-                .px_2p5()
-                .flex()
-                .items_center()
-                .rounded(px(look::RADIUS_LG))
+                .top(px(top + tick.top))
+                .right(px(full - right + 4.))
+                .w(px(320.))
+                .mt(px(-22.))
+                .p_3()
+                .rounded(px(look::RADIUS_XL))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
-                .shadow_md()
-                .text_xs()
+                .shadow_xl()
+                .text_sm()
+                .line_height(px(20.))
                 .text_color(theme.popover_foreground)
-                .child(div().min_w_0().truncate().child(text))
+                .child(div().min_w_0().truncate().font_medium().child(title))
+                .children(answer.map(|answer| {
+                    div()
+                        .mt_1()
+                        .max_h(px(60.))
+                        .overflow_hidden()
+                        .text_color(theme.muted_foreground)
+                        .child(answer)
+                }))
         });
         Some(
             div()
@@ -155,7 +172,19 @@ impl ThreadView {
                             let row = prompts[tick.turn].0;
                             let view = view.clone();
                             let hover_view = view.clone();
-                            let shown = hovered == Some(index);
+                            // The fisheye: the pointed strip at full width,
+                            // its neighbours a little shorter.
+                            let width = match hovered.map(|hovered| hovered.abs_diff(index)) {
+                                Some(0) => 24.,
+                                Some(1) => 16.,
+                                Some(2) => 10.,
+                                _ => 8.,
+                            };
+                            let base = if hovered == Some(index) {
+                                pointed
+                            } else {
+                                unlit
+                            };
                             div()
                                 .id(("rail-tick", index))
                                 .absolute()
@@ -169,9 +198,12 @@ impl ThreadView {
                                 .child(
                                     div()
                                         .h(px(2.))
-                                        .w(px(if shown { 16. } else { 12. }))
+                                        .w(px(width))
                                         .rounded_full()
-                                        .bg(if tick.lit || shown { lit } else { unlit }),
+                                        .bg(base)
+                                        .when(tick.lit, |this| {
+                                            this.child(div().size_full().rounded_full().bg(lit))
+                                        }),
                                 )
                                 .on_hover(move |hovering, _, cx| {
                                     let hovering = *hovering;
@@ -197,6 +229,35 @@ impl ThreadView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl ThreadView {
+    /// The start of the answer to the prompt at `row`: its turn's last
+    /// message from the agent, on one line.
+    fn answer_after(&self, row: usize) -> Option<SharedString> {
+        self.rows[row + 1..]
+            .iter()
+            .take_while(|row| {
+                !matches!(
+                    row,
+                    Row::Message {
+                        author: Author::User,
+                        ..
+                    }
+                )
+            })
+            .filter_map(|row| match row {
+                Row::Message {
+                    author: Author::Assistant,
+                    text,
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .last()
+            .map(|text| message_rail::plain(text).into())
+            .filter(|text: &SharedString| !text.is_empty())
     }
 }
 

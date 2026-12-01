@@ -1048,11 +1048,7 @@ fn render_group(
     };
     let show_steps = header.is_none() || group.open;
     v_flex()
-        .pb(if group.images.is_empty() {
-            px(6.)
-        } else {
-            px(12.)
-        })
+        .pb_2()
         .children(header)
         .when(show_steps, |this| this.children(steps()))
         .when(!group.images.is_empty(), |this| {
@@ -1077,24 +1073,26 @@ fn group_line(
     let live = matches!(group.shape, GroupShape::Live { .. });
     let hover = SharedString::from(format!("group-{}", group.id));
     let (view, id) = (view.clone(), group.id.clone());
-    let accent = look::hover_fill(cx);
-    let foreground = theme.foreground;
+    // Upstream's `WorkLogLine`: a 24px icon slot, then the label, in a row
+    // at least 24px high, with no fill on hover.
     h_flex()
         .id(SharedString::from(format!("group-line-{}", group.id)))
         .group(hover.clone())
         .gap_1p5()
         .min_w_0()
         .min_h_6()
-        .px_1()
+        .px(px(2.))
         .rounded_md()
         .text_sm()
+        .line_height(relative(1.625))
         .cursor_pointer()
-        .hover(move |style| style.bg(accent))
-        .child(Icon::new(icon).size_4().flex_none().text_color(if live {
-            theme.foreground
-        } else {
-            theme.muted_foreground
-        }))
+        .child(h_flex().flex_none().w_6().justify_center().child(
+            Icon::new(icon).size_4().text_color(if live {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            }),
+        ))
         .child(
             div()
                 .min_w_0()
@@ -1104,7 +1102,6 @@ fn group_line(
                 } else {
                     theme.muted_foreground
                 })
-                .group_hover(hover.clone(), move |style| style.text_color(foreground))
                 .child(label),
         )
         .when(running, |this| {
@@ -1164,7 +1161,7 @@ fn render_images(
         .flex_wrap()
         .gap_2()
         .pt_1()
-        .pl(px(26.))
+        .px(px(2.))
         .children(images.iter().enumerate().filter_map(|(index, path)| {
             let path = image_path(path, folder.as_deref())?;
             let open = path.clone();
@@ -1264,13 +1261,15 @@ pub(super) fn render_step(
         .gap_1p5()
         .min_w_0()
         .min_h_6()
-        .px_1()
+        .px(px(2.))
         .rounded_md()
         .text_sm()
+        .line_height(relative(1.625))
         .child(
             div()
                 .flex_none()
-                .size_4()
+                .w_6()
+                .h_4()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1312,10 +1311,8 @@ pub(super) fn render_step(
                 Need::Nothing
             };
             let (view, id) = (view.clone(), step.id.clone());
-            let (accent, foreground) = (look::hover_fill(cx), theme.foreground);
+            let foreground = theme.foreground;
             this.cursor_pointer()
-                .when(expanded, |this| this.bg(accent))
-                .hover(move |style| style.bg(accent))
                 .child(
                     div()
                         .flex_none()
@@ -1354,7 +1351,7 @@ pub(super) fn render_step(
     let mono = theme.mono_font_family.clone();
     let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
         let body = div()
-            .ml(px(26.))
+            .ml(px(28.))
             .px_3()
             .py_2()
             .rounded(px(look::RADIUS_LG))
@@ -1476,7 +1473,7 @@ pub(super) fn render_step(
     // A diff the stream left out has nothing to show until it arrives.
     let loading = (expanded && step.fetch && step.detail.is_none()).then(|| {
         div()
-            .ml(px(26.))
+            .ml(px(28.))
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(t(cx).loading)
