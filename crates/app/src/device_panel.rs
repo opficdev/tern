@@ -11,10 +11,11 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::device::{
-    Fold, Orientation, ScreenConfig, TouchPhase, fit, hinge_message, home_message,
-    orientation_message, touch_message,
+    AndroidButton, Fold, Orientation, ScreenConfig, TouchPhase, android_button_message,
+    android_touch_message, fit, hinge_message, home_message, orientation_message, touch_message,
 };
 use tern_client::device_frame::FrameLayout;
+use tern_protocol::device::DevicePlatform;
 
 use crate::look::{self, Lucide};
 use crate::place::{Float, OpenWindow, Place};
@@ -32,7 +33,12 @@ const OVERLAYS_KEPT: usize = 4;
 /// Asks the workspace to send a helper message to the device.
 pub struct DeviceInput(pub Vec<u8>);
 
+/// Asks the workspace to show every device in place of this one, which
+/// stays open on the server.
+pub struct ShowDevices;
+
 impl EventEmitter<DeviceInput> for DevicePanel {}
+impl EventEmitter<ShowDevices> for DevicePanel {}
 impl EventEmitter<Float> for DevicePanel {}
 impl EventEmitter<OpenWindow> for DevicePanel {}
 
@@ -44,8 +50,9 @@ type Overlay = std::convert::Infallible;
 
 pub struct DevicePanel {
     name: SharedString,
-    /// The simulator's UDID.
+    /// The simulator's UDID, or the emulator's name.
     device: String,
+    platform: DevicePlatform,
     screen: Option<ScreenConfig>,
     status: Option<SharedString>,
     #[cfg(target_os = "macos")]
@@ -79,7 +86,12 @@ pub struct DevicePanel {
 }
 
 impl DevicePanel {
-    pub fn new(name: String, device: String, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        name: String,
+        device: String,
+        platform: DevicePlatform,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // The frame setting redraws the panel, and the Xcode setting reads
         // the device's art again.
         let prefs = cx.observe_global::<Prefs>(|this, cx| {
@@ -89,6 +101,7 @@ impl DevicePanel {
         let mut panel = Self {
             name: name.into(),
             device,
+            platform,
             screen: None,
             status: None,
             #[cfg(target_os = "macos")]
@@ -148,6 +161,22 @@ impl DevicePanel {
 
     #[cfg(target_os = "macos")]
     pub fn set_frame(&mut self, frame: crate::device_video::Frame, cx: &mut Context<Self>) {
+        // An Android stream has no helper to report its screen: its frames
+        // come upright, at the size the screen shows.
+        if self.platform == DevicePlatform::Android {
+            let (width, height) = frame.size();
+            if self
+                .screen
+                .as_ref()
+                .is_none_or(|screen| (screen.width, screen.height) != (width, height))
+            {
+                self.screen = Some(ScreenConfig {
+                    width,
+                    height,
+                    ..ScreenConfig::default()
+                });
+            }
+        }
         // A frame sent before a fold is from the screen that went dark.
         if self
             .screen
@@ -164,6 +193,10 @@ impl DevicePanel {
     /// Reads how the device looks from the Xcode the settings name, unless
     /// it was read with that setting already.
     fn read_art(&mut self, cx: &mut Context<Self>) {
+        // Only a simulator's frame comes from Xcode.
+        if self.platform != DevicePlatform::Ios {
+            return;
+        }
         let chosen = prefs::get(cx).xcode_path;
         if self.read_with.as_ref() == Some(&chosen) {
             return;
@@ -355,6 +388,10 @@ impl DevicePanel {
         }
         // A drag that leaves the screen stops at its edge.
         let (x, y) = self.shown.screen_point(x, y);
+        if self.platform == DevicePlatform::Android {
+            cx.emit(DeviceInput(android_touch_message(phase, x, y)));
+            return;
+        }
         let (_, degrees) = self.sent();
         cx.emit(DeviceInput(touch_message(degrees, phase, x, y)));
     }
@@ -618,6 +655,7 @@ impl Render for DevicePanel {
         };
         let available = self.frame_available();
         let framed = prefs::get(cx).device_frame && available;
+        let android = self.platform == DevicePlatform::Android;
         let place = self.place.clone();
         let panel = cx.entity_id();
         let picture = self.picture(&place, PICTURE_MARGIN, false, window, cx);
@@ -629,6 +667,10 @@ impl Render for DevicePanel {
             // controls.
             .child(
                 look::panel_header(cx)
+                    .child(
+                        look::icon_button("device-list", Lucide::List, t.devices.device_list)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowDevices))),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -648,34 +690,57 @@ impl Render for DevicePanel {
                                 .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
                         )
                     })
-                    .child(
-                        look::icon_button("device-home", Lucide::House, t.home).on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
-                        ),
-                    )
-                    .child(
-                        look::icon_button("device-turn", Lucide::RotateCw, t.rotate)
-                            .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
-                    )
+                    .when(android, |this| {
+                        let press = |button| {
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(DeviceInput(android_button_message(button)))
+                            })
+                        };
+                        this.child(
+                            look::icon_button("device-back", Lucide::ChevronLeft, t.devices.back)
+                                .on_click(press(AndroidButton::Back)),
+                        )
+                        .child(
+                            look::icon_button("device-home", Lucide::House, t.home)
+                                .on_click(press(AndroidButton::Home)),
+                        )
+                        .child(
+                            look::icon_button("device-recents", Lucide::Square, t.devices.recents)
+                                .on_click(press(AndroidButton::Recents)),
+                        )
+                    })
+                    .when(!android, |this| {
+                        this.child(
+                            look::icon_button("device-home", Lucide::House, t.home).on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
+                            ),
+                        )
+                        .child(
+                            look::icon_button("device-turn", Lucide::RotateCw, t.rotate)
+                                .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
+                        )
+                    })
                     .child(
                         look::icon_button("device-float", Lucide::PictureInPicture2, t.float)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Float))),
                     )
                     .child(self.render_more(cx))
-                    .child(
-                        look::icon_button(
-                            "device-frame",
-                            Lucide::Smartphone,
-                            if available {
-                                t.show_device_frame
-                            } else {
-                                t.device_frame_missing
-                            },
+                    .when(!android, |this| {
+                        this.child(
+                            look::icon_button(
+                                "device-frame",
+                                Lucide::Smartphone,
+                                if available {
+                                    t.show_device_frame
+                                } else {
+                                    t.device_frame_missing
+                                },
+                            )
+                            .selected(framed)
+                            .disabled(!available)
+                            .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
                         )
-                        .selected(framed)
-                        .disabled(!available)
-                        .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
-                    ),
+                    }),
             )
             .child(
                 div()

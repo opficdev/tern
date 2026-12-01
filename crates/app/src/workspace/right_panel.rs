@@ -35,8 +35,8 @@ impl Workspace {
             .open(PanelTab::File(path), &prefs::get(cx).panel_tools);
     }
 
-    /// Shows the device tab for the device the thread has open now, or
-    /// closes it when there is none.
+    /// Shows the device tab for the device the thread has open now, or the
+    /// list while the user keeps it open, or closes it.
     pub(super) fn show_device_tab(&mut self, cx: &App) {
         let tab = PanelTab::Tool(ToolTab::Device);
         // A device the thread floats or shows in a window of its own is
@@ -45,17 +45,20 @@ impl Workspace {
             .device
             .as_ref()
             .is_some_and(|(device, _, _)| self.device_elsewhere(device));
-        if self.device.is_some() && !floated {
+        if (self.device.is_some() && !floated) || (self.device.is_none() && self.devices.is_some())
+        {
             self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
         } else {
             self.panel_tabs.close(&tab);
         }
     }
 
-    /// Closes a tab. A live device floats over the conversation instead,
-    /// with the setting on, as upstream's does.
+    /// Closes a tab. A live device the agent opened floats over the
+    /// conversation instead, with the setting on, as upstream's does. One
+    /// the user opened closes.
     pub(super) fn close_panel_tab(&mut self, tab: &PanelTab, cx: &mut Context<Self>) {
         if let (PanelTab::Tool(ToolTab::Device), Some((device, _, _))) = (tab, &self.device)
+            && !self.user_opened(device)
             && tern_client::mini_player::floats_on_close(prefs::get(cx).auto_float, true)
         {
             let source = tern_client::mini_player::Source::Device(device.clone());
@@ -72,12 +75,7 @@ impl Workspace {
             PanelTab::File(path) => {
                 self.files.remove(path);
             }
-            PanelTab::Tool(ToolTab::Device) => {
-                self.closed_device = self.device.take().map(|(device, _, _)| device);
-                if let Some(backend) = self.backend() {
-                    backend.watch_device(None);
-                }
-            }
+            PanelTab::Tool(ToolTab::Device) => self.let_go_of_devices(),
             #[cfg(all(target_os = "macos", debug_assertions))]
             PanelTab::MacApp => self.mac_app = None,
             #[cfg(not(all(target_os = "macos", debug_assertions)))]
@@ -232,7 +230,10 @@ impl Workspace {
                 file.render(menu, window, cx)
             }
             // The device draws itself, so its frames redraw it alone.
-            PanelTab::Tool(ToolTab::Device) => self.device.as_ref()?.1.clone().into_any_element(),
+            PanelTab::Tool(ToolTab::Device) => match &self.device {
+                Some((_, panel, _)) => panel.clone().into_any_element(),
+                None => self.devices.as_ref()?.0.clone().into_any_element(),
+            },
             PanelTab::Tool(ToolTab::Changes) => self.changes.as_ref()?.0.clone().into_any_element(),
             PanelTab::Tool(ToolTab::PullRequest) => {
                 self.pull_request.as_ref()?.0.clone().into_any_element()
@@ -328,7 +329,7 @@ impl Workspace {
             PanelTab::Tool(_) => (
                 gpui_kit::assets::IconName::Smartphone.into(),
                 self.device.as_ref().map_or_else(
-                    || t(cx).device.into(),
+                    || t(cx).devices.menu.into(),
                     |(_, panel, _)| panel.read(cx).name(),
                 ),
             ),

@@ -23,7 +23,11 @@ use tern_protocol::command::{
     Command, ContextRecord, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult,
     LaunchThread, MessageContext,
 };
-use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
+use tern_protocol::device::{
+    DEVICE_CLOSE, DEVICE_CONFIGURE, DEVICE_LIST, DEVICE_OPEN, DEVICE_SHUTDOWN, DeviceCloseInput,
+    DeviceConfigureInput, DeviceError, DeviceListInput, DeviceOpenInput, DevicePlatform,
+    DeviceServiceState, DeviceShutdownInput, SUBSCRIBE_DEVICE_STATE,
+};
 use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
 use tern_protocol::filesystem::{BrowseInput, BrowseResult, FILESYSTEM_BROWSE};
 use tern_protocol::git::{ActionProgressEvent, GIT_RUN_STACKED_ACTION, RunStackedActionInput};
@@ -253,8 +257,9 @@ enum Request {
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
     SearchThreads(String),
-    WatchDevice(Option<String>),
+    WatchDevice(Option<Watch>),
     DeviceInput(Vec<u8>),
+    Device(DeviceCall, oneshot::Sender<Result<(), DeviceCallError>>),
     UpdateSettings(UpdateSettingsInput),
     RefreshLimits,
     RefreshProviders(Option<String>),
@@ -313,6 +318,42 @@ enum Request {
     WatchProviderSetup(Vec<String>),
     ProviderSetup(SetupCall, oneshot::Sender<Result<(), String>>),
     FindRefs(String, oneshot::Sender<Result<ListRefsResult, String>>),
+}
+
+/// A device the backend follows through the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watch {
+    pub device: String,
+    pub platform: DevicePlatform,
+}
+
+/// A device call. The state after it arrives as [`Event::DeviceState`].
+#[derive(Debug)]
+pub enum DeviceCall {
+    Configure(DeviceConfigureInput),
+    List(DeviceListInput),
+    Open(DeviceOpenInput),
+    Close(DeviceCloseInput),
+    Shutdown(DeviceShutdownInput),
+}
+
+/// Why a device call failed: one of the server's device errors, or another
+/// failure in its words.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceCallError {
+    Device(DeviceError),
+    Other(String),
+}
+
+impl From<RpcError> for DeviceCallError {
+    fn from(error: RpcError) -> Self {
+        match &error {
+            RpcError::Failed(value) => serde_json::from_value(value.clone())
+                .map(DeviceCallError::Device)
+                .unwrap_or_else(|_| DeviceCallError::Other(error.to_string())),
+            _ => DeviceCallError::Other(error.to_string()),
+        }
+    }
 }
 
 /// A change to a scheduled task. The list after it arrives as
@@ -519,8 +560,16 @@ impl Backend {
     /// Follows `device` through the hub, in place of any other, or stops
     /// following. Its pictures arrive as [`Event::DeviceFrame`] and its
     /// screen changes as [`Event::DeviceScreen`].
-    pub fn watch_device(&self, device: Option<String>) {
+    pub fn watch_device(&self, device: Option<Watch>) {
         let _ = self.requests.send(Request::WatchDevice(device));
+    }
+
+    /// Asks the server to set up, list, open, close or turn off devices.
+    /// The answer says whether it did.
+    pub fn device(&self, call: DeviceCall) -> oneshot::Receiver<Result<(), DeviceCallError>> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.requests.send(Request::Device(call, reply));
+        answer
     }
 
     /// Sends input, such as a touch, to the followed device.
@@ -919,6 +968,29 @@ async fn session(
                     });
                 }
                 Request::DeviceInput(message) => device.send(message),
+                Request::Device(call, reply) => {
+                    let connection = connection.clone();
+                    tokio::spawn(async move {
+                        let result = match call {
+                            DeviceCall::Configure(input) => {
+                                connection.call::<serde_json::Value>(DEVICE_CONFIGURE, input).await
+                            }
+                            DeviceCall::List(input) => {
+                                connection.call::<serde_json::Value>(DEVICE_LIST, input).await
+                            }
+                            DeviceCall::Open(input) => {
+                                connection.call::<serde_json::Value>(DEVICE_OPEN, input).await
+                            }
+                            DeviceCall::Close(input) => {
+                                connection.call::<serde_json::Value>(DEVICE_CLOSE, input).await
+                            }
+                            DeviceCall::Shutdown(input) => {
+                                connection.call::<serde_json::Value>(DEVICE_SHUTDOWN, input).await
+                            }
+                        };
+                        let _ = reply.send(result.map(drop).map_err(DeviceCallError::from));
+                    });
+                }
                 Request::Open(id) => {
                     // Dropping the old subscription interrupts its stream on the server.
                     thread = match follow(&connection, id.as_ref()) {
@@ -1820,7 +1892,7 @@ pub struct Watched {
     // Only the macOS device stream reads it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     hub_base_path: String,
-    id: Option<String>,
+    id: Option<Watch>,
     #[cfg(target_os = "macos")]
     stream: Option<crate::device_stream::DeviceStream>,
 }
@@ -1840,7 +1912,7 @@ impl Watched {
     fn watch(
         &mut self,
         endpoint: &Endpoint,
-        id: Option<String>,
+        id: Option<Watch>,
         events: &mpsc::UnboundedSender<Event>,
     ) {
         if self.id == id {
@@ -1851,11 +1923,12 @@ impl Watched {
         {
             // Dropping the old stream stops it before the new one starts.
             self.stream = None;
-            self.stream = id.map(|id| {
+            self.stream = id.map(|watch| {
                 crate::device_stream::DeviceStream::start(
                     endpoint,
                     &self.hub_base_path,
-                    id,
+                    watch.device,
+                    watch.platform,
                     events.clone(),
                 )
             });

@@ -93,6 +93,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(ToggleSourceControl),
         ),
         command(t.toggle_docker, t.menu_view, Box::new(ToggleDocker)),
+        command(t.devices.toggle, t.menu_view, Box::new(ToggleDevices)),
         command(t.toggle_terminal, t.menu_view, Box::new(ToggleTerminal)),
         command(t.new_terminal, t.terminal, Box::new(NewTerminal)),
         PaletteCommand {

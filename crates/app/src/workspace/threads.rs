@@ -406,7 +406,7 @@ impl Workspace {
 
     /// What the player calls the device `panel` shows, while it is the
     /// thread's.
-    fn device_source(
+    pub(super) fn device_source(
         &self,
         panel: &Entity<DevicePanel>,
     ) -> Option<tern_client::mini_player::Source> {
@@ -422,59 +422,5 @@ impl Workspace {
             .as_ref()
             .filter(|(shown, _, _)| shown == device)
             .map(|(_, panel, _)| panel.clone())
-    }
-
-    /// Shows the iOS device the selected thread has open, following it as the
-    /// agent opens, closes or turns it, or hides the panel when there is none.
-    pub(super) fn follow_device(&mut self, cx: &mut Context<Self>) {
-        let session = self.selected.as_ref().and_then(|thread| {
-            self.device_state()
-                .sessions
-                .iter()
-                .find(|session| &session.thread_id == thread && session.platform == tern_protocol::device::DevicePlatform::Ios)
-        });
-        let wanted = session.map(|session| session.device_id.clone());
-        // A device whose tab the user closed stays closed until the thread
-        // opens another, or none.
-        if self.closed_device.is_some() && self.closed_device != wanted {
-            self.closed_device = None;
-        }
-        let wanted = wanted.filter(|device| self.closed_device.as_ref() != Some(device));
-        let shown = self.device.as_ref().map(|(device, _, _)| device.clone());
-        if wanted == shown {
-            return;
-        }
-        if let Some(backend) = self.backend() {
-            backend.watch_device(wanted.clone());
-        }
-        self.device = wanted.map(|device| {
-            let name = self
-                .device_state()
-                .devices
-                .iter()
-                .find(|row| row.id == device)
-                .map(|row| row.name.clone())
-                .unwrap_or_else(|| t(cx).device.into());
-            let panel = cx.new(|cx| DevicePanel::new(name, device.clone(), cx));
-            let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
-                if let Some(backend) = this.backend() {
-                    backend.device_input(message.clone());
-                }
-            });
-            let float = cx.subscribe(&panel, |this, panel, _: &crate::place::Float, cx| {
-                if let Some(source) = this.device_source(&panel) {
-                    this.float(source, cx);
-                }
-            });
-            let open = cx.subscribe(&panel, |this, panel, _: &crate::place::OpenWindow, cx| {
-                if let Some(source) = this.device_source(&panel) {
-                    this.toggle_window(source, cx);
-                }
-            });
-            (device, panel, [input, float, open])
-        });
-        self.show_device_tab(cx);
-        self.sync_player(cx);
-        cx.notify();
     }
 }

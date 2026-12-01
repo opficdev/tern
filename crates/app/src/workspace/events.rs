@@ -162,6 +162,7 @@ impl Workspace {
             }
             Event::DeviceState(state) => {
                 server.device_state = state;
+                server.device_state_loaded = true;
                 self.device_sessions_changed(from, cx);
                 if active {
                     self.follow_device(cx);

@@ -4,7 +4,9 @@ mod changes_panel;
 mod command_output;
 #[cfg(target_os = "macos")]
 mod device_art;
+mod device_list;
 mod device_panel;
+mod device_setup;
 #[cfg(target_os = "macos")]
 mod device_stream;
 #[cfg(target_os = "macos")]
@@ -91,6 +93,11 @@ gpui_kit::actions!(
         /// Shows the containers of the Docker engine on this Mac beside the
         /// thread, or hides them.
         ToggleDocker,
+        /// Shows the server's devices beside the thread, or hides them. A
+        /// server whose devices are not set up opens the setup first.
+        ToggleDevices,
+        /// Opens the setup of the server's devices.
+        SetUpDevices,
         /// Shows the stashes of the thread's folder beside it, or hides them.
         ToggleSourceControl,
         /// Shows the terminals of the thread on screen under the
@@ -268,6 +275,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.pull_request, TogglePullRequest),
             MenuItem::action(t.source_control, ToggleSourceControl),
             MenuItem::action(t.docker, ToggleDocker),
+            MenuItem::action(t.devices.menu, ToggleDevices),
             MenuItem::action(t.terminal, ToggleTerminal),
             MenuItem::Action {
                 name: t.show_status_bar.into(),

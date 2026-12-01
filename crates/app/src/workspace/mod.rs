@@ -55,10 +55,10 @@ use crate::{
     AddServer, CopyPullRequestNumber, FindThread, FloatScreen, JumpToThread1, JumpToThread2,
     JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8,
     JumpToThread9, NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread,
-    RegenerateTitle, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
-    ToggleCommandPalette, ToggleDocker, ToggleFilePicker, ToggleModePicker, ToggleModelPicker,
-    TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle, ToggleSidebar,
-    ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
+    RegenerateTitle, SetUpDevices, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
+    ToggleCommandPalette, ToggleDevices, ToggleDocker, ToggleFilePicker, ToggleModePicker,
+    ToggleModelPicker, TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle,
+    ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
     UsePreviousWorktree,
 };
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
@@ -66,6 +66,7 @@ use crate::{notifications, prefs, saved};
 
 mod archive_page;
 mod connect;
+mod devices;
 mod dialogs;
 mod docker;
 mod events;
@@ -124,6 +125,8 @@ struct Server {
     config: Option<ServerConfig>,
     /// The server's devices and which thread has which open.
     device_state: DeviceServiceState,
+    /// Whether the server sent its devices yet.
+    device_state_loaded: bool,
     /// The terminals of the server's threads.
     terminals: terminals::ServerTerminals,
     /// The server's scheduled tasks.
@@ -254,7 +257,14 @@ pub struct Workspace {
     /// The provider instances that cannot rewind a conversation.
     no_rewind: std::collections::HashSet<String>,
     /// The device the selected thread has open, in the panel.
-    device: Option<(String, Entity<DevicePanel>, [Subscription; 3])>,
+    device: Option<(String, Entity<DevicePanel>, [Subscription; 4])>,
+    /// The server's devices, while the device tab shows them.
+    devices: Option<(Entity<crate::device_list::DeviceList>, Subscription)>,
+    /// The setup of the server's devices, while it is open.
+    device_setup: WeakEntity<crate::device_setup::DeviceSetup>,
+    /// The devices the user opened, by thread, the latest last. Closing one
+    /// closes it on the server.
+    user_devices: Vec<(ThreadId, tern_client::devices::DeviceKey)>,
     /// A device whose tab the user closed while the thread keeps it open.
     closed_device: Option<String>,
     /// The screens the threads float over the conversation.
@@ -468,6 +478,9 @@ impl Workspace {
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
+            devices: None,
+            device_setup: WeakEntity::new_invalid(),
+            user_devices: Vec::new(),
             closed_device: None,
             floating: Default::default(),
             moving_from: None,
@@ -666,6 +679,7 @@ impl Workspace {
                 notifier: Notifier::default(),
                 config: None,
                 device_state: DeviceServiceState::default(),
+                device_state_loaded: false,
                 terminals: Default::default(),
                 scheduled: ScheduledState::Loading,
                 provider_setup: Default::default(),
@@ -1129,6 +1143,14 @@ impl Render for Workspace {
                 this.toggle_pull_request(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleDocker, _, cx| this.toggle_docker(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleDevices, window, cx| this.toggle_devices(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SetUpDevices, window, cx| {
+                    this.open_device_setup(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &ToggleTerminal, window, cx| {
                     this.toggle_terminal(window, cx)

@@ -423,7 +423,6 @@ impl Workspace {
         let now: std::collections::HashSet<(ThreadId, String)> = state
             .sessions
             .iter()
-            .filter(|session| session.platform == tern_protocol::device::DevicePlatform::Ios)
             .map(|session| (session.thread_id.clone(), session.device_id.clone()))
             .collect();
         let opened = mini_player::opened(self.floating.sessions.get(server), &now);
@@ -435,6 +434,13 @@ impl Workspace {
             Source::MacApp => false,
         });
         if prefs::get(cx).auto_float {
+            // A device the user opened shows in the panel, where they asked.
+            let user_devices = &self.user_devices;
+            let opened = opened.into_iter().filter(|(thread, device)| {
+                !user_devices
+                    .iter()
+                    .any(|(opened, key)| opened == thread && &key.device_id == device)
+            });
             for (thread, device) in opened {
                 players.open(
                     ServerThread::new(server.clone(), thread),
@@ -443,6 +449,13 @@ impl Workspace {
             }
         }
         self.floating.sessions.insert(server.clone(), now);
+    }
+
+    /// Puts away the player of `device` on `thread`, so the panel shows it.
+    pub(super) fn unfloat_device(&mut self, thread: &ThreadId, device: &str) {
+        self.floating.players.close_where(|floated, source| {
+            &floated.id == thread && matches!(source, Source::Device(shown) if shown == device)
+        });
     }
 
     /// Puts away the players of `server`'s threads that are not in
