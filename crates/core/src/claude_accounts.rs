@@ -326,7 +326,8 @@ impl Account {
     }
 }
 
-/// The accounts tern keeps, in the order they were added.
+/// The accounts tern keeps, in the user's order, which starts as the order
+/// they were added.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Accounts {
     #[serde(default)]
@@ -416,11 +417,6 @@ impl Accounts {
         account.limits = Some(known);
         true
     }
-
-    /// The account to switch to from `active`, for [`pick`].
-    pub fn pick(&self, active: Option<&str>, now: Timestamp) -> Pick<'_> {
-        pick(&self.accounts, active, now)
-    }
 }
 
 /// Where to go when the active account is at its limit.
@@ -438,7 +434,7 @@ pub enum Pick<'a> {
 /// The account to switch to from `active`: of the others with room, the
 /// least used at `now`, a window that has reset counting as empty. One whose
 /// limits tern has not seen yet comes after those known to have room, and
-/// among equals the first added wins.
+/// among equals the first in the user's order wins.
 pub fn pick<'a>(accounts: &'a [Account], active: Option<&str>, now: Timestamp) -> Pick<'a> {
     let others: Vec<&Account> = accounts
         .iter()

@@ -86,6 +86,8 @@ enum Item {
     Providers,
     /// Claude Code's card draws these too.
     AutoSwitchClaude,
+    ClaudeStrategy,
+    ClaudeReturnToFirst,
     ClaudeAccounts,
     /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
@@ -193,6 +195,8 @@ impl Section {
                 Item::Providers,
                 Item::ClaudeAccounts,
                 Item::AutoSwitchClaude,
+                Item::ClaudeStrategy,
+                Item::ClaudeReturnToFirst,
             ],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu, Item::FollowUp],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
@@ -373,6 +377,16 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.accounts.auto_switch,
             t.accounts.auto_switch_help,
             t.accounts.keywords,
+        ],
+        Item::ClaudeStrategy => [
+            t.accounts.strategy,
+            t.accounts.strategy_help,
+            t.accounts.order_keywords,
+        ],
+        Item::ClaudeReturnToFirst => [
+            t.accounts.return_to_first,
+            t.accounts.return_to_first_help,
+            t.accounts.order_keywords,
         ],
         Item::ClaudeAccounts => [
             t.accounts.section,
@@ -1279,6 +1293,8 @@ impl SettingsPage {
             | Item::ScheduledTasks
             | Item::Providers
             | Item::AutoSwitchClaude
+            | Item::ClaudeStrategy
+            | Item::ClaudeReturnToFirst
             | Item::ClaudeAccounts => {
                 return div().into_any_element();
             }
@@ -1654,7 +1670,7 @@ fn line_picker(
 /// A segmented control for `options`, as Orca's settings draw a choice of
 /// a few: the chosen one filled, the rest muted, calling `choose` with the
 /// one the user picks.
-fn choices<T: Copy + PartialEq + 'static, const N: usize>(
+pub(crate) fn choices<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     options: [(T, &'static str); N],
     current: T,

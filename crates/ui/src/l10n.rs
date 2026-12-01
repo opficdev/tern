@@ -3438,6 +3438,16 @@ pub struct AccountStrings {
     pub keywords: &'static str,
     pub auto_switch: &'static str,
     pub auto_switch_help: &'static str,
+    pub strategy: &'static str,
+    pub strategy_help: &'static str,
+    pub strategy_most_room: &'static str,
+    pub strategy_in_order: &'static str,
+    pub return_to_first: &'static str,
+    pub return_to_first_help: &'static str,
+    pub order_keywords: &'static str,
+    pub move_up: &'static str,
+    pub move_down: &'static str,
+    pub waiting_for_turns: &'static str,
     pub current: &'static str,
     pub current_help: fn(&str) -> String,
     pub current_not_kept: &'static str,
@@ -3469,6 +3479,8 @@ pub struct AccountStrings {
     pub remote: &'static str,
     pub switched: fn(&str) -> String,
     pub switched_resuming: fn(&str) -> String,
+    pub switched_while_running: fn(&str) -> String,
+    pub went_back: fn(&str) -> String,
     pub all_limited: fn(Option<&str>) -> String,
     pub error_signed_out: &'static str,
     pub error_sealed: &'static str,
@@ -3485,7 +3497,17 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
     section_help: "Keep several Claude accounts and switch the Claude Code CLI on this Mac between them. Its sessions carry on as they are.",
     keywords: "claude account accounts switch sign in login limit usage",
     auto_switch: "Switch accounts on a limit",
-    auto_switch_help: "When Claude hits a usage limit, switch to the account with the most room and resume the stopped turn.",
+    auto_switch_help: "When Claude hits a usage limit, switch to another account and resume the stopped turn. tern waits for Claude turns that are running to end first.",
+    strategy: "Account to switch to",
+    strategy_help: "Most room picks the account with the most room left. In order picks the first account in the list that has room. A change applies from the next switch.",
+    strategy_most_room: "Most room",
+    strategy_in_order: "In order",
+    return_to_first: "Go back to the first account when its limit resets",
+    return_to_first_help: "When the first account in the list has room again, switch back to it once no Claude turn is running.",
+    order_keywords: "claude account order priority first strategy most room reset",
+    move_up: "Move Up",
+    move_down: "Move Down",
+    waiting_for_turns: "Claude hit its limit. tern switches accounts once the Claude turns running now end.",
     current: "Signed in now",
     current_help: |name| format!("The Claude Code CLI uses {name}."),
     current_not_kept: "The Claude Code CLI uses an account that is not in the list. Signing in to it again adds it.",
@@ -3519,6 +3541,12 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
     switched_resuming: |name| {
         format!("Switched Claude to {name}. The stopped turn resumes in about 30 seconds.")
     },
+    switched_while_running: |name| {
+        format!(
+            "Switched Claude to {name}. Turns running now use it from their next request, in about 30 seconds."
+        )
+    },
+    went_back: |name| format!("Went back to {name}, whose limit reset."),
     all_limited: |resets| match resets {
         Some(resets) => format!("Every Claude account is at its limit. The soonest {resets}."),
         None => "Every Claude account is at its limit.".to_owned(),
@@ -3538,7 +3566,17 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
     section_help: "여러 Claude 계정을 저장하고 이 Mac의 Claude Code CLI 계정을 바꿔요. 세션은 그대로 이어져요.",
     keywords: "계정 전환 로그인 한도 사용량 claude account switch",
     auto_switch: "한도에 도달하면 계정 전환",
-    auto_switch_help: "Claude가 사용량 한도에 도달하면 여유가 가장 많은 계정으로 바꾸고 멈춘 실행을 이어서 해요.",
+    auto_switch_help: "Claude가 사용량 한도에 도달하면 다른 계정으로 바꾸고 멈춘 실행을 이어서 해요. 실행 중인 Claude가 있으면 끝날 때까지 기다려요.",
+    strategy: "전환할 계정",
+    strategy_help: "여유 많은 순은 한도가 가장 많이 남은 계정을 골라요. 순서대로는 목록에서 한도가 남은 첫 계정을 골라요. 바꾸면 다음 전환부터 적용돼요.",
+    strategy_most_room: "여유 많은 순",
+    strategy_in_order: "순서대로",
+    return_to_first: "1순위 한도가 풀리면 1순위로 돌아가기",
+    return_to_first_help: "목록의 첫 계정에 한도가 다시 생기면 실행 중인 Claude가 끝난 뒤 그 계정으로 돌아가요.",
+    order_keywords: "계정 순서 우선순위 1순위 전환 여유 한도 claude account order priority",
+    move_up: "위로 이동",
+    move_down: "아래로 이동",
+    waiting_for_turns: "Claude가 한도에 도달했어요. 실행 중인 Claude가 끝나면 계정을 바꿔요.",
     current: "현재 계정",
     current_help: |name| format!("Claude Code CLI가 {name} 계정을 쓰고 있어요."),
     current_not_kept: "Claude Code CLI가 목록에 없는 계정을 쓰고 있어요. 이 계정으로 다시 로그인하면 추가돼요.",
@@ -3572,6 +3610,12 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
     switched_resuming: |name| {
         format!("{name} 계정으로 바꿨어요. 멈춘 실행은 30초쯤 뒤에 이어서 해요.")
     },
+    switched_while_running: |name| {
+        format!(
+            "{name} 계정으로 바꿨어요. 실행 중인 Claude는 30초쯤 뒤 다음 요청부터 이 계정을 써요."
+        )
+    },
+    went_back: |name| format!("{name} 계정의 한도가 풀려서 다시 이 계정으로 바꿨어요."),
     all_limited: |resets| match resets {
         Some(resets) => {
             format!("모든 Claude 계정이 한도에 도달했어요. 가장 빠른 계정은 {resets}돼요.")

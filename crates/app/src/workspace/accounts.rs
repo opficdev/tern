@@ -1,13 +1,17 @@
 //! The Claude accounts tern keeps, as the settings, the status bar and a
 //! usage limit notice reach them, and switching on a limit by itself. What
-//! to switch to and when is decided in `tern_core::claude_accounts`.
+//! to switch to and when is decided in `tern_core::claude_accounts` and
+//! `tern_providers::claude_switch`.
 
-use tern_core::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer, Pick};
+use tern_core::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, Offer};
 use tern_core::provider_settings::{self, Service};
 use tern_protocol::ids::RunId;
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
+use tern_providers::claude_switch::{
+    self as switching, Move, Next, Pending, ReturnToFirst, Situation, Strategy,
+};
 
 use super::*;
 use crate::claude_accounts::{self as store, AccountError, Cli};
@@ -39,6 +43,14 @@ pub(super) struct ClaudeAccounts {
     busy: bool,
     error: Option<AccountError>,
     auto: AutoSwitch,
+    /// A switch away from a limit that waits for the Claude turns running
+    /// to end, with the runs to resume after it.
+    pending: Pending<(ServerKey, ThreadId, RunId)>,
+    /// Going back to the first account once its limit resets.
+    back: ReturnToFirst,
+    /// The account the user switched to while Claude turns ran, which they
+    /// pick up from their next request, until those turns end.
+    running_notice: Option<String>,
     /// The soonest reset tern last said, so it says it once.
     told_all_limited: Option<Option<Timestamp>>,
     _resume: Option<Task<()>>,
@@ -93,6 +105,11 @@ pub struct AccountsShown {
     /// The active server's Claude runs a usage limit stopped, whose notices
     /// offer a switch.
     pub limited_runs: std::collections::HashSet<RunId>,
+    /// Whether a switch away from a limit waits for Claude turns to end.
+    pub waiting: bool,
+    /// The account the user switched to while Claude turns ran, until they
+    /// end.
+    pub running_notice: Option<String>,
 }
 
 impl Global for AccountsShown {}
@@ -107,23 +124,27 @@ impl AccountsShown {
         logic::offer(self.local, &accounts, self.signed_in.as_deref())
     }
 
-    /// The accounts other than the one signed in, the one most likely to
-    /// have room first.
-    pub fn others(&self) -> Vec<&Account> {
-        let now = Timestamp::now();
-        let mut others: Vec<&Account> = self
-            .accounts
-            .iter()
-            .filter(|account| Some(account.id.as_str()) != self.signed_in.as_deref())
-            .collect();
-        if let Pick::Switch(best) = logic::pick(&self.accounts, self.signed_in.as_deref(), now)
-            && let Some(at) = others.iter().position(|account| account.id == best.id)
-        {
-            let best = others.remove(at);
-            others.insert(0, best);
-        }
-        others
+    /// The accounts other than the one signed in, the one `strategy` picks
+    /// first, then the user's order.
+    pub fn others(&self, strategy: Strategy) -> Vec<&Account> {
+        switching::others(
+            &self.accounts,
+            self.signed_in.as_deref(),
+            Timestamp::now(),
+            strategy,
+        )
     }
+}
+
+/// Why tern switches accounts, which says what the notice tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// The user picked the account.
+    Hand,
+    /// The account in use hit its limit.
+    Limit,
+    /// The first account's limit reset.
+    Back,
 }
 
 /// Whether `thread` runs on a Claude provider of `config`.
@@ -155,6 +176,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let list = cx.background_spawn(async move { store::load() }).await;
             let _ = this.update(cx, |this, cx| {
+                this.claude.back = ReturnToFirst::loaded(&list.accounts);
                 this.claude.list = Some(list);
                 this.record_shown_limits(cx);
                 this.show_accounts(cx);
@@ -213,6 +235,8 @@ impl Workspace {
             busy: claude.busy,
             error: claude.error.clone(),
             limited_runs,
+            waiting: claude.pending.is_limited(),
+            running_notice: claude.running_notice.clone(),
         });
         cx.notify();
     }
@@ -226,6 +250,8 @@ impl Workspace {
             if claude.watched {
                 claude.auto.switched(Timestamp::now());
                 claude.told_all_limited = None;
+                // A limit owed was the account left's.
+                claude.pending.clear();
             }
             claude.watched = true;
             claude.signed_in = account;
@@ -235,6 +261,9 @@ impl Workspace {
         }
         self.claude_add_signed_in(cx);
         self.keep_claude_sign_in(cx);
+        // The watch looks every few seconds, which also catches the first
+        // account's reset.
+        self.run_auto_switch(cx);
     }
 
     /// Keeps the account the CLI is signed in to when tern does not keep it
@@ -520,7 +549,7 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(previous) = flow.cancel(now.as_deref()) {
-                    this.switch_claude_account(previous, Vec::new(), false, cx);
+                    this.switch_claude_account(previous, Vec::new(), Why::Hand, cx);
                 }
             });
         })
@@ -535,7 +564,7 @@ impl Workspace {
         let terminal = adding.terminal.take();
         self.close_add_terminal(terminal);
         if let Some(target) = adding.flow.choose(choice, self.claude.signed_in.as_deref()) {
-            self.switch_claude_account(target, Vec::new(), false, cx);
+            self.switch_claude_account(target, Vec::new(), Why::Hand, cx);
         }
         self.show_accounts(cx);
     }
@@ -547,7 +576,7 @@ impl Workspace {
         &mut self,
         id: String,
         resume: Vec<(ServerKey, ThreadId, RunId)>,
-        automatic: bool,
+        why: Why,
         cx: &mut Context<Self>,
     ) {
         let target = id.clone();
@@ -556,6 +585,7 @@ impl Workspace {
             move |this, (), cx| {
                 this.claude.auto.switched(Timestamp::now());
                 this.claude.told_all_limited = None;
+                this.claude.pending.clear();
                 this.claude.signed_in = Some(id.clone());
                 let name = this
                     .claude
@@ -565,15 +595,24 @@ impl Workspace {
                     .map(|account| account.name().to_owned())
                     .unwrap_or(id);
                 let at = &t(cx).accounts;
-                if automatic || !resume.is_empty() {
-                    this.notice = Some(
-                        if resume.is_empty() {
-                            (at.switched)(&name)
-                        } else {
-                            (at.switched_resuming)(&name)
+                this.claude.running_notice = None;
+                let notice = if !resume.is_empty() {
+                    Some((at.switched_resuming)(&name))
+                } else {
+                    match why {
+                        Why::Limit => Some((at.switched)(&name)),
+                        Why::Back => Some((at.went_back)(&name)),
+                        // A turn under way keeps the credential it read
+                        // for up to 30 seconds.
+                        Why::Hand if this.claude_turn_running() => {
+                            this.claude.running_notice = Some(name.clone());
+                            Some((at.switched_while_running)(&name))
                         }
-                        .into(),
-                    );
+                        Why::Hand => None,
+                    }
+                };
+                if let Some(notice) = notice {
+                    this.notice = Some(notice.into());
                 }
                 this.resume_after_switch(resume, cx);
             },
@@ -622,8 +661,47 @@ impl Workspace {
         );
     }
 
-    /// Whether tern switches by itself now: the setting is on, the server
-    /// runs on this Mac and nothing else is on its way.
+    /// Moves account `id` one place in the user's order. The order applies
+    /// from the next switch; moving never switches.
+    fn move_claude_account(&mut self, id: String, by: Move, cx: &mut Context<Self>) {
+        self.account_step(
+            move |_, list| {
+                if switching::move_account(&mut list.accounts, &id, by) {
+                    store::save(list)
+                } else {
+                    Ok(())
+                }
+            },
+            |this, (), _| {
+                if let Some(list) = &this.claude.list {
+                    this.claude.back.reordered(&list.accounts, Timestamp::now());
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Whether a Claude turn is under way on a server on this Mac, which
+    /// holds an automatic switch back. A server still connecting, or whose
+    /// threads have not all arrived, may be running one, so it counts.
+    fn claude_turn_running(&self) -> bool {
+        self.servers.iter().any(|(key, server)| {
+            local_server::is_loopback(key.origin())
+                && match server.status {
+                    ConnectionStatus::Connecting => true,
+                    ConnectionStatus::Connected => {
+                        !server.shell.synchronized
+                            || switching::turn_running(&server.shell.threads, |thread| {
+                                is_claude(thread, server.config.as_ref())
+                            })
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    /// Whether tern may owe a switch away from a limit: the setting is on,
+    /// the server runs on this Mac and nothing else is on its way.
     fn may_switch_alone(&self, from: &ServerKey, cx: &App) -> bool {
         prefs::get(cx).auto_switch_claude
             && local_server::is_loopback(from.origin())
@@ -672,8 +750,9 @@ impl Workspace {
         }
         let limited = fresh.iter().any(|limits| logic::at_limit(limits, now));
         if limited && self.may_switch_alone(from, cx) {
-            self.switch_alone(Vec::new(), cx);
+            self.claude.pending.limit_hit([]);
         }
+        self.run_auto_switch(cx);
     }
 
     /// Takes in a server's threads: notes the Claude runs a usage limit
@@ -691,31 +770,73 @@ impl Workspace {
         if self.servers.is_active(from) && (before != after || !stopped.is_empty()) {
             self.show_accounts(cx);
         }
-        if stopped.is_empty() || !self.may_switch_alone(from, cx) {
-            return;
+        if !stopped.is_empty() && self.may_switch_alone(from, cx) {
+            let resume = stopped
+                .into_iter()
+                .map(|(thread, run)| (from.clone(), thread, run));
+            self.claude.pending.limit_hit(resume);
         }
-        let resume = stopped
-            .into_iter()
-            .map(|(thread, run)| (from.clone(), thread, run))
-            .collect();
-        self.switch_alone(resume, cx);
+        self.run_auto_switch(cx);
     }
 
-    /// Switches to the account most likely to have room, or says when the
-    /// soonest one resets when none has.
-    fn switch_alone(&mut self, resume: Vec<(ServerKey, ThreadId, RunId)>, cx: &mut Context<Self>) {
-        let Some(list) = &self.claude.list else {
-            return;
-        };
-        match list.pick(self.claude.signed_in.as_deref(), Timestamp::now()) {
-            Pick::Switch(account) => {
-                let id = account.id.clone();
-                self.switch_claude_account(id, resume, true, cx);
-            }
-            Pick::AllLimited(soonest) => {
-                if self.claude.told_all_limited == Some(soonest) {
-                    return;
+    /// Makes the automatic switch tern owes, once no Claude turn runs on a
+    /// server on this Mac: away from a limit by the user's strategy, or back
+    /// to the first account once its limit resets. When no account has
+    /// room, it says when the soonest one resets.
+    fn run_auto_switch(&mut self, cx: &mut Context<Self>) {
+        let prefs = prefs::get(cx);
+        let (on, strategy) = (prefs.auto_switch_claude, prefs.claude_strategy);
+        let return_to_first = on && prefs.claude_return_to_first;
+        let running = self.claude_turn_running();
+        let shown = (
+            self.claude.pending.is_limited(),
+            self.claude.running_notice.is_some(),
+        );
+        if !running {
+            self.claude.running_notice = None;
+        }
+        if !on {
+            self.claude.pending.clear();
+        }
+        let now = Timestamp::now();
+        let claude = &mut self.claude;
+        let decided = match claude.list.as_ref() {
+            Some(list) => {
+                let active = claude.signed_in.as_deref();
+                // Followed whether or not the setting is on, so turning it
+                // on knows which account to go back to.
+                let back_to = claude
+                    .back
+                    .observe(&list.accounts, active, now)
+                    .filter(|_| return_to_first && claude.auto.due(now));
+                if claude.busy {
+                    None
+                } else {
+                    match claude.pending.next(Situation {
+                        accounts: &list.accounts,
+                        active,
+                        now,
+                        strategy,
+                        back_to,
+                        turn_running: running,
+                    }) {
+                        Next::Switch { to, resume, back } => {
+                            Some(Ok((to.id.clone(), resume, back)))
+                        }
+                        Next::AllLimited(soonest) => Some(Err(soonest)),
+                        Next::Nothing | Next::Wait => None,
+                    }
                 }
+            }
+            None => None,
+        };
+        match decided {
+            Some(Ok((id, resume, back))) => {
+                let why = if back { Why::Back } else { Why::Limit };
+                self.switch_claude_account(id, resume, why, cx);
+            }
+            // Said once for the same soonest reset.
+            Some(Err(soonest)) if self.claude.told_all_limited != Some(soonest) => {
                 self.claude.told_all_limited = Some(soonest);
                 let locale = text::locale(cx);
                 let resets =
@@ -723,7 +844,14 @@ impl Workspace {
                 self.notice = Some((t(cx).accounts.all_limited)(resets.as_deref()).into());
                 cx.notify();
             }
-            Pick::NoOther => {}
+            Some(Err(_)) | None => {}
+        }
+        let now_shown = (
+            self.claude.pending.is_limited(),
+            self.claude.running_notice.is_some(),
+        );
+        if now_shown != shown {
+            self.show_accounts(cx);
         }
     }
 
@@ -745,7 +873,7 @@ fn workspace(cx: &App) -> Option<Entity<Workspace>> {
 pub fn switch_claude_account(id: String, cx: &mut App) {
     if let Some(workspace) = workspace(cx) {
         workspace.update(cx, |this, cx| {
-            this.switch_claude_account(id, Vec::new(), false, cx)
+            this.switch_claude_account(id, Vec::new(), Why::Hand, cx)
         });
     }
 }
@@ -775,6 +903,13 @@ pub fn finish_adding_claude(choice: Choice, cx: &mut App) {
 pub fn claude_add_shown(cx: &App) -> Option<AddShown> {
     cx.try_global::<ClaudeAddShown>()
         .and_then(|shown| shown.0.clone())
+}
+
+/// Moves account `id` one place in the user's order.
+pub fn move_claude_account(id: String, by: Move, cx: &mut App) {
+    if let Some(workspace) = workspace(cx) {
+        workspace.update(cx, |this, cx| this.move_claude_account(id, by, cx));
+    }
 }
 
 /// Names account `id`.
@@ -811,18 +946,22 @@ fn switch_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
     let shown = accounts_shown(cx);
     let at = &t(cx).accounts;
     let now = Timestamp::now();
-    let menu = shown.others().into_iter().fold(menu, |menu, account| {
-        let label = match account.used(now) {
-            Some(used) => format!("{} ({}%)", account.name(), usage_limits::percent(used)),
-            None => account.name().to_owned(),
-        };
-        let id = account.id.clone();
-        menu.item(
-            PopupMenuItem::new(label)
-                .disabled(shown.busy)
-                .on_click(move |_, _, cx| switch_claude_account(id.clone(), cx)),
-        )
-    });
+    let strategy = prefs::get(cx).claude_strategy;
+    let menu = shown
+        .others(strategy)
+        .into_iter()
+        .fold(menu, |menu, account| {
+            let label = match account.used(now) {
+                Some(used) => format!("{} ({}%)", account.name(), usage_limits::percent(used)),
+                None => account.name().to_owned(),
+            };
+            let id = account.id.clone();
+            menu.item(
+                PopupMenuItem::new(label)
+                    .disabled(shown.busy)
+                    .on_click(move |_, _, cx| switch_claude_account(id.clone(), cx)),
+            )
+        });
     menu.separator().item(
         PopupMenuItem::new(at.manage).on_click(|_, window, cx| open_claude_accounts(window, cx)),
     )

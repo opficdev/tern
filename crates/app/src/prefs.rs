@@ -16,6 +16,7 @@ use tern_core::keymap::Overrides;
 use tern_core::panel::{ToolLayout, ToolTab};
 use tern_core::sidebar::{SidebarSettings, width};
 use tern_core::usage_limits::ProviderChoices;
+use tern_providers::claude_switch::Strategy;
 use tern_text::Locale;
 use tern_ui::text;
 
@@ -46,6 +47,11 @@ pub struct Prefs {
     /// Whether tern switches to another Claude account on its own when the
     /// one signed in hits a usage limit.
     pub auto_switch_claude: bool,
+    /// How tern chooses the Claude account to switch to.
+    pub claude_strategy: Strategy,
+    /// Whether tern goes back to the first Claude account in the user's
+    /// order once its limit resets.
+    pub claude_return_to_first: bool,
     /// What the sidebar shows and in what order.
     pub sidebar: SidebarSettings,
     /// The keys of the sidebar's project groups the user folded.
@@ -104,6 +110,8 @@ impl Default for Prefs {
             status_bar: true,
             usage_providers: ProviderChoices::default(),
             auto_switch_claude: false,
+            claude_strategy: Strategy::default(),
+            claude_return_to_first: false,
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
             sidebar_width: width::DEFAULT as u16,
@@ -362,6 +370,13 @@ fn parse(text: &str) -> Prefs {
             .get("autoSwitchClaudeAccount")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        claude_strategy: key("claudeSwitchStrategy")
+            .and_then(Strategy::from_key)
+            .unwrap_or_default(),
+        claude_return_to_first: value
+            .get("claudeReturnToFirst")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         usage_providers: ProviderChoices::from_keys(
             strings(value.get("usageProvidersShown")),
             strings(value.get("usageProvidersHidden")),
@@ -483,6 +498,8 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ),
         ("statusBar", json!(prefs.status_bar)),
         ("autoSwitchClaudeAccount", json!(prefs.auto_switch_claude)),
+        ("claudeSwitchStrategy", json!(prefs.claude_strategy.key())),
+        ("claudeReturnToFirst", json!(prefs.claude_return_to_first)),
         ("usageProvidersShown", json!(prefs.usage_providers.shown())),
         (
             "usageProvidersHidden",
@@ -567,6 +584,18 @@ pub fn set_status_bar(on: bool, cx: &mut App) {
 /// for the next launch.
 pub fn set_auto_switch_claude(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.auto_switch_claude = on);
+}
+
+/// Sets how tern chooses the Claude account to switch to, and keeps it for
+/// the next launch. It applies from the next switch.
+pub fn set_claude_strategy(strategy: Strategy, cx: &mut App) {
+    update(cx, |prefs| prefs.claude_strategy = strategy);
+}
+
+/// Turns going back to the first Claude account on or off, and keeps it
+/// for the next launch.
+pub fn set_claude_return_to_first(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.claude_return_to_first = on);
 }
 
 /// Shows or hides the device's frame in the device panel, and keeps it for
@@ -855,6 +884,8 @@ mod tests {
             status_bar: false,
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             auto_switch_claude: true,
+            claude_strategy: Strategy::InOrder,
+            claude_return_to_first: true,
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
             device_frame: false,

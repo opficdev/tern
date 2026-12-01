@@ -1,7 +1,8 @@
 //! The Claude accounts, as rows of Claude Code's card in the providers
-//! settings: the account the CLI is signed in to, each account kept with
-//! its last known limits, a switch and a menu to rename or remove it, then
-//! whether tern switches on a usage limit. "Add Account" signs the CLI in
+//! settings: the account the CLI is signed in to, each account kept in the
+//! user's order with its last known limits, a switch and a menu to move,
+//! rename or remove it, then whether tern switches on a usage limit, how it
+//! picks the account and whether it goes back to the first. "Add Account" signs the CLI in
 //! to another account in a terminal on the server, then asks whether to
 //! keep using it ([`tern_providers::claude_add`]).
 
@@ -16,6 +17,7 @@ use jiff::Timestamp;
 use tern_core::claude_accounts::Account;
 use tern_core::usage_limits;
 use tern_providers::claude_add::{Choice, Phase};
+use tern_providers::claude_switch::{Move, Strategy};
 
 use crate::claude_accounts::AccountError;
 use crate::prefs::{self, Prefs};
@@ -126,14 +128,20 @@ impl ClaudeAccountsView {
                 .text_color(theme.danger)
                 .child(look::with_code(&describe(error, cx), cx))
         });
-        let remote = (!shown.local).then(|| {
+        let info = |text: String| {
             h_flex()
                 .gap_2()
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(Icon::new(Lucide::Info).size_3p5().flex_none())
-                .child(at.remote)
-        });
+                .child(text)
+        };
+        let remote = (!shown.local).then(|| info(at.remote.to_owned()));
+        let waiting = shown.waiting.then(|| info(at.waiting_for_turns.to_owned()));
+        let running = shown
+            .running_notice
+            .as_deref()
+            .map(|name| info((at.switched_while_running)(name)));
         let list = if accounts.is_empty() {
             div()
                 .text_xs()
@@ -176,17 +184,20 @@ impl ClaudeAccountsView {
             .gap_2()
             .children(error)
             .children(remote)
+            .children(waiting)
+            .children(running)
             .children(adding.map(|adding| render_adding(adding, cx)))
             .child(list)
             .into_any_element();
         super::row(at.section, help, add.into_any_element(), Some(under), cx)
     }
 
-    /// One account: its name, whether it is in use, who it is and its
-    /// limits, then a switch and its menu.
+    /// One account: its place in the user's order, its name, whether it is
+    /// in use, who it is and its limits, then a switch and its menu.
     fn render_account(
         &self,
         index: usize,
+        count: usize,
         account: &Account,
         shown: &AccountsShown,
         window: &mut Window,
@@ -214,6 +225,12 @@ impl ClaudeAccountsView {
                 .child(account.name().to_owned())
                 .into_any_element(),
         };
+        let place = div()
+            .flex_none()
+            .min_w(px(12.))
+            .text_sm()
+            .text_color(muted)
+            .child((index + 1).to_string());
         let badge = active.then(|| {
             div()
                 .flex_none()
@@ -300,7 +317,25 @@ impl ClaudeAccountsView {
                 let at = self::at(cx);
                 let (view, account) = (view.clone(), menu_account.clone());
                 let removed = menu_account.clone();
-                menu.item(PopupMenuItem::new(at.rename).icon(Lucide::Pencil).on_click(
+                let (up, down) = (menu_account.id.clone(), menu_account.id.clone());
+                menu.item(
+                    PopupMenuItem::new(at.move_up)
+                        .icon(Lucide::ArrowUp)
+                        .disabled(index == 0)
+                        .on_click(move |_, _, cx| {
+                            workspace::move_claude_account(up.clone(), Move::Up, cx)
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(at.move_down)
+                        .icon(Lucide::ArrowDown)
+                        .disabled(index + 1 >= count)
+                        .on_click(move |_, _, cx| {
+                            workspace::move_claude_account(down.clone(), Move::Down, cx)
+                        }),
+                )
+                .separator()
+                .item(PopupMenuItem::new(at.rename).icon(Lucide::Pencil).on_click(
                     move |_, window, cx| {
                         let _ = view.update(cx, |view, cx| view.start_rename(&account, window, cx));
                     },
@@ -325,7 +360,14 @@ impl ClaudeAccountsView {
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(h_flex().gap_2().min_w_0().child(name).children(badge))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .min_w_0()
+                            .child(place)
+                            .child(name)
+                            .children(badge),
+                    )
                     .when(!who.is_empty(), |this| {
                         this.child(div().text_xs().text_color(muted).child(who.join(", ")))
                     })
@@ -486,18 +528,52 @@ impl Render for ClaudeAccountsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = workspace::accounts_shown(cx);
         let at = at(cx);
+        let count = shown.accounts.len();
         let accounts: Vec<AnyElement> = shown
             .accounts
             .iter()
             .enumerate()
-            .map(|(index, account)| self.render_account(index, account, &shown, window, cx))
+            .map(|(index, account)| self.render_account(index, count, account, &shown, window, cx))
             .collect();
+        let prefs = prefs::get(cx);
         let auto_switch = super::row(
             at.auto_switch,
             super::help_text(at.auto_switch_help, cx),
             Switch::new("auto-switch-claude")
-                .checked(prefs::get(cx).auto_switch_claude)
+                .checked(prefs.auto_switch_claude)
                 .on_change(|on, _, cx| prefs::set_auto_switch_claude(*on, cx))
+                .into_any_element(),
+            None,
+            cx,
+        );
+        // The order and the strategy apply to a switch the user makes from
+        // a menu too, so they show whether or not tern switches by itself.
+        let strategy = super::row(
+            at.strategy,
+            super::help_text(at.strategy_help, cx),
+            crate::settings_page::choices(
+                "claude-strategy",
+                Strategy::ALL.map(|strategy| {
+                    let label = match strategy {
+                        Strategy::MostRoom => at.strategy_most_room,
+                        Strategy::InOrder => at.strategy_in_order,
+                    };
+                    (strategy, label)
+                }),
+                prefs.claude_strategy,
+                prefs::set_claude_strategy,
+                cx,
+            ),
+            None,
+            cx,
+        );
+        let return_to_first = super::row(
+            at.return_to_first,
+            super::help_text(at.return_to_first_help, cx),
+            Switch::new("claude-return-to-first")
+                .checked(prefs.claude_return_to_first)
+                .disabled(!prefs.auto_switch_claude)
+                .on_change(|on, _, cx| prefs::set_claude_return_to_first(*on, cx))
                 .into_any_element(),
             None,
             cx,
@@ -508,5 +584,7 @@ impl Render for ClaudeAccountsView {
             .anchor_scroll(Some(self.anchor.clone()))
             .child(self.render_accounts(&shown, accounts, cx))
             .child(auto_switch)
+            .child(strategy)
+            .child(return_to_first)
     }
 }
