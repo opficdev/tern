@@ -5,6 +5,8 @@
 //! `dialog-styles.ts` beside it. Both are placed against the whole window,
 //! fade in over a dimmed backdrop, and close when it is clicked.
 
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::{AlertDialog, Dialog, DialogEntrance};
 use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, Theme};
 use gpui_kit::*;
@@ -84,4 +86,14 @@ pub fn apply_backdrop(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let alpha = if theme.is_dark() { 0.64 } else { 0.6 };
     theme.overlay = theme.background.opacity(alpha);
+}
+
+/// The Cancel button of a dialog's footer: outlined and as small as the
+/// action beside it, as an alert's Cancel is. gpui-component's
+/// `DialogClose` stretches across the footer instead.
+pub fn dialog_cancel(label: &'static str) -> Button {
+    Button::new("dialog-cancel")
+        .outline()
+        .label(label)
+        .on_click(|_, window, cx| window.close_dialog(cx))
 }

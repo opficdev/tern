@@ -223,7 +223,7 @@ pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
             })
             .footer(
                 DialogFooter::new()
-                    .child(DialogClose::new().trigger(|button| button.label(t(cx).cancel)))
+                    .child(crate::surfaces::dialog_cancel(t(cx).cancel))
                     .child(
                         Button::new("add-folder")
                             .primary()

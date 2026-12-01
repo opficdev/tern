@@ -448,7 +448,7 @@ fn commit_dialog(
             )
             .footer(
                 DialogFooter::new()
-                    .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                    .child(crate::surfaces::dialog_cancel(t.cancel))
                     .when(can_branch, |footer| {
                         footer.child(
                             Button::new("commit-on-new-branch")

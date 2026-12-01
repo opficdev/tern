@@ -186,7 +186,7 @@ impl Workspace {
                 })
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                        .child(crate::surfaces::dialog_cancel(t.cancel))
                         .child(
                             Button::new("check-out-here")
                                 .outline()

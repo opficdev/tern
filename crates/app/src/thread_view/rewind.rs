@@ -50,7 +50,7 @@ impl ThreadView {
                 .child(t.rewind_body)
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                        .child(crate::surfaces::dialog_cancel(t.cancel))
                         .when(files, |footer| {
                             footer.child(
                                 choice("rewind-files", t.rewind_conversation_and_files, true)

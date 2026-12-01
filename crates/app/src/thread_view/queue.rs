@@ -44,7 +44,7 @@ impl ThreadView {
                 .child(Textarea::new(&field))
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|button| button.label(t.cancel)))
+                        .child(crate::surfaces::dialog_cancel(t.cancel))
                         .child(Button::new("save-queued").primary().label(t.save).on_click(
                             move |_, window, cx| {
                                 let text = field.read(cx).value();
