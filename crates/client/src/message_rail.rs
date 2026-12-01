@@ -106,6 +106,38 @@ pub fn preview(text: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// An answer as plain text on one line, for the preview beside a tick:
+/// without the marks Markdown draws with, such as headings, emphasis, code
+/// ticks and link targets.
+pub fn plain(markdown: &str) -> String {
+    let lines = markdown.lines().map(|line| {
+        let line = line.trim_start();
+        let line = line.trim_start_matches('#').trim_start();
+        line.strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .unwrap_or(line)
+    });
+    let text = lines.collect::<Vec<_>>().join(" ");
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '`' | '*' => {}
+            // A link keeps its text and drops where it goes.
+            ']' if chars.peek() == Some(&'(') => {
+                for c in chars.by_ref() {
+                    if c == ')' {
+                        break;
+                    }
+                }
+            }
+            '[' => {}
+            c => out.push(c),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +205,14 @@ mod tests {
         assert_eq!(
             tick_of(lit[0].turn, 100, rail.ticks.len()),
             tick_of(50, 100, rail.ticks.len())
+        );
+    }
+
+    #[test]
+    fn an_answer_previews_as_plain_text() {
+        assert_eq!(
+            plain("## Done\n\nI fixed `parse` in **two** places.\n- See [the docs](https://x.dev)"),
+            "Done I fixed parse in two places. See the docs"
         );
     }
 
