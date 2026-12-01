@@ -77,6 +77,7 @@ mod menus;
 mod mini_player;
 pub mod model_picker;
 mod palette;
+mod presence;
 mod project_search;
 mod providers;
 mod pull_requests;
@@ -288,6 +289,8 @@ pub struct Workspace {
     /// for themselves what notifications would say.
     window_active: bool,
     _window_activation: Subscription,
+    /// How the window is, which each backend reports to its server.
+    presence: presence::Watcher,
 }
 
 impl Workspace {
@@ -498,6 +501,7 @@ impl Workspace {
             _language_changes: language_changes,
             window_active: window.is_window_active(),
             _window_activation: window_activation,
+            presence: presence::Watcher::new(window, cx),
         };
         for endpoint in saved.endpoints {
             this.follow(endpoint, cx);
@@ -618,7 +622,7 @@ impl Workspace {
             self.leave_server(cx);
         }
         let token = endpoint.bearer_token.clone();
-        let (backend, mut events) = Backend::start(endpoint);
+        let (backend, mut events) = Backend::start(endpoint, self.presence.presence.subscribe());
         let from = key.clone();
         let follow = cx.spawn(async move |this, cx| {
             // The events that wait together are applied in one update, and
@@ -1062,6 +1066,7 @@ impl Render for Workspace {
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
+            .child(self.presence.pointer_listener())
             .on_action(cx.listener(|this, _: &NewThread, _, cx| this.new_thread_here(cx)))
             .on_action(cx.listener(|this, _: &file_panel::CopyFilePath, _, cx| {
                 this.file_action(FileAction::CopyPath, cx)

@@ -4,12 +4,16 @@
 //! connection lives on a thread of its own. It reports to the UI over one
 //! channel and takes requests from it over another.
 
-use std::time::Duration;
+use std::convert::Infallible;
+use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
+use tern_client::activity::{self, Presence};
 use tern_client::composer_attachments::{self, Outgoing};
 use tern_client::device::ScreenConfig;
 use tern_client::project_search;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
+use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
 use tern_protocol::attachments::{
     AssetUrl, Attachment, CREATE_ASSET_URL, CREATE_UPLOAD_URL, CreateAssetUrlInput,
     CreateUploadUrlInput, FileUpload, ImageUpload, PERSIST_CHAT_ATTACHMENTS,
@@ -79,7 +83,7 @@ use tern_protocol::vcs::{
     StatusInput, SwitchRefInput, SwitchRefResult, VCS_CREATE_REF, VCS_LIST_REFS,
     VCS_REFRESH_STATUS, VCS_SWITCH_REF, VcsStatus,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 mod terminals;
 
@@ -343,8 +347,12 @@ pub struct Backend {
 
 impl Backend {
     /// Follows the server's shell until the UI goes away, reconnecting whenever
-    /// the connection drops.
-    pub fn start(endpoint: Endpoint) -> (Self, mpsc::UnboundedReceiver<Event>) {
+    /// the connection drops. The server is kept told how `presence` is, so it
+    /// goes on checking the providers while the window is in use.
+    pub fn start(
+        endpoint: Endpoint,
+        mut presence: watch::Receiver<Presence>,
+    ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         let (events, receiver) = mpsc::unbounded_channel();
         let (requests, mut pending) = mpsc::unbounded_channel();
         std::thread::Builder::new()
@@ -357,7 +365,7 @@ impl Backend {
                 runtime.block_on(async {
                     tokio::select! {
                         () = events.closed() => {}
-                        () = run(&endpoint, &events, &mut pending) => {}
+                        () = run(&endpoint, &events, &mut pending, &mut presence) => {}
                     }
                 });
             })
@@ -673,6 +681,7 @@ async fn run(
     endpoint: &Endpoint,
     events: &mpsc::UnboundedSender<Event>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
+    presence: &mut watch::Receiver<Presence>,
 ) {
     // Kept across connections, so a reconnect picks the thread up again.
     let mut open = None;
@@ -684,7 +693,8 @@ async fn run(
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
         let reason = match Connection::connect(endpoint).await {
             Ok(connection) => {
-                session(
+                let reporter = connection.clone();
+                let session = session(
                     connection,
                     endpoint,
                     events,
@@ -693,8 +703,11 @@ async fn run(
                     &mut device,
                     &mut terminals,
                     &mut setup,
-                )
-                .await
+                );
+                tokio::select! {
+                    reason = session => reason,
+                    never = report_presence(&reporter, presence) => match never {},
+                }
             }
             Err(ConnectError::Refused { status: 401, .. }) => {
                 let _ = events.send(Event::Status(ConnectionStatus::Unauthorized));
@@ -705,6 +718,37 @@ async fn run(
         let _ = events.send(Event::Status(ConnectionStatus::Disconnected(reason)));
         tokio::time::sleep(RETRY_DELAY).await;
     }
+}
+
+/// Keeps the server told how the window is for as long as the connection
+/// lasts: at once, then every interval and soon after each change.
+async fn report_presence(
+    connection: &Connection,
+    presence: &mut watch::Receiver<Presence>,
+) -> Infallible {
+    let mut tick = tokio::time::interval(activity::REPORT_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => report_activity(connection, &presence.borrow_and_update()),
+            changed = presence.changed() => match changed {
+                Ok(()) => tick.reset_after(activity::REPORT_DEBOUNCE),
+                // The window is gone, and the backend goes with it.
+                Err(_) => std::future::pending().await,
+            },
+        }
+    }
+}
+
+/// Tells the server how the window is. The answer is not waited for: the
+/// next report replaces this one.
+fn report_activity(connection: &Connection, presence: &Presence) {
+    let report = presence.report(Instant::now(), Timestamp::now());
+    let connection = connection.clone();
+    tokio::spawn(async move {
+        let call = connection.call::<serde_json::Value>(REPORT_CLIENT_ACTIVITY, report);
+        let _ = tokio::time::timeout(activity::REPORT_TIMEOUT, call).await;
+    });
 }
 
 /// Follows the shell and the open thread over one connection and returns why
