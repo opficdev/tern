@@ -324,13 +324,13 @@ impl Workspace {
         window.open_dialog(cx, move |dialog, _, cx| {
             let t = t(cx);
             let (decline, accept) = (workspace.clone(), workspace.clone());
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .title(t.local_ask_title)
                 .child(
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(crate::look::with_code(t.local_ask_body, cx)),
+                        .child(tern_ui::look::with_code(t.local_ask_body, cx)),
                 )
                 .footer(
                     DialogFooter::new()
@@ -391,7 +391,7 @@ impl Workspace {
                         .flex_1()
                         .min_w_0()
                         .text_sm()
-                        .child(crate::look::with_code(&text, cx)),
+                        .child(tern_ui::look::with_code(&text, cx)),
                 )
                 .children(button)
                 .into_any_element()

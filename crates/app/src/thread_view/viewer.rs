@@ -257,7 +257,7 @@ impl ImageViewer {
     /// The image in its frame, or what shows while it is read or when it
     /// could not be.
     fn render_image(&mut self, room: Extent, cx: &mut Context<Self>) -> AnyElement {
-        let media = crate::theme::media();
+        let media = tern_ui::theme::media();
         let index = self.gallery.index();
         let theme = cx.theme();
         let (border, background, radius) = (theme.border, theme.background, theme.radius);
@@ -390,7 +390,7 @@ impl ImageViewer {
 
     /// The image's name and its place among the images, under it.
     fn render_caption(&self, room: Extent) -> impl IntoElement {
-        let media = crate::theme::media();
+        let media = tern_ui::theme::media();
         let item = &self.items[self.gallery.index()];
         let text = format!(
             "{}{}",
@@ -419,7 +419,7 @@ fn control(
     close: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let media = crate::theme::media();
+    let media = tern_ui::theme::media();
     div()
         .id(id)
         .flex()
@@ -563,7 +563,7 @@ impl Render for ImageViewer {
                 .occlude()
                 .w(viewport.width)
                 .h(viewport.height)
-                .bg(crate::theme::media().backdrop)
+                .bg(tern_ui::theme::media().backdrop)
                 .on_action(cx.listener(|this, _: &CloseImageViewer, _, cx| this.close(cx)))
                 .on_action(cx.listener(|this, _: &ViewerLeft, _, cx| this.arrow(Arrow::Left, cx)))
                 .on_action(cx.listener(|this, _: &ViewerRight, _, cx| this.arrow(Arrow::Right, cx)))

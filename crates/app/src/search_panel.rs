@@ -24,8 +24,8 @@ use tern_protocol::project::{
     SEARCH_CONTENTS_QUERY_MAX_LENGTH, SearchContentsInput, SearchContentsResult,
 };
 
-use crate::l10n::{self, t};
-use crate::look::{self, Lucide};
+use tern_ui::l10n::{self, t};
+use tern_ui::look::{self, Lucide};
 
 /// How tall each row is, a file's or a line's, as Orca's tool rows.
 const ROW_HEIGHT: f32 = 26.;

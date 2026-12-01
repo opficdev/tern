@@ -14,8 +14,8 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::l10n::t;
-use crate::look::{self, Lucide};
+use tern_ui::l10n::t;
+use tern_ui::look::{self, Lucide};
 
 /// The name the conversation's code blocks parse under.
 pub(super) const NAME: &str = "tern-code-block";

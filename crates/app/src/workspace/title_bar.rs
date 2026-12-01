@@ -1,6 +1,7 @@
 //! The window's top bar, beside the traffic lights.
 
 use tern_client::panel::{PanelTab, ToolTab};
+use tern_ui::look::TOP_BAR_HEIGHT;
 
 use super::*;
 
@@ -136,12 +137,12 @@ impl Workspace {
             .gap_1()
             .pr_2()
             .child(
-                crate::look::icon_button(
+                tern_ui::look::icon_button(
                     "toggle-sidebar",
                     if self.sidebar_hidden {
-                        crate::look::Lucide::PanelLeftOpen
+                        tern_ui::look::Lucide::PanelLeftOpen
                     } else {
-                        crate::look::Lucide::PanelLeftClose
+                        tern_ui::look::Lucide::PanelLeftClose
                     },
                     t.toggle_sidebar,
                 )
@@ -286,9 +287,6 @@ impl Workspace {
             )
     }
 }
-
-/// The top bar's height, upstream's `--workspace-topbar-height`.
-pub const TOP_BAR_HEIGHT: f32 = 52.;
 
 /// Where macOS draws the traffic lights in the window, as upstream's
 /// desktop app places them: 16px in, centered in the top bar (the buttons

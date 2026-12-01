@@ -430,7 +430,7 @@ fn commit_dialog(
         let note = default_branch
             .as_deref()
             .map(|branch| (t.pushes_to_default_branch)(branch));
-        crate::surfaces::dialog(dialog, cx)
+        tern_ui::surfaces::dialog(dialog, cx)
             .title(t.commit_changes)
             .child(
                 v_flex()
@@ -448,7 +448,7 @@ fn commit_dialog(
             )
             .footer(
                 DialogFooter::new()
-                    .child(crate::surfaces::dialog_cancel(t.cancel))
+                    .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                     .when(can_branch, |footer| {
                         footer.child(
                             Button::new("commit-on-new-branch")
@@ -477,7 +477,7 @@ fn push_to_default_dialog(
 ) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let (workspace, t) = (workspace.clone(), t(cx));
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title((t.push_to_default_title)(&branch))
             .description((t.push_to_default_body)(&branch))
             .ok_text(label)

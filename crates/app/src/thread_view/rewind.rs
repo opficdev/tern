@@ -45,12 +45,12 @@ impl ThreadView {
                     window.close_dialog(cx);
                 })
             };
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .title(t.rewind_title)
                 .child(t.rewind_body)
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .when(files, |footer| {
                             footer.child(
                                 choice("rewind-files", t.rewind_conversation_and_files, true)

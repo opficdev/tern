@@ -19,8 +19,8 @@ use tern_protocol::pull_request::{
 };
 
 use crate::changes_panel;
-use crate::l10n::{Strings, t};
-use crate::look::{self, Spinner};
+use tern_ui::l10n::{Strings, t};
+use tern_ui::look::{self, Spinner};
 
 /// What the panel asks of the workspace.
 pub enum PullRequestEvent {

@@ -23,14 +23,14 @@ use tern_client::sidebar::row_layout::{Item as RowItem, Line};
 use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use tern_docker::{self as docker, Version};
 
-use crate::l10n::{Strings, t};
-use crate::look::{self, Lucide};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::provider_settings::ProvidersView;
 use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use crate::xcode::XcodeCheck;
 use search::Searchable;
+use tern_ui::l10n::{Strings, t};
+use tern_ui::look::{self, Lucide};
 
 /// The page's key context, where Esc goes back to the app.
 pub const CONTEXT: &str = "Settings";
@@ -1306,7 +1306,7 @@ impl SettingsPage {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(crate::look::with_code(help, cx)),
+                            .child(tern_ui::look::with_code(help, cx)),
                     ),
             )
             .child(
@@ -1564,7 +1564,7 @@ fn cli_path_setting(setting: CliPath, cx: &App) -> AnyElement {
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(crate::look::with_code(help, cx)),
+                        .child(tern_ui::look::with_code(help, cx)),
                 ),
         )
         .child(
@@ -1633,7 +1633,7 @@ fn row(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(crate::look::with_code(help, cx))
+                        .child(tern_ui::look::with_code(help, cx))
                 })),
         )
         .child(div().flex_none().child(control))

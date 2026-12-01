@@ -15,12 +15,16 @@ use tern_docker::Elapsed as Uptime;
 use tern_git::git_actions::Summary;
 use tern_protocol::git::ActionPhase;
 
-use crate::prefs::{self, Language};
-
 /// The language macOS prefers for tern, read once at launch.
 pub struct SystemLocale(pub Locale);
 
 impl Global for SystemLocale {}
+
+/// The language chosen in View > Language, or `None` to follow macOS. The
+/// app keeps it in step with its settings.
+pub struct ChosenLocale(pub Option<Locale>);
+
+impl Global for ChosenLocale {}
 
 /// Reads the user's preferred languages from macOS.
 #[cfg(target_os = "macos")]
@@ -49,12 +53,11 @@ pub fn system_locale() -> Locale {
 /// The language tern shows now: the one chosen in View > Language, or the
 /// one macOS prefers.
 pub fn locale(cx: &App) -> Locale {
-    match prefs::get(cx).language {
-        Language::System => cx
+    match cx.try_global::<ChosenLocale>().and_then(|chosen| chosen.0) {
+        Some(locale) => locale,
+        None => cx
             .try_global::<SystemLocale>()
             .map_or_else(Locale::default, |system| system.0),
-        Language::English => Locale::English,
-        Language::Korean => Locale::Korean,
     }
 }
 

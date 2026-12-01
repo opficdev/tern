@@ -11,9 +11,9 @@ use std::sync::LazyLock;
 use gpui_kit::*;
 use tern_client::keymap::{self, Command, Overrides};
 
-use crate::l10n::Strings;
 use crate::prefs;
 use crate::*;
+use tern_ui::l10n::Strings;
 
 /// Where a command shows in the list of shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -639,7 +639,7 @@ mod tests {
                 "{action} is listed twice"
             );
             for locale in [Locale::English, Locale::Korean] {
-                assert!(!shortcut.label(crate::l10n::strings(locale)).is_empty());
+                assert!(!shortcut.label(tern_ui::l10n::strings(locale)).is_empty());
             }
         }
     }

@@ -136,7 +136,7 @@ pub fn choose(cx: &mut App) {
         directories: true,
         multiple: false,
         prompt: Some(
-            crate::l10n::t(cx)
+            tern_ui::l10n::t(cx)
                 .choose_ellipsis
                 .trim_end_matches('…')
                 .into(),

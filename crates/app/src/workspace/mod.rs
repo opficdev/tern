@@ -47,8 +47,6 @@ use crate::backend::{Backend, ConnectionStatus, Event};
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::device_panel::{DeviceInput, DevicePanel};
 use crate::file_panel::{self, FilePanel};
-use crate::l10n::{self, t};
-use crate::look::{self, Lucide, Spinner};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
@@ -63,6 +61,8 @@ use crate::{
 };
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
+use tern_ui::l10n::{self, t};
+use tern_ui::look::{self, Lucide, Spinner};
 
 mod accounts;
 mod archive_page;
@@ -93,7 +93,7 @@ mod status_bar;
 mod terminals;
 mod threads;
 mod title_bar;
-pub use title_bar::{TOP_BAR_HEIGHT, TRAFFIC_LIGHT_POSITION};
+pub use title_bar::TRAFFIC_LIGHT_POSITION;
 
 use dialogs::*;
 use folder_browser::FolderBrowser;

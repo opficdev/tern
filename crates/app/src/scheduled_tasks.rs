@@ -33,9 +33,9 @@ use tern_protocol::scheduled_task::{
 use tern_protocol::shell::ModelSelection;
 
 use crate::backend::ScheduledTaskCall;
-use crate::l10n::{self, ScheduledStrings, t};
-use crate::look::{self, Lucide};
 use crate::workspace::{self, ScheduledState, ScheduledTasksShown, TaskChoices};
+use tern_ui::l10n::{self, ScheduledStrings, t};
+use tern_ui::look::{self, Lucide};
 
 /// How many coming runs the form lists.
 const PREVIEW_RUNS: usize = 3;
@@ -141,7 +141,7 @@ impl ScheduledTasksView {
         let view = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (id, view, t) = (id.clone(), view.clone(), t(cx));
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(t.scheduled.delete_title)
                 .description((t.scheduled.delete_body)(&title))
                 .ok_text(t.delete)
@@ -1260,12 +1260,12 @@ fn open_form_dialog(form: Entity<TaskForm>, window: &mut Window, cx: &mut App) {
             .is_some_and(|task| matches!(task.schedule, Schedule::Webhook | Schedule::Other));
         let saving = state.saving;
         let save = form.clone();
-        crate::surfaces::dialog(dialog, cx)
+        tern_ui::surfaces::dialog(dialog, cx)
             .title(title)
             .child(form.clone())
             .footer(
                 DialogFooter::new()
-                    .child(crate::surfaces::dialog_cancel(t.cancel))
+                    .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                     .child(
                         Button::new("save-task")
                             .primary()

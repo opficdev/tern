@@ -18,7 +18,7 @@ use tern_terminal::keys::{self, Mods, MouseButton as TermButton};
 use tern_terminal::{CursorShape, Emulator, Frame, Palette, SelectionKind};
 
 use crate::backend::Backend;
-use crate::look::{self, Lucide};
+use tern_ui::look::{self, Lucide};
 
 gpui_kit::actions!(
     terminal,
@@ -62,7 +62,7 @@ pub fn init(cx: &mut App) {
 pub fn palette(cx: &App) -> Palette {
     let theme = cx.theme();
     Palette {
-        ansi: crate::theme::terminal_ansi(theme.is_dark()),
+        ansi: tern_ui::theme::terminal_ansi(theme.is_dark()),
         foreground: to_rgb(theme.foreground),
         background: to_rgb(theme.background),
         cursor: to_rgb(theme.caret),
@@ -196,7 +196,7 @@ impl TerminalView {
             SessionStatus::Error => Status::Failed(
                 snapshot
                     .error
-                    .unwrap_or_else(|| crate::l10n::t(cx).terminal_failed.to_owned())
+                    .unwrap_or_else(|| tern_ui::l10n::t(cx).terminal_failed.to_owned())
                     .into(),
             ),
             SessionStatus::Exited => {
@@ -672,7 +672,7 @@ impl Render for TerminalView {
                     .bg(theme.background)
                     .child(look::empty_state(
                         Lucide::SquareTerminal,
-                        crate::l10n::t(cx).terminal_failed,
+                        tern_ui::l10n::t(cx).terminal_failed,
                         Some(message),
                         cx,
                     ))

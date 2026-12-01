@@ -17,9 +17,9 @@ use tern_devices::device::{
 use tern_devices::device_frame::FrameLayout;
 use tern_protocol::device::DevicePlatform;
 
-use crate::look::{self, Lucide};
 use crate::place::{Float, OpenWindow, Place};
 use crate::prefs::{self, Prefs};
+use tern_ui::look::{self, Lucide};
 
 /// The width the picture takes before the panel has been measured.
 const PICTURE_WIDTH: f32 = 320.;
@@ -471,7 +471,7 @@ impl DevicePanel {
                 .bg(theme.muted.opacity(0.8))
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(crate::l10n::t(cx).reconnecting)
+                .child(tern_ui::l10n::t(cx).reconnecting)
         });
         div()
             .relative()
@@ -497,7 +497,7 @@ impl DevicePanel {
     ) -> AnyElement {
         let framed = !bare && prefs::get(cx).device_frame && self.frame_available();
         let theme = cx.theme();
-        let (background, placeholder) = (theme.background, crate::theme::device_screen_off());
+        let (background, placeholder) = (theme.background, tern_ui::theme::device_screen_off());
         let (layout, degrees, overlay) = self.look(framed, background);
         let shown = layout.turned(degrees);
         let area = place.area.get();
@@ -550,7 +550,7 @@ impl DevicePanel {
         #[cfg(target_os = "macos")]
         let picture = picture.when(self.frame.is_none(), |this| {
             this.flex().items_center().justify_center().child(
-                crate::look::Spinner::new()
+                tern_ui::look::Spinner::new()
                     .small()
                     .color(cx.theme().muted_foreground),
             )
@@ -614,9 +614,9 @@ impl DevicePanel {
     fn render_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
         let in_window = self.in_window;
-        look::icon_button("device-more", Lucide::Ellipsis, crate::l10n::t(cx).more).dropdown_menu(
+        look::icon_button("device-more", Lucide::Ellipsis, tern_ui::l10n::t(cx).more).dropdown_menu(
             move |menu, _, cx| {
-                let t = crate::l10n::t(cx);
+                let t = tern_ui::l10n::t(cx);
                 let (float, open) = (panel.clone(), panel.clone());
                 menu.item(
                     PopupMenuItem::new(t.float)
@@ -643,7 +643,7 @@ impl DevicePanel {
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::l10n::t(cx);
+        let t = tern_ui::l10n::t(cx);
         let shown = self.screen.as_ref().map(ScreenConfig::shown);
         let fold = self.screen.as_ref().and_then(ScreenConfig::fold);
         let detail = match (&self.status, shown) {
@@ -755,7 +755,7 @@ impl Render for DevicePanel {
                     .child(place.measure(panel))
                     .child(picture)
                     .context_menu(move |menu, _, cx| {
-                        let t = crate::l10n::t(cx);
+                        let t = tern_ui::l10n::t(cx);
                         menu.item(
                             PopupMenuItem::new(t.show_device_frame)
                                 .checked(framed)

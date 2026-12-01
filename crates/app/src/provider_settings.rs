@@ -32,10 +32,10 @@ use tern_protocol::provider_setup::{
 use tern_protocol::server::ServerProvider;
 
 use crate::backend::SetupCall;
-use crate::l10n::{ProviderStrings, t};
-use crate::look::{self, Lucide};
 use crate::prefs::Prefs;
 use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};
+use tern_ui::l10n::{ProviderStrings, t};
+use tern_ui::look::{self, Lucide};
 
 fn pt(cx: &App) -> &'static ProviderStrings {
     &t(cx).providers
@@ -411,7 +411,7 @@ impl ProvidersView {
         let view = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (view, instance, pt) = (view.clone(), instance.clone(), pt(cx));
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title((pt.sign_out_title)(name(service)))
                 .description(pt.sign_out_body)
                 .ok_text(pt.sign_out)
@@ -467,7 +467,7 @@ impl ProvidersView {
                 let view = cx.weak_entity();
                 window.open_alert_dialog(cx, move |alert, _, cx| {
                     let (view, instance, pt) = (view.clone(), instance.clone(), pt(cx));
-                    crate::surfaces::alert(alert, cx)
+                    tern_ui::surfaces::alert(alert, cx)
                         .title(pt.remove_runtime_title)
                         .description(pt.remove_runtime_body)
                         .ok_text(t(cx).remove)
@@ -492,7 +492,7 @@ impl ProvidersView {
     fn confirm_add_google(window: &mut Window, cx: &mut App) {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let pt = pt(cx);
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(pt.add_google_title)
                 .description(pt.add_google_body)
                 .ok_text(pt.add)
@@ -510,7 +510,7 @@ impl ProvidersView {
     fn confirm_remove_google(instance: String, window: &mut Window, cx: &mut App) {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (pt, instance) = (pt(cx), instance.clone());
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(pt.remove_google_title)
                 .description(pt.remove_google_body)
                 .ok_text(t(cx).remove)
@@ -558,7 +558,7 @@ impl ProvidersView {
             let (start_instance, remove_instance) = (instance.clone(), instance.clone());
             let (start_chosen, remove_chosen) = (chosen.clone(), chosen.clone());
             let remove_picker = picker.clone();
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .title(pt.picker_title)
                 .child(picker.clone())
                 .footer(
@@ -588,7 +588,7 @@ impl ProvidersView {
                                     }),
                             )
                         })
-                        .child(crate::surfaces::dialog_cancel(t(cx).cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t(cx).cancel))
                         .child(
                             Button::new("picker-continue")
                                 .primary()

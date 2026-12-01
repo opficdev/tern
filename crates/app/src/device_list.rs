@@ -21,8 +21,8 @@ use tern_protocol::device::{
 use tern_protocol::ids::ThreadId;
 
 use crate::backend::{Backend, DeviceCall, DeviceCallError};
-use crate::l10n::{DeviceStrings, t};
-use crate::look::{self, Lucide};
+use tern_ui::l10n::{DeviceStrings, t};
+use tern_ui::look::{self, Lucide};
 
 /// What the list asks of the workspace.
 pub enum DeviceListEvent {

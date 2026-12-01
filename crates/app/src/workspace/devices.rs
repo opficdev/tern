@@ -106,7 +106,7 @@ impl Workspace {
             let footer = setup.read(cx).footer();
             let (back, next) = (setup.clone(), setup.clone());
             let leading = if footer.step == 0 {
-                crate::surfaces::dialog_cancel(t.cancel)
+                tern_ui::surfaces::dialog_cancel(t.cancel)
             } else {
                 Button::new("device-setup-back")
                     .outline()
@@ -124,7 +124,7 @@ impl Workspace {
                 })
                 .disabled(!footer.next_enabled)
                 .on_click(move |_, _, cx| next.update(cx, |setup, cx| setup.next(cx)));
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .w(px(SETUP_WIDTH))
                 .title(strings.setup_title)
                 .child(setup.clone())

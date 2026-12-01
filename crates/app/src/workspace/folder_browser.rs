@@ -212,7 +212,7 @@ pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
         }
         let can_add = browser.read(cx).chosen(cx).is_some();
         let (on_ok, on_button) = (browser.clone(), browser.clone());
-        crate::surfaces::dialog(dialog, cx)
+        tern_ui::surfaces::dialog(dialog, cx)
             .title(t(cx).add_project)
             .child(browser.clone())
             .on_ok(move |_, window, cx| {
@@ -223,7 +223,7 @@ pub(super) fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
             })
             .footer(
                 DialogFooter::new()
-                    .child(crate::surfaces::dialog_cancel(t(cx).cancel))
+                    .child(tern_ui::surfaces::dialog_cancel(t(cx).cancel))
                     .child(
                         Button::new("add-folder")
                             .primary()

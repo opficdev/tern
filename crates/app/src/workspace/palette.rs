@@ -569,7 +569,7 @@ impl CommandPalette {
 
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list_height = crate::surfaces::palette_list_height(window, false);
+        let list_height = tern_ui::surfaces::palette_list_height(window, false);
         let t = t(cx);
         let sections = self.rows(window, cx);
         self.shown = sections
@@ -604,7 +604,7 @@ impl Render for CommandPalette {
             .on_confirm(move |index, window, cx| {
                 let _ = on_confirm.update(cx, |this, cx| this.confirm(index, window, cx));
             })
-            .empty(|_, _, cx| empty_note(crate::l10n::t(cx).palette_no_results, cx));
+            .empty(|_, _, cx| empty_note(tern_ui::l10n::t(cx).palette_no_results, cx));
         for group in groups {
             command = command.group(group);
         }
@@ -828,7 +828,7 @@ impl Render for FilePicker {
         let command = Command::new(&self.state)
             .filterable(false)
             .bordered(false)
-            .max_h(crate::surfaces::palette_list_height(window, self.local))
+            .max_h(tern_ui::surfaces::palette_list_height(window, self.local))
             .placeholder(t.file_picker_placeholder)
             .on_query(move |query, _, cx| {
                 let query = query.to_owned();
@@ -841,7 +841,7 @@ impl Render for FilePicker {
             .group(CommandGroup::new().label(target.name).items(rows))
             .when(self.local, |command| {
                 command.footer(|_, _, cx| {
-                    let t = crate::l10n::t(cx);
+                    let t = tern_ui::l10n::t(cx);
                     let hint = |keys: &'static str, label: &'static str| {
                         h_flex()
                             .gap_1()
@@ -850,7 +850,7 @@ impl Render for FilePicker {
                     };
                     h_flex()
                         .w_full()
-                        .h(px(crate::surfaces::PALETTE_FOOTER_HEIGHT))
+                        .h(px(tern_ui::surfaces::PALETTE_FOOTER_HEIGHT))
                         .gap_4()
                         .px_3()
                         .border_t_1()
@@ -885,7 +885,7 @@ fn open_picker<V: Render>(
         {
             state.update(cx, |state, cx| state.focus(window, cx));
         }
-        crate::surfaces::palette(dialog, window, cx).child(content.clone())
+        tern_ui::surfaces::palette(dialog, window, cx).child(content.clone())
     });
 }
 

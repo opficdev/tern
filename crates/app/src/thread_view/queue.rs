@@ -39,12 +39,12 @@ impl ThreadView {
             }
             let (view, field, run) = (view.clone(), field.clone(), run.clone());
             let t = t(cx);
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .title(t.edit_queued_message)
                 .child(Textarea::new(&field))
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .child(Button::new("save-queued").primary().label(t.save).on_click(
                             move |_, window, cx| {
                                 let text = field.read(cx).value();

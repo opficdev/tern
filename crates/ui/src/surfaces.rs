@@ -31,7 +31,7 @@ fn palette_top(height: Pixels) -> Pixels {
     (vh * 25.)
         .min(vh * 90. - px(PALETTE_MAX_HEIGHT))
         .max(vh * 10.)
-        .max(px(crate::workspace::TOP_BAR_HEIGHT + 8.))
+        .max(px(crate::look::TOP_BAR_HEIGHT + 8.))
 }
 
 /// `dialog` as a palette: centered on the window, a quarter of the way down.

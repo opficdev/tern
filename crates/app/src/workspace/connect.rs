@@ -82,7 +82,7 @@ impl Workspace {
                 this.update(cx, |this, cx| this.pair(window, cx));
             };
             let on_button = pair.clone();
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .w(px(460.))
                 .title(t.add_server_heading)
                 .child(fields)
@@ -92,7 +92,7 @@ impl Workspace {
                 })
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .child(
                             Button::new("pair")
                                 .primary()
@@ -127,7 +127,7 @@ impl Workspace {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(crate::look::with_code(t.connect_help, cx)),
+                    .child(tern_ui::look::with_code(t.connect_help, cx)),
             )
             .child(Input::new(&self.pair_code))
             .child(Input::new(&self.pair_server))

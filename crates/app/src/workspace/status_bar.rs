@@ -415,11 +415,11 @@ pub fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
         ),
         Some("claudeAgent") => (
             include_bytes!("../../assets/providers/claude.svg"),
-            crate::theme::claude_mark(),
+            tern_ui::theme::claude_mark(),
         ),
         Some("antigravity") => (
             include_bytes!("../../assets/providers/google.svg"),
-            crate::theme::google_mark(),
+            tern_ui::theme::google_mark(),
         ),
         Some("cursor") => (
             include_bytes!("../../assets/providers/cursor.svg"),
@@ -892,7 +892,7 @@ fn use_reset_dialog(
         let t = t(cx);
         let (workspace, instance, credit_id) =
             (workspace.clone(), instance.clone(), credit_id.clone());
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title(t.use_reset_title)
             .description(body.clone())
             .ok_text(t.use_reset)
@@ -928,7 +928,7 @@ fn allow_access_dialog(
             driver.clone(),
             saved.clone(),
         );
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title(t.allow_usage_access_title)
             .description((t.allow_usage_access_body)(&name))
             .ok_text(t.allow)

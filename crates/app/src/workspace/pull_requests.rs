@@ -175,7 +175,7 @@ impl Workspace {
             let ready = state.found().is_some() && state.preparing.is_none();
             let preparing = state.preparing;
             let (local, worktree, confirm) = (dialog.clone(), dialog.clone(), dialog.clone());
-            crate::surfaces::dialog(modal, cx)
+            tern_ui::surfaces::dialog(modal, cx)
                 .title(t.checkout_pull_request_title)
                 .child(dialog.clone())
                 .on_ok(move |_, window, cx| {
@@ -186,7 +186,7 @@ impl Workspace {
                 })
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .child(
                             Button::new("check-out-here")
                                 .outline()

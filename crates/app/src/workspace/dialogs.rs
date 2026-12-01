@@ -28,7 +28,7 @@ pub(super) fn rename_dialog(
             window.close_dialog(cx);
         };
         let on_button = confirm.clone();
-        crate::surfaces::dialog(dialog, cx)
+        tern_ui::surfaces::dialog(dialog, cx)
             .title(heading)
             .child(field)
             // A plain dialog draws no buttons of its own, but Enter confirms it.
@@ -38,7 +38,7 @@ pub(super) fn rename_dialog(
             })
             .footer(
                 DialogFooter::new()
-                    .child(crate::surfaces::dialog_cancel(t(cx).cancel))
+                    .child(tern_ui::surfaces::dialog_cancel(t(cx).cancel))
                     .child(
                         Button::new("rename")
                             .primary()
@@ -88,7 +88,7 @@ pub(super) fn remove_project_dialog(
 ) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let (id, workspace, t) = (id.clone(), workspace.clone(), t(cx));
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title(t.remove_project_title)
             .description((t.remove_project_body)(&title))
             .ok_text(t.remove)
@@ -111,7 +111,7 @@ pub(super) fn remove_server_dialog(
 ) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let (key, workspace, t) = (key.clone(), workspace.clone(), t(cx));
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title(t.remove_server_title)
             .description((t.remove_server_body)(&name))
             .ok_text(t.remove)
@@ -144,7 +144,7 @@ pub(super) fn delete_dialog(
 ) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let (thread, workspace, t) = (thread.clone(), workspace.clone(), t(cx));
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title(t.delete_thread_title)
             .description((t.delete_thread_body)(&title))
             .ok_text(t.delete)

@@ -16,8 +16,8 @@ use tern_protocol::device::{
 
 use crate::backend::{Backend, DeviceCall, DeviceCallError};
 use crate::device_list::{error_text, host_label, platform_text};
-use crate::l10n::t;
-use crate::look::{self, Lucide};
+use tern_ui::l10n::t;
+use tern_ui::look::{self, Lucide};
 
 /// The setup finished: devices can open.
 pub struct SetupDone;

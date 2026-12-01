@@ -13,10 +13,10 @@ use tern_client::claude_accounts::Account;
 use tern_client::usage_limits;
 
 use crate::claude_accounts::AccountError;
-use crate::l10n::{AccountStrings, t};
-use crate::look::{self, Lucide};
 use crate::prefs::Prefs;
 use crate::workspace::{self, AccountsShown};
+use tern_ui::l10n::{AccountStrings, t};
+use tern_ui::look::{self, Lucide};
 
 fn at(cx: &App) -> &'static AccountStrings {
     t(cx).accounts
@@ -151,7 +151,7 @@ impl ClaudeAccountsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = at(cx);
-        let locale = crate::l10n::locale(cx);
+        let locale = tern_ui::l10n::locale(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let active = shown.signed_in.as_deref() == Some(account.id.as_str());
@@ -299,7 +299,7 @@ fn remove_dialog(account: &Account, window: &mut Window, cx: &mut App) {
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let at = at(cx);
         let id = id.clone();
-        crate::surfaces::alert(alert, cx)
+        tern_ui::surfaces::alert(alert, cx)
             .title((at.remove_title)(&name))
             .description(at.remove_body)
             .ok_text(at.remove)

@@ -1,4 +1,3 @@
-mod assets;
 mod backend;
 mod changes_panel;
 mod claude_accounts;
@@ -16,9 +15,7 @@ mod docker_panel;
 mod file_panel;
 mod git_cli;
 mod keymap;
-mod l10n;
 mod local_server;
-mod look;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod mac_app;
 #[cfg(all(target_os = "macos", debug_assertions))]
@@ -36,9 +33,7 @@ mod saved;
 mod scheduled_tasks;
 mod search_panel;
 mod settings_page;
-mod surfaces;
 mod terminal_view;
-mod theme;
 mod thread_view;
 #[cfg(target_os = "macos")]
 mod user_notifications;
@@ -49,6 +44,7 @@ mod xcode;
 use gpui_kit::*;
 use tern_client::Endpoint;
 use tern_client::file_links::OpenWith;
+use tern_ui::l10n;
 
 use crate::prefs::{Appearance, Language, Prefs};
 use crate::workspace::Workspace;
@@ -425,7 +421,7 @@ fn open_clicked(identifier: String, cx: &mut App) {
 fn main() {
     perf::init();
     gpui_kit::application()
-        .with_assets(crate::assets::AppAssets)
+        .with_assets(tern_ui::assets::AppAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
@@ -436,7 +432,7 @@ fn main() {
                 cx.defer(|cx| open_scheduled_tasks(false, cx))
             });
             cx.on_action(|_: &NewScheduledTask, cx| cx.defer(|cx| open_scheduled_tasks(true, cx)));
-            cx.set_global(prefs::load());
+            prefs::install(prefs::load(), cx);
             terminal_view::init(cx);
             thread_view::init(cx);
             workspace::model_picker::init(cx);

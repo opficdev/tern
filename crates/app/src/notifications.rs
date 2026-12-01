@@ -8,8 +8,8 @@ use gpui_kit::App;
 use tern_client::notifications::{Alert, AlertKind};
 use tern_client::servers::{ServerKey, ServerThread};
 
-use crate::l10n::{self, Strings};
 use crate::prefs;
+use tern_ui::l10n::{self, Strings};
 
 fn title(kind: AlertKind, t: &Strings) -> &'static str {
     match kind {

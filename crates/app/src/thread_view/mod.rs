@@ -34,9 +34,9 @@ use tern_protocol::thread::{
 };
 use tern_terminal::terminal::{CommandOutput, Pen};
 
-use crate::l10n::{self, t};
-use crate::look::{self, Lucide, Spinner};
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
+use tern_ui::l10n::{self, t};
+use tern_ui::look::{self, Lucide, Spinner};
 
 pub use composer_menu::{CatalogSource, CommandCatalog};
 #[cfg(debug_assertions)]

@@ -58,7 +58,7 @@ impl Workspace {
                         act.update(cx, |dialog, cx| dialog.finish(window, cx))
                     })
             };
-            crate::surfaces::dialog(modal, cx)
+            tern_ui::surfaces::dialog(modal, cx)
                 .title(title.clone())
                 .child(dialog.clone())
                 .on_ok(move |_, window, cx| {
@@ -67,7 +67,7 @@ impl Workspace {
                 })
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .child(action),
                 )
         });

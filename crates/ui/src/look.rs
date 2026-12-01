@@ -1,6 +1,6 @@
 //! tern's look, as `docs/ui.md` records it: the shared controls and the
 //! sizes the screens agree on. The colors are the theme's, T3 Code's, in
-//! `crates/app/themes/tern.json`.
+//! `crates/ui/themes/tern.json`.
 
 use std::time::Duration;
 
@@ -11,6 +11,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+/// The top bar's height, upstream's `--workspace-topbar-height`.
+pub const TOP_BAR_HEIGHT: f32 = 52.;
 
 /// The Lucide icon catalog bundled with gpui-component.
 pub use gpui_kit::assets::IconName as Lucide;
@@ -121,6 +124,12 @@ pub const PANEL_HEADER_HEIGHT: f32 = 40.;
 pub struct Spinner {
     size: Size,
     color: Option<Hsla>,
+}
+
+impl Default for Spinner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Spinner {

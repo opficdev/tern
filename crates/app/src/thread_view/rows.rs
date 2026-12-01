@@ -1971,7 +1971,7 @@ fn debug_output() -> Option<&'static str> {
 fn styled_output(output: &CommandText, cx: &App) -> StyledText {
     let highlights = tern_terminal::command_output::highlights(
         output.spans.iter().copied(),
-        crate::look::code_surface(cx),
+        tern_ui::look::code_surface(cx),
         cx,
     );
     StyledText::new(output.text.clone()).with_highlights(highlights)

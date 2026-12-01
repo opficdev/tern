@@ -22,9 +22,9 @@ use tern_docker::{
 };
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};
-use crate::l10n::{Strings, t};
-use crate::look::{self, Spinner};
 use crate::{prefs, pull_request_panel};
+use tern_ui::l10n::{Strings, t};
+use tern_ui::look::{self, Spinner};
 
 /// Where Docker's own page says how to install Docker Desktop on a Mac.
 const INSTALL_URL: &str = "https://docs.docker.com/desktop/setup/install/mac-install/";
@@ -209,7 +209,7 @@ impl DockerPanel {
         );
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (panel, id, t) = (panel.clone(), id.clone(), t(cx));
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(t.docker_remove_title)
                 .description((t.docker_remove_body)(&name))
                 .ok_text(t.remove)
@@ -230,7 +230,7 @@ impl DockerPanel {
         let panel = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (panel, project, t) = (panel.clone(), project.clone(), t(cx));
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(t.docker_down_title)
                 .description((t.docker_down_body)(&project.name))
                 .ok_text(t.docker_take_down)
@@ -641,7 +641,7 @@ impl DockerPanel {
             )
             .child(actions)
             .context_menu(move |menu, _, cx| {
-                let t = crate::l10n::t(cx);
+                let t = tern_ui::l10n::t(cx);
                 let copy = |text: String| {
                     move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))

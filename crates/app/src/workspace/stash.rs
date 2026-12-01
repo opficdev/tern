@@ -276,7 +276,7 @@ impl Workspace {
                 }
             };
             let toggle = untracked.clone();
-            crate::surfaces::dialog(dialog, cx)
+            tern_ui::surfaces::dialog(dialog, cx)
                 .title(t.stash_changes_title)
                 .child(
                     v_flex()
@@ -300,7 +300,7 @@ impl Workspace {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(crate::surfaces::dialog_cancel(t.cancel))
+                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
                         .child(
                             Button::new("stash")
                                 .primary()
@@ -317,7 +317,7 @@ impl Workspace {
         let workspace = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (oid, workspace, t) = (oid.clone(), workspace.clone(), t(cx));
-            crate::surfaces::alert(alert, cx)
+            tern_ui::surfaces::alert(alert, cx)
                 .title(t.drop_stash_title)
                 .description((t.drop_stash_body)(&title))
                 .ok_text(t.stash_drop)

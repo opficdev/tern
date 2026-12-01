@@ -10,12 +10,14 @@ use std::path::PathBuf;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
+use tern_client::Locale;
 use tern_client::dispatch::FollowUp;
 use tern_client::file_links::OpenWith;
 use tern_client::keymap::Overrides;
 use tern_client::panel::{ToolLayout, ToolTab};
 use tern_client::sidebar::{SidebarSettings, width};
 use tern_client::usage_limits::ProviderChoices;
+use tern_ui::l10n;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
@@ -263,6 +265,15 @@ impl Language {
         [Language::System, Language::English, Language::Korean]
             .into_iter()
             .find(|language| language.key() == key)
+    }
+
+    /// The locale this choice fixes, or `None` to follow macOS.
+    fn locale(self) -> Option<Locale> {
+        match self {
+            Language::System => None,
+            Language::English => Some(Locale::English),
+            Language::Korean => Some(Locale::Korean),
+        }
     }
 }
 
@@ -654,7 +665,7 @@ pub fn set_appearance(choice: Appearance, cx: &mut App) {
 /// Draws tern as the appearance setting says, reading macOS's appearance
 /// from `window` when one is at hand.
 pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
-    crate::theme::install(cx);
+    tern_ui::theme::install(cx);
     match get(cx).appearance {
         Appearance::System => Theme::sync_system_appearance(window, cx),
         Appearance::Light => Theme::change(ThemeMode::Light, window, cx),
@@ -662,7 +673,7 @@ pub fn apply_appearance(window: Option<&mut Window>, cx: &mut App) {
     }
     // A theme may carry a text size of its own.
     apply_text_size(cx);
-    crate::surfaces::apply_backdrop(cx);
+    tern_ui::surfaces::apply_backdrop(cx);
 }
 
 /// Points tern at a `docker` CLI, or lets it look for one itself with
@@ -747,6 +758,12 @@ fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     change(&mut prefs);
     // A setting that cannot be saved still holds until the app quits.
     let _ = save(&prefs);
+    install(prefs, cx);
+}
+
+/// Holds `prefs` for the app, and tells its text which language they choose.
+pub fn install(prefs: Prefs, cx: &mut App) {
+    cx.set_global(l10n::ChosenLocale(prefs.language.locale()));
     cx.set_global(prefs);
 }
 

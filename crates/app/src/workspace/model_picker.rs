@@ -674,7 +674,7 @@ fn trigger_traits(
                 return None;
             };
             let found = options.iter().find(|choice| choice.id == value)?;
-            Some(crate::l10n::choice_name(
+            Some(tern_ui::l10n::choice_name(
                 cx,
                 &option.id,
                 &found.id,
@@ -684,7 +684,7 @@ fn trigger_traits(
         _ => {
             let t = t(cx);
             let on = models::option_value(selection, option) == OptionValue::Flag(true);
-            let name = crate::l10n::option_name(cx, &option.id, &option.label);
+            let name = tern_ui::l10n::option_name(cx, &option.id, &option.label);
             Some(format!(
                 "{name} {}",
                 if on { t.option_on } else { t.option_off }
@@ -1174,7 +1174,7 @@ fn render_options(this: &Workspace, workspace: &WeakEntity<Workspace>, cx: &App)
         .map(|(_, _, choice)| model_picker::layout(&choice.options))
         .unwrap_or_default();
     let heading = match (&placed.reasoning, placed.others.is_empty()) {
-        (Some(option), _) => crate::l10n::option_name(cx, &option.id, &option.label),
+        (Some(option), _) => tern_ui::l10n::option_name(cx, &option.id, &option.label),
         (None, false) => t.options_heading.to_owned(),
         (None, true) => t.effort_heading.to_owned(),
     };
@@ -1301,7 +1301,7 @@ fn option_rows(
                         .find(|candidate| &candidate.id == choice)
                         .map(|candidate| {
                             (
-                                crate::l10n::choice_name(
+                                tern_ui::l10n::choice_name(
                                     cx,
                                     &descriptor.id,
                                     &candidate.id,
@@ -1345,14 +1345,14 @@ fn option_rows(
                             .into_any_element(),
                     );
                 }
-                let name = crate::l10n::option_name(cx, &descriptor.id, &descriptor.label);
+                let name = tern_ui::l10n::option_name(cx, &descriptor.id, &descriptor.label);
                 let value = match models::option_value(selection, descriptor) {
                     OptionValue::Flag(on) => if on { t.option_on } else { t.option_off }.to_owned(),
                     OptionValue::Choice(current) => model_picker::offered_choices(descriptor)
                         .into_iter()
                         .find(|candidate| candidate.id == current)
                         .map(|candidate| {
-                            crate::l10n::choice_name(
+                            tern_ui::l10n::choice_name(
                                 cx,
                                 &descriptor.id,
                                 &candidate.id,
@@ -1499,7 +1499,7 @@ fn speed_control(
             .map(|choice| {
                 (
                     choice.id.clone(),
-                    crate::l10n::choice_name(cx, &speed.id, &choice.id, &choice.label),
+                    tern_ui::l10n::choice_name(cx, &speed.id, &choice.id, &choice.label),
                     option_is(selection, speed, &choice.id),
                 )
             })
@@ -1549,7 +1549,7 @@ fn ultracode_control(
         .child(
             segment("ultracode", on, true, true, cx)
                 .child(Icon::new(Lucide::Workflow).size_3())
-                .child(crate::l10n::option_name(cx, &flag.id, &flag.label))
+                .child(tern_ui::l10n::option_name(cx, &flag.id, &flag.label))
                 .on_click(move |_, _, cx| {
                     let _ = workspace.update(cx, |this, cx| {
                         this.set_option(&id, OptionValue::Flag(!on), cx)
