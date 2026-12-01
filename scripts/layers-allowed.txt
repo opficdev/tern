@@ -1,0 +1,16 @@
+# Edges between crates that break a layer rule today (docs/crates.md).
+# scripts/check-layers.py fails on a listed edge that no longer breaks one,
+# so each stage deletes the lines it fixes. The plan is done when this is empty.
+
+# The backend owns the device stream and the terminal calls (stages 3 to 5).
+tern-backend -> tern-devices
+tern-backend -> tern-terminal
+
+# Docker shows a pull request's Tone and command output (stage 3).
+tern-docker -> tern-git
+tern-docker -> tern-terminal
+
+# tern-ui holds every feature's strings (stages 2 to 15).
+tern-ui -> tern-client
+tern-ui -> tern-docker
+tern-ui -> tern-git

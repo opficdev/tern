@@ -24,5 +24,7 @@ jobs:
       - run: cargo fmt --all --check
       # Colors come from the theme only; see docs/ui.md.
       - run: ./scripts/check-colors.sh
+      # Crates depend on lower layers only; see docs/crates.md.
+      - run: ./scripts/check-layers.py
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
