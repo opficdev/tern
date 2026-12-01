@@ -13,6 +13,7 @@ pub mod browse;
 mod collation;
 mod git;
 pub mod host;
+pub mod index;
 pub mod listing;
 pub mod metadata;
 pub mod node;
@@ -43,6 +44,7 @@ pub enum Read {
     ReadFile,
     ListEntries,
     ListIgnoredFiles,
+    SearchEntries,
 }
 
 /// What the reads share across sockets.
@@ -54,6 +56,7 @@ pub struct Reads {
     base_dir: Option<String>,
     /// The port upstream listens on, which its runtime file names.
     upstream_port: u16,
+    pub(crate) indexes: index::Indexes,
     host: host::HostState,
 }
 
@@ -63,6 +66,7 @@ impl Reads {
             home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
             base_dir: base_dir.and_then(|dir| dir.to_str().map(str::to_owned)),
             upstream_port,
+            indexes: index::Indexes::default(),
             host: host::HostState::default(),
         })
     }
@@ -73,6 +77,7 @@ impl Reads {
             home: Some(home.to_owned()),
             base_dir: base_dir.map(str::to_owned),
             upstream_port,
+            indexes: index::Indexes::default(),
             host: host::HostState::default(),
         })
     }
@@ -96,6 +101,13 @@ impl Reads {
             base_dir: base_dir.to_owned(),
             state_dirs,
         })
+    }
+
+    /// Flags a folder's indexes for a rescan, as upstream does after it
+    /// writes a file there.
+    pub fn refresh(self: &Arc<Self>, cwd: String) {
+        let reads = self.clone();
+        tokio::task::spawn_blocking(move || reads.indexes.refresh(&reads, &cwd));
     }
 }
 
@@ -181,6 +193,7 @@ pub async fn answer(
         Read::ReadFile => read_file::answer(&reads, &payload),
         Read::ListEntries => listing::list_entries(&reads, &payload),
         Read::ListIgnoredFiles => listing::list_ignored_files(&reads, &payload),
+        Read::SearchEntries => index::search_entries(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)

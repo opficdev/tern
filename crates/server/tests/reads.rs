@@ -130,6 +130,7 @@ fn read_of(method: &str) -> Read {
         "projects.readFile" => Read::ReadFile,
         "projects.listEntries" => Read::ListEntries,
         "projects.listIgnoredFiles" => Read::ListIgnoredFiles,
+        "projects.searchEntries" => Read::SearchEntries,
         other => panic!("{other} is not a read"),
     }
 }
@@ -208,4 +209,9 @@ fn file_reads_answer_as_upstream() {
 #[test]
 fn listings_answer_as_upstream() {
     check("reads-listing.jsonl");
+}
+
+#[test]
+fn entry_searches_rank_and_filter_as_upstream() {
+    check("reads-search-entries.jsonl");
 }

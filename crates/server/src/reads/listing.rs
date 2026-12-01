@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::read_file::within_root;
 use super::wire::{Defect, ErrorValue, Fields};
-use super::{Outcome, Reads, git, node, real_path};
+use super::{Outcome, Reads, git, index, node, real_path};
 
 /// Ignored files offered for copying; more than this is a build folder.
 const IGNORED_FILES_LIMIT: usize = 200;
@@ -123,9 +123,11 @@ pub fn list_entries(reads: &Reads, payload: &Value) -> Outcome {
         Some(Err(error)) => return Outcome::Failure(list_entries_error(cwd, error.into())),
         Some(Ok(root)) => root,
     };
-    // The whole project comes from the search index, still upstream's.
     let Some(directory_path) = directory_path else {
-        return Outcome::Forward;
+        return match index::list(reads, &root) {
+            Ok(value) => Outcome::Value(value),
+            Err(failure) => Outcome::Failure(list_entries_error(cwd, *failure)),
+        };
     };
     match list_directory(&root, directory_path) {
         Ok(value) => Outcome::Value(value),

@@ -1,0 +1,359 @@
+//! The per-folder search indexes behind `projects.searchEntries`,
+//! `projects.searchContents` and the whole-project `projects.listEntries`,
+//! kept while in use and dropped after 15 idle minutes, as upstream keeps
+//! its own.
+
+mod finder;
+mod ignore;
+mod text;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use self::finder::{Entry, Index, IndexError, Kind, Variant};
+use super::listing::{EntriesFailure, RootError, entries_error, normalize_workspace_root};
+use super::wire::{Defect, ErrorValue, Fields, js_length, js_trim};
+use super::{Outcome, Reads, node, real_path};
+
+/// How long an unused index is kept.
+const IDLE_TIME_TO_LIVE: Duration = Duration::from_secs(15 * 60);
+/// How often idle indexes are looked for.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+const SEARCH_ENTRIES_MAX_LIMIT: i64 = 200;
+const SEARCH_CONTENTS_MAX_LIMIT: i64 = 500;
+const QUERY_MAX_LENGTH: usize = 256;
+
+type Key = (Variant, String);
+
+struct Slot {
+    index: Mutex<Option<Arc<Index>>>,
+    last_used: Mutex<Instant>,
+}
+
+#[derive(Default)]
+pub struct Indexes {
+    slots: Arc<Mutex<HashMap<Key, Arc<Slot>>>>,
+    sweeping: std::sync::OnceLock<()>,
+}
+
+impl Indexes {
+    /// The index of `cwd`, made on first use. Callers for the same folder
+    /// share one creation; a failed one is not kept.
+    fn get(&self, variant: Variant, cwd: &str) -> Result<Arc<Index>, IndexError> {
+        self.start_sweeping();
+        let key = (variant, cwd.to_owned());
+        let slot = {
+            let mut slots = self.slots.lock().expect("indexes lock");
+            slots
+                .entry(key.clone())
+                .or_insert_with(|| {
+                    Arc::new(Slot {
+                        index: Mutex::new(None),
+                        last_used: Mutex::new(Instant::now()),
+                    })
+                })
+                .clone()
+        };
+        *slot.last_used.lock().expect("slot lock") = Instant::now();
+        let mut index = slot.index.lock().expect("slot lock");
+        if let Some(index) = index.as_ref() {
+            return Ok(index.clone());
+        }
+        match Index::create(cwd, variant) {
+            Ok(created) => {
+                *index = Some(created.clone());
+                Ok(created)
+            }
+            Err(error) => {
+                let mut slots = self.slots.lock().expect("indexes lock");
+                if slots.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, &slot)) {
+                    slots.remove(&key);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Drops indexes nobody used for `IDLE_TIME_TO_LIVE`, from a thread
+    /// that ends with the indexes.
+    fn start_sweeping(&self) {
+        let slots: Weak<Mutex<HashMap<Key, Arc<Slot>>>> = Arc::downgrade(&self.slots);
+        self.sweeping.get_or_init(|| {
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(SWEEP_INTERVAL);
+                    let Some(slots) = slots.upgrade() else {
+                        return;
+                    };
+                    let idle: Vec<Arc<Slot>> = {
+                        let mut slots = slots.lock().expect("indexes lock");
+                        let keys: Vec<Key> = slots
+                            .iter()
+                            .filter(|(_, slot)| {
+                                slot.last_used.lock().expect("slot lock").elapsed()
+                                    >= IDLE_TIME_TO_LIVE
+                            })
+                            .map(|(key, _)| key.clone())
+                            .collect();
+                        keys.iter().filter_map(|key| slots.remove(key)).collect()
+                    };
+                    // Dropped outside the lock: stopping fff's threads waits.
+                    drop(idle);
+                }
+            });
+        });
+    }
+
+    /// Rescans the indexes of a folder something was just written to, as
+    /// upstream does after `projects.writeFile`.
+    pub fn refresh(&self, reads: &Reads, cwd: &str) {
+        let normalized = reads
+            .home()
+            .and_then(|home| normalize_workspace_root(cwd, home))
+            .and_then(Result::ok)
+            .unwrap_or_else(|| cwd.to_owned());
+        for variant in [Variant::Paths, Variant::Content] {
+            let key = (variant, normalized.clone());
+            let Some(slot) = self.slots.lock().expect("indexes lock").get(&key).cloned() else {
+                continue;
+            };
+            let idle = slot.last_used.lock().expect("slot lock").elapsed() >= IDLE_TIME_TO_LIVE;
+            let index = slot.index.lock().expect("slot lock").clone();
+            let invalidate = || {
+                let mut slots = self.slots.lock().expect("indexes lock");
+                if slots.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, &slot)) {
+                    slots.remove(&key);
+                }
+            };
+            match index {
+                _ if idle => invalidate(),
+                None => {}
+                Some(index) => {
+                    if let Err(reason) = index.refresh() {
+                        tracing::warn!(cwd, ?variant, reason, "failed to refresh a search index");
+                        invalidate();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An index error as the `failure` context of a project error.
+fn index_failure(error: IndexError, cwd: &str) -> EntriesFailure {
+    let normalized_cwd = Some(cwd.to_owned());
+    match error {
+        IndexError::CreateFailed { reason } => EntriesFailure {
+            failure: "search_index_create_failed",
+            normalized_cwd,
+            timeout: None,
+            detail: Some(reason),
+            cause: Defect::new(
+                "WorkspaceSearchIndexCreateFailed",
+                format!("Failed to create the workspace search index for '{cwd}'."),
+            ),
+        },
+        IndexError::ScanTimedOut => EntriesFailure {
+            failure: "search_index_scan_timed_out",
+            normalized_cwd,
+            timeout: Some(finder::SCAN_TIMEOUT_TEXT.to_owned()),
+            detail: None,
+            cause: Defect::new(
+                "WorkspaceSearchIndexScanTimedOut",
+                format!(
+                    "Workspace search index for '{cwd}' did not finish scanning within {}",
+                    finder::SCAN_TIMEOUT_TEXT
+                ),
+            ),
+        },
+        IndexError::SearchFailed { reason } => EntriesFailure {
+            failure: "search_index_search_failed",
+            normalized_cwd,
+            timeout: None,
+            detail: Some(reason),
+            cause: Defect::new(
+                "WorkspaceSearchIndexSearchFailed",
+                format!("Workspace search failed for '{cwd}'."),
+            ),
+        },
+    }
+}
+
+fn entries_value(entries: &[Entry], truncated: bool) -> Value {
+    let entries: Vec<Value> = entries
+        .iter()
+        .map(|entry| json!({ "path": entry.path, "kind": entry.kind.name() }))
+        .collect();
+    json!({ "entries": entries, "truncated": truncated })
+}
+
+/// Every entry of a project, for `projects.listEntries` without a folder.
+pub fn list(reads: &Reads, root: &str) -> Result<Value, Box<EntriesFailure>> {
+    let index = reads
+        .indexes
+        .get(Variant::Paths, root)
+        .map_err(|error| Box::new(index_failure(error, root)))?;
+    let found = index
+        .list()
+        .map_err(|error| Box::new(index_failure(error, root)))?;
+    Ok(entries_value(&found.entries, found.truncated))
+}
+
+/// A search's root, or the error upstream answers for it; `None` to leave
+/// the request to upstream.
+fn root_of(reads: &Reads, cwd: &str) -> Option<Result<String, RootError>> {
+    normalize_workspace_root(cwd, reads.home()?)
+}
+
+pub fn search_entries(reads: &Reads, payload: &Value) -> Outcome {
+    let Some(fields) = Fields::of(payload) else {
+        return Outcome::Forward;
+    };
+    let (Some(cwd), Some(query), Some(limit), Some(kind), Some(image_only)) = (
+        fields.trimmed_non_empty("cwd"),
+        fields
+            .trimmed("query")
+            .filter(|query| js_length(query) <= QUERY_MAX_LENGTH),
+        fields.int("limit", 1, SEARCH_ENTRIES_MAX_LIMIT),
+        fields.optional_literal("kind", &["file", "directory"]),
+        fields.optional_boolean("imageOnly"),
+    ) else {
+        return Outcome::Forward;
+    };
+    let limit = limit as usize;
+    let error = |failure: EntriesFailure| {
+        Outcome::Failure(entries_error(
+            ErrorValue::new("ProjectSearchEntriesError")
+                .field("cwd", cwd)
+                .field("queryLength", js_length(query))
+                .field("limit", limit),
+            format!("Failed to search workspace entries in '{cwd}'."),
+            failure,
+        ))
+    };
+    let root = match root_of(reads, cwd) {
+        None => return Outcome::Forward,
+        Some(Err(root_error)) => return error(root_error.into()),
+        Some(Ok(root)) => root,
+    };
+    let kind = kind.map(|kind| {
+        if kind == "file" {
+            Kind::File
+        } else {
+            Kind::Directory
+        }
+    });
+    let image_only = image_only.unwrap_or(false);
+    let normalized = normalize_search_query(query);
+    let found = match reads
+        .indexes
+        .get(Variant::Paths, &root)
+        .and_then(|index| index.search(&normalized, limit, kind, image_only))
+    {
+        Ok(found) => found,
+        Err(failure) => return error(index_failure(failure, &root)),
+    };
+    if kind == Some(Kind::Directory) || image_only {
+        return Outcome::Value(entries_value(&found.entries, found.truncated));
+    }
+    let worktree_files = nested_worktree_files(&root, query, &found.entries);
+    if worktree_files.is_empty() {
+        return Outcome::Value(entries_value(&found.entries, found.truncated));
+    }
+    let mut entries = worktree_files;
+    entries.extend(found.entries);
+    let truncated = found.truncated || entries.len() > limit;
+    entries.truncate(limit);
+    Outcome::Value(entries_value(&entries, truncated))
+}
+
+/// `normalizeSearchQuery` with leading `@`, `.` and `/` dropped.
+fn normalize_search_query(query: &str) -> String {
+    let trimmed = js_trim(query);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed.trim_start_matches(['@', '.', '/']).to_lowercase()
+}
+
+/// The index skips ignored folders, where agents often put worktrees
+/// (`.worktrees/x`). A path relative to such a worktree is found only when
+/// it names an existing file exactly.
+fn nested_worktree_files(cwd: &str, query: &str, indexed: &[Entry]) -> Vec<Entry> {
+    let relative_path = js_trim(query).replace('\\', "/");
+    if !relative_path.contains('/')
+        || relative_path.ends_with('/')
+        || node::is_absolute(&relative_path)
+        || node::is_windows_absolute_path(&relative_path)
+        || relative_path.split('/').any(|segment| segment == "..")
+        || indexed.iter().any(|entry| {
+            entry.kind == Kind::File
+                && (entry.path == relative_path
+                    || entry.path.ends_with(&format!("/{relative_path}")))
+        })
+    {
+        return Vec::new();
+    }
+    let list = |extra: &[&str]| {
+        let mut args = vec!["worktree", "list", "--porcelain"];
+        args.extend(extra);
+        super::git::run(super::git::Run {
+            args: &args,
+            cwd,
+            stdin: None,
+            timeout: Duration::from_secs(5),
+            max_output_bytes: 1_000_000,
+            allow_non_zero_exit: true,
+        })
+        .filter(|output| output.exit_code == 0)
+        .map(|output| output.stdout)
+    };
+    // Only NUL framing keeps a newline in a worktree path; Git before 2.36
+    // rejects `-z`.
+    let Some(listed) = list(&["-z"]).or_else(|| list(&[]).map(|text| text.replace('\n', "\0")))
+    else {
+        return Vec::new();
+    };
+    let real_cwd = real_path(cwd).unwrap_or_else(|_| cwd.to_owned());
+    listed
+        .split("\0\0")
+        .filter_map(|record| {
+            let fields: Vec<&str> = record.split('\0').collect();
+            let worktree = fields
+                .iter()
+                .find_map(|field| field.strip_prefix("worktree "))?;
+            // A prunable record's folder is gone; another checkout may sit
+            // there now.
+            if fields.iter().any(|field| field.starts_with("prunable")) {
+                return None;
+            }
+            let relative_root = node::relative(&real_cwd, worktree);
+            if relative_root.is_empty() || relative_root == ".." || relative_root.starts_with("../")
+            {
+                return None;
+            }
+            let candidate = format!("{relative_root}/{relative_path}");
+            std::fs::metadata(node::join(&[&real_cwd, &candidate]))
+                .is_ok_and(|stat| stat.is_file())
+                .then_some(Entry {
+                    path: candidate,
+                    kind: Kind::File,
+                })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_queries_lose_leading_path_marks() {
+        assert_eq!(normalize_search_query("  @./Src/Main "), "src/main");
+        assert_eq!(normalize_search_query("   "), "");
+        assert_eq!(normalize_search_query("a.b"), "a.b");
+    }
+}
