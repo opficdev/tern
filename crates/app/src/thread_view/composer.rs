@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::component::button::ButtonRounded;
 use gpui_kit::component::hover_card::HoverCard;
+use gpui_kit::component::input::Escape;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_client::context::{self, ContextUsage, Part};
 
@@ -56,6 +57,16 @@ impl ThreadView {
         self.command_error = None;
         cx.emit(ThreadViewEvent::Dispatch(command::stop_thread(thread)));
         cx.notify();
+    }
+
+    /// Escape stops the run going, as the stop button does, once the `@`
+    /// and `/` menu, the suggestion and the text field have had it.
+    fn escape_stops(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        if self.thread.is_working() && !self.stopping {
+            self.stop(cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     /// Keeps the composer's draft for where it was, and brings back the one
@@ -306,7 +317,8 @@ impl ThreadView {
             .gap_2()
             .pt_2()
             .pb_4()
-            .capture_key_down(cx.listener(Self::suggestion_key));
+            .capture_key_down(cx.listener(Self::suggestion_key))
+            .on_action(cx.listener(Self::escape_stops));
         self.menu_keys(column, cx)
             .children(self.render_queued(cx))
             .children(
