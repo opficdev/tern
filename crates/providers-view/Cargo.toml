@@ -24,5 +24,9 @@ tern-text.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+# The example shows the settings on a fake server's providers.
+tern-providers = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

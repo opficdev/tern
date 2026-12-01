@@ -1,0 +1,99 @@
+//! The AI services settings on a fake server's providers and two fake Claude
+//! accounts, without a server: `cargo run -p tern-providers-view --example
+//! providers`. Signing in, switching accounts or changing a setting does
+//! nothing.
+
+use gpui_kit::component::{ActiveTheme as _, Theme};
+use gpui_kit::*;
+use jiff::Timestamp;
+use tern_providers::claude_switch::Strategy;
+use tern_providers::testing;
+use tern_providers_view::host::{AccountsShown, Host, ProvidersShown, ProvidersState};
+use tern_providers_view::prefs::Prefs;
+use tern_providers_view::provider_settings::ProvidersView;
+use tern_ui::text;
+
+/// The window's content: the section, as the settings page shows it, in a
+/// page that scrolls.
+struct Example {
+    section: Entity<ProvidersView>,
+    scroll: ScrollHandle,
+}
+
+impl Render for Example {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("page")
+            .size_full()
+            .p_6()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.section.clone())
+    }
+}
+
+fn main() {
+    gpui_kit::application()
+        .with_assets(tern_ui::assets::AppAssets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(text::SystemLocale(text::system_locale()));
+            cx.set_global(text::ChosenLocale(None));
+            cx.set_global(Prefs {
+                auto_switch_claude: true,
+                claude_strategy: Strategy::default(),
+                claude_return_to_first: false,
+                save_auto_switch_claude: |_, _| {},
+                save_claude_strategy: |_, _| {},
+                save_claude_return_to_first: |_, _| {},
+            });
+            cx.set_global(ProvidersShown(Some(ProvidersState {
+                connected: true,
+                local: true,
+                providers: Some(testing::providers()),
+                ..ProvidersState::default()
+            })));
+            cx.set_global(AccountsShown {
+                accounts: testing::claude_accounts(Timestamp::now()),
+                signed_in: Some(testing::SIGNED_IN.into()),
+                local: true,
+                ..AccountsShown::default()
+            });
+            cx.set_global(Host {
+                save_provider_instance: |_, _, _| {},
+                remove_provider_instance: |_, _| {},
+                provider_setup: |_, _| None,
+                refresh_provider: |_, _| {},
+                switch_claude_account: |_, _| {},
+                add_claude_account: |_| {},
+                cancel_adding_claude: |_| {},
+                finish_adding_claude: |_, _| {},
+                move_claude_account: |_, _, _| {},
+                rename_claude_account: |_, _, _| {},
+                remove_claude_account: |_, _| {},
+                open_claude_accounts: |_, _| {},
+            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(760.), px(820.)),
+                    cx,
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                tern_ui::theme::install(cx);
+                Theme::sync_system_appearance(Some(window), cx);
+                let scroll = ScrollHandle::new();
+                let accounts_at = ScrollAnchor::for_handle(scroll.clone());
+                cx.new(|cx| Example {
+                    section: cx.new(|cx| ProvidersView::new(accounts_at, window, cx)),
+                    scroll,
+                })
+            })
+            .expect("failed to open the example window");
+            cx.activate(true);
+        });
+}

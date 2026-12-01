@@ -13,4 +13,6 @@ pub mod claude_switch;
 pub mod model_picker;
 pub mod models;
 pub mod provider_settings;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod usage_limits;

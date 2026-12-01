@@ -12,6 +12,10 @@ layer = "feature"
 feature = "providers"
 part = "logic"
 
+[features]
+# Fakes of a server's providers and of the Claude accounts.
+testing = []
+
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
