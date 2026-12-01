@@ -126,7 +126,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-k"),
         None,
         ToggleCommandPalette,
-        |t| t.menu_command_palette
+        |locale l| tern_search_view::text::text(l).menu_command_palette
     ),
     shortcut!(
         General,
@@ -134,7 +134,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-p"),
         None,
         ToggleFilePicker,
-        |t| t.menu_go_to_file
+        |locale l| tern_search_view::text::text(l).menu_go_to_file
     ),
     shortcut!(
         General,
@@ -142,7 +142,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-enter"),
         Some(tern_search_view::palette::FILE_PICKER_CONTEXT),
         RevealPickedFile,
-        |t| t.reveal_picked_file
+        |locale l| tern_search_view::text::text(l).reveal_picked_file
     ),
     shortcut!(
         General,
@@ -398,7 +398,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-f"),
         None,
         ToggleProjectSearch,
-        |t| t.menu_find_in_project
+        |locale l| tern_search_view::text::text(l).menu_find_in_project
     ),
     shortcut!(
         View,

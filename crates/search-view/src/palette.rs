@@ -23,8 +23,8 @@ use tern_protocol::project::{ProjectEntry, SearchEntriesResult};
 use tern_protocol::shell::ThreadShell;
 use tern_search::palette::{self, Candidate, Listed, Section, Subject, ThreadSubject};
 use tern_sidebar_interface::jump_action;
-use tern_ui::l10n::t;
 
+use crate::text::t;
 use crate::{RevealPickedFile, ToggleCommandPalette, ToggleFilePicker};
 
 /// The file picker's key context, where Command-Return reveals a file.
@@ -375,7 +375,7 @@ impl<H: Host> Render for CommandPalette<H> {
             .on_confirm(move |index, window, cx| {
                 let _ = on_confirm.update(cx, |this, cx| this.confirm(index, window, cx));
             })
-            .empty(|_, _, cx| empty_note(tern_ui::l10n::t(cx).palette_no_results, cx));
+            .empty(|_, _, cx| empty_note(crate::text::t(cx).palette_no_results, cx));
         for group in groups {
             command = command.group(group);
         }
@@ -612,7 +612,7 @@ impl<H: Host> Render for FilePicker<H> {
             .group(CommandGroup::new().label(target.name).items(rows))
             .when(self.local, |command| {
                 command.footer(|_, _, cx| {
-                    let t = tern_ui::l10n::t(cx);
+                    let t = crate::text::t(cx);
                     let hint = |keys: &'static str, label: &'static str| {
                         h_flex()
                             .gap_1()

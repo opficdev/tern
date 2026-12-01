@@ -313,7 +313,11 @@ impl Workspace {
                 IconName::FileText.into(),
                 git_text(cx).changes,
             ),
-            (ToolTab::Search, IconName::Search.into(), t.search),
+            (
+                ToolTab::Search,
+                IconName::Search.into(),
+                tern_search_view::text::t(cx).search,
+            ),
             (
                 ToolTab::SourceControl,
                 Icon::empty().path("icons/git-branch.svg"),
@@ -410,7 +414,10 @@ impl Workspace {
                 Icon::new(gpui_kit::assets::IconName::Container),
                 tern_docker_view::text::t(cx).docker.into(),
             ),
-            PanelTab::Tool(ToolTab::Search) => (IconName::Search.into(), t(cx).search.into()),
+            PanelTab::Tool(ToolTab::Search) => (
+                IconName::Search.into(),
+                tern_search_view::text::t(cx).search.into(),
+            ),
             PanelTab::Tool(ToolTab::SourceControl) => (
                 Icon::empty().path("icons/git-branch.svg"),
                 git_text(cx).source_control.into(),

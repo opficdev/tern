@@ -15,6 +15,7 @@ use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
 use tern_git_view::text::t as git_text;
+use tern_search_view::text::t as search_text;
 use tern_search_view::{ToggleCommandPalette, ToggleFilePicker};
 use tern_servers::saved;
 use tern_sidebar_view::text::t as sidebar_text;
@@ -201,10 +202,10 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(sidebar_text(cx).undo_thread_action, UndoThreadAction),
             MenuItem::separator(),
             MenuItem::action(sidebar_text(cx).menu_find_thread, FindThread),
-            MenuItem::action(t.menu_find_in_project, ToggleProjectSearch),
+            MenuItem::action(search_text(cx).menu_find_in_project, ToggleProjectSearch),
         ]),
         Menu::new(t.menu_view).items([
-            MenuItem::action(t.menu_command_palette, ToggleCommandPalette),
+            MenuItem::action(search_text(cx).menu_command_palette, ToggleCommandPalette),
             MenuItem::separator(),
             MenuItem::action(sidebar_text(cx).toggle_sidebar, ToggleSidebar),
             MenuItem::action(git_text(cx).changes, ToggleChanges),
@@ -279,7 +280,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(sidebar_text(cx).previous_thread, PreviousThread),
             MenuItem::action(sidebar_text(cx).next_thread, NextThread),
             MenuItem::separator(),
-            MenuItem::action(t.menu_go_to_file, ToggleFilePicker),
+            MenuItem::action(search_text(cx).menu_go_to_file, ToggleFilePicker),
         ]),
         Menu::new(t.menu_thread).items([
             MenuItem::action(sidebar_text(cx).pin_or_unpin, TogglePin),

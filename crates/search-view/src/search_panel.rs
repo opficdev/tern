@@ -25,9 +25,10 @@ use tern_search::project_search::{
 };
 use tern_text::Locale;
 
-use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide};
 use tern_ui::text;
+
+use crate::text::t;
 
 /// How tall each row is, a file's or a line's, as Orca's tool rows.
 const ROW_HEIGHT: f32 = 26.;
@@ -69,7 +70,7 @@ pub struct SearchPanel {
 impl SearchPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let locale = text::locale(cx);
-        let placeholder = l10n::strings(locale).search_files_placeholder;
+        let placeholder = crate::text::text(locale).search_files_placeholder;
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let query_changes = cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => this.query_changed(cx),
@@ -270,7 +271,7 @@ impl SearchPanel {
         let locale = text::locale(cx);
         if locale != self.locale {
             self.locale = locale;
-            let placeholder = l10n::strings(locale).search_files_placeholder;
+            let placeholder = crate::text::text(locale).search_files_placeholder;
             self.query.update(cx, |query, cx| {
                 query.set_placeholder(placeholder, window, cx)
             });

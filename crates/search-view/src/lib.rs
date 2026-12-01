@@ -3,6 +3,7 @@
 
 pub mod palette;
 pub mod search_panel;
+pub mod text;
 
 gpui_kit::actions!(
     tern,

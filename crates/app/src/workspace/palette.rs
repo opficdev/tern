@@ -4,6 +4,7 @@
 
 use tern_backend::Backend;
 use tern_search_view::palette::{self as pickers, Host, PaletteCommand, PickerTarget};
+use tern_search_view::text::t as search_text;
 
 use super::*;
 use crate::prefs::{Appearance, Language};
@@ -40,7 +41,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
     let mut commands = vec![
         command(t.menu_new_thread, t.menu_file, Box::new(NewThread)),
         command(t.menu_add_server, t.menu_file, Box::new(AddServer)),
-        command(t.menu_go_to_file, t.menu_go, Box::new(ToggleFilePicker)),
+        command(
+            search_text(cx).menu_go_to_file,
+            t.menu_go,
+            Box::new(ToggleFilePicker),
+        ),
         command(
             sidebar_text(cx).undo_thread_action,
             t.menu_edit,
@@ -52,7 +57,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(FindThread),
         ),
         command(
-            t.menu_find_in_project,
+            search_text(cx).menu_find_in_project,
             t.menu_edit,
             Box::new(ToggleProjectSearch),
         ),
