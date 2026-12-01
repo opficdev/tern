@@ -8,10 +8,10 @@ use gpui_kit::App;
 use tern_notifications::{Alert, AlertKind};
 use tern_protocol::ids::ThreadId;
 
+use crate::text::{self, Text};
 use crate::{mutes, prefs};
-use tern_ui::l10n::{self, Strings};
 
-fn title(kind: AlertKind, t: &Strings) -> &'static str {
+fn title(kind: AlertKind, t: &Text) -> &'static str {
     match kind {
         AlertKind::Completed => t.thread_completed,
         AlertKind::Approval => t.approval_needed,
@@ -27,7 +27,7 @@ pub fn show(alerts: &[Alert], key: impl Fn(&ThreadId) -> String, window_active: 
     if window_active || alerts.is_empty() || !prefs::get(cx).notifications {
         return;
     }
-    let t = l10n::t(cx);
+    let t = text::t(cx);
     for alert in alerts {
         let key = key(&alert.thread);
         if mutes::is_muted(&key, cx) {

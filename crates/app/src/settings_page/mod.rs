@@ -30,6 +30,7 @@ use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_docker_view::text::t as docker_text;
 use tern_git_view::text::t as git_text;
+use tern_notifications_view::text::t as notifications_text;
 use tern_providers_view::provider_settings::ProvidersView;
 use tern_providers_view::text::t as providers_text;
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
@@ -120,7 +121,7 @@ impl Section {
             Section::Appearance => t.section_appearance,
             Section::Sidebar => sidebar_text(cx).section_sidebar,
             Section::Files => t.section_files,
-            Section::Notifications => t.section_notifications,
+            Section::Notifications => notifications_text(cx).section_notifications,
             Section::Devices => devices_text(cx).section_devices,
             Section::Integrations => t.section_integrations,
             Section::LocalServer => t.section_local_server,
@@ -154,7 +155,7 @@ impl Section {
             Section::Appearance => t.section_appearance_help,
             Section::Sidebar => sidebar_text(cx).section_sidebar_help,
             Section::Files => t.section_files_help,
-            Section::Notifications => t.section_notifications_help,
+            Section::Notifications => notifications_text(cx).section_notifications_help,
             Section::Devices => devices_text(cx).section_devices_help,
             Section::Integrations => t.section_integrations_help,
             Section::LocalServer => t.section_local_server_help,
@@ -305,9 +306,9 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.setting_open_files_keywords,
         ],
         Item::Notifications => [
-            t.setting_notifications,
-            t.setting_notifications_help,
-            t.setting_notifications_keywords,
+            notifications_text(cx).setting_notifications,
+            notifications_text(cx).setting_notifications_help,
+            notifications_text(cx).setting_notifications_keywords,
         ],
         Item::DeviceFrame => [
             d.setting_device_frame,

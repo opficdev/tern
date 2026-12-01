@@ -150,7 +150,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         None,
         None,
         ToggleNotifications,
-        |t| t.notify_menu
+        |locale l| tern_notifications_view::text::text(l).notify_menu
     ),
     shortcut!(Threads, "chat.new", Some("cmd-n"), None, NewThread, |t| t
         .menu_new_thread),

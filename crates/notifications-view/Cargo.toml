@@ -16,6 +16,7 @@ part = "view"
 gpui-kit.workspace = true
 tern-notifications.workspace = true
 tern-protocol.workspace = true
+tern-text.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true
 

@@ -227,7 +227,7 @@ pub(super) fn thread_extra_items(
         }
     };
     let mute = extras.scoped.clone().map(|thread| {
-        PopupMenuItem::new(t.mute_notifications)
+        PopupMenuItem::new(tern_notifications_view::text::t(cx).mute_notifications)
             .checked(mutes::is_muted(&thread.key(), cx))
             .on_click(move |_, _, cx| mutes::toggle(thread.key(), cx))
     });

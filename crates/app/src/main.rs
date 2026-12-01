@@ -269,7 +269,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             ])),
             MenuItem::separator(),
             MenuItem::Action {
-                name: t.notify_menu.into(),
+                name: tern_notifications_view::text::t(cx).notify_menu.into(),
                 action: Box::new(ToggleNotifications),
                 os_action: None,
                 checked: notifications,

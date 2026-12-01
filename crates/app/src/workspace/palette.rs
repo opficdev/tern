@@ -192,7 +192,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
     ]);
     commands.push(PaletteCommand {
         checked: prefs.notifications,
-        ..command(t.notify_menu, t.menu_view, Box::new(ToggleNotifications))
+        ..command(
+            tern_notifications_view::text::t(cx).notify_menu,
+            t.menu_view,
+            Box::new(ToggleNotifications),
+        )
     });
     commands.push(command(
         sidebar_text(cx).previous_thread,
