@@ -14,6 +14,7 @@ mod collation;
 pub mod host;
 pub mod metadata;
 pub mod node;
+pub mod read_file;
 pub mod wire;
 
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ pub enum Read {
     HostResources,
     Browse,
     Metadata,
+    ReadFile,
 }
 
 /// What the reads share across sockets.
@@ -172,6 +174,7 @@ pub async fn answer(
         Read::HostResources => host::answer(&reads, &payload),
         Read::Browse => browse::answer(&reads, &payload),
         Read::Metadata => metadata::answer(&reads, &payload),
+        Read::ReadFile => read_file::answer(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)

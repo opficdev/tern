@@ -127,6 +127,7 @@ fn read_of(method: &str) -> Read {
         "server.getHostResources" => Read::HostResources,
         "filesystem.browse" => Read::Browse,
         "filesystem.getMetadata" => Read::Metadata,
+        "projects.readFile" => Read::ReadFile,
         other => panic!("{other} is not a read"),
     }
 }
@@ -195,4 +196,9 @@ fn host_resources_are_left_to_upstream_without_its_base_folder() {
 #[test]
 fn browsing_and_metadata_answer_as_upstream() {
     check("reads-browse.jsonl");
+}
+
+#[test]
+fn file_reads_answer_as_upstream() {
+    check("reads-read-file.jsonl");
 }
