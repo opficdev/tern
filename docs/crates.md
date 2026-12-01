@@ -122,11 +122,12 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 - measures, before and after, on the `dev` profile with a warm target folder, twice each: the time of `cargo build -p tern` after adding a public function to one file of the moved feature; the time of that feature's logic tests (`cargo test -p <logic crate>`); and the time of `cargo build -p tern` after adding a public function to `crates/ui/src/look.rs`. Put the numbers and the crate graph (crates and their workspace edges) in the PR body;
 - deletes the lines it fixes from `scripts/layers-allowed.txt`, updates the graph and marks the stage done on this page, and updates `CLAUDE.md`'s Layout when crates are added or renamed.
 
-### 1. The check and link settings
+### 1. The check and link settings (done)
 
 - **Scope:** add `[package.metadata.tern]` to every crate's `Cargo.toml` (today's crates: `tern` app; `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` feature logic; `tern-client` and `tern-backend` core; `tern-ui` and `tern-protocol` foundation; `tern-server` server). Write `scripts/check-layers.py`, list today's violations in `scripts/layers-allowed.txt`, and run the check in `.github/workflows/ci.yml` beside `check-colors.sh`.
 - **Link settings:** measure `cargo build -p tern` after an edit with today's dev profile, with `[profile.dev] debug = "line-tables-only"`, and with a faster linker if one is available on macOS without new installs (for example `-C link-arg=-fuse-ld=lld` when `lld` is present, or Apple's default `ld-prime`). Keep a setting only if it shortens the edit loop and backtraces still name files and lines. Write down what was chosen and why, here and in the PR.
 - **Done:** CI runs the check and passes; the allow list holds exactly today's violations; the timings and the chosen profile are recorded below.
+- **Chosen:** today's dev profile, unchanged. Linking `tern` takes about 1.0 s of the 3.5 to 4.5 s an edit costs, and no setting tried shortened it (see Timings). `rust-lld`, the only lld on a stock Mac (it ships with the Rust toolchain), cannot read the `.tbd` files of the macOS 27.2 SDK and fails to link. Apple's `ld-prime` (ld-27106) is already the default linker, and `-Wl,-no_deduplicate` left the link at 1.0 s. `debug = "line-tables-only"` left it at 1.0 s too, since on macOS the dev profile's debug info stays in the object files (`split-debuginfo = "unpacked"`) and the linker never reads it; it would only cost the debugger its variables.
 
 ### 2. Foundation: `tern-text`
 
@@ -215,4 +216,18 @@ Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. 
 | `backend.rs` | 3.5 to 4.0 s | 4.2 to 4.6 s | 3.2 to 3.4 s (`tern`) | 1.9 to 2.0 s (`tern-backend`, no tests) | `tern-backend` |
 | an app view (`device_panel.rs`) | | 3.3 s | | 3.3 s (`tern`) | before the view crates |
 
-An edit that reaches the app costs about 3.4 s whatever file it is in, and most of that is linking the binary. Splitting shortens the logic's test loop most; build time has to come from the link settings in stage 1.
+An edit that reaches the app costs about 3.4 s whatever file it is in. Splitting shortens the logic's test loop most.
+
+### Link settings (stage 1)
+
+`cargo build -p tern` after adding a public function to the file, and its logic tests, with each setting in its own target folder. The link alone is the linker command `rustc` prints with `--print link-args`, run three times.
+
+| Edit in | Today | `line-tables-only` | `-no_deduplicate` | Both | Test today |
+| --- | --- | --- | --- | --- | --- |
+| `devices/src/device.rs` | 4.4 to 4.5 s | 4.0 to 4.1 s | 4.0 to 5.3 s | 3.9 to 4.2 s | 1.1 s (`tern-devices`) |
+| `terminal/src/sessions.rs` | 4.5 s | 4.3 to 4.4 s | 4.2 to 4.6 s | 4.1 to 4.4 s | 1.6 s (`tern-terminal`) |
+| `git/src/diff.rs` | 4.2 to 4.5 s | 4.0 to 4.1 s | 3.9 to 4.2 s | 3.9 s | 1.2 to 1.3 s (`tern-git`) |
+| `ui/src/look.rs` | 3.7 to 3.8 s | 3.6 to 3.8 s | 3.5 to 3.6 s | 3.4 to 3.7 s | 3.0 to 3.1 s (`tern`) |
+| The link alone | 1.0 s | 1.0 s | 1.1 s | | |
+
+The settings differ by less than two runs of the same setting do: alternating today's profile and `line-tables-only` four times gave 4.35 and 4.39 s for `diff.rs` and 3.85 and 3.88 s for `look.rs`. Tests moved by 0.1 s at most. The rest of an edit's cost is compiling the `tern` crate itself, so build time has to come from moving views out of the app (stages 4 to 14), not from the linker.
