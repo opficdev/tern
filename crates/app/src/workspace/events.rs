@@ -24,7 +24,7 @@ impl Workspace {
                     .map(|(_, name)| name)
                     .unwrap_or_default();
                 self.drop_server(from, cx);
-                let t = t(cx);
+                let t = servers_text(cx);
                 if self.servers.is_empty() {
                     self.connect_form.error = Some(t.session_rejected.into());
                 } else {

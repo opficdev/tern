@@ -13,11 +13,11 @@ use tern_servers::cli::{self as local, Look, PairError, ServerEvent, Supervisor}
 use tern_servers::local_server::{self as decide, Found, Local, Offer, Plan, Situation};
 use tern_servers::saved;
 use tern_servers::servers::ServerKey;
-use tern_ui::l10n::t;
 use tern_ui::look::{Lucide, Spinner};
 
 use crate::host::Host;
 use crate::prefs;
+use crate::text::t;
 
 /// How long a server tern started may take before it answers.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
@@ -449,7 +449,7 @@ pub fn render_local<H: Host>(this: &H, workspace: WeakEntity<H>, cx: &App) -> Op
         Phase::Pairing => return Some(busy(t.local_pairing)),
         Phase::Starting => return Some(busy(t.local_starting)),
         Phase::Failed(error) => {
-            let retry = action("local-retry", t.docker_retry, |this, window, cx| {
+            let retry = action("local-retry", t.retry, |this, window, cx| {
                 look_for_local(this, false, window, cx)
             });
             return Some(card(

@@ -44,6 +44,7 @@ use tern_servers_view::connect::{ConnectForm, add_server, render_connect};
 use tern_servers_view::folder_browser::FolderBrowser;
 use tern_servers_view::local::{LocalState, local_settings_changed, look_for_local};
 use tern_servers_view::presence::Watcher;
+use tern_servers_view::text::t as servers_text;
 use tern_text::Locale;
 
 use crate::file_panel::{self, FilePanel};
@@ -533,7 +534,7 @@ impl Workspace {
             this.switch_to(&active, cx);
         }
         if let Some(error) = saved.error {
-            let error = (strings.session_unreadable)(&error.0).into();
+            let error = (tern_servers_view::text::text(locale).session_unreadable)(&error.0).into();
             // With no server to show, the connect form says it.
             if this.servers.is_empty() {
                 this.connect_form.error = Some(error);

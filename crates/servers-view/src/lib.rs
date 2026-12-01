@@ -8,3 +8,4 @@ pub mod host;
 pub mod local;
 pub mod prefs;
 pub mod presence;
+pub mod text;

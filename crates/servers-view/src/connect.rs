@@ -9,11 +9,11 @@ use gpui_kit::*;
 use tern_servers::servers::ServerKey;
 use tern_servers::{local_server, pairing, saved};
 use tern_text::Locale;
-use tern_ui::l10n::{self, t};
 
 use crate::host::Host;
 use crate::local::{look_for_local, render_local};
 use crate::prefs;
+use crate::text::{self, t};
 
 /// The connect form's fields and what pairing from it is doing.
 pub struct ConnectForm {
@@ -29,7 +29,7 @@ pub struct ConnectForm {
 
 impl ConnectForm {
     pub fn new(locale: Locale, window: &mut Window, cx: &mut App) -> Self {
-        let strings = l10n::strings(locale);
+        let strings = text::text(locale);
         let server =
             cx.new(|cx| InputState::new(window, cx).placeholder(strings.server_placeholder));
         let code = cx.new(|cx| InputState::new(window, cx).placeholder(strings.code_placeholder));
@@ -44,7 +44,7 @@ impl ConnectForm {
 
     /// Writes the fields' placeholders in `locale`.
     pub fn relocalize(&self, locale: Locale, window: &mut Window, cx: &mut App) {
-        let strings = l10n::strings(locale);
+        let strings = text::text(locale);
         for (input, placeholder) in [
             (&self.server, strings.server_placeholder),
             (&self.code, strings.code_placeholder),

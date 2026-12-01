@@ -7423,7 +7423,6 @@ dependencies = [
  "objc2-core-foundation",
  "serde_json",
  "tern-core",
- "tern-servers",
  "tern-text",
 ]
 

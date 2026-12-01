@@ -11,8 +11,9 @@ use gpui_kit::*;
 use tern_backend::Backend;
 use tern_protocol::filesystem::BrowseResult;
 use tern_servers::{folders, project};
-use tern_ui::l10n::t;
 use tern_ui::look::{Lucide, Spinner};
+
+use crate::text::t;
 
 pub struct FolderBrowser {
     /// The workspace's backend. The browser opens while the workspace is
