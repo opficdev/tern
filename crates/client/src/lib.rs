@@ -26,6 +26,7 @@ pub mod locale;
 pub mod mac_app;
 pub mod markdown;
 pub mod menus;
+pub mod mini_player;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
