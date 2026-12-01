@@ -1231,7 +1231,9 @@ pub(super) fn render_row(
                         })
                         .child(Icon::new(Lucide::FileText).size_3p5())
                         .child((t(cx).files_changed)(*files))
-                        .child(crate::changes_panel::counts(*additions, *deletions, cx))
+                        .child(tern_git_view::changes_panel::counts(
+                            *additions, *deletions, cx,
+                        ))
                         .on_click(move |_, _, cx| {
                             // The view outlives its list, so the update only fails while it closes.
                             let _ = view.update(cx, |_, cx| {

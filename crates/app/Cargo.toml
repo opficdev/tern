@@ -39,6 +39,7 @@ tern-devices.workspace = true
 tern-devices-view.workspace = true
 tern-docker.workspace = true
 tern-git.workspace = true
+tern-git-view.workspace = true
 tern-protocol.workspace = true
 tern-providers.workspace = true
 tern-ui.workspace = true

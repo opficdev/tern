@@ -1,0 +1,26 @@
+[package]
+name = "tern-git-view"
+description = "Git views: the Changes and Pull Request tabs, the Git action and stash dialogs, and checking a pull request out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "git"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+serde_json.workspace = true
+tern-backend.workspace = true
+tern-core.workspace = true
+tern-git.workspace = true
+tern-protocol.workspace = true
+tern-text.workspace = true
+tern-ui.workspace = true
+
+[lints]
+workspace = true

@@ -2,11 +2,12 @@
 //! a control in the top bar, as upstream's Git actions control does.
 
 use gpui_kit::component::button::DropdownButton;
-use gpui_kit::component::input::{Textarea, TextareaState};
-use tern_git::git_actions::{
-    self, Label as ActionLabel, MenuItem, Outcome, Progress, Reason, Request, Summary,
+use tern_git::git_actions::{self, Outcome, Progress, Request, Summary};
+use tern_git_view::git_actions::{
+    RunAction, action_icon, action_label, commit_dialog, menu_label, progress_label,
+    push_to_default_dialog, reason_text,
 };
-use tern_protocol::git::{ActionPhase, ActionProgressEvent, StackedAction};
+use tern_protocol::git::{ActionProgressEvent, StackedAction};
 use tern_protocol::vcs::VcsStatus;
 
 use super::*;
@@ -167,19 +168,17 @@ impl Workspace {
             .filter(|status| git_actions::confirms_default_branch(action, status.is_default_ref))
             .and_then(|status| status.ref_name.clone());
         let workspace = cx.weak_entity();
+        let run: RunAction = std::rc::Rc::new(move |message, feature_branch, cx| {
+            // The workspace outlives its dialogs.
+            let _ = workspace.update(cx, |this, cx| {
+                this.run_git_action(action, message, feature_branch, cx)
+            });
+        });
         if git_actions::commits(action) {
             let can_branch = git_actions::can_use_feature_branch(action, status.as_ref());
-            commit_dialog(
-                workspace,
-                action,
-                label,
-                default_branch,
-                can_branch,
-                window,
-                cx,
-            );
+            commit_dialog(run, label, default_branch, can_branch, window, cx);
         } else if let Some(branch) = default_branch {
-            push_to_default_dialog(workspace, action, label, branch, window, cx);
+            push_to_default_dialog(run, label, branch, window, cx);
         } else {
             self.run_git_action(action, "", false, cx);
         }
@@ -232,14 +231,7 @@ impl Workspace {
             .filter(|running| running.cwd == folder);
         if let Some(running) = running {
             let progress = &running.progress;
-            let label = match (&progress.hook, progress.phase) {
-                (Some(hook), _) => (t.git_running_hook)(hook),
-                (None, Some(ActionPhase::Branch)) => t.git_creating_branch.to_owned(),
-                (None, Some(ActionPhase::Commit)) => t.git_committing.to_owned(),
-                (None, Some(ActionPhase::Push)) => t.git_pushing.to_owned(),
-                (None, Some(ActionPhase::Pr)) => t.git_creating_pr.to_owned(),
-                (None, None) => t.git_starting.to_owned(),
-            };
+            let label = progress_label(progress, cx);
             // A spinner in the button's place, saying what runs.
             let tooltip = match &progress.output {
                 Some(output) => format!("{label}: {output}"),
@@ -339,153 +331,4 @@ impl Workspace {
                 .into_any_element(),
         )
     }
-}
-
-/// The icon beside the top bar's Git action.
-fn action_icon(label: ActionLabel) -> Lucide {
-    match label {
-        ActionLabel::Commit | ActionLabel::CommitPush | ActionLabel::CommitPushPr => {
-            Lucide::GitCommitHorizontal
-        }
-        ActionLabel::Push | ActionLabel::Publish => Lucide::CloudUpload,
-        ActionLabel::PushPr | ActionLabel::CreatePr => Lucide::GitPullRequest,
-        ActionLabel::Pull => Lucide::ArrowDownToLine,
-        ActionLabel::Sync => Lucide::RefreshCw,
-    }
-}
-
-fn action_label(label: ActionLabel, cx: &App) -> &'static str {
-    let t = t(cx);
-    match label {
-        ActionLabel::Commit => t.git_commit,
-        ActionLabel::CommitPush => t.git_commit_push,
-        ActionLabel::CommitPushPr => t.git_commit_push_pr,
-        ActionLabel::Push => t.git_push,
-        ActionLabel::PushPr => t.git_push_pr,
-        ActionLabel::CreatePr => t.git_create_pr,
-        ActionLabel::Pull => t.git_pull,
-        ActionLabel::Sync => t.git_sync,
-        ActionLabel::Publish => t.git_publish,
-    }
-}
-
-fn menu_label(item: MenuItem, cx: &App) -> &'static str {
-    let t = t(cx);
-    match item {
-        MenuItem::Commit => t.git_commit,
-        MenuItem::Push => t.git_push,
-        MenuItem::CreatePr => t.git_create_pr,
-    }
-}
-
-fn reason_text(reason: Reason, cx: &App) -> &'static str {
-    let t = t(cx);
-    match reason {
-        Reason::Busy => t.git_busy,
-        Reason::NoStatus => t.git_no_status,
-        Reason::Detached => t.git_detached,
-        Reason::UpToDate => t.git_up_to_date,
-        Reason::NothingToPush => t.git_nothing_to_push,
-        Reason::Diverged => t.git_diverged,
-        Reason::Behind => t.git_behind,
-        Reason::NoRemote => t.git_no_remote,
-    }
-}
-
-/// Asks for the commit message of `action`. A blank one lets the server
-/// write it. On the default branch it says where the push goes, and the
-/// commit can move to a new branch instead.
-fn commit_dialog(
-    workspace: WeakEntity<Workspace>,
-    action: StackedAction,
-    label: &'static str,
-    default_branch: Option<String>,
-    can_branch: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let placeholder = t(cx).commit_message_placeholder;
-    let field = cx.new(|cx| {
-        TextareaState::new(window, cx)
-            .auto_grow(3, 10)
-            .placeholder(placeholder)
-    });
-    let focus = std::cell::Cell::new(true);
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if focus.replace(false) {
-            field.focus_handle(cx).focus(window, cx);
-        }
-        let t = t(cx);
-        let run = |feature_branch: bool| {
-            let (workspace, field) = (workspace.clone(), field.clone());
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let message = field.read(cx).value();
-                // The workspace outlives its dialogs.
-                let _ = workspace.update(cx, |this, cx| {
-                    this.run_git_action(action, &message, feature_branch, cx)
-                });
-                window.close_dialog(cx);
-            }
-        };
-        let note = default_branch
-            .as_deref()
-            .map(|branch| (t.pushes_to_default_branch)(branch));
-        tern_ui::surfaces::dialog(dialog, cx)
-            .title(t.commit_changes)
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(t.commit_changes_body),
-                    )
-                    .children(
-                        note.map(|note| div().text_sm().text_color(cx.theme().warning).child(note)),
-                    )
-                    .child(Textarea::new(&field)),
-            )
-            .footer(
-                DialogFooter::new()
-                    .child(tern_ui::surfaces::dialog_cancel(t.cancel))
-                    .when(can_branch, |footer| {
-                        footer.child(
-                            Button::new("commit-on-new-branch")
-                                .label(t.commit_on_new_branch)
-                                .on_click(run(true)),
-                        )
-                    })
-                    .child(
-                        Button::new("commit")
-                            .primary()
-                            .label(label)
-                            .on_click(run(false)),
-                    ),
-            )
-    });
-}
-
-/// Asks before pushing, or opening a pull request from, the default branch.
-fn push_to_default_dialog(
-    workspace: WeakEntity<Workspace>,
-    action: StackedAction,
-    label: &'static str,
-    branch: String,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    window.open_alert_dialog(cx, move |alert, _, cx| {
-        let (workspace, t) = (workspace.clone(), t(cx));
-        tern_ui::surfaces::alert(alert, cx)
-            .title((t.push_to_default_title)(&branch))
-            .description((t.push_to_default_body)(&branch))
-            .ok_text(label)
-            .cancel_text(t.cancel)
-            .show_cancel(true)
-            .on_ok(move |_, _, cx| {
-                let _ = workspace.update(cx, |this, cx| this.run_git_action(action, "", false, cx));
-                true
-            })
-    });
 }

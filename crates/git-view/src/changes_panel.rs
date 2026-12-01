@@ -18,7 +18,6 @@ use tern_git::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
 use tern_git::stash::Action;
 use tern_protocol::diff::TurnDiff;
 use tern_protocol::ids::ThreadId;
-
 use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
@@ -82,6 +81,12 @@ pub struct ChangesPanel {
     scroll: UniformListScrollHandle,
     files_scroll: UniformListScrollHandle,
     _indexing: Option<Task<()>>,
+}
+
+impl Default for ChangesPanel {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ChangesPanel {

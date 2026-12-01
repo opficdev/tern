@@ -7,12 +7,12 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use tern_core::panel::{PanelTab, ToolTab};
 use tern_core::sidebar::status::Ago;
 use tern_git::cli as git_cli;
 use tern_git::stash::{self, Action, Blocked, Done, Failure, Op, Stash};
+use tern_git_view::stash as git_stash;
 
 use super::*;
 
@@ -219,9 +219,9 @@ impl Workspace {
         let Some(panel) = self.changes.as_ref().map(|(panel, _)| panel.clone()) else {
             return;
         };
-        let label = (t(cx).stash_scope)(&stash_title(picked, cx));
+        let label = (t(cx).stash_scope)(&git_stash::title(picked, cx));
         let oid = picked.oid.clone();
-        let actions: crate::changes_panel::StashActions = {
+        let actions: tern_git_view::changes_panel::StashActions = {
             let (workspace, picked) = (cx.weak_entity(), picked.clone());
             std::rc::Rc::new(move |action, window, cx| {
                 let _ = workspace.update(cx, |this, cx| {
@@ -249,87 +249,24 @@ impl Workspace {
         if self.stash_push_blocked(cx).is_some() {
             return;
         }
-        let placeholder = t(cx).stash_message_placeholder;
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let untracked = std::rc::Rc::new(std::cell::Cell::new(true));
-        let focus = std::cell::Cell::new(true);
         let workspace = cx.weak_entity();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if focus.replace(false) {
-                field.focus_handle(cx).focus(window, cx);
-            }
-            let t = t(cx);
-            let stash = {
-                let (workspace, field, untracked) =
-                    (workspace.clone(), field.clone(), untracked.clone());
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    let op = Op::Push {
-                        message: field.read(cx).value().to_string(),
-                        include_untracked: untracked.get(),
-                    };
-                    // The workspace outlives its dialogs.
-                    let _ = workspace.update(cx, |this, cx| {
-                        this.open_source_control(cx);
-                        this.run_stash(op, cx);
-                    });
-                    window.close_dialog(cx);
-                }
-            };
-            let toggle = untracked.clone();
-            tern_ui::surfaces::dialog(dialog, cx)
-                .title(t.stash_changes_title)
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t.stash_changes_body),
-                        )
-                        .child(Input::new(&field))
-                        .child(
-                            Checkbox::new("stash-untracked")
-                                .label(t.stash_include_untracked)
-                                .checked(untracked.get())
-                                .on_click(move |checked, window, _| {
-                                    toggle.set(*checked);
-                                    window.refresh();
-                                }),
-                        ),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
-                        .child(
-                            Button::new("stash")
-                                .primary()
-                                .label(t.stash_confirm)
-                                .on_click(stash),
-                        ),
-                )
+        let stash: git_stash::Run = std::rc::Rc::new(move |op, cx| {
+            // The workspace outlives its dialogs.
+            let _ = workspace.update(cx, |this, cx| {
+                this.open_source_control(cx);
+                this.run_stash(op, cx);
+            });
         });
+        git_stash::ask(stash, window, cx);
     }
 
     /// Asks before dropping `picked`, which cannot be undone.
     fn confirm_drop_stash(&mut self, picked: &Stash, window: &mut Window, cx: &mut Context<Self>) {
-        let (oid, title) = (picked.oid.clone(), stash_title(picked, cx));
         let workspace = cx.weak_entity();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (oid, workspace, t) = (oid.clone(), workspace.clone(), t(cx));
-            tern_ui::surfaces::alert(alert, cx)
-                .title(t.drop_stash_title)
-                .description((t.drop_stash_body)(&title))
-                .ok_text(t.stash_drop)
-                .cancel_text(t.cancel)
-                .ok_variant(ButtonVariant::Danger)
-                .show_cancel(true)
-                .on_ok(move |_, _, cx| {
-                    let op = Op::Entry(Action::Drop, oid.clone());
-                    let _ = workspace.update(cx, |this, cx| this.run_stash(op, cx));
-                    true
-                })
+        let drop: git_stash::Run = std::rc::Rc::new(move |op, cx| {
+            let _ = workspace.update(cx, |this, cx| this.run_stash(op, cx));
         });
+        git_stash::confirm_drop(picked, drop, window, cx);
     }
 
     /// What the Source Control tab shows: its stashes, with the controls
@@ -348,7 +285,11 @@ impl Workspace {
         let count = list.map(Vec::len);
         let push_tooltip = match push_blocked {
             Some(reason) if reason != Blocked::Busy => {
-                format!("{}: {}", t.stash_changes, blocked_text(reason, cx))
+                format!(
+                    "{}: {}",
+                    t.stash_changes,
+                    git_stash::blocked_text(reason, cx)
+                )
             }
             _ => t.stash_changes.to_owned(),
         };
@@ -433,36 +374,8 @@ impl Workspace {
         if self.stashes.folder.as_ref() != Some(folder) {
             return None;
         }
-        let t = t(cx);
         let theme = cx.theme();
-        let (text, color) = match result {
-            Ok(done) => (
-                match done {
-                    Done::Stashed => t.stashed.to_owned(),
-                    Done::NothingToStash => t.nothing_to_stash.to_owned(),
-                    Done::Applied => t.stash_applied.to_owned(),
-                    Done::Popped => t.stash_popped.to_owned(),
-                    Done::Dropped => t.stash_dropped.to_owned(),
-                },
-                theme.muted_foreground,
-            ),
-            Err(failure) => (
-                match failure {
-                    Failure::Conflicts => {
-                        let kept = matches!(op, Op::Entry(Action::Pop, _));
-                        (t.stash_conflicts)(kept)
-                    }
-                    Failure::WouldOverwrite(files) => (t.stash_would_overwrite)(&files.join(", ")),
-                    Failure::Gone => t.stash_gone.to_owned(),
-                    Failure::Other(said) => (t.stash_failed)(said),
-                },
-                if *failure == Failure::Conflicts {
-                    theme.warning
-                } else {
-                    theme.danger
-                },
-            ),
-        };
+        let (text, color) = git_stash::report(op, result, cx);
         Some(
             div()
                 .flex_none()
@@ -525,7 +438,7 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, hover) = (theme.muted_foreground, look::hover_fill(cx));
         let group = SharedString::from(format!("stash-row-{index}"));
-        let title = stash_title(entry, cx);
+        let title = git_stash::title(entry, cx);
         let mut meta = vec![entry.name()];
         meta.extend(entry.branch.clone());
         meta.extend(entry.created.map(|at| (t.ago)(Ago::between(at, now))));
@@ -631,26 +544,5 @@ impl Workspace {
             Action::Drop => self.confirm_drop_stash(picked, window, cx),
             _ => self.run_stash(Op::Entry(action, picked.oid.clone()), cx),
         }
-    }
-}
-
-/// What a stash's row and the Changes tab call it.
-fn stash_title(entry: &Stash, cx: &App) -> String {
-    if entry.untitled {
-        (t(cx).stash_untitled)(&entry.message)
-    } else {
-        entry.message.clone()
-    }
-}
-
-/// Why a stash command cannot run, as a tooltip says it.
-pub(super) fn blocked_text(reason: Blocked, cx: &App) -> &'static str {
-    let t = t(cx);
-    match reason {
-        Blocked::Remote => t.stash_remote,
-        Blocked::NoGit => t.git_cli_none,
-        Blocked::NotRepo => t.stash_not_repo,
-        Blocked::Busy => t.stash_busy,
-        Blocked::NoChanges => t.nothing_to_stash,
     }
 }

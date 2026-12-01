@@ -19,8 +19,9 @@ use tern_protocol::pull_request::{
     ThreadPullRequestLink,
 };
 
-use crate::changes_panel;
 use tern_ui::l10n::{Strings, t};
+
+use crate::changes_panel;
 use tern_ui::look::{self, Spinner};
 
 /// What the panel asks of the workspace.
@@ -61,6 +62,12 @@ impl Shown {
 pub struct PullRequestPanel {
     shown: Option<Shown>,
     checks: Checks,
+}
+
+impl Default for PullRequestPanel {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PullRequestPanel {

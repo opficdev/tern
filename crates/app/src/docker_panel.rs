@@ -22,7 +22,9 @@ use tern_docker::{
 };
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};
-use crate::{prefs, pull_request_panel};
+use tern_git_view::pull_request_panel;
+
+use crate::prefs;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Spinner};
 

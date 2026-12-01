@@ -1,4 +1,3 @@
-mod changes_panel;
 mod claude_accounts;
 mod docker;
 mod docker_panel;
@@ -10,7 +9,6 @@ mod notifications;
 mod perf;
 mod prefs;
 mod provider_settings;
-mod pull_request_panel;
 mod saved;
 mod scheduled_tasks;
 mod search_panel;
@@ -25,6 +23,7 @@ mod workspace;
 use gpui_kit::*;
 use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
+use tern_git_view::CopyPullRequestNumber;
 use tern_ui::l10n;
 use tern_ui::text;
 
@@ -89,8 +88,6 @@ gpui_kit::actions!(
         PreviousTerminal,
         /// Asks for a message, then stashes the thread's working changes.
         StashChanges,
-        /// Copies the number of the thread's pull request.
-        CopyPullRequestNumber,
         /// Checks a pull request out and opens a new thread on it.
         OpenPullRequestInNewThread,
         /// Pins the thread on screen, or unpins it.
