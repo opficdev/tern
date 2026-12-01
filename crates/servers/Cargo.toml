@@ -12,6 +12,10 @@ layer = "feature"
 feature = "servers"
 part = "logic"
 
+[features]
+# A server found on this Mac.
+testing = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

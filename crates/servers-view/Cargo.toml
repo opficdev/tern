@@ -22,5 +22,9 @@ tern-text.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+# The example shows the connect form beside a fake server on this Mac.
+tern-servers = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

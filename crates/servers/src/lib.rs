@@ -10,3 +10,5 @@ pub mod pairing;
 pub mod project;
 pub mod saved;
 pub mod servers;
+#[cfg(feature = "testing")]
+pub mod testing;
