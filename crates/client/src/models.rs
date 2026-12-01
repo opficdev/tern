@@ -12,8 +12,14 @@ use crate::provider_status;
 pub struct ModelChoice {
     pub instance_id: String,
     pub provider: String,
+    /// The kind of its provider, such as `claudeAgent`.
+    pub driver: Option<String>,
     pub slug: String,
     pub name: String,
+    /// The name for tight places, such as the composer's model control.
+    pub short_name: String,
+    /// An older model, listed under Show More.
+    pub is_legacy: bool,
     /// The runtime modes its provider supports. `None` means all.
     pub runtime_modes: Option<Vec<String>>,
     /// Whether its provider has a plan mode.
@@ -36,9 +42,12 @@ impl ModelChoice {
     }
 }
 
-/// The models of every provider that can run now, in the server's order, each
-/// provider's default first.
+/// The models of every provider that can run now, in the server's order
+/// with the user's own order over it, without the models the user hid.
+///
+/// Ported from `getAppModelOptions` in `upstream/apps/web/src/modelSelection.ts`.
 pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
+    let preferences = config.settings.provider_model_preferences.as_ref();
     config
         .providers
         .iter()
@@ -48,9 +57,25 @@ pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
                 .display_name
                 .clone()
                 .unwrap_or_else(|| provider.instance_id.clone());
-            let mut models: Vec<_> = provider.models.iter().collect();
-            // A stable sort keeps the server's order among the rest.
-            models.sort_by_key(|model| model.is_default != Some(true));
+            let arranged = preferences.and_then(|all| all.get(&provider.instance_id));
+            let mut models: Vec<_> = provider
+                .models
+                .iter()
+                .filter(|model| {
+                    arranged.is_none_or(|arranged| !arranged.hidden_models.contains(&model.slug))
+                })
+                .collect();
+            if let Some(arranged) = arranged {
+                // A stable sort keeps the server's order among the models the
+                // user did not place.
+                models.sort_by_key(|model| {
+                    arranged
+                        .model_order
+                        .iter()
+                        .position(|slug| slug == &model.slug)
+                        .unwrap_or(usize::MAX)
+                });
+            }
             let runtime_modes = provider
                 .supported_runtime_modes
                 .clone()
@@ -59,8 +84,15 @@ pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
             models.into_iter().map(move |model| ModelChoice {
                 instance_id: provider.instance_id.clone(),
                 provider: name.clone(),
+                driver: provider.driver.clone(),
                 slug: model.slug.clone(),
                 name: model.name.clone(),
+                short_name: short_name(
+                    &model.name,
+                    model.short_name.as_deref(),
+                    provider.driver.as_deref(),
+                ),
+                is_legacy: model.is_legacy == Some(true),
                 runtime_modes: runtime_modes.clone(),
                 plan_mode,
                 options: model
@@ -78,6 +110,148 @@ pub fn choices(config: &ServerConfig) -> Vec<ModelChoice> {
             })
         })
         .collect()
+}
+
+/// The family prefixes a provider's own models carry, which its mark
+/// already says.
+fn native_families(driver: Option<&str>) -> &'static [&'static str] {
+    match driver {
+        Some("codex") => &["GPT-", "GPT "],
+        Some("claudeAgent") => &["Claude "],
+        Some("cursor" | "grok") => &["Grok "],
+        Some("muse") => &["Muse "],
+        Some("antigravity") => &["Gemini "],
+        _ => &[],
+    }
+}
+
+const FAMILY_PREFIXES: [&str; 6] = ["Claude ", "GPT-", "GPT ", "Gemini ", "Muse ", "Grok "];
+
+/// Words that name a variant within a family rather than a model.
+const VARIANT_WORDS: &[&str] = &[
+    "pro",
+    "flash",
+    "mini",
+    "max",
+    "lite",
+    "nano",
+    "ultra",
+    "plus",
+    "fast",
+    "turbo",
+    "preview",
+    "latest",
+    "thinking",
+    "reasoning",
+    "build",
+    "code",
+    "image",
+    "vision",
+    "audio",
+    "live",
+    "custom",
+    "tools",
+    "exp",
+    "experimental",
+    "chat",
+    "tts",
+    "stt",
+    "non",
+    "transcribe",
+];
+
+/// A model's name without its family, such as `Opus 5.5` for
+/// `Claude Opus 5.5` on Claude, when what is left still names a model.
+///
+/// Ported from `modelShortName` in
+/// `upstream/packages/provider-core/src/modelShortName.ts`.
+pub fn short_name(name: &str, short: Option<&str>, driver: Option<&str>) -> String {
+    if let Some(short) = short.filter(|short| !short.trim().is_empty()) {
+        return short.to_owned();
+    }
+    let unprefixed = strip_vendor(name);
+    let families = native_families(driver);
+    without_family(unprefixed, families).unwrap_or_else(|| {
+        if names_model(unprefixed) {
+            unprefixed.to_owned()
+        } else {
+            name.to_owned()
+        }
+    })
+}
+
+/// `name` without a vendor's `Vendor: ` prefix.
+fn strip_vendor(name: &str) -> &str {
+    let Some((vendor, rest)) = name.split_once(": ") else {
+        return name;
+    };
+    let mut chars = vendor.chars();
+    let vendor_like = chars.next().is_some_and(|first| first.is_ascii_uppercase())
+        && vendor.len() <= 25
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '&' | '-' | ' '));
+    if vendor_like && rest.starts_with(|c: char| !c.is_whitespace()) {
+        rest
+    } else {
+        name
+    }
+}
+
+fn without_family(name: &str, families: &[&str]) -> Option<String> {
+    let prefix = FAMILY_PREFIXES
+        .iter()
+        .find(|prefix| name.starts_with(**prefix))?;
+    let rest = name[prefix.len()..].trim();
+    let keep = if families.contains(prefix) {
+        !non_version_words(rest).is_empty()
+    } else {
+        names_model(rest)
+    };
+    if !keep {
+        return None;
+    }
+    Some(if rest.contains(char::is_whitespace) {
+        rest.to_owned()
+    } else {
+        rest.replace('-', " ")
+    })
+}
+
+fn is_version(word: &str) -> bool {
+    let word = word.strip_prefix(['v', 'V']).unwrap_or(word);
+    let word = word
+        .strip_suffix(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(word);
+    !word.is_empty()
+        && word
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn non_version_words(text: &str) -> Vec<String> {
+    // Words in parentheses describe a variant.
+    let mut kept = String::new();
+    let mut inside = false;
+    for c in text.chars() {
+        match c {
+            '(' => inside = true,
+            ')' if inside => {
+                inside = false;
+                kept.push(' ');
+            }
+            _ if !inside => kept.push(c),
+            _ => {}
+        }
+    }
+    kept.split(|c: char| c.is_whitespace() || c == '-')
+        .filter(|word| !word.is_empty() && !is_version(word))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn names_model(text: &str) -> bool {
+    non_version_words(text)
+        .iter()
+        .any(|word| !VARIANT_WORDS.contains(&word.to_lowercase().as_str()))
 }
 
 /// The value of one option.
@@ -126,8 +300,11 @@ fn set_options(selection: &ModelSelection) -> Vec<(String, Value)> {
 }
 
 /// The value `option` has in `selection`: what the selection sets, else the
-/// provider's default, which is the choice marked default, the first choice,
-/// or off.
+/// provider's default, which is the value the provider says it uses, the
+/// choice marked default, the first choice, or off.
+///
+/// Ported from `getProviderOptionCurrentValue` in
+/// `upstream/packages/shared/src/model.ts`.
 pub fn option_value(selection: &ModelSelection, option: &OptionDescriptor) -> OptionValue {
     let set = set_options(selection)
         .into_iter()
@@ -140,15 +317,25 @@ pub fn option_value(selection: &ModelSelection, option: &OptionDescriptor) -> Op
             OptionValue::Choice(choice)
         }
         (OptionKind::Select { options, .. }, _) => OptionValue::Choice(
-            options
-                .iter()
-                .find(|choice| choice.is_default == Some(true))
-                .or(options.first())
-                .map(|choice| choice.id.clone())
+            option
+                .current_value
+                .as_ref()
+                .and_then(Value::as_str)
+                .filter(|current| options.iter().any(|choice| choice.id == *current))
+                .map(str::to_owned)
+                .or_else(|| {
+                    options
+                        .iter()
+                        .find(|choice| choice.is_default == Some(true))
+                        .or(options.first())
+                        .map(|choice| choice.id.clone())
+                })
                 .unwrap_or_default(),
         ),
         (_, Some(OptionValue::Flag(flag))) => OptionValue::Flag(flag),
-        _ => OptionValue::Flag(false),
+        _ => {
+            OptionValue::Flag(option.current_value.as_ref().and_then(Value::as_bool) == Some(true))
+        }
     }
 }
 
@@ -210,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn offers_only_providers_that_can_run_with_their_default_first() {
+    fn offers_only_providers_that_can_run_in_the_servers_order() {
         let offered: Vec<(String, String)> = choices(&config())
             .into_iter()
             .map(|choice| (choice.provider, choice.slug))
@@ -218,8 +405,8 @@ mod tests {
         assert_eq!(
             offered,
             [
-                ("Codex".into(), "big".into()),
                 ("Codex".into(), "mini".into()),
+                ("Codex".into(), "big".into()),
                 ("Codex".into(), "old".into()),
                 // Without a display name, a provider goes by its instance id.
                 ("devReplay".into(), "showcase".into()),
@@ -227,6 +414,47 @@ mod tests {
                 // nothing.
             ],
         );
+    }
+
+    #[test]
+    fn the_users_order_goes_first_and_hidden_models_go() {
+        let mut config = config();
+        config.settings.provider_model_preferences = serde_json::from_value(json!({
+            "codex": { "hiddenModels": ["mini"], "modelOrder": ["old"] },
+        }))
+        .unwrap();
+        let offered: Vec<String> = choices(&config)
+            .into_iter()
+            .filter(|choice| choice.instance_id == "codex")
+            .map(|choice| choice.slug)
+            .collect();
+        assert_eq!(offered, ["old", "big"]);
+    }
+
+    #[test]
+    fn a_short_name_drops_the_family_its_provider_already_shows() {
+        assert_eq!(
+            short_name("Claude Opus 5.5", None, Some("claudeAgent")),
+            "Opus 5.5"
+        );
+        assert_eq!(short_name("GPT-6.1 Sol", None, Some("codex")), "6.1 Sol");
+        // Without a word besides the version, the family stays.
+        assert_eq!(short_name("GPT-5.5", None, Some("codex")), "GPT-5.5");
+        // Off its own provider, a family stays unless the rest names a model.
+        assert_eq!(
+            short_name("Claude Opus 5.5", None, Some("cursor")),
+            "Opus 5.5"
+        );
+        assert_eq!(
+            short_name("Gemini 3 Pro", None, Some("cursor")),
+            "Gemini 3 Pro"
+        );
+        assert_eq!(
+            short_name("Anthropic: Claude Haiku 5", None, None),
+            "Haiku 5"
+        );
+        // The server's own short name wins.
+        assert_eq!(short_name("Claude Opus 5.5", Some("Opus"), None), "Opus");
     }
 
     fn effort() -> OptionDescriptor {
@@ -257,6 +485,16 @@ mod tests {
             OptionValue::Choice("medium".into())
         );
         assert_eq!(option_value(&bare, &fast()), OptionValue::Flag(false));
+        // The value the provider says it uses comes before the marked default.
+        let mut told = effort();
+        told.current_value = Some(json!("low"));
+        assert_eq!(
+            option_value(&bare, &told),
+            OptionValue::Choice("low".into())
+        );
+        let mut on = fast();
+        on.current_value = Some(json!(true));
+        assert_eq!(option_value(&bare, &on), OptionValue::Flag(true));
         // A choice the model does not offer falls back too.
         let stale = selection(json!([{ "id": "effort", "value": "max" }]));
         assert_eq!(
@@ -300,7 +538,7 @@ mod tests {
         let choice = &choices(&config())[0];
         assert!(choice.is(&choice.selection()));
         assert!(!choice.is(&ModelSelection(
-            json!({ "instanceId": "codex", "model": "mini" })
+            json!({ "instanceId": "codex", "model": "big" })
         )));
     }
 }

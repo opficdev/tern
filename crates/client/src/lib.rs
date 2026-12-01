@@ -30,6 +30,7 @@ pub mod mcp;
 pub mod menus;
 pub mod message_rail;
 pub mod mini_player;
+pub mod model_picker;
 pub mod models;
 pub mod modes;
 pub mod new_thread;
