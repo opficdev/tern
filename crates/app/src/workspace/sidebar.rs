@@ -103,9 +103,11 @@ const BADGE_COLORS: [(u32, u32); badge::COLORS] = [
     (0xe11d48, 0xfb7185),
 ];
 
-/// A line of a card, and the space around its lines.
+/// A line of a card, the room between lines, and the space around them, as
+/// upstream's thread rows: 8px above and below, lines 2px apart.
 const LINE_HEIGHT: f32 = 20.;
-const CARD_PADDING: f32 = 6.;
+const LINE_GAP: f32 = 2.;
+const CARD_PADDING: f32 = 8.;
 
 /// A project's badge: its monogram on its color.
 pub(super) fn project_badge(name: &str, cx: &App) -> Div {
@@ -159,7 +161,8 @@ fn card_lines(settings: &SidebarSettings, thread: &ThreadShell, grouped: bool) -
 }
 
 fn card_height(lines: usize) -> Pixels {
-    px(CARD_PADDING * 2. + LINE_HEIGHT * lines as f32)
+    let gaps = lines.saturating_sub(1) as f32;
+    px(CARD_PADDING * 2. + LINE_HEIGHT * lines as f32 + LINE_GAP * gaps)
 }
 
 impl Workspace {
@@ -420,7 +423,6 @@ impl Workspace {
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
-                                .small()
                                 .appearance(false)
                                 .prefix(
                                     Icon::new(IconName::Search)
@@ -434,7 +436,8 @@ impl Workspace {
                     .child(
                         Button::new("sidebar-add-project")
                             .ghost()
-                            .xsmall()
+                            .small()
+                            .size(px(28.))
                             .icon(Icon::empty().path("icons/folder-plus.svg"))
                             .tooltip(t.add_project)
                             .disabled(self.backend().is_none())
@@ -445,7 +448,8 @@ impl Workspace {
                     .child(
                         Button::new("sidebar-new-thread")
                             .ghost()
-                            .xsmall()
+                            .small()
+                            .size(px(28.))
                             .icon(Icon::empty().path("icons/square-pen.svg"))
                             .tooltip(t.new_thread)
                             .disabled(self.backend().is_none())
@@ -470,7 +474,7 @@ impl Workspace {
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(header)
-            .child(div().flex_1().min_h_0().px_1().child(list))
+            .child(div().flex_1().min_h_0().px_2().child(list))
             .child(self.render_sidebar_footer(cx))
             .child(
                 right_panel::resize_edge("sidebar-edge", dragging, cx)
@@ -497,7 +501,7 @@ impl Workspace {
         let settled_open = self.shelves.settled;
         let has_pull_request = self.thread_pull_request().is_some();
         let icon = |id: &'static str, icon: Icon, tooltip: &'static str| {
-            look::icon_button(id, icon, tooltip)
+            look::icon_button(id, icon, tooltip).size(px(32.))
         };
         let notes = v_flex()
             .w_full()
@@ -600,21 +604,23 @@ impl Workspace {
                         })),
                 )
             });
-        let settled_row = (settled > 0).then(|| {
+        // Upstream's "Settled" row: always there, with how many.
+        let settled_row = connected.then(|| {
             h_flex()
                 .id("settled-row")
-                .mx_1()
+                .mx(px(10.))
                 .px_2()
-                .h(px(28.))
+                .h_8()
                 .gap_2()
-                .rounded(theme.radius)
+                .rounded(px(look::RADIUS_MD))
                 .cursor_pointer()
-                .text_sm()
+                .text_xs()
+                .font_medium()
                 .text_color(theme.muted_foreground)
                 .hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
                 .child(div().child(t.settled))
-                .child(div().text_xs().child(settled.to_string()))
                 .child(div().flex_1())
+                .child(div().child(settled.to_string()))
                 .child(
                     Icon::new(if settled_open {
                         IconName::ChevronDown
@@ -634,9 +640,10 @@ impl Workspace {
         } else {
             t.archived_threads
         };
+        // Upstream's footer: 32px buttons, 4px apart.
         let icons = h_flex()
-            .px_1()
-            .gap_0p5()
+            .px_2()
+            .gap_1()
             .child(
                 icon(
                     "sidebar-settings",
@@ -890,7 +897,7 @@ impl Workspace {
             .mt_1()
             .px_2()
             .gap_2()
-            .rounded(theme.radius)
+            .rounded(px(look::RADIUS_MD))
             .cursor_pointer()
             .text_sm()
             .hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
@@ -1137,12 +1144,22 @@ impl Workspace {
             .w_full()
             .h(card_height(lines))
             .justify_center()
-            .px_2()
-            .rounded(theme.radius)
+            .gap(px(LINE_GAP))
+            // Upstream's row: its content 10px in, 6px corners, and the
+            // selected row ringed in light (`light:ring-sidebar-border/70`).
+            // The border always keeps its room, so selecting does not move
+            // the text.
+            .px(px(9.))
+            .rounded(px(look::RADIUS_MD))
+            .border_1()
+            .border_color(transparent_black())
             .cursor_pointer()
             .when(selected, |this| {
                 this.bg(theme.sidebar_accent)
                     .text_color(theme.sidebar_accent_foreground)
+                    .when(!theme.is_dark(), |this| {
+                        this.border_color(theme.sidebar_border.opacity(0.7))
+                    })
             })
             .when(!selected, |this| {
                 this.hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
