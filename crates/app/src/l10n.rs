@@ -2795,7 +2795,9 @@ pub static KO: Strings = Strings {
     choose_ellipsis: "선택…",
     reset_to_automatic: "자동으로 되돌리기",
     xcode_checking: "Xcode를 찾는 중…",
-    xcode_found: |version, app, frames| format!("{app}의 Xcode {version}. 에뮬레이터 프레임 {frames}개."),
+    xcode_found: |version, app, frames| {
+        format!("{app}의 Xcode {version}. 에뮬레이터 프레임 {frames}개.")
+    },
     xcode_no_frames: |app| {
         format!(
             "{app}에 설치된 에뮬레이터 프레임이 없어요. Xcode를 한 번 열어 시뮬레이터 구성 요소를 설치하세요."
