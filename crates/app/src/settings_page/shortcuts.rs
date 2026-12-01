@@ -10,7 +10,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::keymap::{self, Binding, Keys};
+use tern_core::keymap::{self, Binding, Keys};
 
 use super::{ROW_HEIGHT, SHORT_ROW_HEIGHT, SettingsPage};
 use crate::keymap::{Group, SHORTCUTS, commands};

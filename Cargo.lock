@@ -7101,7 +7101,7 @@ dependencies = [
  "security-framework",
  "serde_json",
  "tern-backend",
- "tern-client",
+ "tern-core",
  "tern-devices",
  "tern-docker",
  "tern-git",
@@ -7124,7 +7124,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-video-toolbox",
  "serde_json",
- "tern-client",
+ "tern-core",
  "tern-devices",
  "tern-protocol",
  "tern-terminal",
@@ -7134,7 +7134,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tern-client"
+name = "tern-core"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
@@ -7183,7 +7183,7 @@ version = "0.0.0"
 dependencies = [
  "jiff",
  "serde_json",
- "tern-client",
+ "tern-core",
  "tern-protocol",
  "uuid",
 ]
@@ -7243,7 +7243,7 @@ dependencies = [
  "gpui-kit",
  "objc2-core-foundation",
  "serde_json",
- "tern-client",
+ "tern-core",
  "tern-docker",
  "tern-git",
  "tern-protocol",

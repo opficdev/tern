@@ -5,7 +5,7 @@
 //! Ported from `McpSignInAction` in
 //! `upstream/apps/web/src/components/chat/McpSignInAction.tsx`.
 
-use tern_client::mcp::{Attempt, Outcome, Phase, SignIn};
+use tern_core::mcp::{Attempt, Outcome, Phase, SignIn};
 use tern_protocol::mcp::{
     McpSignInCompleteInput, McpSignInCompleteResult, McpSignInStartInput, McpSignInStartResult,
 };

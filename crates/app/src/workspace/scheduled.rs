@@ -96,7 +96,7 @@ pub fn default_task_model(project: &ProjectId, cx: &App) -> Option<ModelSelectio
 pub fn latest_run_thread(task: &ScheduledTask, cx: &App) -> Option<ThreadId> {
     let workspace = workspace(cx)?;
     let threads = &workspace.read(cx).shell().threads;
-    tern_client::scheduled_tasks::latest_run_thread(task, threads).cloned()
+    tern_core::scheduled_tasks::latest_run_thread(task, threads).cloned()
 }
 
 /// Sends a change to a scheduled task to the active server. `None` when

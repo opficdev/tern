@@ -34,7 +34,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 jiff.workspace = true
 serde_json.workspace = true
 tern-backend.workspace = true
-tern-client.workspace = true
+tern-core.workspace = true
 tern-devices.workspace = true
 tern-docker.workspace = true
 tern-git.workspace = true

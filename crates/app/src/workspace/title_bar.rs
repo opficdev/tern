@@ -1,6 +1,6 @@
 //! The window's top bar, beside the traffic lights.
 
-use tern_client::panel::{PanelTab, ToolTab};
+use tern_core::panel::{PanelTab, ToolTab};
 use tern_ui::look::TOP_BAR_HEIGHT;
 
 use super::*;

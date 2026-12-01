@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::*;
 use tern_backend::SetupCall;
-use tern_client::provider_settings::{self, Service};
+use tern_core::provider_settings::{self, Service};
 use tern_protocol::provider_setup::{AuthState, InstallState};
 use tern_protocol::server::ServerProvider;
 use tokio::sync::oneshot;

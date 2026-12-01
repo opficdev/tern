@@ -1,7 +1,7 @@
 //! Rewinding the thread to before one of its messages.
 
 use super::*;
-use tern_client::rewind;
+use tern_core::rewind;
 
 impl ThreadView {
     /// Whether the thread's provider can rewind, as the server says.

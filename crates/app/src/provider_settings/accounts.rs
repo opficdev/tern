@@ -12,8 +12,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::claude_accounts::Account;
-use tern_client::usage_limits;
+use tern_core::claude_accounts::Account;
+use tern_core::usage_limits;
 
 use crate::claude_accounts::AccountError;
 use crate::prefs::{self, Prefs};

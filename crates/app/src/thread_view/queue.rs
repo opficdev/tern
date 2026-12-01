@@ -217,7 +217,7 @@ impl ThreadView {
     /// squares that open in the viewer, among the message's images.
     fn render_queued_images(
         &self,
-        message: &tern_client::QueuedMessage<'_>,
+        message: &tern_core::QueuedMessage<'_>,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let refs: Vec<attach::SentImageRef> = message

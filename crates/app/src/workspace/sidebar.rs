@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::component::menu::ContextMenuExt as _;
-use tern_client::sidebar::row_layout::Item;
-use tern_client::sidebar::status::{self, Ago, Elapsed, Status};
-use tern_client::sidebar::{Entry, Group, Heading, SidebarSettings, View, badge, width};
+use tern_core::sidebar::row_layout::Item;
+use tern_core::sidebar::status::{self, Ago, Elapsed, Status};
+use tern_core::sidebar::{Entry, Group, Heading, SidebarSettings, View, badge, width};
 
 use super::*;
 
@@ -271,7 +271,7 @@ impl Workspace {
 
     /// The active server's list as the sidebar shows it now, for the
     /// shortcuts that step through it.
-    pub(super) fn listing(&self, cx: &App) -> tern_client::sidebar::Listing {
+    pub(super) fn listing(&self, cx: &App) -> tern_core::sidebar::Listing {
         let prefs = prefs::get(cx);
         let query = self.search.read(cx).value();
         self.shell().sidebar(&View {

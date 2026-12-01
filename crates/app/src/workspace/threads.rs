@@ -143,7 +143,7 @@ impl Workspace {
         if let Some(open) = self.selected.clone().filter(|open| threads.contains(open)) {
             let prefs = prefs::get(cx);
             let query = self.search.read(cx).value();
-            let view = tern_client::sidebar::View {
+            let view = tern_core::sidebar::View {
                 settings: &prefs.sidebar,
                 query: &query,
                 shelves: self.shelves_shown(&query),

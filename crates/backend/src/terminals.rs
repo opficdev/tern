@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use tern_client::{Connection, RpcError, Subscription};
+use tern_core::{Connection, RpcError, Subscription};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
     AttachEvent, AttachInput, CloseInput, MAX_HISTORY_BYTES, ResizeInput, TERMINAL_ATTACH,

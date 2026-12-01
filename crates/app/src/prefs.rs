@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
-use tern_client::dispatch::FollowUp;
-use tern_client::file_links::OpenWith;
-use tern_client::keymap::Overrides;
-use tern_client::panel::{ToolLayout, ToolTab};
-use tern_client::sidebar::{SidebarSettings, width};
-use tern_client::usage_limits::ProviderChoices;
+use tern_core::dispatch::FollowUp;
+use tern_core::file_links::OpenWith;
+use tern_core::keymap::Overrides;
+use tern_core::panel::{ToolLayout, ToolTab};
+use tern_core::sidebar::{SidebarSettings, width};
+use tern_core::usage_limits::ProviderChoices;
 use tern_text::Locale;
 use tern_ui::text;
 

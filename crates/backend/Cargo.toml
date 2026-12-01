@@ -13,7 +13,7 @@ layer = "core"
 [dependencies]
 jiff.workspace = true
 serde_json.workspace = true
-tern-client.workspace = true
+tern-core.workspace = true
 tern-devices.workspace = true
 tern-protocol.workspace = true
 tern-terminal.workspace = true

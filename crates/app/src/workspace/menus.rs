@@ -2,8 +2,8 @@
 //! thread row copies and reveals, the menu of several picked threads, and
 //! the menu of a project's header.
 
-use tern_client::menus::{self, LinkItem, ReadMark};
-use tern_client::sidebar::settings::Grouping;
+use tern_core::menus::{self, LinkItem, ReadMark};
+use tern_core::sidebar::settings::Grouping;
 
 use super::*;
 
@@ -312,7 +312,7 @@ pub(super) fn project_menu(
             let sidebar = prefs::get(cx).sidebar;
             let set = sidebar
                 .grouping_overrides
-                .get(&tern_client::sidebar::groups::folder_key(&folder))
+                .get(&tern_core::sidebar::groups::folder_key(&folder))
                 .copied();
             let choice = |label: String, mode: Option<Grouping>| {
                 let folder = folder.clone();

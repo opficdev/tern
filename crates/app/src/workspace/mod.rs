@@ -12,25 +12,25 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::composer_attachments::Outgoing;
-use tern_client::file_links::{self, OpenWith};
-use tern_client::menus::LinkItem;
-use tern_client::models::{self, ModelChoice, OptionValue};
-use tern_client::modes;
-use tern_client::notifications::Notifier;
-use tern_client::relocate::{self, Move};
-use tern_client::selection::Selection;
-use tern_client::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
-use tern_client::shell::Shelves;
-use tern_client::title::{self, Outcome};
-use tern_client::undo::{self, Undos};
-use tern_client::usage_limits;
-use tern_client::visits::{Visit, VisitTracker};
-use tern_client::{
+use tern_core::composer_attachments::Outgoing;
+use tern_core::file_links::{self, OpenWith};
+use tern_core::menus::LinkItem;
+use tern_core::models::{self, ModelChoice, OptionValue};
+use tern_core::modes;
+use tern_core::notifications::Notifier;
+use tern_core::relocate::{self, Move};
+use tern_core::selection::Selection;
+use tern_core::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
+use tern_core::shell::Shelves;
+use tern_core::title::{self, Outcome};
+use tern_core::undo::{self, Undos};
+use tern_core::usage_limits;
+use tern_core::visits::{Visit, VisitTracker};
+use tern_core::{
     Endpoint, Shell, archive, command, is_settled, local_server, new_thread, pairing, pin_order,
     project,
 };
-use tern_client::{folders, search, snooze};
+use tern_core::{folders, search, snooze};
 use tern_git::changes::Scope;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
@@ -130,7 +130,7 @@ struct Server {
     /// Decides when the server's threads notify.
     notifier: Notifier,
     /// The server's Claude runs a usage limit stopped.
-    limited_runs: tern_client::claude_accounts::LimitedRuns,
+    limited_runs: tern_core::claude_accounts::LimitedRuns,
     /// What the server can run, once it said.
     config: Option<ServerConfig>,
     /// The server's devices and which thread has which open.
@@ -243,7 +243,7 @@ pub struct Workspace {
     /// The sidebar's width while its edge is dragged, until the drag ends.
     dragged_sidebar_width: Option<f32>,
     /// The tabs of the panel beside the conversation.
-    panel_tabs: tern_client::panel::Tabs,
+    panel_tabs: tern_core::panel::Tabs,
     /// The files open in the panel, by the path the server read them at.
     files: std::collections::HashMap<String, FilePanel>,
     /// The terminal drawer's height.
@@ -994,7 +994,7 @@ impl Workspace {
     /// project's folder.
     fn thread_folder(&self) -> Option<String> {
         let thread = self.selected_thread()?;
-        tern_client::menus::thread_folder(thread, &self.shell().projects).map(str::to_owned)
+        tern_core::menus::thread_folder(thread, &self.shell().projects).map(str::to_owned)
     }
 
     /// Opens a link from the conversation: a web page in the browser, a file
@@ -1345,7 +1345,7 @@ pub fn link_menu(href: &str, cx: &App) -> Vec<LinkItem> {
     cx.try_global::<Links>()
         .and_then(|Links(workspace)| workspace.upgrade())
         .map_or_else(
-            || tern_client::menus::link_items(None, None, false),
+            || tern_core::menus::link_items(None, None, false),
             |workspace| workspace.read(cx).link_menu(href),
         )
 }

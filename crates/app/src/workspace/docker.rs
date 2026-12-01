@@ -2,7 +2,7 @@
 //! local `docker` CLI sees, with the thread's folders to put its own compose
 //! project first.
 
-use tern_client::panel::{PanelTab, ToolTab};
+use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
 use crate::docker_panel::DockerPanel;

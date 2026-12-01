@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use tern_client::folders;
+use tern_core::folders;
 use tern_protocol::filesystem::BrowseResult;
 
 use super::*;

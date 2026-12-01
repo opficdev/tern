@@ -7,7 +7,7 @@ A pull request keeps the size of one feature, but its commits are split into log
 A feature usually splits like this:
 
 1. Wire types in `crates/protocol`.
-2. Logic and its tests in `crates/client`, or in the feature's own crate (`docs/crates.md`).
+2. Logic and its tests in `crates/core`, or in the feature's own crate (`docs/crates.md`).
 3. The UI in `crates/app`.
 4. English and Korean text in `crates/ui/src/l10n.rs`, when the UI step does not already carry it.
 

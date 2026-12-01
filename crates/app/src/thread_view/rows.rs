@@ -3,7 +3,7 @@
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 
-use tern_client::tool_output::ToolInput;
+use tern_core::tool_output::ToolInput;
 
 use super::*;
 
@@ -69,7 +69,7 @@ impl ThreadView {
                 &shown,
                 work_log::Row::Turn(_)
                     | work_log::Row::Working { .. }
-                    | work_log::Row::Message(tern_client::Message {
+                    | work_log::Row::Message(tern_core::Message {
                         author: Author::User,
                         ..
                     })
@@ -1517,7 +1517,7 @@ fn render_images(
         .map(images::ViewerItem::file)
         .collect();
     let rem = prefs::get(cx).text_size.pixels();
-    let most = tern_client::image_viewer::Extent::new(30. * rem, 10. * rem);
+    let most = tern_core::image_viewer::Extent::new(30. * rem, 10. * rem);
     h_flex()
         .flex_wrap()
         .items_start()
@@ -1980,7 +1980,7 @@ fn styled_output(output: &CommandText, cx: &App) -> StyledText {
 /// The user's words as typed, with each file mention shown by its file's
 /// name on a chip-like fill, as upstream draws it.
 fn user_text(text: &SharedString, cx: &App) -> AnyElement {
-    let (shown, names) = tern_client::composer_menu::show_mentions(text);
+    let (shown, names) = tern_core::composer_menu::show_mentions(text);
     if names.is_empty() {
         return text.clone().into_any_element();
     }
@@ -2117,7 +2117,7 @@ pub(super) mod debug_mcp {
     use std::sync::LazyLock;
 
     use serde_json::json;
-    use tern_client::timeline::{self, Entry};
+    use tern_core::timeline::{self, Entry};
     use tern_protocol::thread::ProjectedTurnItem;
     use tern_text::Locale;
 

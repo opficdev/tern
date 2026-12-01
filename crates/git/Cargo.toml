@@ -15,7 +15,7 @@ part = "logic"
 [dependencies]
 jiff.workspace = true
 serde_json.workspace = true
-tern-client.workspace = true
+tern-core.workspace = true
 tern-protocol.workspace = true
 uuid.workspace = true
 

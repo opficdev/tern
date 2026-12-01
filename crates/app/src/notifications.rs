@@ -1,12 +1,12 @@
 //! Tells the user through macOS notifications when a thread finishes or
 //! needs them, while tern is not the window they work in.
 //!
-//! [`tern_client::notifications`] decides when. This module shows what it
+//! [`tern_core::notifications`] decides when. This module shows what it
 //! decided, and does nothing off macOS.
 
 use gpui_kit::App;
-use tern_client::notifications::{Alert, AlertKind};
-use tern_client::servers::{ServerKey, ServerThread};
+use tern_core::notifications::{Alert, AlertKind};
+use tern_core::servers::{ServerKey, ServerThread};
 
 use crate::prefs;
 use tern_ui::l10n::{self, Strings};

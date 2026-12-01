@@ -1,12 +1,12 @@
 //! Prints the projects and threads of a running server, then exits.
 //!
 //! ```sh
-//! TERN_SERVER=ws://127.0.0.1:3773 TERN_TOKEN=... cargo run -p tern-client --example shell
+//! TERN_SERVER=ws://127.0.0.1:3773 TERN_TOKEN=... cargo run -p tern-core --example shell
 //! ```
 
 use std::process::ExitCode;
 
-use tern_client::{Connection, Endpoint, Shell};
+use tern_core::{Connection, Endpoint, Shell};
 use tern_protocol::shell::{SUBSCRIBE_SHELL, ShellStreamItem, SubscribeShellInput};
 
 #[tokio::main(flavor = "current_thread")]

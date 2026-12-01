@@ -16,10 +16,10 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::dispatch::FollowUp;
-use tern_client::file_links::OpenWith;
-use tern_client::sidebar::row_layout::{Item as RowItem, Line};
-use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
+use tern_core::dispatch::FollowUp;
+use tern_core::file_links::OpenWith;
+use tern_core::sidebar::row_layout::{Item as RowItem, Line};
+use tern_core::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use tern_docker::{self as docker, Version};
 
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};

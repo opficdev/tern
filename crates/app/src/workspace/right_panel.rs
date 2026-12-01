@@ -1,7 +1,7 @@
 //! The panel beside the conversation: a tab per tool, such as the device,
 //! and per item opened there, such as a file.
 
-use tern_client::panel::{PanelTab, ToolTab};
+use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
 

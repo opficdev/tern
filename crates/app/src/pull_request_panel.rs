@@ -522,7 +522,7 @@ pub mod fake {
     use std::sync::LazyLock;
 
     use serde_json::json;
-    use tern_client::Shell;
+    use tern_core::Shell;
     use tern_protocol::pull_request::{PullRequestChecks, PullRequestRef, ThreadPullRequestLink};
     use tern_protocol::shell::ThreadShell;
 

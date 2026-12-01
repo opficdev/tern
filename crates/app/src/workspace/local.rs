@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tern_client::local_server::{self as decide, Found, Local, Offer, Plan, Situation};
+use tern_core::local_server::{self as decide, Found, Local, Offer, Plan, Situation};
 
 use super::*;
 use crate::local_server::{self as local, Look, PairError, ServerEvent, Supervisor};

@@ -10,8 +10,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InlineToken, InputContent, InputToken, MoveDown, MoveUp,
 };
-use tern_client::composer_menu::{self, CommandAction, CommandItem, Place, Trigger, TriggerKind};
-use tern_client::file_picker::{self, FileMatch};
+use tern_core::composer_menu::{self, CommandAction, CommandItem, Place, Trigger, TriggerKind};
+use tern_core::file_picker::{self, FileMatch};
 use tern_protocol::project::{ProjectEntry, SearchEntriesResult};
 use tern_protocol::server::{ProviderSkill, ProviderSlashCommand};
 
@@ -486,7 +486,7 @@ pub(super) fn with_mention_chips(text: String) -> InputContent {
             let label = composer_menu::file_name(&mention.path).to_owned();
             (mention.range, mention.path, label)
         });
-    let attachments = tern_client::composer_attachments::chip_links(&text)
+    let attachments = tern_core::composer_attachments::chip_links(&text)
         .into_iter()
         .map(|chip| (chip.range, chip.context_id, chip.label));
     let mut tokens: Vec<_> = mentions.chain(attachments).collect();

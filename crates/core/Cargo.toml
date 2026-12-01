@@ -1,6 +1,6 @@
 [package]
-name = "tern-client"
-description = "Connection to a tern or upstream server"
+name = "tern-core"
+description = "Core: the connection to a tern or upstream server, the shell, and the types several features share"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -2,7 +2,7 @@
 //! screen, searched by its server, so a server on another machine searches
 //! its own files.
 
-use tern_client::panel::{PanelTab, ToolTab};
+use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
 use crate::search_panel::{SearchEvent, SearchPanel};
@@ -78,7 +78,7 @@ impl Workspace {
                     .as_ref()
                     .and_then(|(panel, _)| panel.read(cx).folder().map(str::to_owned));
                 if let (Some(backend), Some(folder)) = (self.backend(), folder) {
-                    let absolute = tern_client::project_search::absolute_path(&folder, path);
+                    let absolute = tern_core::project_search::absolute_path(&folder, path);
                     backend.read_file(folder, absolute, Some(*line));
                 }
             }

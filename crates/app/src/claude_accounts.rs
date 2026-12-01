@@ -1,6 +1,6 @@
 //! The Claude accounts tern keeps, and the Claude Code CLI's sign-in on this
 //! Mac, as files and Keychain items. What to do with them is decided in
-//! `tern_client::claude_accounts`; the design is in `docs/accounts.md`.
+//! `tern_core::claude_accounts`; the design is in `docs/accounts.md`.
 //!
 //! The list lives in `claude-accounts.json` in tern's folder. Each account's
 //! part of the CLI's credential lives in tern's Keychain items, service
@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Map, Value};
-use tern_client::claude_accounts::{self as logic, Accounts, CredentialError, Identity, PlanError};
-use tern_client::claude_sign_in;
+use tern_core::claude_accounts::{self as logic, Accounts, CredentialError, Identity, PlanError};
+use tern_core::claude_sign_in;
 
 use crate::saved::{self, TokenStore};
 

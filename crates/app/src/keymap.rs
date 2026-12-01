@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui_kit::*;
-use tern_client::keymap::{self, Command, Overrides};
+use tern_core::keymap::{self, Command, Overrides};
 
 use crate::prefs;
 use crate::*;
@@ -597,7 +597,7 @@ pub fn set(overrides: Overrides, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use tern_client::keymap::{self, Overrides};
+    use tern_core::keymap::{self, Overrides};
     use tern_text::Locale;
 
     // Not a glob: gpui's own `test` would stand in for the standard one.

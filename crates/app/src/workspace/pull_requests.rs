@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use tern_client::panel::{PanelTab, ToolTab};
+use tern_core::panel::{PanelTab, ToolTab};
 use tern_git::branches::{Choice, Workspace as Place};
 use tern_git::pull_request::{self, DisplayState};
 use tern_protocol::pull_request::{

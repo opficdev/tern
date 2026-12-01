@@ -166,17 +166,17 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 
 ### 8. scheduled
 
-- **Scope:** `tern-scheduled` with `crates/client/src/scheduled_tasks.rs` and its tests; `tern-scheduled-view` with `crates/app/src/scheduled_tasks.rs`, `workspace/scheduled.rs`, `ScheduledStrings`, and its calls on Core. The settings page hosts its section.
+- **Scope:** `tern-scheduled` with `crates/core/src/scheduled_tasks.rs` and its tests; `tern-scheduled-view` with `crates/app/src/scheduled_tasks.rs`, `workspace/scheduled.rs`, `ScheduledStrings`, and its calls on Core. The settings page hosts its section.
 - **Done:** as for devices.
 
 ### 9. providers
 
-- **Scope:** `tern-providers` with `models`, `model_picker`, `provider_settings`, `provider_status`, `usage_limits`, `claude_sign_in` and `claude_accounts` from `crates/client/src`; `tern-providers-view` with `provider_settings.rs`, `claude_accounts.rs`, `workspace/model_picker.rs`, `providers.rs`, `mcp_sign_in.rs`, the usage items of `status_bar.rs`, `ProviderStrings`; `tern-providers-interface` with what the composer needs of provider status.
+- **Scope:** `tern-providers` with `models`, `model_picker`, `provider_settings`, `provider_status`, `usage_limits`, `claude_sign_in` and `claude_accounts` from `crates/core/src`; `tern-providers-view` with `provider_settings.rs`, `claude_accounts.rs`, `workspace/model_picker.rs`, `providers.rs`, `mcp_sign_in.rs`, the usage items of `status_bar.rs`, `ProviderStrings`; `tern-providers-interface` with what the composer needs of provider status.
 - **Done:** as for devices.
 
 ### 10. servers
 
-- **Scope:** `tern-servers` with `servers`, `pairing`, `local_server`, `folders`, `project`, `activity` from `crates/client/src` and `saved.rs` from the app; `tern-servers-view` with `local_server.rs`, `workspace/connect.rs`, `local.rs`, `folder_browser.rs`, `presence.rs`.
+- **Scope:** `tern-servers` with `servers`, `pairing`, `local_server`, `folders`, `project`, `activity` from `crates/core/src` and `saved.rs` from the app; `tern-servers-view` with `local_server.rs`, `workspace/connect.rs`, `local.rs`, `folder_browser.rs`, `presence.rs`.
 - **Done:** as for devices.
 
 ### 11. sidebar

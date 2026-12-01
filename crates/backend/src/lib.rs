@@ -1,6 +1,6 @@
 //! Runs the server connection off the UI thread.
 //!
-//! `tern-client` needs a Tokio runtime and GPUI has its own executor, so the
+//! `tern-core` needs a Tokio runtime and GPUI has its own executor, so the
 //! connection lives on a thread of its own. It reports to the UI over one
 //! channel and takes requests from it over another.
 
@@ -8,10 +8,10 @@ use std::convert::Infallible;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use tern_client::activity::{self, Presence};
-use tern_client::composer_attachments::{self, Outgoing};
-use tern_client::project_search;
-use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
+use tern_core::activity::{self, Presence};
+use tern_core::composer_attachments::{self, Outgoing};
+use tern_core::project_search;
+use tern_core::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_devices::device::ScreenConfig;
 use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
 use tern_protocol::attachments::{
@@ -1250,7 +1250,7 @@ async fn session(
                         let input = SearchEntriesInput {
                             cwd: cwd.clone(),
                             query: query.clone(),
-                            limit: tern_client::file_picker::RESULT_LIMIT,
+                            limit: tern_core::file_picker::RESULT_LIMIT,
                             kind: Some(EntryKind::File),
                         };
                         let result = connection

@@ -37,8 +37,8 @@ mod workspace;
 mod xcode;
 
 use gpui_kit::*;
-use tern_client::Endpoint;
-use tern_client::file_links::OpenWith;
+use tern_core::Endpoint;
+use tern_core::file_links::OpenWith;
 use tern_ui::l10n;
 use tern_ui::text;
 

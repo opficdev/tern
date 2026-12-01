@@ -7,8 +7,8 @@ use gpui_kit::component::button::ButtonRounded;
 use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::input::Escape;
 use gpui_kit::component::progress::ProgressCircle;
-use tern_client::context::{self, ContextUsage, Part};
-use tern_client::dispatch::{self, DispatchMode, FollowUp};
+use tern_core::context::{self, ContextUsage, Part};
+use tern_core::dispatch::{self, DispatchMode, FollowUp};
 use tern_protocol::thread::ApprovalDecision;
 
 use crate::{SendAlternate, keymap};

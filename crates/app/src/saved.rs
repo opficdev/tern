@@ -15,8 +15,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use tern_client::Endpoint;
-use tern_client::servers::{ServerKey, Servers};
+use tern_core::Endpoint;
+use tern_core::servers::{ServerKey, Servers};
 
 /// Why the store would not read, keep or delete a token, as it explains it.
 #[derive(Debug, Clone, PartialEq, Eq)]

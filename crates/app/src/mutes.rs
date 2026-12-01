@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui_kit::{App, Global};
-use tern_client::servers::ServerThread;
+use tern_core::servers::ServerThread;
 
 #[derive(Debug, Default)]
 pub struct Mutes(HashSet<String>);

@@ -13,7 +13,7 @@ layer = "foundation"
 [dependencies]
 gpui-kit.workspace = true
 serde_json.workspace = true
-tern-client.workspace = true
+tern-core.workspace = true
 tern-docker.workspace = true
 tern-git.workspace = true
 tern-protocol.workspace = true

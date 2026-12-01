@@ -11,6 +11,6 @@ tern-docker -> tern-git
 tern-docker -> tern-terminal
 
 # tern-ui holds every feature's strings (stages 2 to 15).
-tern-ui -> tern-client
+tern-ui -> tern-core
 tern-ui -> tern-docker
 tern-ui -> tern-git

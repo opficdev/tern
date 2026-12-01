@@ -7,8 +7,8 @@ use std::path::Path;
 use gpui_kit::base::IndexPath;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::kbd::Kbd;
-use tern_client::file_picker::{self, FileMatch};
-use tern_client::palette::{self, Candidate, Listed, Section, Subject, ThreadSubject};
+use tern_core::file_picker::{self, FileMatch};
+use tern_core::palette::{self, Candidate, Listed, Section, Subject, ThreadSubject};
 use tern_protocol::project::{ProjectEntry, SearchEntriesResult};
 
 use super::*;
@@ -455,7 +455,7 @@ impl CommandPalette {
         };
         // Every thread, in the sidebar's order with every shelf and group open.
         let prefs = prefs::get(cx);
-        let everything = shell.sidebar(&tern_client::sidebar::View {
+        let everything = shell.sidebar(&tern_core::sidebar::View {
             settings: &prefs.sidebar,
             query: "",
             shelves: Shelves {

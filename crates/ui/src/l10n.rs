@@ -5,11 +5,11 @@
 //! Text from the server or the agent is shown as it came.
 
 use gpui_kit::App;
-use tern_client::attachments::AttachError;
-use tern_client::pairing::PairingError;
-use tern_client::provider_status::NoticeKind;
-use tern_client::sidebar::status::{Ago, Elapsed};
-use tern_client::undo::Action;
+use tern_core::attachments::AttachError;
+use tern_core::pairing::PairingError;
+use tern_core::provider_status::NoticeKind;
+use tern_core::sidebar::status::{Ago, Elapsed};
+use tern_core::undo::Action;
 use tern_docker::Elapsed as Uptime;
 use tern_git::git_actions::Summary;
 use tern_protocol::git::ActionPhase;

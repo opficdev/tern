@@ -1,10 +1,10 @@
 //! Keeps the window's presence up to date for the backends, which report it
-//! to their servers. See [`tern_client::activity`].
+//! to their servers. See [`tern_core::activity`].
 
 use std::time::Instant;
 
 use gpui_kit::*;
-use tern_client::activity::Presence;
+use tern_core::activity::Presence;
 use tokio::sync::watch;
 
 use super::Workspace;

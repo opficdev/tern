@@ -14,16 +14,16 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::composer_attachments::{Outgoing, Staged};
-use tern_client::drafts::{self, Drafts};
-use tern_client::mcp::{NoticeState, Notices};
-use tern_client::questions::{self, Draft};
-use tern_client::relocate;
-use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
-use tern_client::timestamps;
-use tern_client::user_message::{self, Attribution, SteerMark};
-use tern_client::work_log::{self, Action};
-use tern_client::{Author, Thread, command};
+use tern_core::composer_attachments::{Outgoing, Staged};
+use tern_core::drafts::{self, Drafts};
+use tern_core::mcp::{NoticeState, Notices};
+use tern_core::questions::{self, Draft};
+use tern_core::relocate;
+use tern_core::timeline::{Detail, Tone, Work, WorkStatus};
+use tern_core::timestamps;
+use tern_core::user_message::{self, Attribution, SteerMark};
+use tern_core::work_log::{self, Action};
+use tern_core::{Author, Thread, command};
 use tern_git::changes::{self, TurnChanges};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
@@ -301,7 +301,7 @@ pub struct ThreadView {
     rows_stale: bool,
     /// How full the model's context is, read from the thread with its rows,
     /// as reading it walks the whole conversation.
-    context: Option<tern_client::context::ContextUsage>,
+    context: Option<tern_core::context::ContextUsage>,
     /// The steps opened to show their detail.
     expanded: Rc<HashSet<SharedString>>,
     /// The finished turns opened to show their work, by turn key.
