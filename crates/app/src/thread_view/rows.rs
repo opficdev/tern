@@ -2,6 +2,8 @@
 
 use gpui_kit::component::menu::ContextMenuExt as _;
 
+use tern_client::tool_output::ToolInput;
+
 use super::*;
 
 impl ThreadView {
@@ -397,8 +399,19 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>) -> Step {
                     .or(output)
                     .map(|output| CommandText::finished(old_output, output)),
             },
-            Detail::Tool { input, output } => StepDetail::Tool {
-                input: input.map(SharedString::from),
+            Detail::Tool { input, output, .. } => StepDetail::Tool {
+                input: match input {
+                    ToolInput::None => None,
+                    ToolInput::Text(text) => Some(text.into()),
+                    ToolInput::Fields(fields) => Some(
+                        fields
+                            .iter()
+                            .map(|(key, value)| format!("{key} {value}"))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                            .into(),
+                    ),
+                },
                 output: output.map(SharedString::from),
             },
             Detail::Lines(lines) => StepDetail::Lines(share(old_detail, &lines)),

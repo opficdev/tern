@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use tern_protocol::ids::TurnItemId;
+use tern_protocol::ids::{ProviderThreadId, ThreadId, TurnItemId};
 use tern_protocol::thread::{
     NoticeLevel, PlanStepStatus, ProjectedTurnItem, TurnItem, TurnItemContent, TurnItemStatus,
     UserMessageInputIntent,
@@ -14,6 +14,7 @@ use tern_protocol::thread::{
 
 use crate::Locale;
 use crate::thread::{Author, Message};
+use crate::tool_output::{self, ToolInput};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<'a> {
@@ -40,6 +41,21 @@ pub struct Work<'a> {
     pub fetch: bool,
     pub status: WorkStatus,
     pub tone: Tone,
+    /// The MCP server of a tool call that names one, shown beside the tool.
+    pub server: Option<&'a str>,
+    /// For a notice that an MCP server needs the user to sign in, what to
+    /// sign in to.
+    pub sign_in: Option<SignInNotice<'a>>,
+}
+
+/// An MCP server a notice asks the user to sign in to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignInNotice<'a> {
+    pub thread: &'a ThreadId,
+    pub provider_thread: &'a ProviderThreadId,
+    pub server: &'a str,
+    /// ISO 8601, the server's time: when the notice was raised.
+    pub at: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,22 +73,14 @@ pub enum Detail<'a> {
     Diff(&'a str),
     /// A tool call: what it was given and, once fetched, what it returned.
     Tool {
-        input: Option<String>,
+        input: ToolInput,
         output: Option<String>,
+        /// Whether it returned an MCP app, an interactive page tern cannot
+        /// show, so only its result shows.
+        app: bool,
     },
     /// Results, one per line, such as the files a search found.
     Lines(String),
-}
-
-/// A tool's input or output as text: a string as is, anything else as
-/// indented JSON.
-fn show_value(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(text) => Some(text.trim_end().to_owned()),
-        value => serde_json::to_string_pretty(value).ok(),
-    }
-    .filter(|text| !text.is_empty())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,7 +225,14 @@ fn needs_fetch(item: &TurnItem) -> bool {
                 *output_omitted == Some(true)
             }
             TurnItemContent::FileChange { diff_str, .. } => diff_str.is_none(),
-            TurnItemContent::DynamicTool { output_omitted, .. } => *output_omitted == Some(true),
+            TurnItemContent::DynamicTool {
+                input,
+                output_omitted,
+                ..
+            } => {
+                *output_omitted == Some(true)
+                    || input.as_ref().is_some_and(tool_output::is_summarized)
+            }
             _ => false,
         }
 }
@@ -236,13 +251,32 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
                 .filter(|output| !output.is_empty()),
         }),
         TurnItemContent::FileChange { diff_str, .. } => diff_str.as_deref().map(Detail::Diff),
-        TurnItemContent::DynamicTool { input, output, .. } => {
-            let (input, output) = (
-                input.as_ref().and_then(show_value),
-                output.as_ref().and_then(show_value),
-            );
-            (input.is_some() || output.is_some()).then_some(Detail::Tool { input, output })
-        }
+        TurnItemContent::DynamicTool {
+            tool_name,
+            input,
+            output,
+            ..
+        } => match skill_invocation(tool_name.as_deref(), input.as_ref()) {
+            // A skill shows what it was asked, as upstream shows it.
+            Some((_, args)) => args.map(|args| Detail::Tool {
+                input: ToolInput::None,
+                output: Some(args.to_owned()),
+                app: false,
+            }),
+            None => {
+                let (input, output, app) = (
+                    tool_output::input(input.as_ref()),
+                    // A trailing newline would only draw an empty line.
+                    tool_output::output(output.as_ref()).map(|text| text.trim_end().to_owned()),
+                    tool_output::mcp_app(tool_name.as_deref(), output.as_ref()).is_some(),
+                );
+                (input != ToolInput::None || output.is_some() || app).then_some(Detail::Tool {
+                    input,
+                    output,
+                    app,
+                })
+            }
+        },
         TurnItemContent::FileSearch {
             pattern, results, ..
         } => match results.as_deref() {
@@ -329,15 +363,24 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
             };
             (named(label), detail, Tone::Tool)
         }
-        TurnItemContent::DynamicTool { tool_name, .. } => (
-            named(
-                tool_name
-                    .clone()
-                    .unwrap_or_else(|| say("Tool call", "도구 호출")),
-            ),
-            detail,
-            Tone::Tool,
-        ),
+        TurnItemContent::DynamicTool {
+            tool_name, input, ..
+        } => {
+            let name = tool_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let label = match (
+                skill_invocation(name, input.as_ref()),
+                name.and_then(crate::mcp::tool),
+            ) {
+                (Some((skill, _)), _) if korean => format!("스킬: {skill}"),
+                (Some((skill, _)), _) => format!("Skill: {skill}"),
+                (None, Some(mcp)) => mcp.tool.to_owned(),
+                (None, None) => name.map_or_else(|| say("Tool call", "도구 호출"), str::to_owned),
+            };
+            (named(label), detail, Tone::Tool)
+        }
         TurnItemContent::TodoList { steps } => {
             let done = steps
                 .iter()
@@ -401,6 +444,31 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
         }
         _ => (named(say("Step", "단계")), None, Tone::Info),
     };
+    let server = match &item.content {
+        TurnItemContent::DynamicTool {
+            tool_name: Some(name),
+            input,
+            ..
+        } if title.is_none() && skill_invocation(Some(name), input.as_ref()).is_none() => {
+            crate::mcp::tool(name).map(|mcp| mcp.server)
+        }
+        _ => None,
+    };
+    let sign_in = match (&item.content, &item.provider_thread_id) {
+        (
+            TurnItemContent::SystemNotice {
+                mcp_sign_in: Some(notice),
+                ..
+            },
+            Some(provider_thread),
+        ) => Some(SignInNotice {
+            thread: &item.thread_id,
+            provider_thread,
+            server: &notice.server,
+            at: item.updated_at.as_deref(),
+        }),
+        _ => None,
+    };
     Work {
         id: &item.id,
         label,
@@ -408,7 +476,28 @@ fn work<'a>(item: &'a TurnItem, fetched: Option<&'a TurnItem>, locale: Locale) -
         fetch: fetched.is_none() && needs_fetch(item),
         status: status(item),
         tone,
+        server,
+        sign_in,
     }
+}
+
+/// The skill Claude's `Skill` tool ran, and what it was asked, as
+/// upstream's `claudeSkillInvocation` reads them.
+fn skill_invocation<'a>(
+    tool_name: Option<&str>,
+    input: Option<&'a serde_json::Value>,
+) -> Option<(&'a str, Option<&'a str>)> {
+    if tool_name != Some("Skill") {
+        return None;
+    }
+    let field = |key: &str| {
+        input?
+            .get(key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    Some((field("skill")?, field("args")))
 }
 
 #[cfg(test)]
@@ -730,8 +819,9 @@ mod tests {
         assert_eq!(
             work.detail,
             Some(Detail::Tool {
-                input: Some("{\n  \"path\": \"a.rs\"\n}".into()),
-                output: None
+                input: ToolInput::Fields(vec![("path".into(), "a.rs".into())]),
+                output: None,
+                app: false,
             })
         );
 
@@ -741,6 +831,131 @@ mod tests {
             panic!("expected a tool call");
         };
         assert_eq!(output.as_deref(), Some("fn main() {}"));
+    }
+
+    fn tool_call(
+        name: &str,
+        input: serde_json::Value,
+        output: Option<serde_json::Value>,
+    ) -> ProjectedTurnItem {
+        row(TurnItemContent::DynamicTool {
+            tool_name: Some(name.into()),
+            input: Some(input),
+            output,
+            output_omitted: None,
+        })
+    }
+
+    #[test]
+    fn an_mcp_tool_call_names_its_tool_and_server_and_reads_its_text() {
+        let rows = [tool_call(
+            "mcp__notion__search",
+            serde_json::json!({ "query": "roadmap" }),
+            Some(serde_json::json!({
+                "content": [{ "type": "text", "text": "Found 2 pages" }],
+            })),
+        )];
+        let work = only_work(&rows);
+        assert_eq!(work.label, "search");
+        assert_eq!(work.server, Some("notion"));
+        assert_eq!(
+            work.detail,
+            Some(Detail::Tool {
+                input: ToolInput::Fields(vec![("query".into(), "roadmap".into())]),
+                output: Some("Found 2 pages".into()),
+                app: false,
+            })
+        );
+
+        // A provider's title for the step wins, with no server beside it.
+        let mut titled = tool_call("mcp__notion__search", serde_json::json!({}), None);
+        titled.item.title = Some("Search Notion".into());
+        let rows = [titled];
+        let work = only_work(&rows);
+        assert_eq!((work.label.as_str(), work.server), ("Search Notion", None));
+    }
+
+    #[test]
+    fn a_skill_names_the_skill_and_shows_what_it_was_asked() {
+        let rows = [tool_call(
+            "Skill",
+            serde_json::json!({ "skill": "review", "args": "the last commit" }),
+            None,
+        )];
+        let work = only_work(&rows);
+        assert_eq!(work.label, "Skill: review");
+        assert_eq!(work.server, None);
+        assert_eq!(
+            work.detail,
+            Some(Detail::Tool {
+                input: ToolInput::None,
+                output: Some("the last commit".into()),
+                app: false,
+            })
+        );
+        let fetched = HashMap::new();
+        let Entry::Work(work) = &entries(&rows, &fetched, Locale::Korean)[0] else {
+            panic!("expected work");
+        };
+        assert_eq!(work[0].label, "스킬: review");
+    }
+
+    #[test]
+    fn an_mcp_app_shows_its_result_and_says_it_has_a_view() {
+        let rows = [tool_call(
+            "mcp__charts__show_chart",
+            serde_json::json!({ "series": [1, 2] }),
+            Some(serde_json::json!({
+                "t3McpApp": {
+                    "attachmentId": "a1",
+                    "server": "charts",
+                    "tool": "show_chart",
+                    "resourceUri": "ui://charts/view.html",
+                },
+                "result": {
+                    "content": [{ "type": "text", "text": "Drew a chart of 2 points" }],
+                },
+            })),
+        )];
+        assert_eq!(
+            only_work(&rows).detail,
+            Some(Detail::Tool {
+                input: ToolInput::Fields(vec![("series".into(), "[1,2]".into())]),
+                output: Some("Drew a chart of 2 points".into()),
+                app: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_sign_in_notice_names_what_to_sign_in_to() {
+        let mut notice = row(TurnItemContent::SystemNotice {
+            message: "notion needs you to sign in".into(),
+            level: None,
+            mcp_sign_in: Some(tern_protocol::thread::McpSignInNotice {
+                server: "notion".into(),
+            }),
+        });
+        notice.item.updated_at = Some("2026-12-01T09:00:00Z".into());
+        notice.item.provider_thread_id = None;
+        // Without the provider thread there is nothing to sign in through.
+        let rows = [notice.clone()];
+        assert_eq!(only_work(&rows).sign_in, None);
+
+        let provider_thread = tern_protocol::ids::ProviderThreadId("p1".into());
+        notice.item.provider_thread_id = Some(provider_thread.clone());
+        let rows = [notice];
+        let work = only_work(&rows);
+        assert_eq!(work.tone, Tone::Warning);
+        assert_eq!(
+            work.sign_in,
+            Some(SignInNotice {
+                thread: &rows[0].item.thread_id,
+                provider_thread: &provider_thread,
+                server: "notion",
+                at: Some("2026-12-01T09:00:00Z"),
+            })
+        );
     }
 
     #[test]
