@@ -94,6 +94,8 @@ pub async fn serve(listener: TcpListener, upstream: Upstream) -> std::io::Result
                 .serve_connection(TokioIo::new(stream), service)
                 .with_upgrades()
                 .await
+                // A browser drops idle keep-alive connections all the time.
+                && !error.is_incomplete_message()
             {
                 tracing::debug!(%peer, %error, "connection ended with an error");
             }
