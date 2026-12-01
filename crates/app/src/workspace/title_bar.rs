@@ -206,6 +206,10 @@ impl Workspace {
                     .disabled(self.panel_tabs.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.panel_tabs.toggle_collapsed();
+                        // Putting the panel away keeps a live device in view.
+                        if this.panel_tabs.is_collapsed() {
+                            this.float_on_put_away(cx);
+                        }
                         cx.notify();
                     })),
             )

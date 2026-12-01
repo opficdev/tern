@@ -100,6 +100,9 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             ..command(t.show_status_bar, t.menu_view, Box::new(ToggleStatusBar))
         },
     ];
+    if workspace.floatable(cx).is_some() {
+        commands.push(command(t.float_screen, t.menu_view, Box::new(FloatScreen)));
+    }
     #[cfg(all(target_os = "macos", debug_assertions))]
     commands.push(command(
         t.mac_app.toggle,

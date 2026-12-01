@@ -6742,6 +6742,7 @@ dependencies = [
  "objc2-screen-capture-kit",
  "objc2-user-notifications",
  "objc2-video-toolbox",
+ "raw-window-handle",
  "security-framework",
  "serde_json",
  "tern-client",

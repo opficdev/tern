@@ -340,7 +340,18 @@ impl ThreadView {
                     .child(send),
             );
         let menu = self.render_mention_menu(window, cx);
-        let card = div().relative().child(card).children(menu);
+        let bounds = self.composer_bounds.clone();
+        let card = div()
+            .relative()
+            .child(card)
+            .child(
+                canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+            .children(menu);
         let column = v_flex()
             .flex_none()
             .gap_2()

@@ -43,3 +43,6 @@ security-framework = "3"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventTypes", "CGImage", "CGPDFDocument", "CGPDFPage", "CGRemoteOperation", "CGWindow", "libc", "objc2"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 dispatch2 = "0.3"
+# A screen's separate window stays shown while tern is in the background,
+# which GPUI's floating panel does not allow on its own.
+raw-window-handle = "0.6"

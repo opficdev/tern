@@ -392,6 +392,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What the player calls the device `panel` shows, while it is the
+    /// thread's.
+    fn device_source(
+        &self,
+        panel: &Entity<DevicePanel>,
+    ) -> Option<tern_client::mini_player::Source> {
+        self.device
+            .as_ref()
+            .filter(|(_, shown, _)| shown == panel)
+            .map(|(device, _, _)| tern_client::mini_player::Source::Device(device.clone()))
+    }
+
     /// The device panel, when it shows `device`.
     pub(super) fn device_panel(&self, device: &str) -> Option<Entity<DevicePanel>> {
         self.device
@@ -437,9 +449,20 @@ impl Workspace {
                     backend.device_input(message.clone());
                 }
             });
-            (device, panel, input)
+            let float = cx.subscribe(&panel, |this, panel, _: &crate::place::Float, cx| {
+                if let Some(source) = this.device_source(&panel) {
+                    this.float(source, cx);
+                }
+            });
+            let open = cx.subscribe(&panel, |this, panel, _: &crate::place::OpenWindow, cx| {
+                if let Some(source) = this.device_source(&panel) {
+                    this.toggle_window(source, cx);
+                }
+            });
+            (device, panel, [input, float, open])
         });
         self.show_device_tab(cx);
+        self.sync_player(cx);
         cx.notify();
     }
 }

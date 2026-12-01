@@ -160,6 +160,9 @@ fn share(old: Option<&SharedString>, text: &str) -> SharedString {
 pub struct ThreadView {
     /// The thread on screen. Stream items of any other thread are stale.
     open: Option<ThreadId>,
+    /// Where the composer was last drawn, in window coordinates, for the
+    /// floating player to keep clear of.
+    composer_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// With no thread open, the project a new thread would start in.
     draft: Option<SharedString>,
     thread: Thread,
@@ -352,6 +355,7 @@ impl ThreadView {
         });
         Self {
             open: None,
+            composer_bounds: Rc::default(),
             draft: None,
             drafts: Drafts::default(),
             place: None,
@@ -414,6 +418,16 @@ impl ThreadView {
         self.draft = Some(project);
         self.move_draft(cx);
         cx.notify();
+    }
+
+    /// Where the composer was last drawn, in window coordinates.
+    pub fn composer_bounds(&self) -> Bounds<Pixels> {
+        self.composer_bounds.get()
+    }
+
+    /// The cell the composer's place is kept in, read as it is laid out.
+    pub fn composer_cell(&self) -> Rc<std::cell::Cell<Bounds<Pixels>>> {
+        self.composer_bounds.clone()
     }
 
     /// What the open thread's turns changed, latest first.

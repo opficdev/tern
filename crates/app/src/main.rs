@@ -24,6 +24,8 @@ mod mac_app_panel;
 mod mutes;
 mod notifications;
 mod place;
+#[cfg(target_os = "macos")]
+mod pop_out;
 mod prefs;
 mod pull_request_panel;
 mod saved;
@@ -71,6 +73,9 @@ gpui_kit::actions!(
         ToggleSidebar,
         /// Shows what the thread's runs changed beside it, or hides it.
         ToggleChanges,
+        /// Floats the screen the thread shows, such as its device, over the
+        /// conversation.
+        FloatScreen,
         /// Searches the text of the files in the thread's folder beside it,
         /// or hides the search.
         ToggleProjectSearch,
@@ -459,9 +464,17 @@ fn main() {
                 async {}
             })
             .detach();
-            // Closing the only window ends the app, as on other desktop clients.
+            // Closing the main window ends the app, as on other desktop
+            // clients, along with a screen opened in a window of its own.
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                let main_open = cx
+                    .try_global::<MainWindow>()
+                    .is_none_or(|MainWindow(main)| {
+                        cx.windows()
+                            .iter()
+                            .any(|window| window.window_id() == main.window_id())
+                    });
+                if cx.windows().is_empty() || !main_open {
                     cx.quit();
                 }
             })

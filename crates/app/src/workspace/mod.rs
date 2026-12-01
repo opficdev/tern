@@ -51,13 +51,14 @@ use crate::look::{self, Lucide};
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
 use crate::{
-    AddServer, CopyPullRequestNumber, FindThread, JumpToThread1, JumpToThread2, JumpToThread3,
-    JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8, JumpToThread9,
-    NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread, RegenerateTitle,
-    StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges, ToggleCommandPalette,
-    ToggleDocker, ToggleFilePicker, ToggleModePicker, ToggleModelPicker, TogglePin,
-    ToggleProjectSearch, TogglePullRequest, ToggleSettle, ToggleSidebar, ToggleSourceControl,
-    ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
+    AddServer, CopyPullRequestNumber, FindThread, FloatScreen, JumpToThread1, JumpToThread2,
+    JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6, JumpToThread7, JumpToThread8,
+    JumpToThread9, NewThread, NextThread, OpenPullRequestInNewThread, PreviousThread,
+    RegenerateTitle, StashChanges, SteerQueued, ToggleBranchPicker, ToggleChanges,
+    ToggleCommandPalette, ToggleDocker, ToggleFilePicker, ToggleModePicker, ToggleModelPicker,
+    TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle, ToggleSidebar,
+    ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
+    UsePreviousWorktree,
 };
 use crate::{CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal};
 use crate::{notifications, prefs, saved};
@@ -72,6 +73,7 @@ mod git;
 mod git_actions;
 mod local;
 mod menus;
+mod mini_player;
 mod palette;
 mod project_search;
 mod pull_requests;
@@ -226,9 +228,11 @@ pub struct Workspace {
     /// The provider instances that cannot rewind a conversation.
     no_rewind: std::collections::HashSet<String>,
     /// The device the selected thread has open, in the panel.
-    device: Option<(String, Entity<DevicePanel>, Subscription)>,
+    device: Option<(String, Entity<DevicePanel>, [Subscription; 3])>,
     /// A device whose tab the user closed while the thread keeps it open.
     closed_device: Option<String>,
+    /// The screens the threads float over the conversation.
+    floating: mini_player::Floating,
     /// The debug mirror of another Mac app's window, while its tab is open.
     #[cfg(all(target_os = "macos", debug_assertions))]
     mac_app: Option<Entity<crate::mac_app_panel::MacAppPanel>>,
@@ -351,6 +355,10 @@ impl Workspace {
         let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));
         let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
+            // A drag whose release went to another window ends here.
+            if !this.window_active {
+                this.end_player_drag(cx);
+            }
             if this.window_active {
                 notifications::clear();
                 // Work outside tern, such as a commit in a terminal, shows on return.
@@ -419,6 +427,7 @@ impl Workspace {
             no_rewind: Default::default(),
             device: None,
             closed_device: None,
+            floating: Default::default(),
             moving_from: None,
             _search_wait: None,
             folder_browser: WeakEntity::new_invalid(),
@@ -744,6 +753,7 @@ impl Workspace {
         }
         self.track_visit(cx);
         self.follow_device(cx);
+        self.sync_player(cx);
         self.sync_rewind(cx);
         self.sync_pull_request(cx);
         self.sync_docker(cx);
@@ -978,6 +988,20 @@ impl Render for Workspace {
         let status_bar = self.render_status_bar(window, cx);
         let sidebar = (self.settings.is_none() && !self.sidebar_hidden)
             .then(|| self.render_sidebar(window, cx));
+        // A separate window opens on the main window's display.
+        self.floating.display = window.display(cx).map(|display| display.id());
+        // The conversation, with the thread's floating player over it and
+        // the terminal drawer under both, so the player stays above it.
+        let main = (self.settings.is_none() && self.archive.is_none()).then(|| {
+            let drawer = drawer.filter(|_| self.selected_thread().is_some());
+            let main = self.render_main(None, cx).into_any_element();
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.with_player(main, cx))
+                .children(drawer)
+        });
         v_flex()
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -1017,6 +1041,7 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
+            .on_action(cx.listener(|this, _: &FloatScreen, _, cx| this.float_screen(cx)))
             .map(|this| {
                 #[cfg(all(target_os = "macos", debug_assertions))]
                 let this = this.on_action(cx.listener(
@@ -1106,6 +1131,10 @@ impl Render for Workspace {
                 this.search.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }))
+            // A drag on the floating player ends wherever it is let go.
+            .on_drop(
+                cx.listener(|this, _: &mini_player::PlayerDrag, _, cx| this.end_player_drag(cx)),
+            )
             .size_full()
             .bg(cx.theme().background)
             .child(title_bar)
@@ -1118,9 +1147,7 @@ impl Render for Workspace {
                         .children(sidebar)
                         .map(|this| match &self.archive {
                             Some(archive) => this.child(self.render_archive_page(archive, cx)),
-                            None => this
-                                .child(self.render_main(drawer, cx))
-                                .children(right_panel),
+                            None => this.children(main).children(right_panel),
                         })
                         .on_drag_move(cx.listener(
                             |this, event: &DragMoveEvent<right_panel::PanelResize>, window, cx| {
@@ -1149,7 +1176,12 @@ impl Render for Workspace {
                         ))
                         .on_drop(cx.listener(|this, _: &sidebar::SidebarResize, window, cx| {
                             this.end_sidebar_drag(window, cx)
-                        })),
+                        }))
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<mini_player::PlayerDrag>, _, cx| {
+                                this.drag_player(event.event.position, cx)
+                            },
+                        )),
                 ),
             })
             // Under the workspace only: the settings page has none, as in Orca.

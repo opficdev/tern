@@ -40,16 +40,35 @@ impl Workspace {
     /// closes it when there is none.
     pub(super) fn show_device_tab(&mut self, cx: &App) {
         let tab = PanelTab::Tool(ToolTab::Device);
-        if self.device.is_some() {
+        // A device the thread floats or shows in a window of its own is
+        // there instead.
+        let floated = self
+            .device
+            .as_ref()
+            .is_some_and(|(device, _, _)| self.device_elsewhere(device));
+        if self.device.is_some() && !floated {
             self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
         } else {
             self.panel_tabs.close(&tab);
         }
     }
 
-    /// Closes a tab. A device closed here stays closed until the thread
-    /// opens another.
+    /// Closes a tab. A live device floats over the conversation instead,
+    /// with the setting on, as upstream's does.
     pub(super) fn close_panel_tab(&mut self, tab: &PanelTab, cx: &mut Context<Self>) {
+        if let (PanelTab::Tool(ToolTab::Device), Some((device, _, _))) = (tab, &self.device)
+            && tern_client::mini_player::floats_on_close(prefs::get(cx).auto_float, true)
+        {
+            let source = tern_client::mini_player::Source::Device(device.clone());
+            self.float(source, cx);
+            return;
+        }
+        self.let_go(tab, cx);
+    }
+
+    /// Closes a tab and lets go of what it shows. A device closed here
+    /// stays closed until the thread opens another.
+    pub(super) fn let_go(&mut self, tab: &PanelTab, cx: &mut Context<Self>) {
         match tab {
             PanelTab::File(path) => {
                 self.files.remove(path);
@@ -85,10 +104,18 @@ impl Workspace {
             self.close_panel_tab(&tab, cx);
             return;
         }
-        let panel = self
-            .mac_app
-            .get_or_insert_with(|| cx.new(crate::mac_app_panel::MacAppPanel::new))
-            .clone();
+        let panel = match &self.mac_app {
+            Some(panel) => panel.clone(),
+            None => {
+                let panel = cx.new(crate::mac_app_panel::MacAppPanel::new);
+                cx.subscribe(&panel, |this, _, _: &crate::place::Float, cx| {
+                    this.float(tern_client::mini_player::Source::MacApp, cx)
+                })
+                .detach();
+                self.mac_app = Some(panel.clone());
+                panel
+            }
+        };
         self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
         window.focus(&panel.focus_handle(cx), cx);
         cx.notify();

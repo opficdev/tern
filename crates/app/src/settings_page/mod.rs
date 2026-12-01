@@ -61,6 +61,7 @@ enum Item {
     OpenFiles,
     Notifications,
     DeviceFrame,
+    AutoFloat,
     Xcode,
     Suggestions,
     GitCli,
@@ -151,7 +152,7 @@ impl Section {
             .collect(),
             Section::Files => vec![Item::OpenFiles],
             Section::Notifications => vec![Item::Notifications],
-            Section::Devices => vec![Item::DeviceFrame, Item::Xcode],
+            Section::Devices => vec![Item::DeviceFrame, Item::AutoFloat, Item::Xcode],
             Section::Integrations => vec![Item::GitCli, Item::DockerCli],
             Section::LocalServer => vec![
                 Item::LocalAutoConnect,
@@ -253,6 +254,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.setting_device_frame,
             t.setting_device_frame_help,
             t.setting_device_frame_keywords,
+        ],
+        Item::AutoFloat => [
+            t.setting_auto_float,
+            t.setting_auto_float_help,
+            t.setting_auto_float_keywords,
         ],
         Item::Xcode => [
             t.setting_xcode,
@@ -1059,6 +1065,10 @@ impl SettingsPage {
                     Some(crate::xcode::XcodeStatus(Some(XcodeCheck::Found { .. })))
                 ))
                 .on_change(|on, _, cx| prefs::set_device_frame(*on, cx))
+                .into_any_element(),
+            Item::AutoFloat => Switch::new("auto-float")
+                .checked(prefs.auto_float)
+                .on_change(|on, _, cx| prefs::set_auto_float(*on, cx))
                 .into_any_element(),
             Item::Xcode => return self.render_xcode(label, help, cx),
             Item::Notifications => Switch::new("notifications")

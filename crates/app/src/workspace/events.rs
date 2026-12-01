@@ -48,10 +48,23 @@ impl Workspace {
             }
             Event::Shell(item) => {
                 let changed = server.shell.apply(item);
+                // A thread that is gone takes its floating player along.
+                let present: Option<std::collections::HashSet<ThreadId>> =
+                    (changed && server.shell.synchronized).then(|| {
+                        server
+                            .shell
+                            .threads
+                            .iter()
+                            .map(|thread| thread.id.clone())
+                            .collect()
+                    });
                 self.sidebar_epoch += 1;
                 // Any server's thread can notify, as its row changes.
                 let alerts = server.notifier.observe(&server.shell, Timestamp::now());
                 notifications::show(from, &alerts, self.window_active, cx);
+                if let Some(present) = present {
+                    self.drop_players_of_gone_threads(from, &present);
+                }
                 if active {
                     // An unarchive or a delete shows here first. The archive
                     // has no stream of its own, so read it again.
@@ -137,6 +150,7 @@ impl Workspace {
             }
             Event::DeviceState(state) => {
                 server.device_state = state;
+                self.device_sessions_changed(from, cx);
                 if active {
                     self.follow_device(cx);
                 }
