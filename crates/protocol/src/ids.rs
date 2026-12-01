@@ -37,4 +37,5 @@ string_id!(
     CommandId,
     ProviderSessionId,
     ProviderThreadId,
+    ScheduledTaskId,
 );

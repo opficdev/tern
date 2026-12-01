@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod project;
 pub mod pull_request;
 pub mod rpc;
+pub mod scheduled_task;
 pub mod search;
 pub mod server;
 pub mod shell;

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::ids::{
     MessageId, NodeId, ProviderSessionId, ProviderThreadId, RunAttemptId, RunId, RuntimeRequestId,
-    ThreadId, TurnItemId,
+    ScheduledTaskId, ThreadId, TurnItemId,
 };
 
 /// Streams [`ThreadStreamItem`]s: a snapshot first, then one item per change.
@@ -808,6 +808,9 @@ pub enum TurnItemContent {
         /// What the server stored for it, such as images.
         #[serde(default)]
         attachments: Vec<Value>,
+        /// The scheduled task that sent it, for a run a schedule started.
+        #[serde(default)]
+        scheduled_task_id: Option<ScheduledTaskId>,
     },
     /// While it streams, the item arrives again and again, each time with the
     /// whole text so far.

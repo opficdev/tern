@@ -595,6 +595,7 @@ mod tests {
             text: "hi".into(),
             input_intent: UserMessageInputIntent::TurnStart,
             attachments: Vec::new(),
+            scheduled_task_id: None,
         });
         assert_eq!(fork_of(&user), None);
     }
