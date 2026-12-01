@@ -379,7 +379,7 @@ fn bar_item(
     // The bar's text is 11px, as Orca's, smaller than the card's.
     children.push(
         percent_text(headline.used_percent, cx)
-            .w(px(30.))
+            .w(px(34.))
             .text_size(px(11.))
             .into_any_element(),
     );
@@ -425,6 +425,7 @@ fn percent_text(used_percent: f64, cx: &App) -> Div {
     div()
         .w(px(36.))
         .flex_shrink_0()
+        .whitespace_nowrap()
         .text_right()
         .text_size(px(12.))
         .font_medium()
