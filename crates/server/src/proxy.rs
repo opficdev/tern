@@ -22,6 +22,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::rpc;
+use crate::scopes::{self, Credential};
 
 pub type Body = BoxBody<Bytes, hyper::Error>;
 
@@ -55,6 +56,27 @@ impl Upstream {
         format!("{}{path_and_query}", self.origin)
             .parse()
             .expect("an origin and a request path form a URI")
+    }
+
+    /// The scopes of the session `credential` belongs to, as upstream reports
+    /// them. `None` when upstream does not say.
+    pub(crate) async fn session_scopes(&self, credential: &Credential) -> Option<Vec<String>> {
+        let mut request = Request::get(self.uri("/api/auth/session"));
+        if let Some(authorization) = &credential.authorization {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
+        if let Some(cookie) = &credential.cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let request = request
+            .body(Empty::new().map_err(|never| match never {}).boxed())
+            .ok()?;
+        let response = self.client.request(request).await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body = response.into_body().collect().await.ok()?.to_bytes();
+        scopes::granted(&body)
     }
 }
 
@@ -99,11 +121,14 @@ async fn forward(
     parts.uri = upstream.uri(&path_and_query);
     strip_hop_by_hop(&mut parts.headers, upgrade);
     append_forwarded_for(&mut parts.headers, peer);
-    let rpc_socket = upgrade && path == "/ws";
-    if rpc_socket {
+    let rpc_session = (upgrade && path == "/ws").then(|| {
         // The proxy reads `/ws` messages, so they must not be compressed.
         parts.headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
-    }
+        rpc::Session {
+            upstream: upstream.clone(),
+            credential: scopes::credential(&parts.headers, parts.uri.query()),
+        }
+    });
     let request = Request::from_parts(parts, body.boxed());
 
     let mut response = match upstream.client.request(request).await {
@@ -125,7 +150,7 @@ async fn forward(
         && response.status() == StatusCode::SWITCHING_PROTOCOLS
     {
         let upstream_upgrade = hyper::upgrade::on(&mut response);
-        tokio::spawn(tunnel(client_upgrade, upstream_upgrade, rpc_socket));
+        tokio::spawn(tunnel(client_upgrade, upstream_upgrade, rpc_session));
         let (parts, _) = response.into_parts();
         return Response::from_parts(parts, Empty::new().map_err(|never| match never {}).boxed());
     }
@@ -137,7 +162,7 @@ async fn forward(
 
 /// Joins the two upgraded connections: as RPC sockets for `/ws`, or byte for
 /// byte for every other upgrade.
-async fn tunnel(client: OnUpgrade, upstream: OnUpgrade, rpc_socket: bool) {
+async fn tunnel(client: OnUpgrade, upstream: OnUpgrade, rpc_session: Option<rpc::Session>) {
     let (client, upstream) = match tokio::try_join!(client, upstream) {
         Ok(pair) => pair,
         Err(error) => {
@@ -146,14 +171,14 @@ async fn tunnel(client: OnUpgrade, upstream: OnUpgrade, rpc_socket: bool) {
         }
     };
     let (client, upstream) = (TokioIo::new(client), TokioIo::new(upstream));
-    if rpc_socket {
+    if let Some(session) = rpc_session {
         // A shell snapshot is one message that grows with the thread count.
         let config = WebSocketConfig::default()
             .max_message_size(None)
             .max_frame_size(None);
         let client = WebSocketStream::from_raw_socket(client, Role::Server, Some(config)).await;
         let upstream = WebSocketStream::from_raw_socket(upstream, Role::Client, Some(config)).await;
-        rpc::relay(client, upstream).await;
+        rpc::relay(client, upstream, session).await;
     } else {
         let (mut client, mut upstream) = (client, upstream);
         let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;

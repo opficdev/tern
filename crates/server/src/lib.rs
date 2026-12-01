@@ -6,8 +6,11 @@
 //! plan.
 
 pub mod envelope;
+pub mod local;
 pub mod proxy;
+pub mod routes;
 mod rpc;
+pub mod scopes;
 
 /// Time since `started` in milliseconds, to a tenth, for logs.
 fn millis(started: tokio::time::Instant) -> String {

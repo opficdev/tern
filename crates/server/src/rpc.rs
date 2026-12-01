@@ -1,21 +1,38 @@
 //! The `/ws` session: relays Effect RPC messages between one client socket
-//! and its upstream socket, logging each call.
+//! and its upstream socket, answers the methods `routes` sends to Rust, and
+//! logs each call.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::{SinkExt, Stream, StreamExt};
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{OnceCell, mpsc, oneshot};
+use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::envelope::{self, RequestKey};
+use crate::local::{self, Answer, Handler, UpstreamLink};
+use crate::proxy::Upstream;
+use crate::routes::{self, Method};
+use crate::scopes::Credential;
 
 // Messages waiting for a slow reader on either side. Each direction has its
 // own queue, so a reader that falls behind slows only the traffic it reads.
 const QUEUE: usize = 64;
+// How long a closing socket gets to send what is queued.
+const DRAIN: Duration = Duration::from_secs(5);
+
+/// What a `/ws` relay needs besides its two sockets.
+pub struct Session {
+    pub upstream: Upstream,
+    /// The credential the upgrade carried, when the proxy can present it again.
+    pub credential: Option<Credential>,
+}
 
 /// A call the proxy has seen start and not yet seen end.
 struct Call {
@@ -62,8 +79,69 @@ impl Calls {
     }
 }
 
+/// State both directions of one relay share.
+struct Shared {
+    session: Session,
+    to_client: mpsc::Sender<Message>,
+    to_upstream: mpsc::Sender<Message>,
+    calls: Calls,
+    /// Requests Rust is answering. A request leaves this map in the same
+    /// critical section that sends its answer or forwards it, so an
+    /// `Interrupt` sees it either here or already gone.
+    local: tokio::sync::Mutex<HashMap<RequestKey, AbortHandle>>,
+    /// Waiting for upstream's next `Pong`.
+    pings: Mutex<Vec<oneshot::Sender<()>>>,
+    /// The session's scopes, read once when a Rust method is first called.
+    scopes: OnceCell<Option<Vec<String>>>,
+}
+
+impl Shared {
+    async fn may_call(&self, method: &Method) -> bool {
+        let scopes = self
+            .scopes
+            .get_or_init(|| async {
+                match &self.session.credential {
+                    Some(credential) => self.session.upstream.session_scopes(credential).await,
+                    None => None,
+                }
+            })
+            .await;
+        scopes
+            .as_ref()
+            .is_some_and(|scopes| scopes.iter().any(|scope| scope == method.scope))
+    }
+
+    fn pong(&self) {
+        for waiter in self.pings.lock().expect("pings lock").drain(..) {
+            let _ = waiter.send(());
+        }
+    }
+
+    fn awaits_pong(&self) -> bool {
+        !self.pings.lock().expect("pings lock").is_empty()
+    }
+}
+
+impl UpstreamLink for Shared {
+    async fn ping(&self) -> bool {
+        let (sender, pong) = oneshot::channel();
+        self.pings.lock().expect("pings lock").push(sender);
+        // Clients ignore a `Pong` they did not ask for, so upstream's answer
+        // to this one is relayed like any other.
+        if self
+            .to_upstream
+            .send(Message::text(envelope::PING))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        pong.await.is_ok()
+    }
+}
+
 /// Relays until either side closes, then closes the other.
-pub async fn relay<C, U>(client: WebSocketStream<C>, upstream: WebSocketStream<U>)
+pub async fn relay<C, U>(client: WebSocketStream<C>, upstream: WebSocketStream<U>, session: Session)
 where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -72,65 +150,194 @@ where
     let (upstream_sink, upstream_stream) = upstream.split();
     let (to_client, client_queue) = mpsc::channel(QUEUE);
     let (to_upstream, upstream_queue) = mpsc::channel(QUEUE);
-    let client_writer = tokio::spawn(write(client_sink, client_queue));
-    let upstream_writer = tokio::spawn(write(upstream_sink, upstream_queue));
-    let calls = Arc::new(Calls::default());
+    let mut client_writer = tokio::spawn(write(client_sink, client_queue));
+    let mut upstream_writer = tokio::spawn(write(upstream_sink, upstream_queue));
+    let shared = Arc::new(Shared {
+        session,
+        to_client,
+        to_upstream,
+        calls: Calls::default(),
+        local: tokio::sync::Mutex::default(),
+        pings: Mutex::default(),
+        scopes: OnceCell::new(),
+    });
 
     tokio::select! {
-        () = from_client(client_stream, to_upstream.clone(), &calls) => {}
-        () = from_upstream(upstream_stream, to_client.clone(), &calls) => {}
+        () = from_client(client_stream, &shared) => {}
+        () = from_upstream(upstream_stream, &shared) => {}
     }
+    for (_, task) in shared.local.lock().await.drain() {
+        task.abort();
+    }
+    shared.pings.lock().expect("pings lock").clear();
+    shared.calls.log_unfinished();
     // Dropping the last senders lets each writer send what is queued, then a
     // close frame unless one was already relayed.
-    drop((to_client, to_upstream));
-    let _ = tokio::join!(client_writer, upstream_writer);
-    calls.log_unfinished();
+    drop(shared);
+    let drained = tokio::time::timeout(DRAIN, async {
+        let _ = tokio::join!(&mut client_writer, &mut upstream_writer);
+    })
+    .await;
+    if drained.is_err() {
+        client_writer.abort();
+        upstream_writer.abort();
+    }
 }
 
-async fn from_client<S>(mut stream: S, to_upstream: mpsc::Sender<Message>, calls: &Calls)
+async fn from_client<S>(mut stream: S, shared: &Arc<Shared>)
 where
     S: Stream<Item = Result<Message, WsError>> + Unpin,
 {
     while let Some(Ok(message)) = stream.next().await {
-        let close = matches!(message, Message::Close(_));
-        match &message {
-            Message::Text(text) if tracing::enabled!(tracing::Level::DEBUG) => {
-                for message in envelope::read_frame(text).unwrap_or_default() {
-                    if let (true, Some(id), Some(method)) =
-                        (message.is("Request"), message.id, message.method.as_deref())
-                    {
-                        calls.start(id, method);
-                    }
-                }
-            }
+        let message = match message {
+            Message::Text(text) => match route(&text, shared).await {
+                Routed::Unchanged => Message::Text(text),
+                Routed::Rest(Some(rest)) => Message::text(rest),
+                Routed::Rest(None) => continue,
+            },
             // Pings and pongs belong to each hop; the library answers them.
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
-            _ => {}
-        }
-        if to_upstream.send(message).await.is_err() || close {
+            other => other,
+        };
+        let close = matches!(message, Message::Close(_));
+        if shared.to_upstream.send(message).await.is_err() || close {
             return;
         }
     }
 }
 
-async fn from_upstream<S>(mut stream: S, to_client: mpsc::Sender<Message>, calls: &Calls)
+enum Routed {
+    /// Forward the frame as it came.
+    Unchanged,
+    /// Forward what Rust left of the frame, or nothing.
+    Rest(Option<String>),
+}
+
+/// Takes the messages Rust handles out of a client frame.
+async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
+    let Some(messages) = envelope::read_frame(text) else {
+        return Routed::Unchanged;
+    };
+    let debug = tracing::enabled!(tracing::Level::DEBUG);
+    let mut rest = Vec::with_capacity(messages.len());
+    for message in &messages {
+        let Some(id) = &message.id else {
+            rest.push(message.raw);
+            continue;
+        };
+        if message.is("Request") {
+            let method = message.method.as_deref().unwrap_or_default();
+            if let Some((method, handler)) = routes::rust_method(method) {
+                let mut local = shared.local.lock().await;
+                let task = tokio::spawn(serve(
+                    shared.clone(),
+                    id.clone(),
+                    method,
+                    handler,
+                    message.raw.get().to_owned(),
+                    message.payload.map(ToOwned::to_owned),
+                ));
+                local.insert(id.clone(), task.abort_handle());
+                continue;
+            }
+            if debug {
+                shared.calls.start(id.clone(), method);
+            }
+        } else if message.is("Interrupt") || message.is("Ack") {
+            let mut local = shared.local.lock().await;
+            if message.is("Interrupt")
+                && let Some(task) = local.remove(id)
+            {
+                task.abort();
+                let _ = shared
+                    .to_client
+                    .send(Message::text(envelope::interrupt_exit(id)))
+                    .await;
+                tracing::debug!(id = %id, route = "rust", "rpc interrupted");
+                continue;
+            }
+            // A unary call in Rust takes no acks; the rest belong upstream.
+            if message.is("Ack") && local.contains_key(id) {
+                continue;
+            }
+        }
+        rest.push(message.raw);
+    }
+    if rest.len() == messages.len() {
+        Routed::Unchanged
+    } else {
+        Routed::Rest(envelope::join(rest))
+    }
+}
+
+/// Answers one request in Rust, or forwards it when Rust may not answer it.
+async fn serve(
+    shared: Arc<Shared>,
+    id: RequestKey,
+    method: &'static Method,
+    handler: Handler,
+    request: String,
+    payload: Option<Box<RawValue>>,
+) {
+    let started = Instant::now();
+    let answer = if shared.may_call(method).await {
+        local::answer(handler, payload.as_deref(), &*shared).await
+    } else {
+        Answer::Forward
+    };
+    let mut local = shared.local.lock().await;
+    if local.remove(&id).is_none() {
+        return;
+    }
+    match answer {
+        Answer::Value(value) => {
+            let _ = shared
+                .to_client
+                .send(Message::text(envelope::success_exit(&id, &value)))
+                .await;
+            tracing::debug!(
+                method = %method.tag,
+                id = %id,
+                route = "rust",
+                outcome = "Success",
+                elapsed_ms = %crate::millis(started),
+                "rpc",
+            );
+        }
+        Answer::Forward => {
+            if tracing::enabled!(tracing::Level::DEBUG) {
+                shared.calls.start(id, method.tag);
+            }
+            let _ = shared.to_upstream.send(Message::text(request)).await;
+        }
+    }
+    drop(local);
+}
+
+async fn from_upstream<S>(mut stream: S, shared: &Shared)
 where
     S: Stream<Item = Result<Message, WsError>> + Unpin,
 {
     while let Some(Ok(message)) = stream.next().await {
-        let close = matches!(message, Message::Close(_));
         match &message {
-            Message::Text(text) if tracing::enabled!(tracing::Level::DEBUG) => {
+            Message::Text(text)
+                if tracing::enabled!(tracing::Level::DEBUG) || shared.awaits_pong() =>
+            {
                 for message in envelope::read_frame(text).unwrap_or_default() {
-                    if let (true, Some(id)) = (message.is("Exit"), &message.id) {
-                        calls.finish(id, message.exit.as_deref().unwrap_or("unknown"));
+                    if message.is("Pong") {
+                        shared.pong();
+                    } else if let (true, Some(id)) = (message.is("Exit"), &message.id) {
+                        shared
+                            .calls
+                            .finish(id, message.exit.as_deref().unwrap_or("unknown"));
                     }
                 }
             }
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
             _ => {}
         }
-        if to_client.send(message).await.is_err() || close {
+        let close = matches!(message, Message::Close(_));
+        if shared.to_client.send(message).await.is_err() || close {
             return;
         }
     }
