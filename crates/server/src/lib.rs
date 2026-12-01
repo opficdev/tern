@@ -1,5 +1,15 @@
-//! Rust port of `upstream/apps/server`.
+//! tern's server.
 //!
-//! Until a feature is ported, the client talks to the upstream Node server,
-//! so this crate replaces server features one at a time without breaking the
-//! client.
+//! It starts as a front proxy: it forwards every HTTP request and WebSocket
+//! message to an upstream Node server, and features move from upstream to
+//! Rust one at a time without breaking the client. `docs/server.md` has the
+//! plan.
+
+pub mod envelope;
+pub mod proxy;
+mod rpc;
+
+/// Time since `started` in milliseconds, to a tenth, for logs.
+fn millis(started: tokio::time::Instant) -> String {
+    format!("{:.1}", started.elapsed().as_secs_f64() * 1000.0)
+}
