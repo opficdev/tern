@@ -45,6 +45,7 @@ Each step moves a group of methods whose state Rust can own without sharing it w
 6. **Auth.** Sessions, pairing, tickets and DPoP move to Rust. The proxy then checks every request itself, scopes included, and opens its upstream sockets with an internal session of its own, so the session lookup above goes away.
 7. **Storage and orchestration.** The event store, projections, commands and subscriptions. Rust owns the database from here. This is the largest step and needs the provider boundary below in place first.
 8. **Providers.** Codex through its app-server JSON-RPC and ACP agents in Rust. Claude through the Node bridge, which is then all that is left of Node.
+   Usage limits move with them, and the Rust server keeps them current itself: it reads a provider's limits again when one of its windows resets and when the provider's sign-in changes on disk (Claude Code's `oauthAccount` in `.claude.json`), and it never answers a sign-in check from a cache older than that change. Upstream keeps Claude's capabilities probe, sign-in included, for 5 minutes (`CAPABILITIES_PROBE_TTL` in `ClaudeDriver.ts`) unless a refresh asks for `refreshModels`, and it refreshes nothing at a reset, so tern does both from the client until then.
 
 The order can change when tern needs a feature sooner. The rule that two servers never own the same state does not.
 

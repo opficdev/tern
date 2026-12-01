@@ -190,6 +190,12 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 - **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
 - **Keys:** everything goes to the shell, Control and Option included, except Command shortcuts, which stay the app's. A focused terminal keeps Cmd-C, Cmd-V and Cmd-A for copy, paste and select all, Cmd-T, Cmd-W, Ctrl-Tab and Ctrl-Shift-Tab for its tabs, and Cmd-Left, Cmd-Right and Cmd-Backspace as line editing. Option-Left and Option-Right move by word.
 
+### Usage limits
+
+- **At a reset:** when a window's reset time passes, the bar shows it reset, with nothing used, and tern reads the server's limits again 2 seconds later, without waiting out the 5 minutes between the refreshes it starts on its own.
+- **Sign-in:** for a server on this Mac, tern looks at Claude Code's account in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) every 2 seconds and, when the account or its organization changes, asks the server to check its Claude providers again past what it cached (`refreshModels`).
+- **During a run:** the rate limits a running session reports reach the bar as the server's provider updates.
+
 ### Settings
 
 - **Section list:** a muted 11px heading over each group, then a row per section with its 16px icon, `px_3 py_1p5`, `RADIUS_LG`. The shown section is `sidebar_accent` with a faint `ring` border and `font_medium`; the rest are `sidebar_foreground` at 60% and fill on hover.
