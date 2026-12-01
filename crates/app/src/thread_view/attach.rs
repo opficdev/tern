@@ -5,7 +5,6 @@
 //! words, as a chip in the text. A sent message shows its images as
 //! thumbnails that open in the viewer.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::ops::Range;
@@ -20,6 +19,7 @@ use tern_composer_view::chips::{ChipView, attachment_chip, mention_chip};
 pub(super) use tern_composer_view::intake::Preview;
 use tern_composer_view::intake::{Source, clipboard_sources, file_sources, prepare, preview};
 use tern_composer_view::text::t;
+pub(super) use tern_conversation_view::images::{SentImage, SentImageRef, SentImages};
 use tern_protocol::attachments::Attachment;
 
 use super::*;
@@ -37,25 +37,6 @@ const SENT_WIDE: f32 = 320.;
 const SENT_RADIUS: f32 = 16.;
 /// The group the whole view is, which a file dragged over lights the card for.
 const DROP_GROUP: &str = "thread-drop";
-
-/// An image a sent message carries, as fetched from the server.
-#[derive(Clone)]
-pub(super) enum SentImage {
-    Loading,
-    /// The image and its width over its height.
-    Ready(Preview, f32),
-    Failed,
-}
-
-/// The images of sent messages, by attachment id, shared with the rows.
-pub(super) type SentImages = Rc<RefCell<HashMap<SharedString, SentImage>>>;
-
-/// A sent image a row shows.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct SentImageRef {
-    pub id: SharedString,
-    pub name: SharedString,
-}
 
 impl ThreadView {
     /// Whether there is a thread or a new thread to attach to.

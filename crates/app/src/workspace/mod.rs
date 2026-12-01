@@ -49,7 +49,6 @@ use tern_sidebar::visits::{Visit, VisitTracker};
 use tern_sidebar::{ShellSidebar as _, archive, pin_order, search, snooze};
 use tern_text::Locale;
 
-use crate::file_panel::{self, FilePanel};
 use crate::prefs;
 use crate::settings_page::{SettingsEvent, SettingsPage};
 use crate::thread_view::{CommandCatalog, ComposerParts, ThreadView, ThreadViewEvent};
@@ -62,6 +61,7 @@ use crate::{
     UsePreviousWorktree,
 };
 use tern_backend::{Backend, ConnectionStatus, Event};
+use tern_conversation_view::file_panel::{self, FilePanel};
 use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_git_view::changes_panel::{ChangesEvent, ChangesPanel};

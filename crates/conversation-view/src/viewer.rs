@@ -10,21 +10,28 @@
 //! image, but not a drag that ends there. `docs/ui.md` presents it as a
 //! dialog: it covers the window and dims what is behind it.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::TITLE_BAR_HEIGHT;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 use tern_conversation::image_viewer::{
     self as logic, Arrow, EmptyPress, Extent, Gallery, ZoomView,
 };
 
-use super::images::{self, FrameBounds, Items, Loaded};
-use super::*;
+use tern_ui::l10n::t;
+use tern_ui::look::{Lucide, Spinner};
+
+use crate::images::{self, FrameBounds, ImageHost, Items, Loaded, SentImages};
 
 /// The key context the viewer's keys are bound in.
 pub const CONTEXT: &str = "ImageViewer";
 
 /// Paints over the conversation and its panels, under dialogs (10 and up)
 /// and the menus opened over it.
-pub(super) const PRIORITY: usize = 8;
+pub const PRIORITY: usize = 8;
 
 /// The space around the viewer's box: upstream's `pt-6`, `pb-6` and `px-4`.
 const EDGE: f32 = 24.;
@@ -87,7 +94,7 @@ struct Drag {
     moved: bool,
 }
 
-pub struct ImageViewer {
+pub struct ImageViewer<V: 'static> {
     items: Items,
     gallery: Gallery,
     loads: HashMap<usize, Load>,
@@ -96,19 +103,20 @@ pub struct ImageViewer {
     press: EmptyPress,
     drag: Option<Drag>,
     frame: FrameBounds,
-    sent: attach::SentImages,
-    thread_view: WeakEntity<ThreadView>,
+    sent: SentImages,
+    /// The view it opens over, which opens an image's menu.
+    host: WeakEntity<V>,
     focus: FocusHandle,
 }
 
-impl EventEmitter<Close> for ImageViewer {}
+impl<V: ImageHost> EventEmitter<Close> for ImageViewer<V> {}
 
-impl ImageViewer {
-    pub(super) fn new(
+impl<V: ImageHost> ImageViewer<V> {
+    pub fn new(
         items: Items,
         index: usize,
-        sent: attach::SentImages,
-        thread_view: WeakEntity<ThreadView>,
+        sent: SentImages,
+        host: WeakEntity<V>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -120,13 +128,13 @@ impl ImageViewer {
             drag: None,
             frame: FrameBounds::default(),
             sent,
-            thread_view,
+            host,
             focus: cx.focus_handle(),
         }
     }
 
     /// Where the viewer's keys go.
-    pub(super) fn focus_handle(&self) -> FocusHandle {
+    pub fn focus_handle(&self) -> FocusHandle {
         self.focus.clone()
     }
 
@@ -219,7 +227,7 @@ impl ImageViewer {
 
     fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let (items, index) = (self.items.clone(), self.gallery.index());
-        let _ = self.thread_view.update(cx, |view, cx| {
+        let _ = self.host.update(cx, |view, cx| {
             view.open_image_menu(items, index, true, position, window, cx)
         });
     }
@@ -454,7 +462,7 @@ fn control(
         .on_click(on_click)
 }
 
-impl Render for ImageViewer {
+impl<V: ImageHost> Render for ImageViewer<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let index = self.gallery.index();
         self.ensure_loaded(index, cx);

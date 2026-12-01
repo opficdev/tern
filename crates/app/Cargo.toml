@@ -36,6 +36,7 @@ tern-command-output = { workspace = true, features = ["view"] }
 tern-composer.workspace = true
 tern-composer-view.workspace = true
 tern-conversation.workspace = true
+tern-conversation-view.workspace = true
 tern-core.workspace = true
 tern-devices.workspace = true
 tern-devices-view.workspace = true

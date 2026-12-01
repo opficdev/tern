@@ -4,19 +4,22 @@
 //! `MediaActions.tsx` offer it. The viewer and the menu read the image's
 //! bytes here.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, markdown_ast};
-use tern_conversation::image_viewer::{
-    self as logic, Extent, ImageFacts, ImageLocation, ImageMenuItem,
-};
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tern_conversation::image_viewer::{self as logic, Extent, ImageLocation, ImageMenuItem};
 use tern_core::menus::relative_path;
-
-use super::*;
+use tern_ui::l10n::t;
+use tern_ui::look::{self, Lucide, Spinner};
 
 /// The largest image read from the web, so a huge download cannot fill
 /// memory.
@@ -24,9 +27,9 @@ const WEB_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Where an image's bytes are read from.
 #[derive(Clone)]
-pub(super) enum Source {
+pub enum Source {
     /// Bytes in hand, as an attachment in the composer.
-    Image(attach::Preview),
+    Image(Arc<Image>),
     /// A sent image, by its attachment id, as the conversation fetched it.
     Sent(SharedString),
     /// A file on this Mac.
@@ -37,7 +40,7 @@ pub(super) enum Source {
 
 /// An image the viewer can show and the menu acts on.
 #[derive(Clone)]
-pub(super) struct ViewerItem {
+pub struct ViewerItem {
     pub name: SharedString,
     pub source: Source,
     /// Where it is, for the menu's paths.
@@ -88,7 +91,7 @@ impl ViewerItem {
     }
 
     /// The file on this Mac the image is, if it is one.
-    fn local_file(&self) -> Option<&Path> {
+    pub fn local_file(&self) -> Option<&Path> {
         match &self.source {
             Source::File(path) => Some(path),
             _ => None,
@@ -97,11 +100,59 @@ impl ViewerItem {
 }
 
 /// The images a click steps through, in order.
-pub(super) type Items = Rc<[ViewerItem]>;
+pub type Items = Rc<[ViewerItem]>;
+
+/// The view the conversation's images show in: it opens the viewer and an
+/// image's menu over itself, and holds the images sent messages carry.
+pub trait ImageHost: Sized + 'static {
+    /// Opens the viewer over the window at `index` of `items`.
+    fn open_viewer(
+        &mut self,
+        items: Items,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
+
+    /// Opens the menu of the image at `index` of `items` at `position`.
+    /// `in_viewer` is for the viewer's own image, which needs no View
+    /// Larger.
+    fn open_image_menu(
+        &mut self,
+        items: Items,
+        index: usize,
+        in_viewer: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
+
+    /// The images sent messages carry, as fetched.
+    fn sent_images(&self) -> &SentImages;
+}
+
+/// An image a sent message carries, as fetched from the server.
+#[derive(Clone)]
+pub enum SentImage {
+    Loading,
+    /// The image and its width over its height.
+    Ready(Arc<Image>, f32),
+    Failed,
+}
+
+/// The images of sent messages, by attachment id, shared with the rows.
+pub type SentImages = Rc<RefCell<HashMap<SharedString, SentImage>>>;
+
+/// A sent image a row shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentImageRef {
+    pub id: SharedString,
+    pub name: SharedString,
+}
 
 /// An image ready to draw, with its size.
 #[derive(Clone)]
-pub(super) struct Loaded {
+pub struct Loaded {
     pub image: Arc<Image>,
     pub natural: Extent,
     /// Whether it is a vector, which draws sharp at any size.
@@ -159,11 +210,7 @@ fn is_svg(bytes: &[u8]) -> bool {
 
 /// Reads `item`'s image, off the UI thread when it must. `None` while a
 /// sent image is still being fetched, which the caller asks again for.
-pub(super) fn load(
-    item: &ViewerItem,
-    sent: &attach::SentImages,
-    cx: &App,
-) -> Option<Task<Option<Loaded>>> {
+pub fn load(item: &ViewerItem, sent: &SentImages, cx: &App) -> Option<Task<Option<Loaded>>> {
     let executor = cx.background_executor();
     if let Some(MediaState::Ready(loaded)) =
         cache_key(&item.source).and_then(|key| cx.try_global::<MediaCache>()?.0.get(&key).cloned())
@@ -173,9 +220,9 @@ pub(super) fn load(
     Some(match &item.source {
         Source::Image(preview) => Task::ready(loaded(preview.clone())),
         Source::Sent(id) => match sent.borrow().get(id) {
-            Some(attach::SentImage::Ready(preview, _)) => Task::ready(loaded(preview.clone())),
-            Some(attach::SentImage::Failed) => Task::ready(None),
-            Some(attach::SentImage::Loading) | None => return None,
+            Some(SentImage::Ready(preview, _)) => Task::ready(loaded(preview.clone())),
+            Some(SentImage::Failed) => Task::ready(None),
+            Some(SentImage::Loading) | None => return None,
         },
         Source::File(path) => {
             let path = path.clone();
@@ -202,17 +249,17 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
 /// Whether a right click opened an image's menu, so the message around the
 /// image leaves its own menu shut.
 #[derive(Default)]
-pub(super) struct ImageMenuOpened(pub bool);
+pub struct ImageMenuOpened(pub bool);
 
 impl Global for ImageMenuOpened {}
 
 /// `element`, an image among `items` at `index`: a click (a tap included)
 /// opens the viewer at it, and a right click its menu.
-pub(super) fn viewable(
+pub fn viewable<V: ImageHost>(
     element: Stateful<Div>,
     items: &Items,
     index: usize,
-    view: &WeakEntity<ThreadView>,
+    view: &WeakEntity<V>,
 ) -> Stateful<Div> {
     let (open_items, open_view) = (items.clone(), view.clone());
     let (menu_items, menu_view) = (items.clone(), view.clone());
@@ -235,93 +282,14 @@ pub(super) fn viewable(
         })
 }
 
-impl ThreadView {
-    /// Opens the viewer over the window at `index` of `items`.
-    pub(super) fn open_viewer(
-        &mut self,
-        items: Items,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if items.is_empty() {
-            return;
-        }
-        let restore = window.focused(cx);
-        let sent = self.sent_images.clone();
-        let thread_view = cx.weak_entity();
-        let viewer = cx.new(|cx| viewer::ImageViewer::new(items, index, sent, thread_view, cx));
-        viewer.read(cx).focus_handle().focus(window, cx);
-        let closed = cx.subscribe_in(
-            &viewer,
-            window,
-            move |this, _, _: &viewer::Close, window, cx| {
-                this.close_viewer(window, cx);
-            },
-        );
-        self.viewer = Some((viewer, closed, restore));
-        cx.notify();
-    }
-
-    /// Puts the viewer away, and the focus back where it was.
-    pub(super) fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, _, restore)) = self.viewer.take() {
-            match restore {
-                Some(focus) => focus.focus(window, cx),
-                None => self.focus_composer(window, cx),
-            }
-        }
-        cx.notify();
-    }
-
-    /// Opens the menu of the image at `index` of `items` at `position`.
-    /// `in_viewer` is for the viewer's own image, which needs no View
-    /// Larger.
-    pub(super) fn open_image_menu(
-        &mut self,
-        items: Items,
-        index: usize,
-        in_viewer: bool,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(item) = items.get(index).cloned() else {
-            return;
-        };
-        let file_here = item.local_file().is_some();
-        let groups = logic::menu_items(ImageFacts {
-            in_viewer,
-            location: item.location.as_ref(),
-            folder: self.folder.as_deref(),
-            file_here,
-        });
-        let folder = self.folder.clone();
-        let view = cx.weak_entity();
-        let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
-            image_menu(menu, &groups, &items, index, folder.clone(), &view, cx)
-        });
-        menu.focus_handle(cx).focus(window, cx);
-        let dismissed = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
-            this.menu = None;
-            // Keys go back to the viewer, if the menu was over it.
-            if let Some((viewer, _, _)) = &this.viewer {
-                viewer.read(cx).focus_handle().focus(window, cx);
-            }
-            cx.notify();
-        });
-        self.menu = Some((menu, position, dismissed));
-        cx.notify();
-    }
-}
-
-fn image_menu(
+/// The menu of the image at `index` of `items`, with `groups` of its items.
+pub fn image_menu<V: ImageHost>(
     mut menu: PopupMenu,
     groups: &[Vec<ImageMenuItem>],
     items: &Items,
     index: usize,
     folder: Option<SharedString>,
-    view: &WeakEntity<ThreadView>,
+    view: &WeakEntity<V>,
     cx: &App,
 ) -> PopupMenu {
     let t = t(cx);
@@ -350,12 +318,12 @@ fn image_menu(
 }
 
 /// Does what the menu's `action` says to the image at `index` of `items`.
-fn act(
+fn act<V: ImageHost>(
     action: ImageMenuItem,
     items: &Items,
     index: usize,
     folder: Option<&str>,
-    view: &WeakEntity<ThreadView>,
+    view: &WeakEntity<V>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -404,13 +372,16 @@ fn act(
 }
 
 /// Runs `then` with `item`'s image once it is read.
-fn with_image(
+fn with_image<V: ImageHost>(
     item: &ViewerItem,
-    view: &WeakEntity<ThreadView>,
+    view: &WeakEntity<V>,
     cx: &mut App,
     then: impl FnOnce(&ViewerItem, Loaded, &mut App) + 'static,
 ) {
-    let Some(sent) = view.upgrade().map(|view| view.read(cx).sent_images.clone()) else {
+    let Some(sent) = view
+        .upgrade()
+        .map(|view| view.read(cx).sent_images().clone())
+    else {
         return;
     };
     let Some(task) = load(item, &sent, cx) else {
@@ -512,11 +483,11 @@ fn open_in_preview(item: &ViewerItem, loaded: Loaded, cx: &mut App) {
 }
 
 /// Where the viewer's image frame was last drawn, in window coordinates.
-pub(super) type FrameBounds = Rc<Cell<Bounds<Pixels>>>;
+pub type FrameBounds = Rc<Cell<Bounds<Pixels>>>;
 
 /// The name images on lines of their own parse under, which the
 /// conversation draws as media rather than as text.
-pub(super) const MEDIA: &str = "tern-media";
+pub const MEDIA: &str = "tern-media";
 
 /// An image of an answer, as written.
 struct MarkdownImage {
@@ -527,7 +498,7 @@ struct MarkdownImage {
 /// Takes a paragraph of images alone out of the Markdown, for
 /// [`render_media`] to draw, as upstream's `ChatMarkdownMedia` draws a
 /// standalone image.
-pub(super) fn parse_media(
+pub fn parse_media(
     node: &markdown_ast::Node,
     parse: &MarkdownParseContext<'_>,
 ) -> Option<MarkdownNode> {
@@ -561,18 +532,27 @@ pub(super) fn parse_media(
 }
 
 /// What [`render_media`] needs of the conversation.
-#[derive(Clone)]
-pub(super) struct MediaContext {
+pub struct MediaContext<V> {
     /// The answer's whole text, whose images a click steps through.
     pub text: SharedString,
     pub folder: Option<SharedString>,
-    pub view: WeakEntity<ThreadView>,
+    pub view: WeakEntity<V>,
+}
+
+impl<V> Clone for MediaContext<V> {
+    fn clone(&self) -> Self {
+        Self {
+            text: self.text.clone(),
+            folder: self.folder.clone(),
+            view: self.view.clone(),
+        }
+    }
 }
 
 /// The images of `node`, each at most 30rem a side with its own shape, as
 /// upstream bounds an answer's media, in a row that wraps.
-pub(super) fn render_media(
-    context: &MediaContext,
+pub fn render_media<V: ImageHost>(
+    context: &MediaContext<V>,
     node: &MarkdownNode,
     window: &mut Window,
     cx: &mut App,
@@ -612,7 +592,7 @@ pub(super) fn render_media(
 /// upstream's frame for media (`rounded-lg border border-border/40`), or a
 /// spinner while it is read. `None` once it could not be read. It reads
 /// what [`preload`] started.
-pub(super) fn thumbnail(
+pub fn thumbnail(
     id: SharedString,
     item: &ViewerItem,
     most: Extent,
@@ -688,9 +668,9 @@ fn unavailable(id: SharedString, alt: &SharedString, muted: Hsla) -> Stateful<Di
 /// `cell`, the image `at` of the paragraph at `start` of an answer: a click
 /// opens the viewer among the answer's images, as upstream's gallery of a
 /// message, and a right click the image's menu.
-fn media_viewable(
+fn media_viewable<V: ImageHost>(
     cell: Stateful<Div>,
-    context: &MediaContext,
+    context: &MediaContext<V>,
     start: usize,
     at: usize,
 ) -> Stateful<Div> {
@@ -721,7 +701,7 @@ fn media_viewable(
 
 /// The answer's images that can be shown, and where among them is the
 /// image `at` of the paragraph at `start`.
-fn media_gallery(context: &MediaContext, start: usize, at: usize) -> Option<(Items, usize)> {
+fn media_gallery<V>(context: &MediaContext<V>, start: usize, at: usize) -> Option<(Items, usize)> {
     let folder = context.folder.as_deref();
     let images = tern_conversation::markdown::standalone_images(&context.text);
     // A paragraph of images starts where its first image does.
@@ -743,7 +723,7 @@ fn media_gallery(context: &MediaContext, start: usize, at: usize) -> Option<(Ite
 
 /// An image read for the conversation, by where it is.
 #[derive(Clone)]
-pub(super) enum MediaState {
+pub enum MediaState {
     Loading,
     Ready(Loaded),
     Failed,
@@ -773,7 +753,7 @@ fn cached(item: &ViewerItem, cx: &App) -> Option<MediaState> {
 }
 
 /// Starts reading `item` for its thumbnail, unless it was.
-pub(super) fn preload(item: &ViewerItem, cx: &mut App) {
+pub fn preload(item: &ViewerItem, cx: &mut App) {
     media_state(item, cx);
 }
 
@@ -787,7 +767,7 @@ fn media_state(item: &ViewerItem, cx: &mut App) -> Option<MediaState> {
     cx.default_global::<MediaCache>()
         .0
         .insert(key.clone(), MediaState::Loading);
-    let empty: attach::SentImages = Rc::default();
+    let empty: SentImages = Rc::default();
     let task = load(item, &empty, cx)?;
     cx.spawn(async move |cx| {
         let state = match task.await {

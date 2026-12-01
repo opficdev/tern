@@ -1,0 +1,28 @@
+[package]
+name = "tern-conversation-view"
+description = "The conversation's views that stand apart from the thread view: its images and their menu, the image viewer, code blocks, and the file panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "conversation"
+part = "view"
+
+[dependencies]
+gpui-kit.workspace = true
+image.workspace = true
+tern-conversation.workspace = true
+tern-core.workspace = true
+tern-ui.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+# The example's code block and file are colored as the app colors them.
+gpui-kit = { workspace = true, features = ["tree-sitter-rust"] }
+
+[lints]
+workspace = true

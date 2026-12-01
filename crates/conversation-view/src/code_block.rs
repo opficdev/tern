@@ -18,7 +18,7 @@ use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
 /// The name the conversation's code blocks parse under.
-pub(super) const NAME: &str = "tern-code-block";
+pub const NAME: &str = "tern-code-block";
 
 /// The height of the row over the code, `chat-markdown-codeblock-header`.
 const HEADER_HEIGHT: f32 = 30.;
@@ -38,10 +38,7 @@ struct Unwrapped(HashSet<(SharedString, usize)>);
 impl Global for Unwrapped {}
 
 /// Takes a code fence out of the Markdown, for [`render`] to draw.
-pub(super) fn parse(
-    node: &markdown_ast::Node,
-    parse: &MarkdownParseContext<'_>,
-) -> Option<MarkdownNode> {
+pub fn parse(node: &markdown_ast::Node, parse: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
     let markdown_ast::Node::Code(code) = node else {
         return None;
     };
@@ -57,7 +54,7 @@ pub(super) fn parse(
 }
 
 /// The code block `node` of the message `message`.
-pub(super) fn render(
+pub fn render(
     message: &SharedString,
     node: &MarkdownNode,
     _window: &mut Window,

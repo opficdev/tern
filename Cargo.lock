@@ -7095,6 +7095,7 @@ dependencies = [
  "tern-composer",
  "tern-composer-view",
  "tern-conversation",
+ "tern-conversation-view",
  "tern-core",
  "tern-devices",
  "tern-devices-view",
@@ -7196,6 +7197,18 @@ version = "0.0.0"
 dependencies = [
  "serde_json",
  "tern-protocol",
+]
+
+[[package]]
+name = "tern-conversation-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "image",
+ "tern-conversation",
+ "tern-core",
+ "tern-ui",
+ "ureq",
 ]
 
 [[package]]

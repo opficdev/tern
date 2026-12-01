@@ -48,6 +48,8 @@ pub use rows::debug_mcp::{
     PROVIDER_THREAD as DEBUG_MCP_PROVIDER_THREAD, skills as debug_mcp_skills,
 };
 pub use tern_composer_view::catalog::{CatalogSource, CommandCatalog};
+use tern_conversation_view::images;
+use tern_conversation_view::{code_block, viewer};
 
 /// The key context of the composer's text, which takes the alternate send
 /// shortcut before the text field does.
@@ -55,17 +57,15 @@ const COMPOSER_CONTEXT: &str = "Composer";
 pub const COMPOSER_INPUT_CONTEXT: &str = "Composer > Input";
 
 mod attach;
-mod code_block;
 mod composer;
 mod composer_menu;
-mod images;
+mod image_host;
 mod menus;
 mod queue;
 mod rail;
 mod requests;
 mod rewind;
 mod rows;
-mod viewer;
 
 /// One entry of the conversation as the list draws it. Texts are shared
 /// strings, so drawing a frame copies none, and a row that did not change is
@@ -393,7 +393,7 @@ pub struct ThreadView {
     /// The image viewer open over the window, with the focus to give back
     /// when it closes.
     viewer: Option<(
-        Entity<viewer::ImageViewer>,
+        Entity<viewer::ImageViewer<ThreadView>>,
         Subscription,
         Option<FocusHandle>,
     )>,
