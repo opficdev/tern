@@ -758,6 +758,15 @@ pub enum TurnItemVisibility {
     Unknown,
 }
 
+/// The thread, on a linked server, whose agent sent a message.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedSender {
+    pub environment_id: String,
+    pub thread_id: ThreadId,
+    pub title: String,
+}
+
 /// One step of a turn: a message, a tool call, a request to the user, and so on.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -820,6 +829,19 @@ pub enum TurnItemContent {
         /// The scheduled task that sent it, for a run a schedule started.
         #[serde(default)]
         scheduled_task_id: Option<ScheduledTaskId>,
+        /// The thread of this server whose agent sent it.
+        #[serde(default)]
+        sender_thread_id: Option<ThreadId>,
+        /// The thread of a linked server whose agent sent it.
+        #[serde(default)]
+        linked_sender: Option<LinkedSender>,
+        /// Who sent it: `user`, or `agent` for one an agent or the server
+        /// sent.
+        #[serde(default)]
+        created_by: Option<String>,
+        /// Where it was sent from, such as `web` or `server`.
+        #[serde(default)]
+        creation_source: Option<String>,
     },
     /// While it streams, the item arrives again and again, each time with the
     /// whole text so far.
