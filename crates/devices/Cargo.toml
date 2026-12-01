@@ -12,6 +12,10 @@ layer = "feature"
 feature = "devices"
 part = "logic"
 
+[features]
+# Fakes of the server's devices, for other crates' tests and examples.
+testing = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

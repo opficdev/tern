@@ -24,6 +24,10 @@ tern-text.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true
 
+[dev-dependencies]
+# The example shows the device list on a fake server's devices.
+tern-devices = { workspace = true, features = ["testing"] }
+
 # The device panel draws the device's frame with CoreGraphics. The debug
 # "Mac app" tab captures another app's window with ScreenCaptureKit and posts
 # input to that app alone through CoreGraphics. A screen's separate window

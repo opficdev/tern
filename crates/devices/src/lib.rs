@@ -21,6 +21,8 @@ pub mod device_video;
 pub mod mac_app;
 pub mod mini_player;
 pub mod server;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod xcode;
 
 use tern_protocol::device::{
