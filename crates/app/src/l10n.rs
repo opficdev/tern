@@ -457,6 +457,20 @@ pub struct Strings {
     pub resume: &'static str,
     pub resume_tooltip: &'static str,
     pub send_now: &'static str,
+    /// Names the sender of a message another agent sent, when its thread
+    /// has no title to show.
+    pub agent_sender: &'static str,
+    pub open_sender_thread: &'static str,
+    pub show_full_message: &'static str,
+    /// The mark over a message that steered a running turn, and its
+    /// tooltip.
+    pub steer_mark: &'static str,
+    pub steer_unread: &'static str,
+    pub steer_tooltip: &'static str,
+    pub steer_promoted_tooltip: &'static str,
+    pub steer_unread_tooltip: &'static str,
+    /// Over a message the server sent on its own.
+    pub sent_by_server: &'static str,
     /// The send button's tooltip during a run, by what a click does, with
     /// the alternate shortcut when it has one.
     pub click_to_steer: fn(Option<&str>) -> String,
@@ -1522,6 +1536,15 @@ pub static EN: Strings = Strings {
     resume: "Resume",
     resume_tooltip: "Send the queued messages",
     send_now: "Send now",
+    agent_sender: "Agent",
+    open_sender_thread: "Open thread",
+    show_full_message: "Show full message",
+    steer_mark: "Steer",
+    steer_unread: "Steer · waiting to be read",
+    steer_tooltip: "Steered the active turn",
+    steer_promoted_tooltip: "Originally queued, then promoted to steer the active turn",
+    steer_unread_tooltip: "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
+    sent_by_server: "Sent by the server",
     click_to_steer: |shortcut| match shortcut {
         Some(shortcut) => format!("Click to steer, ⌘-click or {shortcut} to queue"),
         None => "Click to steer, ⌘-click to queue".into(),
@@ -2720,6 +2743,15 @@ pub static KO: Strings = Strings {
     resume: "재개",
     resume_tooltip: "대기 중인 메시지 보내기",
     send_now: "지금 보내기",
+    agent_sender: "에이전트",
+    open_sender_thread: "스레드 열기",
+    show_full_message: "전체 메시지 보기",
+    steer_mark: "실행 중에 보냄",
+    steer_unread: "실행 중에 보냄 · 읽기 전",
+    steer_tooltip: "진행 중인 실행에 보냈어요",
+    steer_promoted_tooltip: "대기 중이던 메시지를 진행 중인 실행에 보냈어요",
+    steer_unread_tooltip: "에이전트가 아직 읽지 않았어요. 실행 중인 명령이 끝나면 단계 사이에 읽어요.",
+    sent_by_server: "서버가 보냄",
     click_to_steer: |shortcut| match shortcut {
         Some(shortcut) => {
             format!("클릭하면 지금 보내요. ⌘-클릭이나 {shortcut}는 실행이 끝난 뒤 보내요")
