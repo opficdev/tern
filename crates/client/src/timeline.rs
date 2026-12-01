@@ -12,11 +12,11 @@ use tern_protocol::thread::{
     UserMessageInputIntent,
 };
 
-use crate::Locale;
 use crate::thread::{Author, Message, Sender, SentAttachment};
 use crate::tool_output::{self, ToolInput};
 use crate::user_message::{self, SteerMark};
 use crate::work_log::{self, Action};
+use tern_text::Locale;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<'a> {

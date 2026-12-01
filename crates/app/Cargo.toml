@@ -41,6 +41,7 @@ tern-git.workspace = true
 tern-protocol.workspace = true
 tern-ui.workspace = true
 tern-terminal = { workspace = true, features = ["view"] }
+tern-text.workspace = true
 # The Docker tab runs the docker CLI and reads its output as it streams.
 tokio = { workspace = true, features = ["io-util", "process"] }
 ureq.workspace = true

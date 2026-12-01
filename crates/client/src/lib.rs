@@ -21,7 +21,6 @@ pub mod folders;
 pub mod image_viewer;
 pub mod keymap;
 pub mod local_server;
-pub mod locale;
 pub mod markdown;
 pub mod mcp;
 pub mod menus;
@@ -61,7 +60,6 @@ pub mod visits;
 pub mod work_log;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
-pub use locale::Locale;
 pub use shell::{Shell, ThreadActivity, has_unseen_completion, is_settled, matches_query};
 pub use thread::{
     Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Sender, SentAttachment,

@@ -17,6 +17,7 @@ tern-client.workspace = true
 tern-docker.workspace = true
 tern-git.workspace = true
 tern-protocol.workspace = true
+tern-text.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = "0.3"

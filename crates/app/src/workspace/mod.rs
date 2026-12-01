@@ -27,8 +27,8 @@ use tern_client::undo::{self, Undos};
 use tern_client::usage_limits;
 use tern_client::visits::{Visit, VisitTracker};
 use tern_client::{
-    Endpoint, Locale, Shell, archive, command, is_settled, local_server, new_thread, pairing,
-    pin_order, project,
+    Endpoint, Shell, archive, command, is_settled, local_server, new_thread, pairing, pin_order,
+    project,
 };
 use tern_client::{folders, search, snooze};
 use tern_git::changes::Scope;
@@ -42,6 +42,7 @@ use tern_protocol::server::{OptionDescriptor, OptionKind};
 use tern_protocol::server::{ServerConfig, ServerSettings, SettingsPatch};
 use tern_protocol::shell::ThreadShell;
 use tern_protocol::shell::{ArchivedShellSnapshot, ModelSelection};
+use tern_text::Locale;
 
 use crate::changes_panel::{ChangesEvent, ChangesPanel};
 use crate::device_panel::{DeviceInput, DevicePanel};

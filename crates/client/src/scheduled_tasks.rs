@@ -16,8 +16,8 @@ use tern_protocol::ids::ThreadId;
 use tern_protocol::scheduled_task::{MIN_INTERVAL_MS, Schedule, ScheduledTask, ThreadMode};
 use tern_protocol::shell::ThreadShell;
 
-use crate::Locale;
 use crate::timestamps::clock;
+use tern_text::Locale;
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;

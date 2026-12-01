@@ -9,8 +9,8 @@ use jiff::civil::{Date, Weekday};
 use jiff::{Timestamp, ZonedDateTime};
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
-use crate::Locale;
 use crate::timestamps::clock;
+use tern_text::Locale;
 
 /// A wake so far out it never comes: the thread stays snoozed until woken by
 /// hand.

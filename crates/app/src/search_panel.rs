@@ -15,7 +15,6 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::Locale;
 use tern_client::project_search::{
     DEBOUNCE_MS, Failure, Options, Query, Received, Results, Row, SCAN_RETRY_MS, Search, Status,
     Step, Ticket,
@@ -23,6 +22,7 @@ use tern_client::project_search::{
 use tern_protocol::project::{
     SEARCH_CONTENTS_QUERY_MAX_LENGTH, SearchContentsInput, SearchContentsResult,
 };
+use tern_text::Locale;
 
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide};

@@ -597,8 +597,8 @@ pub fn set(overrides: Overrides, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use tern_client::Locale;
     use tern_client::keymap::{self, Overrides};
+    use tern_text::Locale;
 
     // Not a glob: gpui's own `test` would stand in for the standard one.
     use super::{SHORTCUTS, commands};

@@ -440,7 +440,7 @@ pub fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
 fn bar_item(
     item: &ProviderLimits,
     resets: bool,
-    locale: tern_client::Locale,
+    locale: tern_text::Locale,
     cx: &App,
 ) -> Vec<AnyElement> {
     let theme = cx.theme();
@@ -765,7 +765,7 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
 
 /// A window in the details: its name, when it resets, a small bar and the
 /// share used.
-fn window_row(window: &UsageWindow, locale: tern_client::Locale, cx: &App) -> AnyElement {
+fn window_row(window: &UsageWindow, locale: tern_text::Locale, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     h_flex()
         .gap_2()
@@ -803,7 +803,7 @@ fn credit_rows(
     workspace: &WeakEntity<Workspace>,
     instance: &str,
     close: impl Fn(&mut App) + Clone + 'static,
-    locale: tern_client::Locale,
+    locale: tern_text::Locale,
     cx: &App,
 ) -> AnyElement {
     let t = t(cx);

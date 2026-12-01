@@ -3,7 +3,7 @@
 //! Ported from `runtimeModeConfig` and `resolveCompatibleRuntimeMode` in
 //! `upstream/apps/web/src/components/chat/runtimeModeConfig.ts`.
 
-use crate::Locale;
+use tern_text::Locale;
 
 /// A runtime mode, with what the web client calls it, in English and Korean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

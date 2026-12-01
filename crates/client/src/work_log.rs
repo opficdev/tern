@@ -14,9 +14,9 @@ use jiff::Timestamp;
 use tern_protocol::ids::{RunId, TurnItemId};
 use tern_protocol::thread::{Run, RunStatus};
 
-use crate::Locale;
 use crate::thread::{Author, Message};
 use crate::timeline::{Detail, Entry, Work, WorkStatus};
+use tern_text::Locale;
 
 /// What a step did, which decides how a group counts it and its icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

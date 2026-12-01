@@ -5,7 +5,7 @@
 use base64::Engine;
 use tern_protocol::attachments::{Attachment, FileUpload, ImageUpload};
 
-use crate::Locale;
+use tern_text::Locale;
 
 /// The largest image a provider takes.
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;

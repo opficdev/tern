@@ -7,7 +7,6 @@ use std::collections::HashMap;
 
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 
-use crate::Locale;
 use crate::timeline::{self, Entry};
 use crate::user_message::{Attribution, SteerMark};
 use tern_protocol::thread::{
@@ -17,6 +16,7 @@ use tern_protocol::thread::{
     TurnCapabilities, TurnItem, TurnItemContent, TurnItemStatus, TurnItemVisibility,
     UserInputQuestion, UserMessageInputIntent,
 };
+use tern_text::Locale;
 
 mod history;
 mod queue;
