@@ -13,6 +13,7 @@ pub mod batch;
 pub mod emulator;
 pub mod grid;
 pub mod keys;
+pub mod server;
 pub mod sessions;
 
 pub use emulator::{Cursor, CursorShape, Emulator, Frame, Palette, SelectionKind, Span};

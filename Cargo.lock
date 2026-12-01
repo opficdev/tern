@@ -7120,7 +7120,6 @@ dependencies = [
  "serde_json",
  "tern-core",
  "tern-protocol",
- "tern-terminal",
  "tokio",
  "ureq",
 ]
@@ -7289,8 +7288,11 @@ name = "tern-terminal"
 version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
+ "serde_json",
+ "tern-backend",
  "tern-core",
  "tern-protocol",
+ "tokio",
 ]
 
 [[package]]

@@ -2,9 +2,6 @@
 # scripts/check-layers.py fails on a listed edge that no longer breaks one,
 # so each stage deletes the lines it fixes. The plan is done when this is empty.
 
-# The backend owns the terminal calls (stage 5).
-tern-backend -> tern-terminal
-
 # tern-ui holds every feature's strings (stages 2 to 15).
 tern-ui -> tern-core
 tern-ui -> tern-docker

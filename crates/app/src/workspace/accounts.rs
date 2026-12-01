@@ -486,9 +486,11 @@ impl Workspace {
             return;
         };
         if let Some(server) = self.servers.get(&terminal.server) {
-            server
-                .backend
-                .close_terminal(ThreadId(add::TERMINAL_THREAD.to_owned()), terminal.id);
+            tern_terminal::server::close(
+                &server.backend,
+                ThreadId(add::TERMINAL_THREAD.to_owned()),
+                terminal.id,
+            );
         }
     }
 

@@ -1,19 +1,76 @@
-//! The terminals the UI follows: one stream per terminal, kept across
-//! connections, and the writes and resizes sent to them in order.
+//! What the terminal feature asks of the server and hears from it, on the
+//! backend's call and subscribe: the server's list of terminals, and the
+//! terminals the UI follows, one stream per terminal, kept across
+//! connections, with the writes and resizes sent to them in order.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
+use tern_backend::{Backend, Events};
 use tern_core::{Connection, RpcError, Subscription};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
-    AttachEvent, AttachInput, CloseInput, MAX_HISTORY_BYTES, ResizeInput, TERMINAL_ATTACH,
-    TERMINAL_CLOSE, TERMINAL_RESIZE, TERMINAL_WRITE, WRITE_MAX_LENGTH, WriteInput,
+    AttachEvent, AttachInput, CloseInput, MAX_HISTORY_BYTES, MetadataEvent, ResizeInput,
+    SUBSCRIBE_TERMINAL_METADATA, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_RESIZE, TERMINAL_WRITE,
+    WRITE_MAX_LENGTH, WriteInput,
 };
-use tern_terminal::batch::OutputBatch;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{AbortOnDrop, Event};
+use crate::batch::OutputBatch;
+
+/// What the terminal feature hears from the backend, as its
+/// [`tern_backend::Event::Feature`].
+#[derive(Debug)]
+// Each goes over the channel on its own; boxing a stream item would cost an
+// allocation per batch of output.
+#[allow(clippy::large_enum_variant)]
+pub enum TerminalEvent {
+    /// A change to the server's list of terminals.
+    Metadata(MetadataEvent),
+    /// An item of a followed terminal's stream, its output gathered into a
+    /// batch a frame.
+    Attach {
+        thread: ThreadId,
+        terminal: String,
+        event: AttachEvent,
+        /// Dropped once the UI has taken a batch of output, which lets the
+        /// backend read the stream on.
+        read: Option<oneshot::Sender<()>>,
+    },
+}
+
+/// Follows the server's list of terminals on every connection, as
+/// [`TerminalEvent::Metadata`], and follows again on each new connection
+/// every terminal the UI followed on the last one. The app calls it as it
+/// starts a backend.
+pub fn follow(backend: &Backend) {
+    backend.on_connect(Terminals::connect);
+}
+
+/// Follows a terminal, opening it if it is new. Its stream arrives as
+/// [`TerminalEvent::Attach`], starting with a snapshot, and is followed
+/// again after a reconnect.
+pub fn attach(backend: &Backend, input: AttachInput) {
+    backend.with_connection(move |terminals: &mut Terminals, connection, events| {
+        terminals.attach(connection, input, events);
+    });
+}
+
+/// Types into a terminal.
+pub fn write(backend: &Backend, input: WriteInput) {
+    backend.with_connection(move |terminals: &mut Terminals, _, _| terminals.write(input));
+}
+
+pub fn resize(backend: &Backend, input: ResizeInput) {
+    backend.with_connection(move |terminals: &mut Terminals, _, _| terminals.resize(input));
+}
+
+/// Ends a terminal's shell and stops following it.
+pub fn close(backend: &Backend, thread: ThreadId, terminal: String) {
+    backend.with_connection(move |terminals: &mut Terminals, connection, _| {
+        terminals.close(connection, thread, terminal);
+    });
+}
 
 type Key = (ThreadId, String);
 
@@ -25,8 +82,11 @@ enum Op {
     Resize(ResizeInput),
 }
 
+/// The terminals the UI follows, kept on the backend's thread.
 #[derive(Default)]
-pub struct Terminals {
+struct Terminals {
+    /// The server's list of terminals on this connection.
+    _metadata: Option<AbortOnDrop>,
     /// Every terminal followed, kept across connections so a reconnect
     /// follows each again from the server's history.
     attached: HashMap<Key, AttachInput>,
@@ -37,9 +97,14 @@ pub struct Terminals {
 }
 
 impl Terminals {
-    /// Starts over on a new connection, following again every terminal the
-    /// UI followed on the last one.
-    pub fn connect(&mut self, connection: &Connection, events: &mpsc::UnboundedSender<Event>) {
+    /// Starts over on a new connection, following the server's list of
+    /// terminals and again every terminal the UI followed on the last one.
+    fn connect(&mut self, connection: &Connection, events: &Events) {
+        // A server without terminals refuses the list; nothing else depends on it.
+        self._metadata = connection
+            .subscribe::<MetadataEvent>(SUBSCRIBE_TERMINAL_METADATA, serde_json::json!({}))
+            .ok()
+            .map(|stream| AbortOnDrop(tokio::spawn(follow_metadata(stream, events.clone()))));
         self.streams.clear();
         let (ops, receiver) = mpsc::unbounded_channel();
         self._writer = Some(AbortOnDrop(tokio::spawn(write_in_order(
@@ -56,12 +121,7 @@ impl Terminals {
     }
 
     /// Follows a terminal, opening it on the server if it is new.
-    pub fn attach(
-        &mut self,
-        connection: &Connection,
-        mut input: AttachInput,
-        events: &mpsc::UnboundedSender<Event>,
-    ) {
+    fn attach(&mut self, connection: &Connection, mut input: AttachInput, events: &Events) {
         input.max_history_bytes = Some(MAX_HISTORY_BYTES);
         let key = (input.thread_id.clone(), input.terminal_id.clone());
         if self.streams.contains_key(&key) {
@@ -71,18 +131,13 @@ impl Terminals {
         self.stream(connection, input, events);
     }
 
-    fn stream(
-        &mut self,
-        connection: &Connection,
-        input: AttachInput,
-        events: &mpsc::UnboundedSender<Event>,
-    ) {
+    fn stream(&mut self, connection: &Connection, input: AttachInput, events: &Events) {
         let key = (input.thread_id.clone(), input.terminal_id.clone());
         let events = events.clone();
         let stream = match connection.subscribe_paced::<AttachEvent>(TERMINAL_ATTACH, &input) {
             Ok(stream) => stream,
             Err(error) => {
-                let _ = events.send(terminal_event(
+                events.send(terminal_event(
                     &key,
                     AttachEvent::Error {
                         message: error.to_string(),
@@ -95,13 +150,13 @@ impl Terminals {
         self.streams.insert(key, AbortOnDrop(task));
     }
 
-    pub fn write(&self, input: WriteInput) {
+    fn write(&self, input: WriteInput) {
         if let Some(ops) = &self.ops {
             let _ = ops.send(Op::Write(input));
         }
     }
 
-    pub fn resize(&mut self, input: ResizeInput) {
+    fn resize(&mut self, input: ResizeInput) {
         let key = (input.thread_id.clone(), input.terminal_id.clone());
         if let Some(attached) = self.attached.get_mut(&key) {
             // A reconnect opens it at the size it has now.
@@ -114,7 +169,7 @@ impl Terminals {
     }
 
     /// Stops following a terminal and ends its shell, with its history.
-    pub fn close(&mut self, connection: &Connection, thread: ThreadId, terminal: String) {
+    fn close(&mut self, connection: &Connection, thread: ThreadId, terminal: String) {
         let key = (thread, terminal);
         self.attached.remove(&key);
         self.streams.remove(&key);
@@ -136,8 +191,8 @@ impl Terminals {
     }
 }
 
-fn terminal_event(key: &Key, event: AttachEvent) -> Event {
-    Event::Terminal {
+fn terminal_event(key: &Key, event: AttachEvent) -> TerminalEvent {
+    TerminalEvent::Attach {
         thread: key.0.clone(),
         terminal: key.1.clone(),
         event,
@@ -152,11 +207,7 @@ fn terminal_event(key: &Key, event: AttachEvent) -> Event {
 /// nothing more is confirmed to the server, until the UI has taken it. A
 /// screen that cannot keep up with a program printing fast then makes the
 /// server send a fresh snapshot instead of an ever longer backlog.
-async fn forward(
-    mut stream: Subscription<AttachEvent>,
-    key: Key,
-    events: mpsc::UnboundedSender<Event>,
-) {
+async fn forward(mut stream: Subscription<AttachEvent>, key: Key, events: Events) {
     let mut batch = OutputBatch::default();
     let mut in_flight: Option<oneshot::Receiver<()>> = None;
     loop {
@@ -208,7 +259,7 @@ async fn forward(
                 }
                 let Some(event) = event else { return };
                 let last = matches!(event, AttachEvent::Error { .. } | AttachEvent::Closed);
-                if events.send(terminal_event(&key, event)).is_err() || last {
+                if !events.try_send(terminal_event(&key, event)) || last {
                     return;
                 }
             }
@@ -226,19 +277,31 @@ async fn forward(
 
 /// Sends a batch of output and returns what tells when the UI took it, or
 /// `None` once the UI is gone.
-fn send_output(
-    events: &mpsc::UnboundedSender<Event>,
-    key: &Key,
-    data: String,
-) -> Option<oneshot::Receiver<()>> {
+fn send_output(events: &Events, key: &Key, data: String) -> Option<oneshot::Receiver<()>> {
     let (read, taken) = oneshot::channel();
-    let event = Event::Terminal {
+    let event = TerminalEvent::Attach {
         thread: key.0.clone(),
         terminal: key.1.clone(),
         event: AttachEvent::Output { data },
         read: Some(read),
     };
-    events.send(event).ok().map(|()| taken)
+    events.try_send(event).then_some(taken)
+}
+
+/// Passes the server's list of terminals to the UI until the stream or
+/// the connection ends. One item tern cannot read is skipped.
+async fn follow_metadata(mut stream: Subscription<MetadataEvent>, events: Events) {
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(event) => {
+                if !events.try_send(TerminalEvent::Metadata(event)) {
+                    return;
+                }
+            }
+            Err(RpcError::Decode(error)) => eprintln!("skipped a terminal list item: {error}"),
+            Err(_) => return,
+        }
+    }
 }
 
 /// Sends writes and resizes one at a time. Keys typed while one write is
@@ -296,5 +359,14 @@ async fn write_in_order(connection: Connection, mut ops: mpsc::UnboundedReceiver
             // A terminal that just exited refuses input; its stream says so.
             eprintln!("a terminal refused input: {error}");
         }
+    }
+}
+
+/// A task that stops when its handle goes, so a stream it reads closes too.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

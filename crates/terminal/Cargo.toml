@@ -14,8 +14,11 @@ part = "logic"
 
 [dependencies]
 alacritty_terminal.workspace = true
+serde_json.workspace = true
+tern-backend.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

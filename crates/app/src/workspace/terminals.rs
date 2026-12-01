@@ -160,7 +160,7 @@ impl Workspace {
             .terminals
             .views
             .remove(&(thread.clone(), id.to_owned()));
-        entry.backend.close_terminal(thread.clone(), id.to_owned());
+        tern_terminal::server::close(&entry.backend, thread.clone(), id.to_owned());
         cx.notify();
     }
 
@@ -266,7 +266,7 @@ impl Workspace {
             .collect();
         for (thread, id) in gone {
             server.terminals.views.remove(&(thread.clone(), id.clone()));
-            server.backend.close_terminal(thread, id);
+            tern_terminal::server::close(&server.backend, thread, id);
         }
         if self.servers.is_active(from) {
             self.ensure_terminal_view(cx);

@@ -5,8 +5,9 @@
 //! channel and takes requests from it over another.
 //!
 //! A feature sends its own calls and follows its own streams through
-//! [`Backend::call`], [`Backend::subscribe`] and [`Backend::with`], and its
-//! events reach the UI as [`Event::Feature`].
+//! [`Backend::call`], [`Backend::subscribe`], [`Backend::with`],
+//! [`Backend::with_connection`] and [`Backend::on_connect`], and its events
+//! reach the UI as [`Event::Feature`].
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -72,9 +73,6 @@ use tern_protocol::shell::{
     ArchivedShellSnapshot, GET_ARCHIVED_SHELL, SUBSCRIBE_SHELL, ShellStreamItem,
     SubscribeShellInput,
 };
-use tern_protocol::terminal::{
-    AttachEvent, AttachInput, MetadataEvent, ResizeInput, SUBSCRIBE_TERMINAL_METADATA, WriteInput,
-};
 use tern_protocol::thread::{
     CommandOutputFrame, GET_TURN_ITEM, GetTurnItemInput, GetTurnItemResult,
     ORCHESTRATION_PROTOCOL_HEADER, PromptSuggestion, SUBSCRIBE_COMMAND_OUTPUT,
@@ -92,8 +90,6 @@ use tern_protocol::vcs::{
     VCS_REFRESH_STATUS, VCS_SWITCH_REF, VcsStatus,
 };
 use tokio::sync::{mpsc, oneshot, watch};
-
-mod terminals;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a page of older history may take, as upstream allows.
@@ -223,23 +219,11 @@ pub enum Event {
     /// A pull request's checks, `None` when the host reports none, or why
     /// they did not load.
     PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
-    /// A change to the server's list of terminals.
-    TerminalMetadata(MetadataEvent),
     /// The server's scheduled tasks, whole, each time they change.
     ScheduledTasks(ScheduledTaskList),
     /// The server refused or ended the scheduled task stream, as one
     /// without scheduled tasks does.
     ScheduledTasksUnavailable,
-    /// An item of a followed terminal's stream, its output gathered into a
-    /// batch a frame.
-    Terminal {
-        thread: ThreadId,
-        terminal: String,
-        event: AttachEvent,
-        /// Dropped once the UI has taken a batch of output, which lets the
-        /// backend read the stream on.
-        read: Option<oneshot::Sender<()>>,
-    },
 }
 
 enum Request {
@@ -260,6 +244,9 @@ enum Request {
     Subscribe(Follow),
     /// A feature's work on its state.
     With(Work),
+    /// A feature's work on its state at the start of this connection and
+    /// each one after.
+    OnConnect(Connect),
     UpdateSettings(UpdateSettingsInput),
     RefreshLimits,
     RefreshProviders(Option<String>),
@@ -300,10 +287,6 @@ enum Request {
     ),
     GitStatus(String),
     RunGitAction(RunStackedActionInput),
-    AttachTerminal(AttachInput),
-    WriteTerminal(WriteInput),
-    ResizeTerminal(ResizeInput),
-    CloseTerminal(ThreadId, String),
     McpSignInStart(
         McpSignInStartInput,
         oneshot::Sender<Result<McpSignInStartResult, String>>,
@@ -324,8 +307,12 @@ enum Request {
 type Call = Box<dyn FnOnce(&Connection) + Send>;
 
 /// A feature's work on the backend's thread, with the state each feature
-/// keeps there.
-type Work = Box<dyn FnOnce(&mut Features, &Endpoint, &Events) + Send>;
+/// keeps there and the connection that is up.
+type Work = Box<dyn FnOnce(&mut Features, &Connection, &Endpoint, &Events) + Send>;
+
+/// A feature's work at the start of each connection, with the state it
+/// keeps on the backend's thread.
+type Connect = Arc<dyn Fn(&mut Features, &Connection, &Events) + Send + Sync>;
 
 /// Opens a feature's stream on a connection, or `None` when the server
 /// refuses it. Each item it reads becomes work on the feature's state.
@@ -340,6 +327,12 @@ impl Events {
     /// Sends `event` to the UI. It is dropped once the UI has gone.
     pub fn send(&self, event: impl Any + Send) {
         let _ = self.0.send(Event::Feature(Box::new(event)));
+    }
+
+    /// Sends `event` to the UI, and says whether the UI was still there to
+    /// take it.
+    pub fn try_send(&self, event: impl Any + Send) -> bool {
+        self.0.send(Event::Feature(Box::new(event))).is_ok()
     }
 }
 
@@ -479,27 +472,6 @@ impl Backend {
         let _ = self.requests.send(Request::FollowOutput(thread, item));
     }
 
-    /// Follows a terminal, opening it if it is new. Its stream arrives as
-    /// [`Event::Terminal`], starting with a snapshot, and is followed again
-    /// after a reconnect.
-    pub fn attach_terminal(&self, input: AttachInput) {
-        let _ = self.requests.send(Request::AttachTerminal(input));
-    }
-
-    /// Types into a terminal.
-    pub fn write_terminal(&self, input: WriteInput) {
-        let _ = self.requests.send(Request::WriteTerminal(input));
-    }
-
-    pub fn resize_terminal(&self, input: ResizeInput) {
-        let _ = self.requests.send(Request::ResizeTerminal(input));
-    }
-
-    /// Ends a terminal's shell and stops following it.
-    pub fn close_terminal(&self, thread: ThreadId, terminal: String) {
-        let _ = self.requests.send(Request::CloseTerminal(thread, terminal));
-    }
-
     /// Fetches the archived threads. They arrive as [`Event::Archived`].
     pub fn get_archived(&self) {
         let _ = self.requests.send(Request::GetArchived);
@@ -631,7 +603,7 @@ impl Backend {
                 }
             });
             let work = items.map(move |value| -> Work {
-                Box::new(move |features, _, events| item(value, features.get::<S>(), events))
+                Box::new(move |features, _, _, events| item(value, features.get::<S>(), events))
             });
             Some(work.boxed())
         });
@@ -646,9 +618,33 @@ impl Backend {
         &self,
         work: impl FnOnce(&mut S, &Endpoint, &Events) + Send + 'static,
     ) {
-        let work: Work =
-            Box::new(move |features, endpoint, events| work(features.get::<S>(), endpoint, events));
+        let work: Work = Box::new(move |features, _, endpoint, events| {
+            work(features.get::<S>(), endpoint, events)
+        });
         let _ = self.requests.send(Request::With(work));
+    }
+
+    /// Runs `work` on the backend's thread as [`Self::with`] does, with the
+    /// connection that is up in place of the endpoint. Tasks it starts on
+    /// that connection end with it.
+    pub fn with_connection<S: Default + Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut S, &Connection, &Events) + Send + 'static,
+    ) {
+        let work: Work = Box::new(move |features, connection, _, events| {
+            work(features.get::<S>(), connection, events)
+        });
+        let _ = self.requests.send(Request::With(work));
+    }
+
+    /// Runs `work` with the feature's state `S` on the connection that is
+    /// up, and again at the start of each connection after it, before the
+    /// requests that waited for that connection.
+    pub fn on_connect<S: Default + Send + 'static>(&self, work: fn(&mut S, &Connection, &Events)) {
+        let connect: Connect = Arc::new(move |features, connection, events| {
+            work(features.get::<S>(), connection, events)
+        });
+        let _ = self.requests.send(Request::OnConnect(connect));
     }
 
     /// Searches the threads' messages for `query`. The matches arrive as
@@ -818,7 +814,7 @@ async fn run(
     let mut open = None;
     let mut features = Features::default();
     let mut follows = Vec::new();
-    let mut terminals = terminals::Terminals::default();
+    let mut connects = Vec::new();
     let mut setup = Vec::new();
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
@@ -834,7 +830,7 @@ async fn run(
                     &mut open,
                     &mut features,
                     &mut follows,
-                    &mut terminals,
+                    &mut connects,
                     &mut setup,
                 );
                 tokio::select! {
@@ -896,7 +892,7 @@ async fn session(
     open: &mut Option<ThreadId>,
     features: &mut Features,
     follows: &mut Vec<Follow>,
-    terminals: &mut terminals::Terminals,
+    connects: &mut Vec<Connect>,
     setup: &mut Vec<String>,
 ) -> String {
     // Each session starts from full snapshots, which replace what the UI
@@ -914,11 +910,10 @@ async fn session(
         Err(error) => return error.to_string(),
     };
     let _ = events.send(Event::Status(ConnectionStatus::Connected));
-    // A server without terminals refuses the list; nothing else depends on it.
-    let mut terminal_metadata = connection
-        .subscribe::<MetadataEvent>(SUBSCRIBE_TERMINAL_METADATA, serde_json::json!({}))
-        .ok();
-    terminals.connect(&connection, events);
+    let feature_events = Events(events.clone());
+    for connect in connects.iter() {
+        connect(features, &connection, &feature_events);
+    }
     // The text search out now. Aborting it drops its call, which stops it
     // on the server.
     let mut _content_search: Option<AbortOnDrop> = None;
@@ -929,7 +924,6 @@ async fn session(
     // The features' streams. Dropped with the session, which ends them.
     let mut followed = SelectAll::new();
     followed.extend(follows.iter().filter_map(|follow| follow(&connection)));
-    let feature_events = Events(events.clone());
     // The config comes first, then each change to the providers and their
     // usage limits.
     let mut config = connection
@@ -976,7 +970,7 @@ async fn session(
                     }
                 }
             },
-            Some(work) = followed.next() => work(features, endpoint, &feature_events),
+            Some(work) = followed.next() => work(features, &connection, endpoint, &feature_events),
             Some(event) = next_config(&mut config) => match event {
                 Ok(ConfigStreamEvent::Snapshot { config }) => {
                     let _ = events.send(Event::Config(*config));
@@ -1006,26 +1000,17 @@ async fn session(
                     let _ = events.send(Event::ScheduledTasksUnavailable);
                 }
             },
-            Some(event) = next_terminal_metadata(&mut terminal_metadata) => match event {
-                Ok(event) => {
-                    let _ = events.send(Event::TerminalMetadata(event));
-                }
-                Err(RpcError::Decode(error)) => eprintln!("skipped a terminal list item: {error}"),
-                Err(_) => terminal_metadata = None,
-            },
             Some(request) = requests.recv() => match request {
-                Request::AttachTerminal(input) => terminals.attach(&connection, input, events),
-                Request::WriteTerminal(input) => terminals.write(input),
-                Request::ResizeTerminal(input) => terminals.resize(input),
-                Request::CloseTerminal(thread, terminal) => {
-                    terminals.close(&connection, thread, terminal);
-                }
                 Request::Call(call) => call(&connection),
                 Request::Subscribe(follow) => {
                     followed.extend(follow(&connection));
                     follows.push(follow);
                 }
-                Request::With(work) => work(features, endpoint, &feature_events),
+                Request::With(work) => work(features, &connection, endpoint, &feature_events),
+                Request::OnConnect(connect) => {
+                    connect(features, &connection, &feature_events);
+                    connects.push(connect);
+                }
                 Request::WatchProviderSetup(instances) => {
                     if *setup != instances {
                         // Dropping the old streams interrupts them on the server.
@@ -1919,18 +1904,6 @@ async fn next_scheduled(
     if let Some(lists) = stream {
         if let Some(list) = lists.next().await {
             return Some(list);
-        }
-        *stream = None;
-    }
-    std::future::pending().await
-}
-
-async fn next_terminal_metadata(
-    stream: &mut Option<Subscription<MetadataEvent>>,
-) -> Option<Result<MetadataEvent, RpcError>> {
-    if let Some(items) = stream {
-        if let Some(item) = items.next().await {
-            return Some(item);
         }
         *stream = None;
     }

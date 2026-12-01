@@ -671,6 +671,7 @@ impl Workspace {
         let token = endpoint.bearer_token.clone();
         let (backend, mut events) = Backend::start(endpoint, self.presence.presence.subscribe());
         tern_devices::server::follow_state(&backend);
+        tern_terminal::server::follow(&backend);
         let from = key.clone();
         let follow = cx.spawn(async move |this, cx| {
             // The events that wait together are applied in one update, and

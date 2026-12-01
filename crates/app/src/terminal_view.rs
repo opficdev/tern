@@ -233,12 +233,15 @@ impl TerminalView {
         self.emulator.scroll_to_bottom();
         self.emulator.clear_selection();
         for chunk in keys::chunk_write(data) {
-            self.backend.write_terminal(WriteInput {
-                thread_id: self.thread.clone(),
-                terminal_id: self.id.clone(),
-                data: chunk.to_owned(),
-                reply: None,
-            });
+            tern_terminal::server::write(
+                &self.backend,
+                WriteInput {
+                    thread_id: self.thread.clone(),
+                    terminal_id: self.id.clone(),
+                    data: chunk.to_owned(),
+                    reply: None,
+                },
+            );
         }
         cx.notify();
     }
@@ -247,12 +250,15 @@ impl TerminalView {
     /// cursor is.
     fn send_replies(&mut self) {
         for reply in self.emulator.take_replies() {
-            self.backend.write_terminal(WriteInput {
-                thread_id: self.thread.clone(),
-                terminal_id: self.id.clone(),
-                data: reply,
-                reply: Some(true),
-            });
+            tern_terminal::server::write(
+                &self.backend,
+                WriteInput {
+                    thread_id: self.thread.clone(),
+                    terminal_id: self.id.clone(),
+                    data: reply,
+                    reply: Some(true),
+                },
+            );
         }
     }
 
@@ -267,27 +273,33 @@ impl TerminalView {
         if !self.attached {
             self.attached = true;
             self.emulator.resize(size);
-            self.backend.attach_terminal(AttachInput {
-                thread_id: self.thread.clone(),
-                terminal_id: self.id.clone(),
-                cwd: self.cwd.clone(),
-                worktree_path: self.worktree.clone(),
-                cols: Some(size.cols),
-                rows: Some(size.rows),
-                resume: None,
-                max_history_bytes: None,
-                provider_instance_id: self.provider_instance.clone(),
-            });
+            tern_terminal::server::attach(
+                &self.backend,
+                AttachInput {
+                    thread_id: self.thread.clone(),
+                    terminal_id: self.id.clone(),
+                    cwd: self.cwd.clone(),
+                    worktree_path: self.worktree.clone(),
+                    cols: Some(size.cols),
+                    rows: Some(size.rows),
+                    resume: None,
+                    max_history_bytes: None,
+                    provider_instance_id: self.provider_instance.clone(),
+                },
+            );
             return;
         }
         if size != self.emulator.size() {
             self.emulator.resize(size);
-            self.backend.resize_terminal(ResizeInput {
-                thread_id: self.thread.clone(),
-                terminal_id: self.id.clone(),
-                cols: size.cols,
-                rows: size.rows,
-            });
+            tern_terminal::server::resize(
+                &self.backend,
+                ResizeInput {
+                    thread_id: self.thread.clone(),
+                    terminal_id: self.id.clone(),
+                    cols: size.cols,
+                    rows: size.rows,
+                },
+            );
         }
     }
 
@@ -431,12 +443,15 @@ impl TerminalView {
                 if self.attached {
                     // The program scrolls; the live screen stays.
                     for chunk in keys::chunk_write(&sequence) {
-                        self.backend.write_terminal(WriteInput {
-                            thread_id: self.thread.clone(),
-                            terminal_id: self.id.clone(),
-                            data: chunk.to_owned(),
-                            reply: None,
-                        });
+                        tern_terminal::server::write(
+                            &self.backend,
+                            WriteInput {
+                                thread_id: self.thread.clone(),
+                                terminal_id: self.id.clone(),
+                                data: chunk.to_owned(),
+                                reply: None,
+                            },
+                        );
                     }
                 }
             }

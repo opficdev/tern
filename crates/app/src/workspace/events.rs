@@ -1,6 +1,7 @@
 //! What the backend reports, applied to the workspace.
 
 use super::*;
+use tern_terminal::server::TerminalEvent;
 
 impl Workspace {
     /// Applies what the server at `from` reported. Only the active server's
@@ -145,25 +146,31 @@ impl Workspace {
                 }
                 return;
             }
-            // A terminal keeps running while its server or thread is not on screen.
-            Event::Terminal {
-                thread,
-                terminal,
-                event,
-                read,
-            } => {
-                self.receive_terminal(from, thread, terminal, event, cx);
-                // The screen has the output now; the backend may read on.
-                drop(read);
-                return;
-            }
-            Event::TerminalMetadata(event) => {
-                self.receive_terminal_metadata(from, event, cx);
-                return;
-            }
             Event::Feature(event) => {
-                if let Ok(event) = event.downcast::<tern_devices::server::DeviceEvent>() {
-                    self.receive_device(from, active, *event, cx);
+                let event = match event.downcast::<tern_devices::server::DeviceEvent>() {
+                    Ok(event) => {
+                        self.receive_device(from, active, *event, cx);
+                        return;
+                    }
+                    Err(event) => event,
+                };
+                if let Ok(event) = event.downcast::<TerminalEvent>() {
+                    match *event {
+                        // A terminal keeps running while its server or thread is not on screen.
+                        TerminalEvent::Attach {
+                            thread,
+                            terminal,
+                            event,
+                            read,
+                        } => {
+                            self.receive_terminal(from, thread, terminal, event, cx);
+                            // The screen has the output now; the backend may read on.
+                            drop(read);
+                        }
+                        TerminalEvent::Metadata(event) => {
+                            self.receive_terminal_metadata(from, event, cx);
+                        }
+                    }
                 }
                 return;
             }
@@ -336,8 +343,6 @@ impl Workspace {
             | Event::ProviderAuth(..)
             | Event::ProviderInstall(..)
             | Event::Feature(_)
-            | Event::Terminal { .. }
-            | Event::TerminalMetadata(_)
             | Event::Folders(..)
             | Event::Entries { .. } => {
                 return;
