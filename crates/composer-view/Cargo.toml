@@ -1,6 +1,6 @@
 [package]
 name = "tern-composer-view"
-description = "The composer's text"
+description = "The composer's views that stand apart from the thread view: what it takes in to attach, the chips in its text, the catalog of its menu, and its text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,9 @@ part = "view"
 
 [dependencies]
 gpui-kit.workspace = true
+image.workspace = true
 tern-composer.workspace = true
+tern-protocol.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 

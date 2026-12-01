@@ -42,11 +42,11 @@ use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
 
-pub use composer_menu::{CatalogSource, CommandCatalog};
 #[cfg(debug_assertions)]
 pub use rows::debug_mcp::{
     PROVIDER_THREAD as DEBUG_MCP_PROVIDER_THREAD, skills as debug_mcp_skills,
 };
+pub use tern_composer_view::catalog::{CatalogSource, CommandCatalog};
 
 /// The key context of the composer's text, which takes the alternate send
 /// shortcut before the text field does.
@@ -760,7 +760,11 @@ impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(text) = self.restore.take() {
             self.composer.update(cx, |composer, cx| {
-                composer.set_value(composer_menu::with_mention_chips(text), window, cx)
+                composer.set_value(
+                    tern_composer_view::chips::with_mention_chips(text),
+                    window,
+                    cx,
+                )
             });
         }
         self.sync_menu(window, cx);

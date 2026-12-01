@@ -9,8 +9,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 use gpui_kit::component::input::{InlineToken, InlineTokenContext};
 use gpui_kit::component::tooltip::Tooltip;
@@ -18,13 +16,14 @@ use tern_composer::attachments::{self, AttachError};
 use tern_composer::composer_attachments::{
     self, ComposerAttachments, Finished, Kind, Staged, State, chip_links,
 };
+use tern_composer_view::chips::{ChipView, attachment_chip, mention_chip};
+pub(super) use tern_composer_view::intake::Preview;
+use tern_composer_view::intake::{Source, clipboard_sources, file_sources, prepare, preview};
 use tern_composer_view::text::t;
 use tern_protocol::attachments::Attachment;
 
 use super::*;
 
-/// An image as GPUI draws it.
-pub(super) type Preview = Arc<Image>;
 pub(super) type Attachments = ComposerAttachments<Preview>;
 
 /// A thumbnail's side in the composer, upstream's `size-16`.
@@ -38,92 +37,6 @@ const SENT_WIDE: f32 = 320.;
 const SENT_RADIUS: f32 = 16.;
 /// The group the whole view is, which a file dragged over lights the card for.
 const DROP_GROUP: &str = "thread-drop";
-
-/// Something to attach, before it is read.
-pub(super) enum Source {
-    Path(PathBuf),
-    /// Image data from the clipboard.
-    Image(Image),
-}
-
-impl Source {
-    fn name(&self) -> String {
-        match self {
-            Source::Path(path) => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "file".into()),
-            Source::Image(image) => match image.format {
-                // TIFF and BMP, as a screenshot or a browser may copy, go as PNG.
-                ImageFormat::Tiff | ImageFormat::Bmp => "image.png".into(),
-                format => format!("image.{}", format.extension()),
-            },
-        }
-    }
-
-    /// Its bytes, as they go.
-    fn read(self, name: &str) -> Result<Vec<u8>, AttachError> {
-        let unreadable = || AttachError::Unreadable(name.to_owned());
-        match self {
-            Source::Path(path) => std::fs::read(path).map_err(|_| unreadable()),
-            Source::Image(image) => match image.format {
-                ImageFormat::Tiff | ImageFormat::Bmp => {
-                    let decoded =
-                        image::load_from_memory(&image.bytes).map_err(|_| unreadable())?;
-                    let mut png = Vec::new();
-                    decoded
-                        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-                        .map_err(|_| unreadable())?;
-                    Ok(png)
-                }
-                _ => Ok(image.bytes),
-            },
-        }
-    }
-}
-
-/// What comes in from the clipboard: copied files, or image data. Text
-/// pastes as text.
-fn clipboard_sources(item: &ClipboardItem) -> Vec<Source> {
-    let mut sources = Vec::new();
-    for entry in item.entries() {
-        match entry {
-            ClipboardEntry::ExternalPaths(paths) => sources.extend(file_sources(paths)),
-            ClipboardEntry::Image(image) => sources.push(Source::Image(image.clone())),
-            _ => {}
-        }
-    }
-    sources
-}
-
-/// The files among `paths`, as Finder copies or drags them. A folder is not
-/// attached.
-fn file_sources(paths: &ExternalPaths) -> Vec<Source> {
-    paths
-        .paths()
-        .iter()
-        .filter(|path| path.is_file())
-        .cloned()
-        .map(Source::Path)
-        .collect()
-}
-
-/// Reads and encodes a file named `name`, with a preview when it is an
-/// image. Slow for large images, so it runs off the UI thread.
-fn prepare(name: &str, source: Source) -> (Result<Attachment, AttachError>, Option<Preview>) {
-    let bytes = match source.read(name) {
-        Ok(bytes) => bytes,
-        Err(error) => return (Err(error), None),
-    };
-    let preview = preview(&bytes);
-    (attachments::attach(name, bytes), preview)
-}
-
-/// `bytes` as an image GPUI draws, when they hold one a provider takes.
-fn preview(bytes: &[u8]) -> Option<Preview> {
-    let format = ImageFormat::from_mime_type(attachments::sniff_image(bytes)?)?;
-    Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
-}
 
 /// An image a sent message carries, as fetched from the server.
 #[derive(Clone)]
@@ -142,16 +55,6 @@ pub(super) type SentImages = Rc<RefCell<HashMap<SharedString, SentImage>>>;
 pub(super) struct SentImageRef {
     pub id: SharedString,
     pub name: SharedString,
-}
-
-/// What a chip in the text shows of its attachment.
-#[derive(Clone)]
-struct ChipView {
-    name: SharedString,
-    size: Option<SharedString>,
-    preview: Option<Preview>,
-    kind: Kind,
-    preparing: bool,
 }
 
 impl ThreadView {
@@ -644,7 +547,7 @@ impl ThreadView {
                 attachment_chip(token, chips.get(token.token().id().as_ref()), cx)
                     .into_any_element()
             } else {
-                composer_menu::mention_chip(token, window, cx).into_any_element()
+                mention_chip(token, window, cx).into_any_element()
             }
         }
     }
@@ -718,68 +621,6 @@ impl ThreadView {
         self.sent_images.borrow_mut().insert(id.into(), image);
         cx.notify();
     }
-}
-
-/// An attachment's chip in the text, as upstream's `ImageChipButton` and
-/// `FileChip`: a preview or icon the height of the text, the name, and the
-/// size in smaller type, all in the chip's accent with no fill. Upstream's
-/// image and file accent (`oklch(0.62 0.136 237)`) has no tern theme color;
-/// `link`, tern's blue, stands in for it.
-fn attachment_chip(
-    token: &InlineTokenContext,
-    view: Option<&ChipView>,
-    cx: &App,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let icon = |kind| match kind {
-        Kind::Image => Lucide::Image,
-        Kind::File => Lucide::File,
-    };
-    let lead = match view {
-        Some(view) if view.preparing => Spinner::new()
-            .xsmall()
-            .color(theme.muted_foreground)
-            .into_any_element(),
-        Some(ChipView {
-            preview: Some(preview),
-            ..
-        }) => img(preview.clone())
-            .flex_none()
-            .size(rems(0.8125))
-            .rounded_sm()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        Some(view) => Icon::new(icon(view.kind))
-            .size(rems(0.8125))
-            .flex_none()
-            .into_any_element(),
-        None => Icon::new(Lucide::Image)
-            .size(rems(0.8125))
-            .flex_none()
-            .into_any_element(),
-    };
-    let name = view
-        .map(|view| view.name.clone())
-        .unwrap_or_else(|| token.token().label().clone());
-    h_flex()
-        .id("attachment-chip")
-        .gap(rems(0.17))
-        .h(token.line_height())
-        .max_w(token.available_width())
-        .rounded_sm()
-        .font_medium()
-        .text_color(if view.is_some() {
-            theme.link
-        } else {
-            theme.muted_foreground
-        })
-        .when(token.is_selected(), |this| this.bg(theme.selection))
-        .child(lead)
-        .child(div().min_w_0().max_w(px(288.)).truncate().child(name))
-        .children(
-            view.and_then(|view| view.size.clone())
-                .map(|size| div().flex_none().text_size(rems(0.625)).child(size)),
-        )
 }
 
 /// Which corners of a cell are the shape's, rounded: top left, top right,

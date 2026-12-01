@@ -7164,7 +7164,9 @@ name = "tern-composer-view"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
+ "image",
  "tern-composer",
+ "tern-protocol",
  "tern-text",
  "tern-ui",
 ]

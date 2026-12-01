@@ -16,6 +16,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 jiff = "1"
 markdown = "1"
 gpui-kit = "0.11"
+# Pasted TIFF and BMP images become PNG, and a sent image's size is read
+# from its header.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }

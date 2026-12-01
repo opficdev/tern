@@ -7,31 +7,18 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, InlineToken, InputContent, InputToken, MoveDown, MoveUp,
-};
+use gpui_kit::component::input::{Enter, Escape, IndentInline, InlineToken, MoveDown, MoveUp};
 use tern_composer::composer_menu::{self, CommandAction, CommandItem, Place, Trigger, TriggerKind};
+use tern_composer_view::catalog::CatalogSource;
 use tern_composer_view::text::t;
 use tern_core::file_picker::{self, FileMatch};
 use tern_protocol::project::{ProjectEntry, SearchEntriesResult};
-use tern_protocol::server::{ProviderSkill, ProviderSlashCommand};
 
 use super::*;
 use crate::ToggleModelPicker;
 
 /// The most rows the menu lists.
 const MAX_ROWS: usize = 50;
-
-/// The commands and skills of the provider the composer sends to, which the
-/// workspace knows.
-#[derive(Default)]
-pub struct CommandCatalog {
-    pub commands: Vec<ProviderSlashCommand>,
-    pub skills: Vec<ProviderSkill>,
-}
-
-/// Reads the [`CommandCatalog`] for the thread or new thread on screen.
-pub type CatalogSource = Rc<dyn Fn(&mut App) -> CommandCatalog>;
 
 /// What the menu holds between frames.
 #[derive(Default)]
@@ -476,38 +463,4 @@ impl ThreadView {
                 cx.listener(|this, _: &Escape, window, cx| this.menu_dismiss(window, cx)),
             )
     }
-}
-
-/// `text` for the composer, with its file mentions and attachments as
-/// chips.
-pub(super) fn with_mention_chips(text: String) -> InputContent {
-    let mentions = composer_menu::file_mentions(&text)
-        .into_iter()
-        .map(|mention| {
-            let label = composer_menu::file_name(&mention.path).to_owned();
-            (mention.range, mention.path, label)
-        });
-    let attachments = tern_composer::composer_attachments::chip_links(&text)
-        .into_iter()
-        .map(|chip| (chip.range, chip.context_id, chip.label));
-    let mut tokens: Vec<_> = mentions.chain(attachments).collect();
-    tokens.sort_by_key(|(range, _, _)| range.start);
-    let mut content = InputContent::new(text.clone());
-    for (range, id, label) in tokens {
-        let token = InlineToken::new(id, text[range.clone()].to_owned()).with_label(label);
-        match content.clone().with_token(range, token) {
-            Ok(next) => content = next,
-            Err(_) => continue,
-        }
-    }
-    content
-}
-
-/// A file mention in the composer: a chip with the file's icon and name.
-pub(super) fn mention_chip(
-    token: &gpui_kit::component::input::InlineTokenContext,
-    _: &mut Window,
-    _: &mut App,
-) -> impl IntoElement + use<> {
-    InputToken::new(token).icon(Icon::new(Lucide::File))
 }
