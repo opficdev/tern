@@ -9,6 +9,8 @@
 //! laid out as the rest of tern's settings. What each card shows and offers
 //! is decided in `tern_client::provider_settings`.
 
+pub mod accounts;
+
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};

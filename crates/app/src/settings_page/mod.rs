@@ -6,7 +6,6 @@
 //! same calls the menu items use, so the page and the menus stay in step
 //! whichever one the user changes.
 
-mod accounts;
 mod search;
 mod shortcuts;
 
@@ -24,7 +23,7 @@ use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use tern_docker::{self as docker, Version};
 
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
-use crate::provider_settings::ProvidersView;
+use crate::provider_settings::{ProvidersView, accounts};
 use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use crate::xcode::XcodeCheck;
