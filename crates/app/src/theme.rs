@@ -1,5 +1,5 @@
-//! tern's light and dark themes, taken from the Orca app's palette, and the
-//! few colors that are not theme colors. `docs/ui.md` says which color is for
+//! tern's light and dark themes, taken from T3 Code's palette, and the few
+//! colors that are not theme colors. `docs/ui.md` says which color is for
 //! what. This is the only place in the app that writes a color literal.
 
 use gpui_kit::component::{Theme, ThemeRegistry};
@@ -48,6 +48,40 @@ pub fn device_screen_off() -> Hsla {
     black()
 }
 
+/// The fill of the user's message, T3 Code's `--message-surface`: a step
+/// past `accent`, so a user turn stands off the page. gpui-component has no
+/// theme color for it, so each theme in `tern.json` keeps it under
+/// `surfaces`.
+pub fn message_surface(dark: bool) -> Hsla {
+    static SURFACES: std::sync::LazyLock<[Hsla; 2]> = std::sync::LazyLock::new(|| {
+        [
+            read_surface(LIGHT, "message"),
+            read_surface(DARK, "message"),
+        ]
+    });
+    SURFACES[usize::from(dark)]
+}
+
+fn read_surface(theme: &str, name: &str) -> Hsla {
+    let parsed = theme_entry(theme)["surfaces"][name]
+        .as_str()
+        .and_then(parse_hex);
+    // The JSON is part of the binary, so this only fails while it is edited.
+    debug_assert!(parsed.is_some(), "{theme} has no surface {name}");
+    let [r, g, b] = parsed.unwrap_or_default();
+    rgb(u32::from_be_bytes([0, r, g, b])).into()
+}
+
+/// The object of `theme` in `tern.json`, or null.
+fn theme_entry(theme: &str) -> serde_json::Value {
+    let json: serde_json::Value = serde_json::from_str(THEMES).unwrap_or_default();
+    json["themes"]
+        .as_array()
+        .and_then(|themes| themes.iter().find(|entry| entry["name"] == theme))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// The 16 standard terminal colors of the light or dark theme, from the
 /// `terminal` object of each theme in `tern.json`, in the order black, red,
 /// green, yellow, blue, magenta, cyan, white, then the bright ones.
@@ -80,12 +114,7 @@ const ANSI_NAMES: [&str; 16] = [
 ];
 
 fn read_ansi(theme: &str) -> Ansi {
-    let json: serde_json::Value = serde_json::from_str(THEMES).unwrap_or_default();
-    let colors = json["themes"]
-        .as_array()
-        .and_then(|themes| themes.iter().find(|entry| entry["name"] == theme))
-        .map(|entry| entry["terminal"].clone())
-        .unwrap_or_default();
+    let colors = theme_entry(theme)["terminal"].clone();
     ANSI_NAMES.map(|name| {
         let parsed = colors[name].as_str().and_then(parse_hex);
         // The JSON is part of the binary, so this only fails while it is edited.

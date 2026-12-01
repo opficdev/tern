@@ -803,7 +803,7 @@ pub(super) fn render_row(
                         .rounded(px(look::RADIUS_XL))
                         .border_1()
                         .border_color(theme.border)
-                        .bg(theme.muted)
+                        .bg(look::message_surface(cx))
                         .text_sm()
                         .line_height(relative(1.625))
                         .children(folded)

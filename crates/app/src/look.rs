@@ -1,6 +1,6 @@
-//! tern's look, as `docs/ui.md` records it from the Orca app: the shared
-//! controls and the sizes the screens agree on. The colors are the theme's,
-//! in `crates/app/themes/tern.json`.
+//! tern's look, as `docs/ui.md` records it: the shared controls and the
+//! sizes the screens agree on. The colors are the theme's, T3 Code's, in
+//! `crates/app/themes/tern.json`.
 
 use std::time::Duration;
 
@@ -15,23 +15,27 @@ use gpui_kit::*;
 /// The Lucide icon catalog bundled with gpui-component.
 pub use gpui_kit::assets::IconName as Lucide;
 
-/// The fill of a hovered or open row: `accent`, at half strength in dark
-/// as Orca's `dark:hover:bg-accent/50`.
+/// The fill of a hovered or open row: `accent`, as T3 Code's ghost
+/// buttons and menu rows (`hover:bg-accent`).
 pub fn hover_fill(cx: &App) -> Hsla {
+    cx.theme().accent
+}
+
+/// The surface of code and command output, as T3 Code's chat code blocks
+/// (`MarkdownCodeBlock`): `secondary` in light, `input` at 32% in dark,
+/// laid on the page so it stays opaque for command output's colors.
+pub fn code_surface(cx: &App) -> Hsla {
     let theme = cx.theme();
     if theme.is_dark() {
-        theme.accent.opacity(0.5)
+        theme.background.blend(theme.input.opacity(0.32))
     } else {
-        theme.accent
+        theme.secondary
     }
 }
 
-/// The surface of code and command output: the page mixed with a little of
-/// the text color, as Orca's `chat-code-surface`.
-pub fn code_surface(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    let share = if theme.is_dark() { 0.035 } else { 0.02 };
-    theme.background.blend(theme.foreground.opacity(share))
+/// The fill of the user's message, T3 Code's `--message-surface`.
+pub fn message_surface(cx: &App) -> Hsla {
+    crate::theme::message_surface(cx.theme().is_dark())
 }
 
 /// Code blocks and popovers, `rounded-lg`.
