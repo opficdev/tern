@@ -345,7 +345,7 @@ impl DevicePanel {
     fn picture(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let framed = prefs::get(cx).device_frame && self.frame_available();
         let theme = cx.theme();
-        let (background, placeholder) = (theme.background, theme.muted);
+        let (background, placeholder) = (theme.background, crate::theme::device_screen_off());
         let (layout, degrees, overlay) = self.look(framed, background);
         let shown = layout.turned(degrees);
         let area = self.area.get();
@@ -395,6 +395,14 @@ impl DevicePanel {
             .when(!outlined, |this| this.rounded_md())
             .overflow_hidden()
             .bg(placeholder);
+        #[cfg(target_os = "macos")]
+        let picture = picture.when(self.frame.is_none(), |this| {
+            this.flex().items_center().justify_center().child(
+                gpui_kit::component::spinner::Spinner::new()
+                    .small()
+                    .color(cx.theme().muted_foreground),
+            )
+        });
         #[cfg(target_os = "macos")]
         let picture = picture.when_some(self.frame.clone(), |this, picture| {
             this.child(

@@ -35,3 +35,9 @@ pub fn install(cx: &mut App) {
 pub fn claude_mark() -> Hsla {
     rgb(0xd97757).into()
 }
+
+/// A device's screen before its first frame arrives: black, as a screen that
+/// is off, in either theme.
+pub fn device_screen_off() -> Hsla {
+    black()
+}
