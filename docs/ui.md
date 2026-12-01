@@ -159,6 +159,8 @@ One card holds everything, as chat apps draw it:
   - **right:** the model, its effort in muted text and a chevron, as one control that opens the model and effort menu; then the context ring; then a round 32px send button with an up arrow
   - **send:** a gray disc while there is nothing to send, `primary` once there is, and a stop button while a run goes and the field is empty
 - **Menu:** `@` at the start of a word lists the project's files, and `/` at the start of a line lists the commands: `/model`, then the provider's commands and skills. It is a popover above the card, as wide as it, and filters as you type. Up and Down move, Enter or Tab take a row, Escape puts it away; with no menu open the keys do what they always do. A chosen file shows as a chip and is sent as a Markdown link to it, as upstream sends it.
-- **Above the card:** the queued messages, approvals and questions, the prompt suggestion and send errors.
+- **Above the card:** the queued messages, approvals and questions, the prompt suggestion, the provider notice and send errors.
+- **Provider notice:** when the model's provider is signed out, not installed or failing, a card says why and what to do, with a Refresh button that checks the provider again. A new thread with no provider that can run says so. Sending stays open, as upstream leaves it.
+- **Model menu:** only providers that can run list their models. A thread whose model is on one that cannot still names that model on the control.
 - **Below the card:** a muted meta line with the machine, the folder (with "· Worktree" in a worktree) and the branch in monospace.
 - The workspace keeps the models and modes, so it draws the mode and model controls and hands them to the thread view (`ComposerParts`).

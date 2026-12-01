@@ -1,6 +1,7 @@
 //! The model and modes of a thread, or of a new one, and their pickers.
 
 use super::*;
+use tern_client::provider_status::{self, NoticeKind};
 
 impl Workspace {
     /// The model and modes of what the main view shows: the selected thread,
@@ -269,6 +270,9 @@ impl Workspace {
                     .child(Icon::new(Lucide::ChevronDown).size_3p5().text_color(muted)),
             )
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                // Only providers that can run offer models, as upstream's
+                // picker leaves the rest out. The trigger still names a
+                // thread's model from one that cannot.
                 let menu = models.iter().fold(menu, |menu, choice| {
                     let (next, workspace, target) =
                         (choice.selection(), workspace.clone(), target.clone());
@@ -291,6 +295,94 @@ impl Workspace {
             })
             .on_open_change(picker_opened(&opened, Picker::Model));
         Some(button.into_any_element())
+    }
+
+    /// The notice above the composer when the provider it sends to cannot
+    /// run: why, what to do, and a button that checks again. Sending stays
+    /// open, as upstream leaves it, and the server says why it failed.
+    ///
+    /// Ported from `ProviderStatusBanner` in
+    /// `upstream/apps/web/src/components/chat/ProviderStatusBanner.tsx`.
+    pub(crate) fn render_provider_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.settings_target()?;
+        let selection = self
+            .current_settings(&target)
+            .map(|(selection, _, _)| selection);
+        let notice = provider_status::notice(
+            self.providers(),
+            selection.as_ref(),
+            matches!(target, Target::Draft(_)),
+        )?;
+        let t = t(cx);
+        let theme = cx.theme();
+        let (icon, color) = match notice.kind {
+            NoticeKind::Limited => (Lucide::TriangleAlert, theme.warning),
+            _ => (Lucide::CircleAlert, theme.danger),
+        };
+        let title = (t.provider_notice_title)(notice.kind, &notice.provider);
+        // A failed check carries the server's own reason, which says more
+        // than ours. A sign-in or install has one thing to do.
+        let hint = match (notice.kind, notice.detail) {
+            (NoticeKind::Unavailable | NoticeKind::Limited, Some(detail)) => detail,
+            (kind, _) => (t.provider_notice_hint)(kind, &notice.provider),
+        };
+        let instance = notice.instance_id;
+        let refresh = Button::new("refresh-providers")
+            .ghost()
+            .small()
+            .icon(Icon::new(Lucide::RefreshCw).size_3p5())
+            .label(t.refresh_providers)
+            .loading(self.providers_refreshing)
+            .disabled(self.providers_refreshing || self.backend().is_none())
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.refresh_providers(instance.clone(), cx)),
+            );
+        let notice = h_flex()
+            .id("provider-notice")
+            .gap_2()
+            .pl_3()
+            .pr_1p5()
+            .py_2()
+            .rounded(px(look::RADIUS_XL))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_xs()
+            .child(Icon::new(icon).size_3p5().flex_none().text_color(color))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .text_xs()
+                    .child(div().font_medium().child(title))
+                    .child(div().text_color(theme.muted_foreground).child(hint)),
+            )
+            .child(div().flex_none().child(refresh));
+        Some(notice.into_any_element())
+    }
+
+    /// Asks the active server to check `instance` again, or every provider.
+    fn refresh_providers(&mut self, instance: Option<String>, cx: &mut Context<Self>) {
+        if let Some(backend) = self.backend() {
+            backend.refresh_providers(instance);
+            self.providers_refreshing = true;
+            cx.notify();
+        }
+    }
+
+    /// Takes in how a check of the providers ended. What it found arrives
+    /// on the config stream.
+    pub(super) fn providers_refreshed(
+        &mut self,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.providers_refreshing = false;
+        if let Err(error) = result {
+            self.error = Some(error.into());
+        }
+        cx.notify();
     }
 }
 

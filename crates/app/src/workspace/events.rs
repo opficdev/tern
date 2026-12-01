@@ -164,6 +164,7 @@ impl Workspace {
                 return;
             }
             Event::LimitsRefreshed(result) => self.limits_refreshed(result, cx),
+            Event::ProvidersRefreshed(result) => self.providers_refreshed(result, cx),
             Event::ResetCreditUsed(result) => self.reset_credit_used(result, cx),
             Event::PromptSuggestion(thread, suggestion) => {
                 self.thread_view

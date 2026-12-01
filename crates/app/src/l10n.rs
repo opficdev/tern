@@ -10,6 +10,7 @@ use tern_client::attachments::AttachError;
 use tern_client::docker::Elapsed as Uptime;
 use tern_client::git_actions::Summary;
 use tern_client::pairing::PairingError;
+use tern_client::provider_status::NoticeKind;
 use tern_client::sidebar::status::{Ago, Elapsed};
 use tern_client::undo::Action;
 use tern_protocol::git::ActionPhase;
@@ -339,6 +340,11 @@ pub struct Strings {
     pub model: &'static str,
     pub choose_a_model: &'static str,
     pub plan_tooltip: &'static str,
+    /// What the notice above the composer says is wrong with its provider.
+    pub provider_notice_title: fn(NoticeKind, &str) -> String,
+    /// What to do about it, when the server gives no reason of its own.
+    pub provider_notice_hint: fn(NoticeKind, &str) -> String,
+    pub refresh_providers: &'static str,
 
     // The context meter.
     pub context: &'static str,
@@ -1080,6 +1086,30 @@ pub static EN: Strings = Strings {
     model: "Model",
     choose_a_model: "Choose a model",
     plan_tooltip: "Plan before acting",
+    provider_notice_title: |kind, provider| match kind {
+        NoticeKind::SignedOut => format!("{provider} is signed out"),
+        NoticeKind::NotInstalled => format!("{provider} is not installed"),
+        NoticeKind::Unavailable => format!("{provider} is unavailable"),
+        NoticeKind::Limited => format!("{provider} has limited availability"),
+        NoticeKind::NoneReady => "No AI service is ready".to_owned(),
+    },
+    provider_notice_hint: |kind, provider| match kind {
+        NoticeKind::SignedOut => {
+            format!("Sign in with the {provider} CLI on the server's computer, then refresh.")
+        }
+        NoticeKind::NotInstalled => {
+            format!("Install the {provider} CLI on the server's computer, then refresh.")
+        }
+        NoticeKind::Unavailable => {
+            format!("Check {provider} on the server's computer, then refresh.")
+        }
+        NoticeKind::Limited => "Messages can still be sent.".to_owned(),
+        NoticeKind::NoneReady => {
+            "Sign in to an AI service with its CLI on the server's computer, then refresh."
+                .to_owned()
+        }
+    },
+    refresh_providers: "Refresh",
     context: "Context",
     context_label: |used, window, percent| {
         format!("Context {used} of {window} tokens, {percent}% used")
@@ -1945,6 +1975,29 @@ pub static KO: Strings = Strings {
     model: "모델",
     choose_a_model: "모델 선택",
     plan_tooltip: "실행 전에 계획 세우기",
+    provider_notice_title: |kind, provider| match kind {
+        NoticeKind::SignedOut => format!("{provider} 로그인이 필요해요"),
+        NoticeKind::NotInstalled => format!("{provider} CLI가 설치되어 있지 않아요"),
+        NoticeKind::Unavailable => format!("{provider}에서 오류가 났어요"),
+        NoticeKind::Limited => format!("{provider} 일부 기능이 제한돼요"),
+        NoticeKind::NoneReady => "사용할 수 있는 AI 서비스가 없어요".to_owned(),
+    },
+    provider_notice_hint: |kind, provider| match kind {
+        NoticeKind::SignedOut => {
+            format!("서버 컴퓨터에서 {provider} CLI로 로그인한 뒤 새로고침하세요")
+        }
+        NoticeKind::NotInstalled => {
+            format!("서버 컴퓨터에 {provider} CLI를 설치한 뒤 새로고침하세요")
+        }
+        NoticeKind::Unavailable => {
+            format!("서버 컴퓨터에서 {provider} 상태를 확인한 뒤 새로고침하세요")
+        }
+        NoticeKind::Limited => "메시지는 그대로 보낼 수 있어요".to_owned(),
+        NoticeKind::NoneReady => {
+            "서버 컴퓨터에서 AI 서비스의 CLI로 로그인한 뒤 새로고침하세요".to_owned()
+        }
+    },
+    refresh_providers: "새로고침",
     context: "컨텍스트",
     context_label: |used, window, percent| {
         format!("컨텍스트 {used}/{window} 토큰, {percent}% 사용")

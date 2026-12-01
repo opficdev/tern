@@ -367,6 +367,7 @@ impl ThreadView {
                     .collect::<Vec<_>>(),
             )
             .children(suggestion)
+            .children(parts.notice)
             .when_some(self.command_error.clone(), |this, reason| {
                 this.child(
                     h_flex()

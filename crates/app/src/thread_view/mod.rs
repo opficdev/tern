@@ -256,6 +256,8 @@ pub struct ComposerParts {
     pub mode: Option<AnyElement>,
     /// The model and its effort, on the right.
     pub model: Option<AnyElement>,
+    /// Why the provider the composer sends to cannot run, above the card.
+    pub notice: Option<AnyElement>,
 }
 
 struct QuestionInput {
