@@ -3,7 +3,7 @@
 //! own first, with their state, uptime and ports, actions on a container or
 //! a project, and the selected container's log as it streams.
 //!
-//! The tab runs the `docker` CLI through [`crate::docker`], so it shows what
+//! The tab runs the `docker` CLI through [`tern_docker::cli`], so it shows what
 //! the agents' own `docker` commands see.
 
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ use tern_docker::{
     Status,
 };
 
-use crate::docker::{Docker, Event, Status as CliStatus, Target};
+use tern_docker::cli::{Docker, Event, Status as CliStatus, Target};
 use tern_git_view::pull_request_panel;
 
 use crate::prefs;

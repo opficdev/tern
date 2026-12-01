@@ -19,6 +19,8 @@ serde_json.workspace = true
 tern-command-output.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
+# The CLI runner runs the docker CLI and reads its output as it streams.
+tokio = { workspace = true, features = ["io-util", "process"] }
 
 [lints]
 workspace = true

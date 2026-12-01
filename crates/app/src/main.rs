@@ -1,6 +1,5 @@
 mod app_nap;
 mod claude_accounts;
-mod docker;
 mod docker_panel;
 mod file_panel;
 mod keymap;

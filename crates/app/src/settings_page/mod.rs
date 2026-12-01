@@ -834,13 +834,13 @@ impl SettingsPage {
                         .into_iter()
                         .next()
                 }
-                None => crate::docker::locate(None),
+                None => tern_docker::cli::locate(None),
             };
             let Some(path) = path else {
                 return DockerCheck::NotFound;
             };
             let shown = path.to_string_lossy().into_owned();
-            match crate::docker::check(&path) {
+            match tern_docker::cli::check(&path) {
                 Ok(version) => DockerCheck::Found(shown, version),
                 Err(error) => DockerCheck::Failed(shown, error),
             }
