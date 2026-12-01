@@ -30,6 +30,7 @@ use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_git_view::text::t as git_text;
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
+use tern_scheduled_view::text::t as scheduled_text;
 use tern_ui::l10n::{Strings, t};
 use tern_ui::look::{self, Lucide};
 
@@ -119,7 +120,7 @@ impl Section {
             Section::Devices => devices_text(cx).section_devices,
             Section::Integrations => t.section_integrations,
             Section::LocalServer => t.section_local_server,
-            Section::ScheduledTasks => t.scheduled.section,
+            Section::ScheduledTasks => scheduled_text(cx).section,
             Section::Providers => t.providers.section,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
@@ -153,7 +154,7 @@ impl Section {
             Section::Devices => devices_text(cx).section_devices_help,
             Section::Integrations => t.section_integrations_help,
             Section::LocalServer => t.section_local_server_help,
-            Section::ScheduledTasks => t.scheduled.section_help,
+            Section::ScheduledTasks => scheduled_text(cx).section_help,
             Section::Providers => t.providers.section_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
@@ -365,9 +366,9 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.setting_t3_cli_keywords,
         ],
         Item::ScheduledTasks => [
-            t.scheduled.section,
-            t.scheduled.section_help,
-            t.scheduled.keywords,
+            scheduled_text(cx).section,
+            scheduled_text(cx).section_help,
+            scheduled_text(cx).keywords,
         ],
         Item::Providers => [
             t.providers.section,

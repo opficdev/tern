@@ -822,7 +822,7 @@ pub(super) fn render_row(
                             ),
                             Fold::Automation => (
                                 Lucide::CalendarClock,
-                                SharedString::from(t.scheduled.message_label),
+                                SharedString::from(tern_scheduled_view::text::t(cx).message_label),
                                 true,
                             ),
                         };
@@ -889,7 +889,7 @@ pub(super) fn render_row(
                     };
                     let source = match fold {
                         Some(Fold::Automation) => Some(
-                            link(t.scheduled.open_task)
+                            link(tern_scheduled_view::text::t(cx).open_task)
                                 .on_click(|_, window, cx| {
                                     window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
                                 })

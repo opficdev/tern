@@ -279,15 +279,16 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             )
         });
     }
+    let scheduled = tern_scheduled_view::text::t(cx);
     commands.extend([
         command(
-            t.scheduled.palette_new,
-            t.scheduled.section,
+            scheduled.palette_new,
+            scheduled.section,
             Box::new(NewScheduledTask),
         ),
         command(
-            t.scheduled.palette_open,
-            t.scheduled.section,
+            scheduled.palette_open,
+            scheduled.section,
             Box::new(OpenScheduledTasks),
         ),
     ]);
