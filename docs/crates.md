@@ -38,7 +38,7 @@ The target. `→` means "depends on"; every crate also depends on `tern-protocol
 | `tern-docker` | containers, the `docker` CLI runner; Docker tab | `view` | `tern-terminal`, `tern-git`, `tern-ui` |
 | `tern-git` | branches, changes, diff, Git actions, stashes, pull requests, the `git` CLI runner; Changes and pull request tabs | `view` | `tern-client`, `tern-ui` |
 | `tern-devices` | devices, simulator frames, mini player, Xcode, Mac app mirroring; device tab, setup, video | `view` | `tern-client`, `tern-ui` |
-| `tern-terminal` | command output, terminal emulator and sessions; terminal view | `view` | `tern-client`, `tern-ui` |
+| `tern-terminal` | command output, terminal emulator and sessions; terminal view | `view` | `tern-ui` |
 | `tern-ui` | look, theme, assets, surfaces, locale lookup | yes | gpui-kit |
 | `tern-client` | the server interface: connection, pairing, servers, shell, thread core, `Locale`, commands | no | `tern-protocol` |
 | `tern-protocol` | wire types | no | |
@@ -67,7 +67,7 @@ From the module graph of `crates/client` and `crates/app` at the time of writing
 
 One PR per stage, leaves first. Each stage moves code without changing behavior, adds the crates' `Cargo.toml` files with workspace dependencies, and records rebuild and test times before and after in its PR.
 
-1. `tern-devices` and `tern-terminal`: the GPUI-free logic from `crates/client`, and from `crates/app` the parts that need neither `Strings` nor the look (`command_output`).
+1. Done: `tern-devices` and `tern-terminal`, the GPUI-free logic from `crates/client`, and from `crates/app` the one view that needs neither `Strings` nor the look (`command_output`, behind `view`). `tern-client` depends on `tern-terminal` until `docker` leaves it in stage 2.
 2. `tern-git` and `tern-docker`: their client logic, and the `git` and `docker` CLI runners with the shared CLI helpers.
 3. `tern-ui`, then the views of the four leaves, with their string tables. This waits for the work on providers, the status bar, `saved.rs` and `l10n.rs` now in flight.
 4. `tern-scheduled`, `tern-providers`, `tern-sidebar`, `tern-composer`, `tern-conversation`, each with its views, after the backend and workspace fixes above.
@@ -76,11 +76,13 @@ One PR per stage, leaves first. Each stage moves code without changing behavior,
 
 Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. The edit adds a public function to one file, so the crate's API changes and everything above it rebuilds. "Build" is `cargo build -p tern` after the edit; "test" is building and running the tests that cover the file. Each figure is the range of two runs.
 
-| Edit in | Build | Test | Test command |
-| --- | --- | --- | --- |
-| `client/src/devices.rs` | 4.5 to 7.1 s | 4.5 to 5.8 s | `cargo test -p tern-client` |
-| `client/src/terminals/mod.rs` | 5.9 to 7.0 s | 5.1 to 6.3 s | `cargo test -p tern-client` |
-| `client/src/diff.rs` | 4.3 s | 4.6 s | `cargo test -p tern-client` |
-| `app/src/device_list.rs` | 3.3 to 3.4 s | | |
+| Edit in | Build before | Build after stage 1 | Test before | Test after stage 1 |
+| --- | --- | --- | --- | --- |
+| a devices file | 4.5 to 7.1 s | 3.6 to 4.6 s | 4.5 to 5.8 s (`tern-client`) | 1.1 to 1.4 s (`tern-devices`) |
+| a terminal file | 5.9 to 7.0 s | 4.8 to 5.0 s | 5.1 to 6.3 s (`tern-client`) | 2.8 to 3.2 s (`tern-terminal`) |
+| `client/src/diff.rs` (not split yet) | 4.3 s | 5.3 to 6.4 s | 4.6 s | 4.8 to 6.1 s |
+| `app/src/device_list.rs` | 3.3 to 3.4 s | 3.5 to 3.8 s | | |
+
+Other builds ran on the Mac during the stage 1 runs (load average 16 to 26 on 8 cores), so the unsplit rows show how much noise to expect. Before stage 1, devices files lived in `client/src` and terminal files in `client/src/terminal*`.
 
 Incremental compilation already keeps one edit short, and about 3.4 s of every build is the `tern` crate itself, which a split does not remove until views leave it. A split saves the rebuild of `tern-client` and shrinks the test loop to the feature's own tests. Each stage records the same table after it.

@@ -12,4 +12,4 @@ tern works with tools and SDKs installed outside it, such as the Docker CLI, Xco
 3. **Check the choice.** Run the tool's version command, or look for the file tern needs, and show what was found or the error next to the setting.
 4. **Say when it is missing.** Wherever the tool is used, a "not found" state says what is missing and offers "Choose path…", which opens the same picker and saves the same setting. It never fails silently.
 
-The lookup order is logic. Test it in `crates/client` without touching the real tools.
+The lookup order is logic. Test it in `crates/client`, or the feature's GPUI-free crate, without touching the real tools.
