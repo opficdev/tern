@@ -452,7 +452,7 @@ impl ThreadView {
                 updated_at: jiff::Timestamp::now().to_string(),
             });
         }
-        self.thread.context_usage()
+        self.context.clone()
     }
 }
 

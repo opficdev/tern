@@ -200,6 +200,9 @@ pub struct ThreadView {
     /// Why the thread's stream ended, if it did.
     closed: Option<SharedString>,
     rows: Rc<[Row]>,
+    /// How full the model's context is, read from the thread with its rows,
+    /// as reading it walks the whole conversation.
+    context: Option<tern_client::context::ContextUsage>,
     /// The steps opened to show their detail.
     expanded: Rc<HashSet<SharedString>>,
     /// Turn items fetched whole, and those asked for.
@@ -402,6 +405,7 @@ impl ThreadView {
             thread: Thread::default(),
             closed: None,
             rows: Rc::from([]),
+            context: None,
             expanded: Rc::default(),
             fetched: HashMap::new(),
             requested: HashSet::new(),
