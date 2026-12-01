@@ -148,3 +148,30 @@ pub fn empty_state(
             )
         })
 }
+
+/// `text` with each part in backticks shown as code, as help text names a
+/// command: monospaced on the muted fill, without the backticks.
+pub fn with_code(text: &str, cx: &App) -> StyledText {
+    let theme = cx.theme();
+    let mut plain = String::with_capacity(text.len());
+    let mut code = Vec::new();
+    for (index, part) in text.split('`').enumerate() {
+        let start = plain.len();
+        plain.push_str(part);
+        if !index.is_multiple_of(2) && !part.is_empty() {
+            code.push(start..plain.len());
+        }
+    }
+    let style = HighlightStyle {
+        color: Some(theme.foreground),
+        background_color: Some(theme.muted),
+        ..HighlightStyle::default()
+    };
+    let fonts: Vec<_> = code
+        .iter()
+        .map(|range| (range.clone(), theme.mono_font_family.clone()))
+        .collect();
+    StyledText::new(plain)
+        .with_highlights(code.into_iter().map(|range| (range, style)))
+        .with_font_family_overrides(fonts)
+}

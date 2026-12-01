@@ -127,7 +127,7 @@ impl Workspace {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(t.connect_help),
+                    .child(crate::look::with_code(t.connect_help, cx)),
             )
             .child(Input::new(&self.pair_code))
             .child(Input::new(&self.pair_server))

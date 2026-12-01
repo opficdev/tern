@@ -330,7 +330,7 @@ impl Workspace {
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(t.local_ask_body),
+                        .child(crate::look::with_code(t.local_ask_body, cx)),
                 )
                 .footer(
                     DialogFooter::new()
@@ -386,7 +386,13 @@ impl Workspace {
                 .border_1()
                 .border_color(theme.border)
                 .child(Icon::new(icon).size_4().flex_none().text_color(tone))
-                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(crate::look::with_code(&text, cx)),
+                )
                 .children(button)
                 .into_any_element()
         };

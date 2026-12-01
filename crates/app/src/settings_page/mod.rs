@@ -1169,7 +1169,7 @@ impl SettingsPage {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(help),
+                            .child(crate::look::with_code(help, cx)),
                     ),
             )
             .child(
@@ -1423,7 +1423,7 @@ fn cli_path_setting(setting: CliPath, cx: &App) -> AnyElement {
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(help),
+                        .child(crate::look::with_code(help, cx)),
                 ),
         )
         .child(
@@ -1492,7 +1492,7 @@ fn row(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(help)
+                        .child(crate::look::with_code(help, cx))
                 })),
         )
         .child(div().flex_none().child(control))

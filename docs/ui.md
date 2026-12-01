@@ -109,6 +109,10 @@ The text size setting sets the rem, so every size above follows it.
 
 Code and command output sit on the page mixed with 2% (light) or 3.5% (dark) of the text color, `look::code_surface`. Command output and container logs draw their ANSI colors on it through `command_output::highlights`.
 
+### Commands in text
+
+A command named in help or a notice, such as `t3 pair`, is written in backticks in `l10n.rs` and drawn with `look::with_code`: monospaced on the `muted` fill, with no backticks shown.
+
 ### Icons
 
 Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and buttons are 14px (`size_3p5`), small status marks 12px (`size_3`), standalone icons 16px (`size_4`). A Lucide icon tern draws that gpui-component does not already draw goes in `crates/app/src/assets.rs`.
