@@ -302,3 +302,33 @@ async fn dropping_a_stream_the_server_ended_sends_nothing() {
     assert_eq!(server.receive().await["tag"], "next");
     drop(call);
 }
+
+#[tokio::test]
+async fn a_paced_stream_acks_a_chunk_once_it_is_read() {
+    let (connection, mut server) = connected().await;
+    let mut stream = connection
+        .subscribe_paced::<Value>("terminal.attach", json!({}))
+        .unwrap();
+    let id = server.receive().await["id"].clone();
+
+    server
+        .send(json!([
+            { "_tag": "Chunk", "requestId": id, "values": [{ "n": 1 }, { "n": 2 }] },
+            { "_tag": "Chunk", "requestId": id, "values": [{ "n": 3 }] },
+        ]))
+        .await;
+    assert_eq!(stream.next().await, Some(Ok(json!({ "n": 1 }))));
+    assert_eq!(stream.next().await, Some(Ok(json!({ "n": 2 }))));
+    // Asking past the first chunk confirms it, and only it.
+    assert_eq!(stream.next().await, Some(Ok(json!({ "n": 3 }))));
+    assert_eq!(
+        server.receive().await,
+        json!({ "_tag": "Ack", "requestId": id })
+    );
+    // A reader that stops asking leaves the last chunk unconfirmed, so
+    // the next message the server hears is the next request.
+    let call = tokio::spawn(async move { connection.call::<Value>("next", json!({})).await });
+    assert_eq!(server.receive().await["tag"], "next");
+    drop(call);
+    drop(stream);
+}

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 /// About one frame at 120Hz: the longest output waits before it is drawn.
 pub const INTERVAL: Duration = Duration::from_millis(8);
 /// A batch this large goes out at once, which bounds the work of one frame.
-pub const LIMIT: usize = 1024 * 1024;
+pub const LIMIT: usize = 256 * 1024;
 
 /// Output waiting to go to the screen.
 #[derive(Debug)]

@@ -1,6 +1,6 @@
 //! One WebSocket to the server, carrying any number of RPC calls and streams.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -166,6 +166,27 @@ impl Connection {
         tag: &str,
         payload: impl Serialize,
     ) -> Result<Subscription<T>, RpcError> {
+        self.open_stream(tag, payload, false)
+    }
+
+    /// Calls a method that returns a stream, confirming each chunk only once
+    /// every item of it has been read. A server that windows its chunks, as
+    /// upstream's terminal output does, then waits for a reader that falls
+    /// behind instead of piling items up in memory.
+    pub fn subscribe_paced<T: DeserializeOwned>(
+        &self,
+        tag: &str,
+        payload: impl Serialize,
+    ) -> Result<Subscription<T>, RpcError> {
+        self.open_stream(tag, payload, true)
+    }
+
+    fn open_stream<T: DeserializeOwned>(
+        &self,
+        tag: &str,
+        payload: impl Serialize,
+        paced: bool,
+    ) -> Result<Subscription<T>, RpcError> {
         let payload = encode(payload)?;
         let (items, receiver) = mpsc::unbounded_channel();
         let id = self.next_id();
@@ -174,12 +195,16 @@ impl Connection {
             tag: tag.to_owned(),
             payload,
             items,
+            paced,
         })?;
         Ok(Subscription {
             id,
             items: receiver,
             commands: self.commands.clone(),
             finished: false,
+            paced,
+            chunk: VecDeque::new(),
+            owes_ack: false,
             item: PhantomData,
         })
     }
@@ -202,6 +227,12 @@ pub struct Subscription<T> {
     items: mpsc::UnboundedReceiver<Result<Value, RpcError>>,
     commands: mpsc::UnboundedSender<Command>,
     finished: bool,
+    /// Whether the reader confirms each chunk, as [`Connection::subscribe_paced`].
+    paced: bool,
+    /// The rest of a paced stream's chunk, not read yet.
+    chunk: VecDeque<Value>,
+    /// Whether a paced chunk was read through and is not confirmed yet.
+    owes_ack: bool,
     item: PhantomData<fn() -> T>,
 }
 
@@ -209,10 +240,29 @@ impl<T: DeserializeOwned> Subscription<T> {
     /// The next item, or `None` once the stream has ended. After an error the
     /// stream is over.
     pub async fn next(&mut self) -> Option<Result<T, RpcError>> {
-        if self.finished {
-            return None;
+        loop {
+            if let Some(value) = self.chunk.pop_front() {
+                return Some(decode(value));
+            }
+            if self.finished {
+                return None;
+            }
+            if std::mem::take(&mut self.owes_ack) {
+                // The task may be gone already, and then the stream ends below.
+                let _ = self.commands.send(Command::Ack { id: self.id });
+            }
+            match self.items.recv().await {
+                Some(Ok(Value::Array(values))) if self.paced => {
+                    self.chunk = values.into();
+                    self.owes_ack = true;
+                }
+                other => return self.take(other),
+            }
         }
-        match self.items.recv().await {
+    }
+
+    fn take(&mut self, item: Option<Result<Value, RpcError>>) -> Option<Result<T, RpcError>> {
+        match item {
             Some(Ok(value)) => Some(decode(value)),
             Some(Err(error)) => {
                 self.finished = true;
@@ -264,8 +314,14 @@ enum Command {
         tag: String,
         payload: Value,
         items: mpsc::UnboundedSender<Result<Value, RpcError>>,
+        /// Each chunk goes to the reader whole, and the reader confirms it.
+        paced: bool,
     },
     Cancel {
+        id: RequestId,
+    },
+    /// Confirms a paced stream's chunk.
+    Ack {
         id: RequestId,
     },
 }
@@ -273,6 +329,7 @@ enum Command {
 enum Pending {
     Call(oneshot::Sender<Result<Value, RpcError>>),
     Stream(mpsc::UnboundedSender<Result<Value, RpcError>>),
+    PacedStream(mpsc::UnboundedSender<Result<Value, RpcError>>),
 }
 
 impl Pending {
@@ -280,7 +337,7 @@ impl Pending {
         // A receiver that is gone no longer wants the outcome.
         match self {
             Self::Call(reply) => drop(reply.send(Err(error))),
-            Self::Stream(items) => drop(items.send(Err(error))),
+            Self::Stream(items) | Self::PacedStream(items) => drop(items.send(Err(error))),
         }
     }
 }
@@ -368,7 +425,21 @@ fn start(command: Command, pending: &mut HashMap<RequestId, Pending>) -> Option<
             tag,
             payload,
             items,
+            paced: false,
         } => (id, tag, payload, Pending::Stream(items)),
+        Command::Subscribe {
+            id,
+            tag,
+            payload,
+            items,
+            paced: true,
+        } => (id, tag, payload, Pending::PacedStream(items)),
+        Command::Ack { id } => {
+            // A stream the server already ended takes no more confirmations.
+            return pending
+                .contains_key(&id)
+                .then_some(ClientMessage::Ack { request_id: id });
+        }
         Command::Cancel { id } => {
             // A call or stream the server already ended has nothing left to interrupt.
             return pending
@@ -393,15 +464,21 @@ fn receive(
 ) -> Vec<ClientMessage> {
     match message {
         ServerMessage::Chunk { request_id, values } => {
-            let Some(Pending::Stream(items)) = pending.get(&request_id) else {
+            let delivered = match pending.get(&request_id) {
+                Some(Pending::Stream(items)) => values
+                    .into_iter()
+                    .all(|value| items.send(Ok(value)).is_ok())
+                    .then_some(vec![ClientMessage::Ack { request_id }]),
+                // The reader confirms it once it has read it all.
+                Some(Pending::PacedStream(items)) => items
+                    .send(Ok(Value::Array(values)))
+                    .is_ok()
+                    .then_some(Vec::new()),
                 // A cancelled stream can still have chunks on the way.
-                return Vec::new();
+                _ => return Vec::new(),
             };
-            if values
-                .into_iter()
-                .all(|value| items.send(Ok(value)).is_ok())
-            {
-                vec![ClientMessage::Ack { request_id }]
+            if let Some(reply) = delivered {
+                reply
             } else {
                 // The subscription was dropped without its cancel reaching us yet.
                 pending.remove(&request_id);
@@ -412,8 +489,8 @@ fn receive(
             match (pending.remove(&request_id), outcome(exit)) {
                 (Some(Pending::Call(reply)), result) => drop(reply.send(result)),
                 // Dropping the sender ends the stream.
-                (Some(Pending::Stream(_)), Ok(_)) | (None, _) => {}
-                (Some(request @ Pending::Stream(_)), Err(error)) => request.fail(error),
+                (Some(Pending::Stream(_) | Pending::PacedStream(_)), Ok(_)) | (None, _) => {}
+                (Some(request), Err(error)) => request.fail(error),
             }
             Vec::new()
         }
