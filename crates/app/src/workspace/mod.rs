@@ -764,8 +764,11 @@ impl Workspace {
         self.selected = thread.clone();
         self.visits = VisitTracker::default();
         self._pending_visit = None;
-        self.thread_view
-            .update(cx, |view, cx| view.open(thread.clone(), cx));
+        let folder = self.thread_folder();
+        self.thread_view.update(cx, |view, cx| {
+            view.open(thread.clone(), cx);
+            view.set_folder(folder, cx);
+        });
         if let Some(backend) = self.backend() {
             backend.open_thread(thread);
         }

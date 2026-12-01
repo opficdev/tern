@@ -20,31 +20,64 @@ impl ThreadView {
             })
             .unwrap_or_default();
         let mut rows: Vec<Row> = Vec::new();
-        let entries = self.thread.timeline_with(&self.fetched, None, self.locale);
+        let entries = self
+            .thread
+            .timeline_with(&self.fetched, self.folder.as_deref(), self.locale);
         #[cfg(debug_assertions)]
         let entries = entries
             .into_iter()
             .chain(debug_mcp::entries(self.locale))
             .collect::<Vec<_>>();
-        for entry in entries {
-            let summary = entry_ids(&entry).find_map(|id| summaries.get(id)).cloned();
+        let runs = self
+            .thread
+            .projection
+            .as_ref()
+            .map(|projection| projection.runs.as_slice())
+            .unwrap_or_default();
+        let shown = work_log::rows(
+            entries,
+            work_log::Context {
+                runs,
+                working: self.thread.is_working(),
+                open_turns: &self.open_turns,
+                open_groups: &self.open_groups,
+                locale: self.locale,
+            },
+        );
+        // What a folded turn changed shows after the rows of its turn that
+        // stay, as it would after its last row.
+        let mut folded: Option<TurnChanges> = None;
+        for shown in shown {
+            let starts_turn = matches!(
+                &shown,
+                work_log::Row::Turn(_)
+                    | work_log::Row::Working { .. }
+                    | work_log::Row::Message(tern_client::Message {
+                        author: Author::User,
+                        ..
+                    })
+            );
+            if starts_turn && let Some(turn) = folded.take() {
+                rows.push(changes_row(turn));
+            }
+            let summary = row_ids(&shown).find_map(|id| summaries.get(id)).cloned();
+            let fold = matches!(&shown, work_log::Row::Turn(turn) if !turn.open);
             let built = row(
                 self.rows.get(rows.len()),
-                entry,
+                shown,
                 &rewinds,
                 &self.mcp_notices,
                 self.locale,
             );
             rows.push(with_live_output(built, &self.live_output));
-            if let Some(turn) = summary {
-                rows.push(Row::Changes {
-                    id: format!("changes-{}", turn.run_id).into(),
-                    turn_count: turn.turn_count,
-                    files: turn.files,
-                    additions: turn.additions,
-                    deletions: turn.deletions,
-                });
+            match summary {
+                Some(turn) if fold => folded = Some(turn),
+                Some(turn) => rows.push(changes_row(turn)),
+                None => {}
             }
+        }
+        if let Some(turn) = folded {
+            rows.push(changes_row(turn));
         }
         let rows: Rc<[Row]> = rows.into();
 
@@ -77,6 +110,59 @@ impl ThreadView {
                 scroller.remeasure_items(changed, cx);
             }
         });
+    }
+
+    /// Sets the thread's folder, which step labels show paths relative to
+    /// and the images steps opened are found in.
+    pub fn set_folder(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
+        let folder = folder.map(SharedString::from);
+        if self.folder != folder {
+            self.folder = folder;
+            self.set_rows(cx);
+            cx.notify();
+        }
+    }
+
+    /// Keeps a clock running while a run is under way, so the working time
+    /// counts up, and stops it after.
+    pub(super) fn tick_while_working(&mut self, cx: &mut Context<Self>) {
+        match (self.thread.is_working(), self.clock.is_some()) {
+            (true, false) => {
+                self.clock = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(1))
+                            .await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+            (false, true) => self.clock = None,
+            _ => {}
+        }
+    }
+
+    /// Opens or closes a finished turn's work.
+    pub(super) fn toggle_turn(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        let key = key.to_string();
+        if !self.open_turns.remove(&key) {
+            self.open_turns.insert(key);
+        }
+        self.set_rows(cx);
+        cx.notify();
+    }
+
+    /// Opens or closes a group to show each of its steps. Its row changes
+    /// height in place.
+    pub(super) fn toggle_group(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        if !self.open_groups.remove(&id) {
+            self.open_groups.insert(id);
+        }
+        self.set_rows(cx);
+        cx.notify();
     }
 
     /// Changes where the MCP sign-ins are, and redraws the notices that
@@ -208,9 +294,13 @@ impl ThreadView {
             self.scroller.clone(),
             move |index, _, cx| {
                 in_column(render_row(index, &rows[index], &expanded, &view, cx), width)
+                    .pb(row_gap(&rows[index]))
                     .into_any_element()
             },
         )
+        // Each row keeps its own room below, as upstream's timeline rows
+        // do, in place of the list's even gap.
+        .with_row_style(StyleRefinement::default().pb_0())
         .size_full();
         div()
             .relative()
@@ -279,12 +369,43 @@ impl ThreadView {
     }
 }
 
-/// The turn items an entry draws.
-fn entry_ids<'a>(entry: &'a Entry<'_>) -> Box<dyn Iterator<Item = &'a TurnItemId> + 'a> {
-    match entry {
-        Entry::Message(message) => Box::new(std::iter::once(message.id)),
-        Entry::Plan { id, .. } => Box::new(std::iter::once(*id)),
-        Entry::Work(work) => Box::new(work.iter().map(|work| work.id)),
+/// The room under a row, as upstream's timeline gives each kind: steps sit
+/// close together and close to the messages around them.
+fn row_gap(row: &Row) -> Pixels {
+    match row {
+        // A message's actions row under it already keeps some room.
+        Row::Message {
+            author: Author::User,
+            ..
+        } => px(4.),
+        Row::Message { .. } => px(0.),
+        Row::Plan { .. } => px(16.),
+        Row::Changes { .. } => px(12.),
+        Row::Turn { .. } | Row::Working { .. } => px(6.),
+        Row::Work(_) => px(0.),
+    }
+}
+
+/// The turn items a row stands for: those it draws, or those a folded turn
+/// hides.
+fn row_ids<'a>(row: &work_log::Row<'a>) -> impl Iterator<Item = &'a TurnItemId> {
+    let ids: Vec<&'a TurnItemId> = match row {
+        work_log::Row::Message(message) => vec![message.id],
+        work_log::Row::Plan { id, .. } => vec![*id],
+        work_log::Row::Work(group) => group.steps.iter().map(|step| step.id).collect(),
+        work_log::Row::Turn(turn) if !turn.open => turn.hidden.clone(),
+        work_log::Row::Turn(_) | work_log::Row::Working { .. } => Vec::new(),
+    };
+    ids.into_iter()
+}
+
+fn changes_row(turn: TurnChanges) -> Row {
+    Row::Changes {
+        id: format!("changes-{}", turn.run_id).into(),
+        turn_count: turn.turn_count,
+        files: turn.files,
+        additions: turn.additions,
+        deletions: turn.deletions,
     }
 }
 
@@ -294,21 +415,22 @@ pub(super) fn with_live_output(
     row: Row,
     live: &HashMap<TurnItemId, (CommandOutput, CommandText)>,
 ) -> Row {
-    let Row::Work(steps) = &row else {
+    let Row::Work(group) = &row else {
         return row;
     };
     let streamed = |step: &Step| {
         live.get(&TurnItemId(step.id.to_string()))
             .map(|(_, text)| text)
     };
-    if !steps.iter().any(|step| {
+    if !group.steps.iter().any(|step| {
         matches!(step.detail, Some(StepDetail::Command { output: None, .. }))
             && streamed(step).is_some()
     }) {
         return row;
     }
-    Row::Work(
-        steps
+    Row::Work(Group {
+        steps: group
+            .steps
             .iter()
             .map(|step| match (&step.detail, streamed(step)) {
                 (
@@ -327,19 +449,20 @@ pub(super) fn with_live_output(
                 _ => step.clone(),
             })
             .collect(),
-    )
+        ..group.clone()
+    })
 }
 
-/// The row for `entry`, reusing what `old` already holds of it.
+/// The row for `shown`, reusing what `old` already holds of it.
 pub(super) fn row(
     old: Option<&Row>,
-    entry: Entry<'_>,
+    shown: work_log::Row<'_>,
     rewinds: &std::collections::HashMap<&TurnItemId, u64>,
     notices: &Notices,
     locale: Locale,
 ) -> Row {
-    match entry {
-        Entry::Message(message) => {
+    match shown {
+        work_log::Row::Message(message) => {
             let rewind = rewinds.get(message.id).copied();
             let old_text = match old {
                 Some(Row::Message { id, text, .. }) if id.as_ref() == message.id.as_str() => {
@@ -368,7 +491,7 @@ pub(super) fn row(
                 scheduled_task: message.scheduled_task.cloned(),
             }
         }
-        Entry::Plan { id, markdown } => {
+        work_log::Row::Plan { id, markdown } => {
             let old_markdown = match old {
                 Some(Row::Plan { markdown, .. }) => Some(markdown),
                 _ => None,
@@ -378,20 +501,67 @@ pub(super) fn row(
                 markdown: share(old_markdown, markdown),
             }
         }
-        Entry::Work(work) => {
-            let old_steps = match old {
-                Some(Row::Work(steps)) => &steps[..],
-                _ => &[],
+        work_log::Row::Turn(turn) => {
+            let id = format!("turn-{}", turn.key);
+            Row::Turn {
+                id: share(old.map(Row::id), &id),
+                key: turn.key.into(),
+                label: turn.label.into(),
+                open: turn.open,
+            }
+        }
+        work_log::Row::Working { since } => Row::Working {
+            since: since.map(|since| SharedString::from(since.to_owned())),
+        },
+        work_log::Row::Work(group) => {
+            let group_id = group.id().as_str().to_owned();
+            let old = match old {
+                Some(Row::Work(old)) if old.id.as_ref() == group.id().as_str() => Some(old),
+                _ => None,
             };
-            let steps: Rc<[Step]> = work
+            let old_steps = old.map(|old| &old.steps[..]).unwrap_or_default();
+            let steps: Rc<[Step]> = group
+                .steps
                 .iter()
                 .enumerate()
                 .map(|(index, work)| step(old_steps.get(index), work, notices))
                 .collect();
-            match old {
-                Some(Row::Work(old)) if *old == steps => Row::Work(old.clone()),
-                _ => Row::Work(steps),
-            }
+            let steps = match old {
+                Some(old) if old.steps == steps => old.steps.clone(),
+                _ => steps,
+            };
+            let shape = match group.shape {
+                work_log::Shape::Single => GroupShape::Single,
+                work_log::Shape::Summary(summary) => GroupShape::Summary {
+                    text: summary.text.into(),
+                    failed: summary.failed,
+                    action: summary.action,
+                },
+                work_log::Shape::Live {
+                    label,
+                    action,
+                    running,
+                } => GroupShape::Live {
+                    label: label.into(),
+                    action,
+                    running,
+                },
+            };
+            let images: Rc<[SharedString]> = group
+                .images
+                .iter()
+                .map(|path| SharedString::from((*path).to_owned()))
+                .collect();
+            Row::Work(Group {
+                id: share(old.map(|old| &old.id), &group_id),
+                steps,
+                shape,
+                open: group.open,
+                images: match old {
+                    Some(old) if old.images == images => old.images.clone(),
+                    _ => images,
+                },
+            })
         }
     }
 }
@@ -415,6 +585,8 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>, notices: &Notices) -> St
     Step {
         id: share(old.map(|old| &old.id), work.id.as_str()),
         label: share(old.map(|old| &old.label), &work.label),
+        action: work.action,
+        failed: work.failed,
         detail: work.detail.clone().map(|detail| match detail {
             Detail::Text(text) => StepDetail::Text(share(old_detail, text)),
             Detail::Code(text) => StepDetail::Code(share(old_detail, text)),
@@ -732,15 +904,300 @@ pub(super) fn render_row(
                 )
                 .into_any_element()
         }
-        Row::Work(steps) => v_flex()
-            .gap_0p5()
-            .children(
-                steps
-                    .iter()
-                    .map(|step| render_step(index, step, expanded.contains(&step.id), view, cx)),
-            )
-            .into_any_element(),
+        Row::Work(group) => render_group(index, group, expanded, view, cx),
+        Row::Turn {
+            key, label, open, ..
+        } => {
+            let (view, key) = (view.clone(), key.clone());
+            let theme = cx.theme();
+            // Upstream's turn fold: the time in muted text, a chevron, and a
+            // line under it that closes off the turn's header.
+            div()
+                .pt_1()
+                .pb_2()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.6))
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("turn-{key}")))
+                        .gap_1()
+                        .px_1()
+                        .rounded_md()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.foreground))
+                        .child(label.clone())
+                        .child(
+                            Icon::new(if *open {
+                                Lucide::ChevronDown
+                            } else {
+                                Lucide::ChevronRight
+                            })
+                            .size_3p5(),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let key = key.clone();
+                            // The view outlives its list, so the update only fails while it closes.
+                            let _ = view.update(cx, |view, cx| view.toggle_turn(key, cx));
+                        }),
+                )
+                .into_any_element()
+        }
+        Row::Working { since } => {
+            let theme = cx.theme();
+            let stopping = view.upgrade().is_some_and(|view| view.read(cx).stopping);
+            let t = t(cx);
+            let label: SharedString = if stopping {
+                t.stopping.into()
+            } else {
+                match since {
+                    Some(since) => (t.working_for)(&work_log::working_for(
+                        since,
+                        jiff::Timestamp::now(),
+                        l10n::locale(cx),
+                    ))
+                    .into(),
+                    None => t.working.into(),
+                }
+            };
+            div()
+                .pt_1()
+                .pb_2()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.6))
+                .child(
+                    h_flex()
+                        .h_6()
+                        .px_1()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(label),
+                )
+                .into_any_element()
+        }
     }
+}
+
+/// The icon of a kind of step, as upstream's `toolGroupSummaryIconName`.
+fn action_icon(action: Option<Action>) -> Lucide {
+    match action {
+        Some(Action::Thinking) => Lucide::Brain,
+        Some(Action::Command) => Lucide::Terminal,
+        Some(Action::Read) => Lucide::Eye,
+        Some(Action::Edit) => Lucide::SquarePen,
+        Some(Action::CodeSearch) => Lucide::Search,
+        Some(Action::WebSearch) => Lucide::Globe,
+        Some(Action::Subagent) => Lucide::Bot,
+        Some(Action::ThreadCreate) => Lucide::MessagesSquare,
+        Some(Action::Approval) => Lucide::MessageCircle,
+        Some(Action::Mcp | Action::Tool) => Lucide::Wrench,
+        Some(Action::Update) => Lucide::Zap,
+        None => Lucide::Hammer,
+    }
+}
+
+/// A group of steps: one step as it is, or a line that sums them up and
+/// opens to show each, then the images they opened.
+fn render_group(
+    row: usize,
+    group: &Group,
+    expanded: &HashSet<SharedString>,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    let steps = || {
+        group
+            .steps
+            .iter()
+            .map(|step| render_step(row, step, expanded.contains(&step.id), view, cx))
+    };
+    let header = match &group.shape {
+        GroupShape::Single => None,
+        GroupShape::Summary {
+            text,
+            failed,
+            action,
+        } => Some(group_line(
+            group,
+            action_icon(*action),
+            text.clone(),
+            *failed,
+            false,
+            view,
+            cx,
+        )),
+        GroupShape::Live {
+            label,
+            action,
+            running,
+        } => Some(group_line(
+            group,
+            action_icon(Some(*action)),
+            label.clone(),
+            0,
+            *running,
+            view,
+            cx,
+        )),
+    };
+    let show_steps = header.is_none() || group.open;
+    v_flex()
+        .pb(if group.images.is_empty() {
+            px(6.)
+        } else {
+            px(12.)
+        })
+        .children(header)
+        .when(show_steps, |this| this.children(steps()))
+        .when(!group.images.is_empty(), |this| {
+            this.child(render_images(row, &group.images, view, cx))
+        })
+        .into_any_element()
+}
+
+/// A group's own line: its icon, what it did, how many steps failed, and a
+/// chevron. The line of the turn under way names the step it is on, with a
+/// spinner while that step runs.
+fn group_line(
+    group: &Group,
+    icon: Lucide,
+    label: SharedString,
+    failed: usize,
+    running: bool,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let live = matches!(group.shape, GroupShape::Live { .. });
+    let hover = SharedString::from(format!("group-{}", group.id));
+    let (view, id) = (view.clone(), group.id.clone());
+    let accent = look::hover_fill(cx);
+    let foreground = theme.foreground;
+    h_flex()
+        .id(SharedString::from(format!("group-line-{}", group.id)))
+        .group(hover.clone())
+        .gap_1p5()
+        .min_w_0()
+        .min_h_6()
+        .px_1()
+        .rounded_md()
+        .text_sm()
+        .cursor_pointer()
+        .hover(move |style| style.bg(accent))
+        .child(Icon::new(icon).size_4().flex_none().text_color(if live {
+            theme.foreground
+        } else {
+            theme.muted_foreground
+        }))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(if live {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
+                .group_hover(hover.clone(), move |style| style.text_color(foreground))
+                .child(label),
+        )
+        .when(running, |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .child(Spinner::new().xsmall().color(theme.muted_foreground)),
+            )
+        })
+        .when(failed > 0, |this| {
+            this.child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(Icon::new(Lucide::CircleX).size_3())
+                    .child((t(cx).steps_failed)(failed)),
+            )
+        })
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .when(!group.open, |this| {
+                    this.invisible()
+                        .group_hover(hover.clone(), |style| style.visible())
+                })
+                .child(
+                    Icon::new(if group.open {
+                        Lucide::ChevronDown
+                    } else {
+                        Lucide::ChevronRight
+                    })
+                    .size_3p5(),
+                ),
+        )
+        .on_click(move |_, _, cx| {
+            let id = id.clone();
+            // The view outlives its list, so the update only fails while it closes.
+            let _ = view.update(cx, |view, cx| view.toggle_group(id, cx));
+        })
+        .into_any_element()
+}
+
+/// The images a group's steps opened, as thumbnails that open larger in the
+/// system's viewer. A path the thread's folder does not hold shows nothing.
+fn render_images(
+    row: usize,
+    images: &[SharedString],
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    let folder = view.upgrade().and_then(|view| view.read(cx).folder.clone());
+    let theme = cx.theme();
+    h_flex()
+        .flex_wrap()
+        .gap_2()
+        .pt_1()
+        .pl(px(26.))
+        .children(images.iter().enumerate().filter_map(|(index, path)| {
+            let path = image_path(path, folder.as_deref())?;
+            let open = path.clone();
+            Some(
+                div()
+                    .id(("step-image", row * 64 + index))
+                    .flex_none()
+                    .overflow_hidden()
+                    .rounded(px(look::RADIUS_LG))
+                    .border_1()
+                    .border_color(theme.border)
+                    .cursor_pointer()
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(t(cx).open_image_tooltip)
+                            .build(window, cx)
+                    })
+                    .child(
+                        img(path)
+                            .max_h(px(160.))
+                            .max_w(px(280.))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .on_click(move |_, _, cx| cx.open_with_system(&open)),
+            )
+        }))
+        .into_any_element()
+}
+
+/// Where an image a step opened is on this computer: its path, under the
+/// thread's folder when relative, or `None` when it is not there.
+fn image_path(path: &str, folder: Option<&str>) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(path);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::path::Path::new(folder?).join(path)
+    };
+    path.is_file().then_some(path)
 }
 
 /// Ported from `WorkLogRow` in `upstream/apps/web`, as one line per step.
@@ -760,14 +1217,30 @@ pub(super) fn render_step(
             .xsmall()
             .color(theme.muted_foreground)
             .into_any_element(),
-        (None, WorkStatus::Completed | WorkStatus::Idle) => Icon::new(Lucide::Check)
-            .size_3()
-            .text_color(theme.success)
+        // An error or a notice says what it is by its color.
+        (None, _) if step.tone == Tone::Error => Icon::new(Lucide::CircleAlert)
+            .size_4()
+            .text_color(theme.danger)
             .into_any_element(),
-        (None, WorkStatus::Failed) => Icon::new(Lucide::CircleX)
-            .size_3p5()
-            .text_color(theme.danger.opacity(0.7))
+        (None, _) if step.tone == Tone::Warning => Icon::new(Lucide::CircleAlert)
+            .size_4()
+            .text_color(theme.warning)
             .into_any_element(),
+        // A step shows what kind it is, as upstream's tool icons, in the
+        // danger color when it failed.
+        (None, WorkStatus::Completed | WorkStatus::Idle | WorkStatus::Failed) => {
+            Icon::new(match (step.tone, step.action) {
+                (Tone::Info, Action::Update) => Lucide::Zap,
+                (_, action) => action_icon(Some(action)),
+            })
+            .size_4()
+            .text_color(if step.failed {
+                theme.danger
+            } else {
+                theme.muted_foreground
+            })
+            .into_any_element()
+        }
         (None, WorkStatus::Declined | WorkStatus::Stopped) => Icon::new(Lucide::Ban)
             .size_3p5()
             .text_color(theme.warning)
@@ -783,10 +1256,10 @@ pub(super) fn render_step(
     let line = h_flex()
         .id(step.id.clone())
         .group(group.clone())
-        .gap_2()
+        .gap_1p5()
         .min_w_0()
-        .min_h(px(26.))
-        .px_1p5()
+        .min_h_6()
+        .px_1()
         .rounded_md()
         .text_sm()
         .child(
@@ -805,7 +1278,6 @@ pub(super) fn render_step(
                     .min_w_0()
                     .truncate()
                     .text_color(label_color)
-                    .when(step.tone == Tone::Thinking, |this| this.italic())
                     .child(step.label.clone()),
             ),
         })
@@ -877,7 +1349,7 @@ pub(super) fn render_step(
     let mono = theme.mono_font_family.clone();
     let detail = step.detail.as_ref().filter(|_| expanded).map(|detail| {
         let body = div()
-            .ml(px(30.))
+            .ml(px(26.))
             .px_3()
             .py_2()
             .rounded(px(look::RADIUS_LG))
@@ -999,7 +1471,7 @@ pub(super) fn render_step(
     // A diff the stream left out has nothing to show until it arrives.
     let loading = (expanded && step.fetch && step.detail.is_none()).then(|| {
         div()
-            .ml(px(30.))
+            .ml(px(26.))
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(t(cx).loading)

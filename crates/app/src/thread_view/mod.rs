@@ -21,8 +21,9 @@ use tern_client::mcp::{NoticeState, Notices};
 use tern_client::questions::{self, Draft};
 use tern_client::relocate;
 use tern_client::terminal::{CommandOutput, Pen};
-use tern_client::timeline::{Detail, Entry, Tone, Work, WorkStatus};
+use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_client::timestamps;
+use tern_client::work_log::{self, Action};
 use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
 use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
@@ -78,8 +79,20 @@ enum Row {
         id: SharedString,
         markdown: SharedString,
     },
+    /// A finished turn's work, folded under one line that says how long it
+    /// took.
+    Turn {
+        id: SharedString,
+        /// Names the turn for whether it is open.
+        key: SharedString,
+        label: SharedString,
+        open: bool,
+    },
     /// Steps the agent took between two messages.
-    Work(Rc<[Step]>),
+    Work(Group),
+    /// At the top of the turn under way: how long it has worked, from
+    /// `since`.
+    Working { since: Option<SharedString> },
     /// What a turn changed in the files, after its last row.
     Changes {
         id: SharedString,
@@ -90,10 +103,46 @@ enum Row {
     },
 }
 
+/// Steps between two messages, under one line or as one step.
+#[derive(Debug, Clone, PartialEq)]
+struct Group {
+    /// The first step's id, which names the group for whether it is open.
+    id: SharedString,
+    steps: Rc<[Step]>,
+    shape: GroupShape,
+    /// Whether its steps show under its line.
+    open: bool,
+    /// The images its steps opened, as their paths.
+    images: Rc<[SharedString]>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum GroupShape {
+    /// One step, shown as it is.
+    Single,
+    /// Several steps under one line: "명령 3개 실행함 및 파일 1개 읽음".
+    Summary {
+        text: SharedString,
+        failed: usize,
+        /// The one kind of step it holds, for its icon.
+        action: Option<Action>,
+    },
+    /// The steps of the turn under way, under the one it is on.
+    Live {
+        label: SharedString,
+        action: Action,
+        running: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Step {
     id: SharedString,
     label: SharedString,
+    /// What kind of step it is, for its icon.
+    action: Action,
+    /// Whether it failed or was declined.
+    failed: bool,
     detail: Option<StepDetail>,
     /// Whether the server holds more to show, fetched when the step opens.
     fetch: bool,
@@ -144,9 +193,14 @@ enum StepDetail {
 impl Row {
     /// Identifies the row across updates, as the id of its first item.
     fn id(&self) -> &SharedString {
+        static WORKING: SharedString = SharedString::new_static("working");
         match self {
-            Self::Message { id, .. } | Self::Plan { id, .. } | Self::Changes { id, .. } => id,
-            Self::Work(steps) => &steps[0].id,
+            Self::Message { id, .. }
+            | Self::Plan { id, .. }
+            | Self::Changes { id, .. }
+            | Self::Turn { id, .. } => id,
+            Self::Work(group) => &group.id,
+            Self::Working { .. } => &WORKING,
         }
     }
 }
@@ -203,6 +257,15 @@ pub struct ThreadView {
     rows: Rc<[Row]>,
     /// The steps opened to show their detail.
     expanded: Rc<HashSet<SharedString>>,
+    /// The finished turns opened to show their work, by turn key.
+    open_turns: HashSet<String>,
+    /// The groups of steps opened to show each step, by their first step.
+    open_groups: HashSet<String>,
+    /// The thread's folder, which paths in step labels show relative to and
+    /// images a step opened are found in.
+    folder: Option<SharedString>,
+    /// Redraws the working time each second while a run is under way.
+    clock: Option<Task<()>>,
     /// Turn items fetched whole, and those asked for.
     fetched: HashMap<TurnItemId, TurnItem>,
     requested: HashSet<TurnItemId>,
@@ -404,6 +467,10 @@ impl ThreadView {
             closed: None,
             rows: Rc::from([]),
             expanded: Rc::default(),
+            open_turns: HashSet::new(),
+            open_groups: HashSet::new(),
+            folder: None,
+            clock: None,
             fetched: HashMap::new(),
             requested: HashSet::new(),
             live_output: HashMap::new(),
@@ -516,6 +583,8 @@ impl ThreadView {
         self.question_drafts.clear();
         self.question_inputs.clear();
         self.expanded = Rc::default();
+        self.open_turns.clear();
+        self.open_groups.clear();
         self.fetched.clear();
         self.requested.clear();
         self.live_output.clear();
@@ -594,29 +663,12 @@ impl Render for ThreadView {
             self.render_conversation(cx)
         };
 
+        self.tick_while_working(cx);
         let width = column_width(cx);
         v_flex()
             .size_full()
             .min_h_0()
             .child(div().flex_1().min_h_0().child(body))
-            .when(self.thread.is_working(), |this| {
-                this.child(in_column(
-                    h_flex()
-                        .flex_none()
-                        .gap_2()
-                        .px_4()
-                        .py_1p5()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(Spinner::new().xsmall())
-                        .child(div().flex_1().child(if self.stopping {
-                            t.stopping
-                        } else {
-                            t.working
-                        })),
-                    width,
-                ))
-            })
             .when_some(self.closed.clone(), |this, reason| {
                 this.child(in_column(
                     div()
