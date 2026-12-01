@@ -105,13 +105,13 @@ The type, spacing, corners and controls below were taken from the Orca app and a
 | Small, meta, timestamps | `text-xs` 12px, muted | `text_xs`, `muted_foreground` |
 | Labels, buttons | `text-xs` or `text-sm`, `font-medium` | `text_xs`, `font_medium` |
 | Titles | `text-sm` `font-semibold`; Markdown h1 1.29em, h2 1.14em, h3 1.07em | `text_sm`, `font_semibold` |
-| Code | 12px mono, inline code 12/13em | `text_xs`, `mono_font_family` |
+| Code | 13px mono in code blocks, as T3 Code's; inline code 12/13em | `rems(0.8125)` in code blocks, `text_xs` elsewhere, `mono_font_family` |
 
 The text size setting sets the rem, so every size above follows it.
 
 ### Spacing
 
-4px steps (`gap_1` is 4px). Rows use `gap_2 px_2 py_1p5`; cards `px_3p5 py_3`; the user's bubble `px_3p5 py_2p5`; the composer card `p_1p5`. The conversation column is 46rem, or 72rem wide (#67).
+4px steps (`gap_1` is 4px). Rows use `gap_2 px_2 py_1p5`; cards `px_3p5 py_3`; the user's message `p_3`, as T3 Code's; the composer card `p_1p5`. The conversation column is 46rem, or 72rem wide (#67).
 
 ### Corners
 
@@ -156,18 +156,18 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### Conversation
 
-- **User message:** right-aligned bubble, at most 80% of the column, `look::message_surface` fill, `border`, `RADIUS_XL`. Actions under it on hover.
+- **User message:** right-aligned bubble, at most 80% of the column, `look::message_surface` with no border, 16px corners (`look::RADIUS_2XL`) and `p_3`, as upstream's `bg-message rounded-2xl p-3`. Under it on hover, as upstream's: the time in muted `text_xs`, then the rewind and copy buttons (24px, `gap-0.5`).
 - **Images in a message:** above the bubble as their own shape, as T3 Code's `TimelineUserMessageRow`: a lone image 192px tall in its own proportions, several as a 320px collage split by hairlines, both with 16px corners and a `border`; the corner by the bubble tightens to 6px. Images alone need no bubble. A click opens the image larger in a dialog.
-- **Assistant message:** plain Markdown, no bubble. Copy, fork and the time under it on hover; an unfinished answer shows a `warning` pill that stays.
+- **Assistant message:** plain Markdown, no bubble. Only the answer that closes its response, the last of its run (`work_log::closing_answers`, upstream's `showAssistantMeta`), has copy, fork and the time under it on hover, 24px buttons `gap-2` apart; the answers before it have nothing under them. An unfinished answer shows a `warning` pill that stays.
 - **Turn:** a finished turn folds its work under one muted line, "1분 4초 동안 작업함" and a chevron, with a faint `border` under it, as upstream's turn fold. Its last answer stays in view. Clicking the line opens the turn. A turn that failed or still runs stays open.
 - **Working:** the turn under way starts with "작업 중 12초", counting up, in the same muted line.
 - **Group:** steps between two messages read as one line: an icon for what they did, then upstream's summary, "명령 3개 실행함 및 파일 1개 읽음", then a `danger` circle-x and "1개 실패" when any failed. A chevron shows on hover; clicking opens the steps under it. A group of one step shows that step. The group the turn under way is on names its current step instead, "cargo 실행 중", with a spinner. Images its steps opened follow it as thumbnails at most 160px high, which open in the system's viewer.
-- **Step row:** upstream's work log line: at least 24px high, `text_sm` at 1.625, a 24px slot holding the step's 16px icon (terminal, eye, square pen, search, globe, wrench, brain), then what it did in `muted_foreground`: the command, the file, the search. No fill on hover. The icon is `danger` when the step failed (upstream draws it fainter; tern keeps it full so a failure reads in a long list), a spinner while it runs and a `warning` ban when declined. A chevron on hover. Opening it shows the detail 28px in, on the code surface with a `border` and `RADIUS_LG`.
+- **Step row:** upstream's work log line: at least 24px high with 2px above and below (`py-0.5`), so rows sit 28px apart, `text_sm` at 1.625, a 24px slot holding the step's 16px icon (terminal, eye, square pen, search, globe, wrench, brain), then what it did in `muted_foreground`: the command, the file, the search. No fill on hover. The icon is `danger` when the step failed (upstream draws it fainter; tern keeps it full so a failure reads in a long list), a spinner while it runs and a `warning` ban when declined. A chevron on hover. Opening it shows the detail 28px in, on the code surface with `look::code_border` and `RADIUS_LG`.
 - **Message rail:** in place of a scrollbar, a narrow rail of 2px strips sits beside the column's right edge, centered in the area, one per prompt of the user's, 8px apart, closer and then shared when there are many, as upstream's timeline minimap. Strips are 8px long in `muted_foreground` at 25%; those of the turns on screen carry `foreground` at 55% over it. The pointed strip grows to 24px and its neighbours to 16px and 10px, and a 320px `popover` card (`RADIUS_XL`, `p_3`) beside it shows the prompt's first line and the start of its answer. Clicking takes the prompt to the top. It hides with fewer than two prompts or without room beside the column.
-- **Rhythm:** each row keeps its own room below, as upstream's timeline does: steps sit together and close to the messages around them.
+- **Rhythm:** each row keeps its own room below, as upstream's timeline rows do: 16px under the user's message (`pb-4`), 8px under an answer (`pb-2`), nothing between steps, and 8px under the last step before anything else.
 - **Tool call:** an MCP tool shows its tool name, then its server in muted `text_xs`. Opened, it lists the input field by field (the name muted) and then the result as text. A result with an MCP app, which tern cannot show, ends with a muted note that says so.
 - **MCP sign-in notice:** a step row whose sentence tern builds around the server's name in `foreground`. Its status is a `warning` key while the server needs a sign-in, a spinner while one is under way, a `success` check once done and a `danger` circle-x with the reason after a failure. Its one action is `look::row_button`: Sign In, or Try Again after a failure. The sign-in itself is a dialog.
-- **Code block:** the code surface, `RADIUS_LG`, the language and a copy button in its corner.
+- **Markdown:** as upstream's `.chat-markdown` and `MarkdownCodeBlock`. A code block is on the code surface with `look::code_border`, in 13px mono at 1.375, under a 30px header row, with the code `12.8px 14.4px` in. The header holds the language as a small muted badge and a 24px copy button in its top right corner (upstream puts the badge on the left of the row; gpui-component pins a code block's actions to the right). Code is colored by tree-sitter in the Pierre palette upstream uses (`@pierre/highlights` `pierre-light` and `pierre-dark`), the `highlight.syntax` of each theme in `tern.json`. A table has no frame or column lines, only a `border` between rows, its cells `0 12px 0 0`, and its header row is `font_semibold` with no fill. Inline code sits on the text color at 10%.
 - **Approval or question:** a card above the composer (`popover`, `border`, `RADIUS_XL`, `shadow_xs`), headed by an icon in `warning` or `info`.
 - **Empty state:** `look::empty_state`, an icon on a `muted` tile, one line, an optional hint.
 
