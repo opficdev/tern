@@ -50,6 +50,14 @@ impl<K: Eq + Hash, A> Drafts<K, A> {
             attachments: Vec::new(),
         })
     }
+
+    /// The attachments of every kept draft, to finish one that was on its
+    /// way in when its draft was put away.
+    pub fn attachments_mut(&mut self) -> impl Iterator<Item = &mut A> {
+        self.kept
+            .values_mut()
+            .flat_map(|draft| draft.attachments.iter_mut())
+    }
 }
 
 #[cfg(test)]

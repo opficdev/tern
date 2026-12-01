@@ -2275,6 +2275,10 @@ pub static KO: Strings = Strings {
         }
         AttachError::FileTooLarge(name) => format!("{name}: 파일은 50 MiB까지 첨부할 수 있어요"),
         AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
+        AttachError::Unreadable(name) => format!("{name}을(를) 읽지 못했어요"),
+        AttachError::Unsupported(name) => format!(
+            "{name}: AI 서비스가 받지 않는 이미지 형식이에요. GIF, JPEG, PNG, WebP 이미지를 첨부하세요"
+        ),
         AttachError::TooMany => "메시지 하나에 100개까지 첨부할 수 있어요".to_owned(),
         AttachError::TooMuch => {
             "메시지 하나에 이미지는 합쳐서 80 MiB까지 첨부할 수 있어요".to_owned()

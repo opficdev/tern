@@ -5,6 +5,8 @@
 use base64::Engine;
 use tern_protocol::attachments::{Attachment, FileUpload, ImageUpload};
 
+use crate::Locale;
+
 /// The largest image a provider takes.
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// The largest other file.
@@ -22,6 +24,10 @@ pub enum AttachError {
     FileTooLarge(String),
     #[error("{0} is empty")]
     Empty(String),
+    #[error("{0} could not be read")]
+    Unreadable(String),
+    #[error("{0} is not an image type a provider takes; attach GIF, JPEG, PNG or WebP images")]
+    Unsupported(String),
     #[error("a message takes up to 100 attachments")]
     TooMany,
     #[error("images can total up to 80 MiB per message")]
@@ -61,9 +67,72 @@ fn extension(name: &str) -> Option<String> {
     Some(name.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
+/// Whether a file named `name` is a photo no provider takes, which upstream
+/// converts in the browser and tern turns away.
+fn unsupported_image(name: &str) -> bool {
+    matches!(extension(name).as_deref(), Some("heic" | "heif"))
+}
+
+/// Whether a file named `name` goes as an image, or would if a provider took
+/// its type.
+pub fn is_image(name: &str) -> bool {
+    image_type(name).is_some() || unsupported_image(name)
+}
+
+/// The extension for an image of `mime_type`, such as a pasted one, among
+/// those providers take.
+pub fn image_extension(mime_type: &str) -> Option<&'static str> {
+    match mime_type {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+/// The type of the image in `bytes`, from its first bytes, among those
+/// providers take.
+pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// An attachment's size as the composer shows it: "332 KB", "1.2 MB".
+///
+/// Ported from `formatAttachmentSize` in
+/// `upstream/packages/client-runtime/src/state/attachments.ts`.
+pub fn format_size(bytes: u64, locale: Locale) -> String {
+    if bytes == 0 {
+        return match locale {
+            Locale::English => "0 bytes".into(),
+            Locale::Korean => "0바이트".into(),
+        };
+    }
+    let kilobytes = bytes.div_ceil(1024).max(1);
+    // The unit is picked after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
+    if kilobytes >= 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024. * 1024.))
+    } else {
+        format!("{kilobytes} KB")
+    }
+}
+
 /// What a file named `name` that holds `bytes` goes as: an image the provider
 /// sees, or a file the agent reads.
 pub fn attach(name: &str, bytes: Vec<u8>) -> Result<Attachment, AttachError> {
+    if unsupported_image(name) {
+        return Err(AttachError::Unsupported(name.to_owned()));
+    }
     if image_type(name).is_some() {
         return image(name, &bytes).map(Attachment::Image);
     }
@@ -98,18 +167,23 @@ fn image(name: &str, bytes: &[u8]) -> Result<ImageUpload, AttachError> {
 }
 
 /// Whether `next` can join what is already attached.
-pub fn check_more(attached: &[Attachment], next: &Attachment) -> Result<(), AttachError> {
-    if attached.len() >= MAX_ATTACHMENTS {
+pub fn check_more<'a>(
+    attached: impl IntoIterator<Item = &'a Attachment>,
+    next: &'a Attachment,
+) -> Result<(), AttachError> {
+    let mut count = 0;
+    let mut images = 0;
+    for attachment in attached.into_iter().chain([next]) {
+        count += 1;
+        if matches!(attachment, Attachment::Image(_)) {
+            images += attachment.size_bytes();
+        }
+    }
+    // `next` is counted too.
+    if count > MAX_ATTACHMENTS {
         return Err(AttachError::TooMany);
     }
-    let images = |attachment: &&Attachment| matches!(attachment, Attachment::Image(_));
-    let total: u64 = attached
-        .iter()
-        .chain([next])
-        .filter(images)
-        .map(Attachment::size_bytes)
-        .sum();
-    if total > MAX_TOTAL_IMAGE_BYTES {
+    if images > MAX_TOTAL_IMAGE_BYTES {
         return Err(AttachError::TooMuch);
     }
     Ok(())
@@ -164,6 +238,44 @@ mod tests {
             attach("empty.txt", Vec::new()),
             Err(AttachError::Empty("empty.txt".into()))
         );
+    }
+
+    #[test]
+    fn photos_no_provider_takes_are_turned_away() {
+        assert!(is_image("IMG_0001.HEIC"));
+        assert_eq!(
+            attach("IMG_0001.HEIC", b"x".to_vec()),
+            Err(AttachError::Unsupported("IMG_0001.HEIC".into()))
+        );
+        // Other image types a provider cannot see still go, as files.
+        assert!(!is_image("scan.tiff"));
+        assert!(matches!(
+            attach("scan.tiff", b"x".to_vec()),
+            Ok(Attachment::File(_))
+        ));
+    }
+
+    #[test]
+    fn knows_an_image_by_its_first_bytes() {
+        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(sniff_image(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+        assert_eq!(sniff_image(b"GIF89a..."), Some("image/gif"));
+        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff_image(b"II*\0"), None);
+        assert_eq!(image_extension("image/jpeg"), Some("jpg"));
+        assert_eq!(image_extension("image/tiff"), None);
+    }
+
+    #[test]
+    fn sizes_read_as_upstream_shows_them() {
+        assert_eq!(format_size(0, Locale::English), "0 bytes");
+        assert_eq!(format_size(0, Locale::Korean), "0바이트");
+        assert_eq!(format_size(1, Locale::English), "1 KB");
+        assert_eq!(format_size(339_968, Locale::English), "332 KB");
+        assert_eq!(format_size(339_969, Locale::English), "333 KB");
+        // Rounding up to 1024 KB reads as megabytes.
+        assert_eq!(format_size(1024 * 1024 - 1, Locale::English), "1.0 MB");
+        assert_eq!(format_size(1_258_291, Locale::Korean), "1.2 MB");
     }
 
     #[test]

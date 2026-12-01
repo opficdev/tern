@@ -47,8 +47,8 @@ pub struct Message<'a> {
     pub text: &'a str,
     /// Whether more of the text is still on its way.
     pub streaming: bool,
-    /// The names of what came with it, such as images.
-    pub attachments: Vec<&'a str>,
+    /// What came with it, such as images.
+    pub attachments: Vec<SentAttachment<'a>>,
     /// For a finished answer, the thread and run a fork from it starts at.
     pub fork: Option<(&'a ThreadId, &'a RunId)>,
     /// For an answer, its status when it did not complete, such as
@@ -62,6 +62,28 @@ pub struct Message<'a> {
     pub started_at: Option<&'a str>,
     /// The run it starts or answers in.
     pub run: Option<&'a RunId>,
+}
+
+/// An attachment a message carries, as the server stored it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentAttachment<'a> {
+    /// The stored attachment's id, which its asset URL names.
+    pub id: &'a str,
+    pub name: &'a str,
+    /// Whether it is an image, which shows as a thumbnail.
+    pub image: bool,
+}
+
+impl<'a> SentAttachment<'a> {
+    /// The attachment a message carries as `value`, such as
+    /// `{"type": "image", "id": …, "name": …}`.
+    pub fn from_value(value: &'a serde_json::Value) -> Option<Self> {
+        Some(Self {
+            id: value.get("id")?.as_str()?,
+            name: value.get("name")?.as_str()?,
+            image: value.get("type").and_then(serde_json::Value::as_str) == Some("image"),
+        })
+    }
 }
 
 /// A message waiting for the run under way to end.

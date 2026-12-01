@@ -13,7 +13,7 @@ use tern_protocol::thread::{
 };
 
 use crate::Locale;
-use crate::thread::{Author, Message};
+use crate::thread::{Author, Message, SentAttachment};
 use crate::tool_output::{self, ToolInput};
 use crate::work_log::{self, Action};
 
@@ -170,7 +170,7 @@ pub fn entries<'a>(
                 streaming: false,
                 attachments: attachments
                     .iter()
-                    .filter_map(|attachment| attachment.get("name")?.as_str())
+                    .filter_map(SentAttachment::from_value)
                     .collect(),
                 fork: None,
                 unfinished: None,

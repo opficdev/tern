@@ -481,7 +481,9 @@ pub(super) fn row(
                 text: share(old_text, &relocate::display_text(message.text)),
                 streaming: message.streaming,
                 attachments: (!message.attachments.is_empty()).then(|| {
-                    (l10n::strings(locale).attached)(&message.attachments.join(", ")).into()
+                    let names: Vec<&str> =
+                        message.attachments.iter().map(|sent| sent.name).collect();
+                    (l10n::strings(locale).attached)(&names.join(", ")).into()
                 }),
                 fork: message
                     .fork

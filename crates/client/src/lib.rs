@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod branches;
 pub mod changes;
 pub mod command;
+pub mod composer_attachments;
 pub mod composer_menu;
 mod connection;
 pub mod context;
@@ -68,4 +69,6 @@ pub mod xcode;
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 pub use locale::Locale;
 pub use shell::{Shell, ThreadActivity, has_unseen_completion, is_settled, matches_query};
-pub use thread::{Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Thread};
+pub use thread::{
+    Author, Message, PendingApproval, PendingQuestions, QueuedMessage, SentAttachment, Thread,
+};
