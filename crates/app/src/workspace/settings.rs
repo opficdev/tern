@@ -245,10 +245,12 @@ impl Workspace {
                     let OptionValue::Choice(value) = models::option_value(selection, option) else {
                         return None;
                     };
-                    let label = options
-                        .iter()
-                        .find(|choice| choice.id == value)
-                        .map_or(value.clone(), |choice| choice.label.clone());
+                    let label = options.iter().find(|choice| choice.id == value).map_or(
+                        value.clone(),
+                        |choice| {
+                            crate::l10n::choice_name(cx, &option.id, &choice.id, &choice.label)
+                        },
+                    );
                     Some(label)
                 })
             });
@@ -275,7 +277,7 @@ impl Workspace {
                     .children(effort.map(|effort| div().text_color(muted).child(effort)))
                     .child(Icon::new(Lucide::ChevronDown).size_3p5().text_color(muted)),
             )
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, cx| {
                 // Only providers that can run offer models, as upstream's
                 // picker leaves the rest out. The trigger still names a
                 // thread's model from one that cannot. Each provider's models
@@ -312,7 +314,7 @@ impl Workspace {
                     return menu;
                 };
                 choice.options.iter().fold(menu, |menu, option| {
-                    option_items(menu, option, selection, &workspace, &target)
+                    option_items(menu, option, selection, &workspace, &target, cx)
                 })
             })
             .on_open_change(picker_opened(&opened, Picker::Model));
@@ -431,6 +433,7 @@ fn option_items(
     selection: &ModelSelection,
     workspace: &WeakEntity<Workspace>,
     target: &Target,
+    cx: &App,
 ) -> PopupMenu {
     let value = models::option_value(selection, option);
     let set = |next: ModelSelection| {
@@ -442,7 +445,8 @@ fn option_items(
     };
     match (&option.kind, value) {
         (OptionKind::Select { options }, OptionValue::Choice(current)) => options.iter().fold(
-            menu.separator().label(option.label.clone()),
+            menu.separator()
+                .label(crate::l10n::option_name(cx, &option.id, &option.label)),
             |menu, choice| {
                 let next = models::with_option(
                     selection,
@@ -450,9 +454,14 @@ fn option_items(
                     OptionValue::Choice(choice.id.clone()),
                 );
                 menu.item(
-                    PopupMenuItem::new(choice.label.clone())
-                        .checked(choice.id == current)
-                        .on_click(set(next)),
+                    PopupMenuItem::new(crate::l10n::choice_name(
+                        cx,
+                        &option.id,
+                        &choice.id,
+                        &choice.label,
+                    ))
+                    .checked(choice.id == current)
+                    .on_click(set(next)),
                 )
             },
         ),
@@ -460,7 +469,7 @@ fn option_items(
             let on = value == OptionValue::Flag(true);
             let next = models::with_option(selection, &option.id, OptionValue::Flag(!on));
             menu.separator().item(
-                PopupMenuItem::new(option.label.clone())
+                PopupMenuItem::new(crate::l10n::option_name(cx, &option.id, &option.label))
                     .checked(on)
                     .on_click(set(next)),
             )

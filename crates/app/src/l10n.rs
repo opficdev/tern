@@ -74,6 +74,41 @@ pub fn t(cx: &App) -> &'static Strings {
     strings(locale(cx))
 }
 
+/// The name of a model option, such as its reasoning effort. The server names
+/// options in English; known ones get the user's language, the rest keep the
+/// server's name.
+pub fn option_name(cx: &App, id: &str, label: &str) -> String {
+    let korean = match (locale(cx), id) {
+        (Locale::Korean, "effort" | "reasoningEffort") => Some("추론 강도"),
+        (Locale::Korean, "serviceTier") => Some("처리 속도"),
+        (Locale::Korean, "fastMode") => Some("빠른 모드"),
+        (Locale::Korean, "thinking") => Some("생각하기"),
+        _ => None,
+    };
+    korean.map_or_else(|| label.to_owned(), str::to_owned)
+}
+
+/// The name of one choice of a model option, as [`option_name`] does for the
+/// option.
+pub fn choice_name(cx: &App, option: &str, id: &str, label: &str) -> String {
+    let korean = match (locale(cx), option, id) {
+        (Locale::Korean, "effort" | "reasoningEffort", choice) => match choice {
+            "default" => Some("기본"),
+            "none" => Some("없음"),
+            "minimal" => Some("최소"),
+            "low" => Some("낮음"),
+            "medium" => Some("보통"),
+            "high" => Some("높음"),
+            "xhigh" => Some("매우 높음"),
+            "max" => Some("최대"),
+            _ => None,
+        },
+        (Locale::Korean, "serviceTier", "default") => Some("표준"),
+        _ => None,
+    };
+    korean.map_or_else(|| label.to_owned(), str::to_owned)
+}
+
 pub fn strings(locale: Locale) -> &'static Strings {
     match locale {
         Locale::English => &EN,
