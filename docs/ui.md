@@ -188,18 +188,19 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **Left:** the sidebar toggle and the app's name, as wide as the sidebar below.
 - **Middle:** upstream's breadcrumb (`WorkspacePageHeader`), all `text_sm font_medium`: the project's 14px badge and name in `muted_foreground`, a muted "/", then the thread's title in `foreground`, then its pull request mark. A new thread reads "project / 새 스레드". The branch shows under the composer, not here.
 - **Right:** 28px ghost icon buttons with tooltips (upstream's `size-7`), never text: the Git action with its menu, the plan toggle, the Changes tab (Cmd-D) and the right panel.
-- **Height:** gpui-component's 34px title bar, which keeps the traffic lights where macOS puts them; upstream's desktop bar is 52px.
+- **Over the right panel:** while the panel shows, the bar's part over it, as wide as the panel and starting at its border, holds the panel's tabs and upstream's "+" after them, then the terminal, Changes and panel buttons at the right edge, as upstream's right panel tab bar sits in the top bar's row. The "+" menu lists the tools the panel can add here (Changes, Search, Source Control, and Pull Request and Docker where they apply); one already open is brought forward.
+- **Height:** 52px, upstream's `--workspace-topbar-height`. The traffic lights sit 16px in and centered in it (`TRAFFIC_LIGHT_POSITION`), as upstream's desktop app places them. In full screen the sidebar toggle still lines up with the sidebar's search icon.
 - The model and permission mode live in the composer, not here.
 
 ### Right panel
 
-- **Tabs:** `look::tab_strip`, 40px with a `border` under it, of `look::pill_tab`s as upstream's `RightPanelTabs`: 24px pills 4px apart with 6px corners (`RADIUS_MD`), 6px in on the left and 8px on the right, the icon and name in `text_xs`. The shown tab is `accent` with `foreground` text; the others are `muted_foreground` with `accent` at 60% on hover. While the pointer is on a tab, its 16px close button takes the icon's place.
+- **Tabs:** in the top bar over the panel (see Top bar), `look::pill_tab`s as upstream's `RightPanelTabs`: 24px pills 4px apart with 6px corners (`RADIUS_MD`), 6px in on the left and 8px on the right, the icon and name in `text_xs`. The shown tab is `accent` with `foreground` text; the others are `muted_foreground` with `accent` at 60% on hover. While the pointer is on a tab, its 16px close button takes the icon's place.
 - **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
 - **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
 
 ### Terminal
 
-- **Tabs:** the same `look::tab_strip` of pill tabs as the right panel, one per terminal, with New Terminal and Hide on the right.
+- **Tabs:** `look::tab_strip`, 40px with a `border` under it, of the same pill tabs as the right panel, one per terminal, with New Terminal and Hide on the right.
 - **Text:** the theme's monospaced font at its mono size, rows 1.25 times the font size, each glyph in its own cell.
 - **Colors:** the page's `background` and `foreground`, the cursor in `caret`, the selection in `selection`. The 16 ANSI colors are the `terminal` object of each theme in `tern.json`; programs can still set 256 and true colors.
 - **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
