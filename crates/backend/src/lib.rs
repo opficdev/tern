@@ -386,6 +386,22 @@ pub enum SetupCall {
     RemoveInstall(SetupInput),
 }
 
+impl SetupCall {
+    /// The provider instance the step is for.
+    pub fn instance(&self) -> &str {
+        match self {
+            SetupCall::SignIn(input) => &input.instance_id,
+            SetupCall::Respond(input) => &input.instance_id,
+            SetupCall::CancelSignIn(input) => &input.instance_id,
+            SetupCall::RemoveAccount(input) => &input.instance_id,
+            SetupCall::SignOut(input)
+            | SetupCall::Install(input)
+            | SetupCall::RemoveInstall(input) => &input.instance_id,
+            SetupCall::CancelInstall(input) => &input.instance_id,
+        }
+    }
+}
+
 /// The UI's handle to the backend thread. Dropping the event receiver stops
 /// the thread.
 #[derive(Debug, Clone)]

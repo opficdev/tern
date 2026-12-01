@@ -1,0 +1,397 @@
+//! Adding a Codex or Google account, each an instance of its own, as
+//! upstream's `AddCodexAccountDialog.tsx`: a name, then for Codex the new
+//! instance's setup run on its own until it is signed in. A Google account
+//! signs in from its card, since Google's sign-in can ask for a code.
+//!
+//! What the instance is called and saved as is decided in
+//! `tern_providers::accounts`, the setup's steps in
+//! `tern_providers::account_setup`.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tern_backend::SetupCall;
+use tern_core::provider_settings::{self as settings, Service};
+use tern_protocol::provider_setup::{AuthPhase, AuthStartInput, InstallPhase, SetupInput};
+use tern_protocol::server::AuthStatus;
+use tern_providers::account_setup::{AccountSetup, CHATGPT_METHOD, Step};
+use tern_providers::accounts;
+
+use super::{help_text, pt, server_text, shown};
+use crate::workspace::{self, ProvidersShown};
+use tern_ui::l10n::t;
+use tern_ui::look::{self, Lucide};
+
+enum Stage {
+    /// The account's name, before anything is saved.
+    Name,
+    /// The Codex instance is saved and sets itself up.
+    Setup {
+        instance: String,
+        display_name: String,
+        setup: AccountSetup,
+        /// The sign-in page, once the flow has one, to open again.
+        page: Option<String>,
+        /// Why the setup stopped, in the server's words.
+        failed: Option<String>,
+    },
+}
+
+pub struct AddAccount {
+    service: Service,
+    name: Entity<InputState>,
+    stage: Stage,
+    error: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Opens the dialog that adds an account of `service`.
+pub fn open(service: Service, window: &mut Window, cx: &mut App) {
+    let form = cx.new(|cx| AddAccount::new(service, window, cx));
+    let focus = std::cell::Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if focus.replace(false) {
+            form.read(cx).name.focus_handle(cx).focus(window, cx);
+        }
+        let pt = pt(cx);
+        let state = form.read(cx);
+        let title: SharedString = match (&state.stage, service) {
+            (Stage::Setup { display_name, .. }, _) => display_name.clone().into(),
+            (Stage::Name, Service::Google) => pt.add_google_account_title.into(),
+            (Stage::Name, _) => pt.add_codex_title.into(),
+        };
+        let footer = match &state.stage {
+            Stage::Name => {
+                let blank = state.name.read(cx).value().trim().is_empty();
+                let connected = shown(cx).is_some_and(|state| state.connected);
+                let save = form.clone();
+                DialogFooter::new()
+                    .child(tern_ui::surfaces::dialog_cancel(t(cx).cancel))
+                    .child(
+                        Button::new("add-account-continue")
+                            .primary()
+                            .label(pt.continue_label)
+                            .disabled(blank || !connected)
+                            .on_click(move |_, window, cx| {
+                                save.update(cx, |form, cx| form.create(window, cx))
+                            }),
+                    )
+            }
+            Stage::Setup { .. } => DialogFooter::new().child(
+                Button::new("add-account-later")
+                    .outline()
+                    .label(pt.finish_later)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            ),
+        };
+        tern_ui::surfaces::dialog(dialog, cx)
+            .title(title)
+            .child(form.clone())
+            .footer(footer)
+    });
+}
+
+impl AddAccount {
+    fn new(service: Service, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let pt = pt(cx);
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(pt.account_name_placeholder)
+                .default_value(pt.account_name_default)
+        });
+        let subscriptions = vec![
+            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::PressEnter { .. } => this.create(window, cx),
+                    // The footer's button follows whether a name is typed.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                }
+            }),
+            cx.observe_global_in::<ProvidersShown>(window, |this, window, cx| {
+                this.advance(window, cx);
+                cx.notify();
+            }),
+        ];
+        Self {
+            service,
+            name,
+            stage: Stage::Name,
+            error: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Saves the new instance. A Codex account then sets itself up; a
+    /// Google account is done.
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.stage, Stage::Name) {
+            return;
+        }
+        let Some(state) = shown(cx).filter(|state| state.connected) else {
+            return;
+        };
+        let name = self.name.read(cx).value().to_string();
+        let Some(account) = accounts::new_account(self.service, &name, &state.saved) else {
+            return;
+        };
+        workspace::save_provider_instance(&account.id, account.settings, cx);
+        if self.service != Service::Codex {
+            window.close_dialog(cx);
+            return;
+        }
+        self.stage = Stage::Setup {
+            instance: account.id,
+            display_name: account.display_name,
+            setup: AccountSetup::default(),
+            page: None,
+            failed: None,
+        };
+        self.advance(window, cx);
+        cx.notify();
+    }
+
+    /// Takes the setup's next step from what the server says now.
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Setup {
+            instance,
+            setup,
+            page,
+            failed,
+            ..
+        } = &mut self.stage
+        else {
+            return;
+        };
+        let Some(state) = shown(cx) else {
+            return;
+        };
+        let providers = state.providers.as_deref().unwrap_or_default();
+        let provider = settings::provider(providers, instance);
+        let progress = state.setup.get(instance.as_str());
+        let install = progress.and_then(|setup| setup.install.as_ref());
+        let auth = progress.and_then(|setup| setup.auth.as_ref());
+        let step = setup.next(provider, install, auth);
+        let instance = instance.clone();
+        match step {
+            Step::Wait => {}
+            Step::Install => self.run(
+                SetupCall::Install(SetupInput {
+                    instance_id: instance,
+                }),
+                cx,
+            ),
+            Step::SignIn => self.run(
+                SetupCall::SignIn(AuthStartInput {
+                    instance_id: instance,
+                    method_id: Some(CHATGPT_METHOD.to_owned()),
+                }),
+                cx,
+            ),
+            Step::OpenPage(url) => {
+                *page = Some(url.clone());
+                open_external(&url, cx);
+            }
+            Step::Done => window.close_dialog(cx),
+            Step::Failed(message) => *failed = Some(message.unwrap_or_default()),
+        }
+    }
+
+    fn run(&mut self, call: SetupCall, cx: &mut Context<Self>) {
+        let Some(answer) = workspace::provider_setup(call, cx) else {
+            return;
+        };
+        self.error = None;
+        cx.spawn(async move |this, cx| {
+            let result = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.error = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(server_text(&error, cx).into()),
+                    Err(_) => Some(pt(cx).setup_failed.into()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Where the setup is, in a line, with its progress when it downloads.
+    fn render_setup(&self, instance: &str, cx: &App) -> AnyElement {
+        let pt = pt(cx);
+        let theme = cx.theme();
+        let state = shown(cx);
+        let progress = state
+            .as_ref()
+            .and_then(|state| state.setup.get(instance).cloned())
+            .unwrap_or_default();
+        let signed_in = state
+            .as_ref()
+            .and_then(|state| {
+                settings::provider(state.providers.as_deref().unwrap_or_default(), instance)
+            })
+            .and_then(|provider| provider.auth.as_ref())
+            .is_some_and(|auth| auth.status == AuthStatus::Authenticated);
+        let install = progress.install.as_ref();
+        let auth = progress.auth.as_ref();
+        let downloading = install.filter(|install| install.phase == InstallPhase::Downloading);
+        let line: SharedString = match (install.map(|install| install.phase), auth) {
+            _ if signed_in => pt.signed_in.into(),
+            (Some(InstallPhase::Downloading), _) => {
+                let install = downloading.expect("downloading");
+                (pt.downloading)(
+                    install.downloaded_bytes as f64 / 1_000_000.,
+                    install.total_bytes.map(|total| total as f64 / 1_000_000.),
+                )
+                .into()
+            }
+            (Some(InstallPhase::Extracting), _) => pt.extracting.into(),
+            (Some(InstallPhase::Verifying), _) => pt.verifying_download.into(),
+            (_, Some(auth)) if auth.phase == AuthPhase::Starting => pt.starting.into(),
+            (_, Some(auth)) if auth.phase == AuthPhase::Verifying => pt.verifying.into(),
+            (_, Some(auth)) if auth.phase == AuthPhase::Waiting => pt.finish_in_browser.into(),
+            _ => pt.preparing_account.into(),
+        };
+        let fraction = downloading.and_then(|install| {
+            install
+                .total_bytes
+                .filter(|total| *total > 0)
+                .map(|total| install.downloaded_bytes as f32 / total as f32 * 100.)
+        });
+        let (page, failed) = match &self.stage {
+            Stage::Setup { page, failed, .. } => (page.clone(), failed.clone()),
+            Stage::Name => (None, None),
+        };
+        let waiting = auth.is_some_and(|auth| auth.phase == AuthPhase::Waiting);
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().text_sm().child(line))
+                    .when_some(page.filter(|_| waiting), |this, url| {
+                        this.child(
+                            Button::new("add-account-open")
+                                .outline()
+                                .small()
+                                .icon(Lucide::ExternalLink)
+                                .label(pt.open_browser)
+                                .on_click(move |_, _, cx| open_external(&url, cx)),
+                        )
+                    }),
+            )
+            .children(fraction.map(|value| {
+                gpui_kit::component::progress::Progress::new("add-account-download").value(value)
+            }))
+            .children(failed.map(|failed| {
+                let text = if failed.trim().is_empty() {
+                    pt.setup_failed.to_owned()
+                } else {
+                    server_text(&failed, cx)
+                };
+                div().text_xs().text_color(theme.danger).child(text)
+            }))
+            .into_any_element()
+    }
+}
+
+/// Opens a page the server gave in the browser: web pages only. A debug
+/// build with `TERN_NO_BROWSER` set prints it instead, so a test run does
+/// not take the screen.
+fn open_external(url: &str, cx: &mut App) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var_os("TERN_NO_BROWSER").is_some() {
+        eprintln!("tern: would open {url}");
+        return;
+    }
+    cx.open_url(url);
+}
+
+impl Render for AddAccount {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pt = pt(cx);
+        let theme = cx.theme();
+        let body = match self.service {
+            Service::Google => pt.add_google_account_body,
+            _ => pt.add_codex_body,
+        };
+        let content = match &self.stage {
+            Stage::Setup { instance, .. } => self.render_setup(instance, cx),
+            Stage::Name => {
+                // Upstream's note, when the agent already has an account signed in.
+                let signed_in = shown(cx).is_some_and(|state| {
+                    state
+                        .providers
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|provider| {
+                            provider.driver.as_deref() == Some(self.service.driver())
+                                && provider
+                                    .auth
+                                    .as_ref()
+                                    .is_some_and(|auth| auth.status == AuthStatus::Authenticated)
+                        })
+                });
+                let agent = match self.service {
+                    Service::Google => "Google",
+                    Service::Claude => "Claude",
+                    Service::Codex => "Codex",
+                };
+                v_flex()
+                    .gap_3()
+                    // A settings row, as upstream's: the label on the left, the
+                    // field on the right.
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(div().text_sm().font_medium().child(pt.account_name))
+                                    .child(help_text(pt.account_name_help, cx)),
+                            )
+                            .child(div().flex_none().w(px(200.)).child(Input::new(&self.name))),
+                    )
+                    .when(signed_in, |this| {
+                        this.child(
+                            h_flex()
+                                .gap_2()
+                                .items_start()
+                                .p_3()
+                                .rounded(px(look::RADIUS_LG))
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(Icon::new(Lucide::Info).size_3p5().flex_none().mt_0p5())
+                                .child((pt.several_accounts_note)(agent)),
+                        )
+                    })
+                    .into_any_element()
+            }
+        };
+        v_flex()
+            .gap_4()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(body),
+            )
+            .child(content)
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| div().text_xs().text_color(theme.danger).child(error)),
+            )
+    }
+}

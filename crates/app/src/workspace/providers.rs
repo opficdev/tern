@@ -128,15 +128,15 @@ impl Workspace {
     }
 }
 
-/// The instances of the three services that the server signs in or
-/// installs itself, whose setup tern follows.
+/// The instances of the three services, each account of them, that the
+/// server signs in or installs itself, whose setup tern follows.
 fn set_up_by_server(
     providers: &[ServerProvider],
     saved: &serde_json::Map<String, serde_json::Value>,
 ) -> Vec<String> {
     Service::ALL
         .into_iter()
-        .filter_map(|service| provider_settings::instance(service, providers, saved))
+        .flat_map(|service| tern_providers::accounts::instances(service, providers, saved))
         .filter(|instance| {
             provider_settings::provider(providers, &instance.id).is_some_and(|provider| {
                 provider

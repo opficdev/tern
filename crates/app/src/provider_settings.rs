@@ -11,6 +11,7 @@
 //! is decided in `tern_core::provider_settings`.
 
 pub mod accounts;
+mod add_account;
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +34,7 @@ use tern_protocol::provider_setup::{
     CredentialField, FlowInput, InstallCancelInput, SetupInput,
 };
 use tern_protocol::server::ServerProvider;
+use tern_providers::accounts as provider_accounts;
 
 use crate::prefs::Prefs;
 use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};
@@ -79,21 +81,21 @@ pub struct ProvidersView {
     filled: [Option<Option<String>>; 3],
     /// What checking each saved path found, and the path it checked.
     checks: [Option<(Option<String>, PathCheck)>; 3],
-    /// The services whose models are listed.
-    models_open: HashSet<Service>,
+    /// The instances whose models are listed.
+    models_open: HashSet<String>,
     /// The services whose account shows in full, as upstream reveals a
     /// hidden email on a click.
-    revealed: HashSet<Service>,
+    revealed: HashSet<String>,
     /// The fields of the sign-in step that asks for them, by field name.
     credentials: HashMap<String, Entity<InputState>>,
     /// The step [`Self::credentials`] belong to.
     credentials_for: Option<String>,
     /// What the user types into a sign-in's terminal.
     terminal: Entity<InputState>,
-    /// Services with a step on its way, whose controls wait for it.
-    busy: HashSet<Service>,
-    /// Why a service's last step failed.
-    errors: HashMap<Service, SharedString>,
+    /// Instances with a step on its way, whose controls wait for it.
+    busy: HashSet<String>,
+    /// Why an instance's last step failed.
+    errors: HashMap<String, SharedString>,
     /// The Claude accounts, in Claude Code's card.
     accounts: Entity<accounts::ClaudeAccountsView>,
     _subscriptions: Vec<Subscription>,
@@ -238,25 +240,27 @@ impl ProvidersView {
         .detach();
     }
 
-    /// Sends a setup step for `service` and shows why it failed, if it did.
-    fn run(&mut self, service: Service, call: SetupCall, cx: &mut Context<Self>) {
+    /// Sends a setup step for an instance and shows why it failed, if it
+    /// did.
+    fn run(&mut self, call: SetupCall, cx: &mut Context<Self>) {
+        let instance = call.instance().to_owned();
         let Some(answer) = workspace::provider_setup(call, cx) else {
             return;
         };
-        self.busy.insert(service);
-        self.errors.remove(&service);
+        self.busy.insert(instance.clone());
+        self.errors.remove(&instance);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy.remove(&service);
+                this.busy.remove(&instance);
                 match result {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => {
-                        this.errors.insert(service, server_text(&error, cx).into());
+                        this.errors.insert(instance, server_text(&error, cx).into());
                     }
                     Err(_) => {
-                        this.errors.insert(service, pt(cx).setup_failed.into());
+                        this.errors.insert(instance, pt(cx).setup_failed.into());
                     }
                 }
                 cx.notify();
@@ -270,10 +274,11 @@ impl ProvidersView {
         let Some(state) = shown(cx) else {
             return;
         };
-        for service in Service::ALL {
-            let Some(instance) = card_instance(&state, service) else {
-                continue;
-            };
+        let providers = state.providers.clone().unwrap_or_default();
+        let instances = Service::ALL
+            .into_iter()
+            .flat_map(|service| provider_accounts::instances(service, &providers, &state.saved));
+        for instance in instances.map(|instance| instance.id) {
             let Some(auth) = state
                 .setup
                 .get(&instance)
@@ -294,21 +299,14 @@ impl ProvidersView {
                         data: data.chars().take(4_096).collect(),
                     },
                 };
-                self.run(service, SetupCall::Respond(input), cx);
+                self.run(SetupCall::Respond(input), cx);
                 return;
             }
         }
     }
 
     /// Opens the sign-in page, agreeing to it first when the provider asks.
-    fn open_page(
-        &mut self,
-        service: Service,
-        instance: &str,
-        url: String,
-        copy: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_page(&mut self, instance: &str, url: String, copy: bool, cx: &mut Context<Self>) {
         if copy {
             cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
         }
@@ -334,7 +332,7 @@ impl ProvidersView {
                     action: BrowserAction::Accept,
                 },
             };
-            self.run(service, SetupCall::Respond(input), cx);
+            self.run(SetupCall::Respond(input), cx);
         }
         // Only web pages: the server supplies the address.
         if !copy && (url.starts_with("https://") || url.starts_with("http://")) {
@@ -382,18 +380,18 @@ impl ProvidersView {
                     instance_id: instance,
                     method_id: None,
                 };
-                self.run(service, SetupCall::SignIn(input), cx);
+                self.run(SetupCall::SignIn(input), cx);
             }
-            AccountAction::ChooseAccount => self.open_picker(service, instance, window, cx),
-            AccountAction::OpenPage(url) => self.open_page(service, &instance, url, false, cx),
-            AccountAction::CopyLink(url) => self.open_page(service, &instance, url, true, cx),
+            AccountAction::ChooseAccount => self.open_picker(instance, window, cx),
+            AccountAction::OpenPage(url) => self.open_page(&instance, url, false, cx),
+            AccountAction::CopyLink(url) => self.open_page(&instance, url, true, cx),
             AccountAction::Cancel => {
                 if let Some(flow_id) = flow {
                     let input = FlowInput {
                         instance_id: instance,
                         flow_id,
                     };
-                    self.run(service, SetupCall::CancelSignIn(input), cx);
+                    self.run(SetupCall::CancelSignIn(input), cx);
                 }
             }
             AccountAction::SignOut => self.confirm_sign_out(service, instance, window, cx),
@@ -430,9 +428,7 @@ impl ProvidersView {
                     let input = SetupInput {
                         instance_id: instance.clone(),
                     };
-                    let _ = view.update(cx, |view, cx| {
-                        view.run(service, SetupCall::SignOut(input), cx)
-                    });
+                    let _ = view.update(cx, |view, cx| view.run(SetupCall::SignOut(input), cx));
                     true
                 })
         });
@@ -440,7 +436,6 @@ impl ProvidersView {
 
     fn install_action(
         &mut self,
-        service: Service,
         instance: String,
         action: InstallAction,
         window: &mut Window,
@@ -454,7 +449,7 @@ impl ProvidersView {
             | InstallAction::Update
             | InstallAction::Reinstall
             | InstallAction::RetryInstall
-            | InstallAction::InstallManaged => self.run(service, SetupCall::Install(input), cx),
+            | InstallAction::InstallManaged => self.run(SetupCall::Install(input), cx),
             InstallAction::Cancel => {
                 let operation = shown(cx).and_then(|state| {
                     state
@@ -468,7 +463,7 @@ impl ProvidersView {
                         instance_id: instance,
                         operation_id,
                     };
-                    self.run(service, SetupCall::CancelInstall(input), cx);
+                    self.run(SetupCall::CancelInstall(input), cx);
                 }
             }
             InstallAction::Remove => {
@@ -487,7 +482,7 @@ impl ProvidersView {
                                 instance_id: instance.clone(),
                             };
                             let _ = view.update(cx, |view, cx| {
-                                view.run(service, SetupCall::RemoveInstall(input), cx)
+                                view.run(SetupCall::RemoveInstall(input), cx)
                             });
                             true
                         })
@@ -533,13 +528,7 @@ impl ProvidersView {
     }
 
     /// Opens the ChatGPT account picker for Codex.
-    fn open_picker(
-        &mut self,
-        service: Service,
-        instance: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_picker(&mut self, instance: String, window: &mut Window, cx: &mut Context<Self>) {
         let methods = shown(cx)
             .and_then(|state| {
                 state
@@ -583,7 +572,7 @@ impl ProvidersView {
                                                 method_id: remove_chosen.clone(),
                                             };
                                         let _ = remove.update(cx, |view, cx| {
-                                            view.run(service, SetupCall::RemoveAccount(input), cx)
+                                            view.run(SetupCall::RemoveAccount(input), cx)
                                         });
                                         remove_picker.update(cx, |picker, cx| {
                                             picker
@@ -608,7 +597,7 @@ impl ProvidersView {
                                         method_id: Some(start_chosen.clone()),
                                     };
                                     let _ = start.update(cx, |view, cx| {
-                                        view.run(service, SetupCall::SignIn(input), cx)
+                                        view.run(SetupCall::SignIn(input), cx)
                                     });
                                     window.close_dialog(cx);
                                 }),
@@ -617,24 +606,33 @@ impl ProvidersView {
         });
     }
 
+    /// The card of one of `service`'s instances. `primary` is the first,
+    /// which holds the settings the service's instances share; the others
+    /// are accounts added beside it.
     fn card(
         &mut self,
         service: Service,
+        instance: settings::Instance,
+        primary: bool,
         state: &ProvidersState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let providers = state.providers.as_deref().unwrap_or_default();
-        let Some(instance) = settings::instance(service, providers, &state.saved) else {
-            return self.google_to_add(state, cx);
-        };
         let id = instance.id.clone();
         let saved = state.saved.get(&id);
         let provider = settings::provider(providers, &id);
+        let title: SharedString = if primary {
+            name(service).into()
+        } else {
+            provider_accounts::name(saved, provider)
+                .unwrap_or_else(|| id.clone())
+                .into()
+        };
         let driver = driver_of(state, &id, service);
         let enabled = settings::is_enabled(saved, &driver);
         let setup = state.setup.get(&id).cloned().unwrap_or_default();
-        let busy = self.busy.contains(&service) || !state.connected;
+        let busy = self.busy.contains(&id) || !state.connected;
         let theme = cx.theme();
         let pt = pt(cx);
 
@@ -713,7 +711,7 @@ impl ProvidersView {
                         h_flex()
                             .gap_2()
                             .items_baseline()
-                            .child(div().text_sm().font_semibold().child(name(service)))
+                            .child(div().text_sm().font_semibold().child(title.clone()))
                             .child(
                                 div()
                                     .text_xs()
@@ -769,7 +767,7 @@ impl ProvidersView {
                     .gap_1()
                     .child(
                         look::icon_button(
-                            SharedString::from(format!("refresh-{}", service.driver())),
+                            SharedString::from(format!("refresh-{}", id)),
                             Lucide::RefreshCw,
                             pt.refresh,
                         )
@@ -779,7 +777,7 @@ impl ProvidersView {
                             move |_, _, cx| workspace::refresh_provider(Some(id.clone()), cx)
                         }),
                     )
-                    .when(service == Service::Google, |this| {
+                    .when(service == Service::Google && primary, |this| {
                         let id = id.clone();
                         this.child(
                             look::icon_button("remove-google", Lucide::Trash, pt.remove_google)
@@ -789,8 +787,22 @@ impl ProvidersView {
                                 }),
                         )
                     })
+                    .when(!primary, |this| {
+                        let (id, title) = (id.clone(), title.clone());
+                        this.child(
+                            look::icon_button(
+                                SharedString::from(format!("remove-{id}")),
+                                Lucide::Trash,
+                                pt.remove_account,
+                            )
+                            .disabled(!state.connected)
+                            .on_click(move |_, window, cx| {
+                                Self::confirm_remove_account(id.clone(), title.clone(), window, cx)
+                            }),
+                        )
+                    })
                     .child(
-                        Switch::new(SharedString::from(format!("enabled-{}", service.driver())))
+                        Switch::new(SharedString::from(format!("enabled-{}", id)))
                             .checked(enabled)
                             .disabled(!state.connected)
                             .tooltip(pt.enabled)
@@ -811,7 +823,7 @@ impl ProvidersView {
             (service == Service::Claude).then(|| self.accounts.clone().into_any_element());
         if let Some(provider) = provider {
             let codex_mode = settings::codex_mode(saved);
-            if service == Service::Codex {
+            if service == Service::Codex && primary {
                 rows.push(self.codex_mode_row(&id, saved, codex_mode, busy, cx));
             }
             if settings::has_runtime(service, codex_mode) {
@@ -831,12 +843,17 @@ impl ProvidersView {
                 cx,
             ));
             rows.extend(accounts.take());
-            rows.push(self.models_row(service, provider, cx));
+            rows.push(self.models_row(&id, provider, cx));
         }
         rows.extend(accounts);
-        rows.push(self.path_row(service, provider, enabled, state.local, cx));
+        if primary && provider_accounts::adds_instances(service) {
+            rows.push(self.add_account_row(service, state, cx));
+        }
+        if primary {
+            rows.push(self.path_row(service, provider, enabled, state.local, cx));
+        }
 
-        let error = self.errors.get(&service).cloned();
+        let error = self.errors.get(&id).cloned();
         let theme = cx.theme();
         v_flex()
             .w_full()
@@ -864,6 +881,57 @@ impl ProvidersView {
             }))
             .children(rows)
             .into_any_element()
+    }
+
+    /// The row that adds another account of `service`, each an instance
+    /// of its own, as upstream's "Add ChatGPT account".
+    fn add_account_row(&self, service: Service, state: &ProvidersState, cx: &App) -> AnyElement {
+        let pt = pt(cx);
+        let help = match service {
+            Service::Google => pt.other_accounts_google,
+            _ => pt.other_accounts_codex,
+        };
+        let button = Button::new(SharedString::from(format!(
+            "add-account-{}",
+            service.driver()
+        )))
+        .outline()
+        .small()
+        .icon(Lucide::UserPlus)
+        .label(pt.add_account)
+        .disabled(!state.connected)
+        .on_click(move |_, window, cx| add_account::open(service, window, cx));
+        row(
+            pt.other_accounts,
+            help_text(help, cx),
+            button.into_any_element(),
+            None,
+            cx,
+        )
+    }
+
+    /// Asks before removing an account added beside the first, then forgets
+    /// its instance's settings.
+    fn confirm_remove_account(
+        instance: String,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (pt, instance) = (pt(cx), instance.clone());
+            tern_ui::surfaces::alert(alert, cx)
+                .title((pt.remove_account_title)(&title))
+                .description(pt.remove_account_body)
+                .ok_text(t(cx).remove)
+                .cancel_text(t(cx).cancel)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    workspace::remove_provider_instance(&instance, cx);
+                    true
+                })
+        });
     }
 
     /// Google's card before it was added.
@@ -1028,7 +1096,7 @@ impl ProvidersView {
         let mut notes: Vec<AnyElement> = Vec::new();
         if let Some(value) = progress {
             notes.push(
-                Progress::new(SharedString::from(format!("download-{}", service.driver())))
+                Progress::new(SharedString::from(format!("download-{}", instance)))
                     .value(value)
                     .into_any_element(),
             );
@@ -1060,7 +1128,7 @@ impl ProvidersView {
             .gap_1p5()
             .children(actions.into_iter().map(|action| {
                 let instance = instance.to_owned();
-                let id = SharedString::from(format!("install-{}-{action:?}", service.driver()));
+                let id = SharedString::from(format!("install-{}-{action:?}", instance));
                 let button = match action {
                     InstallAction::Remove => {
                         look::icon_button(id, Lucide::Trash, pt.remove_runtime)
@@ -1080,7 +1148,7 @@ impl ProvidersView {
                 button
                     .disabled(busy && action != InstallAction::Cancel)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.install_action(service, instance.clone(), action, window, cx)
+                        this.install_action(instance.clone(), action, window, cx)
                     }))
             }));
         row(
@@ -1114,20 +1182,23 @@ impl ProvidersView {
         let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
         let line: AnyElement = match &account.line {
             AccountLine::SignedIn(Some(email)) => {
-                let revealed = self.revealed.contains(&service);
+                let revealed = self.revealed.contains(instance);
                 let shown = if revealed {
                     email.clone()
                 } else {
                     settings::mask_email(email)
                 };
                 div()
-                    .id(SharedString::from(format!("email-{}", service.driver())))
+                    .id(SharedString::from(format!("email-{}", instance)))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.revealed.remove(&service) {
-                            this.revealed.insert(service);
+                    .on_click(cx.listener({
+                        let instance = instance.to_owned();
+                        move |this, _, _, cx| {
+                            if !this.revealed.remove(&instance) {
+                                this.revealed.insert(instance.clone());
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
                     }))
                     .child(help_text(&(pt.signed_in_as)(&shown), cx))
                     .into_any_element()
@@ -1174,11 +1245,8 @@ impl ProvidersView {
         let controls = h_flex()
             .gap_1p5()
             .children(account.actions.iter().cloned().map(|action| {
-                let id = SharedString::from(format!(
-                    "account-{}-{}",
-                    service.driver(),
-                    action_key(&action)
-                ));
+                let id =
+                    SharedString::from(format!("account-{}-{}", instance, action_key(&action)));
                 let button = match &action {
                     AccountAction::CopyLink(_) => look::icon_button(id, Lucide::Copy, pt.copy_link),
                     AccountAction::OpenPage(_) => Button::new(id)
@@ -1232,7 +1300,7 @@ impl ProvidersView {
             }));
         let mut extra: Vec<AnyElement> = Vec::new();
         if let Some(AuthInteraction::Credentials { id, fields }) = &account.step {
-            extra.push(self.credentials_form(service, instance, id, fields, busy, window, cx));
+            extra.push(self.credentials_form(instance, id, fields, busy, window, cx));
         }
         let theme = cx.theme();
         if let Some(AuthInteraction::Terminal { output, .. }) = &account.step {
@@ -1244,10 +1312,7 @@ impl ProvidersView {
                     .gap_2()
                     .child(
                         div()
-                            .id(SharedString::from(format!(
-                                "auth-terminal-{}",
-                                service.driver()
-                            )))
+                            .id(SharedString::from(format!("auth-terminal-{}", instance)))
                             .max_h(px(220.))
                             .overflow_y_scroll()
                             .p_2()
@@ -1287,7 +1352,6 @@ impl ProvidersView {
     #[allow(clippy::too_many_arguments)]
     fn credentials_form(
         &mut self,
-        service: Service,
         instance: &str,
         interaction: &str,
         fields: &[CredentialField],
@@ -1324,39 +1388,36 @@ impl ProvidersView {
         });
         let (instance, interaction) = (instance.to_owned(), interaction.to_owned());
         let sent = inputs.clone();
-        let send = Button::new(SharedString::from(format!(
-            "credentials-{}",
-            service.driver()
-        )))
-        .outline()
-        .small()
-        .label(pt(cx).submit_credentials)
-        .disabled(busy)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let Some(flow_id) = shown(cx).and_then(|state| {
-                state
-                    .setup
-                    .get(&instance)
-                    .and_then(|setup| setup.auth.as_ref())
-                    .and_then(|auth| auth.flow_id.clone())
-            }) else {
-                return;
-            };
-            let values = sent
-                .iter()
-                .map(|(field, input)| {
-                    let value = input.read(cx).value().trim().to_owned();
-                    (field.name.clone(), Value::String(value))
-                })
-                .collect();
-            let input = AuthRespondInput {
-                instance_id: instance.clone(),
-                flow_id,
-                interaction_id: interaction.clone(),
-                response: AuthResponse::Credentials { values },
-            };
-            this.run(service, SetupCall::Respond(input), cx);
-        }));
+        let send = Button::new(SharedString::from(format!("credentials-{}", instance)))
+            .outline()
+            .small()
+            .label(pt(cx).submit_credentials)
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some(flow_id) = shown(cx).and_then(|state| {
+                    state
+                        .setup
+                        .get(&instance)
+                        .and_then(|setup| setup.auth.as_ref())
+                        .and_then(|auth| auth.flow_id.clone())
+                }) else {
+                    return;
+                };
+                let values = sent
+                    .iter()
+                    .map(|(field, input)| {
+                        let value = input.read(cx).value().trim().to_owned();
+                        (field.name.clone(), Value::String(value))
+                    })
+                    .collect();
+                let input = AuthRespondInput {
+                    instance_id: instance.clone(),
+                    flow_id,
+                    interaction_id: interaction.clone(),
+                    response: AuthResponse::Credentials { values },
+                };
+                this.run(SetupCall::Respond(input), cx);
+            }));
         v_flex()
             .gap_2()
             .children(fields_shown)
@@ -1366,26 +1427,27 @@ impl ProvidersView {
 
     fn models_row(
         &self,
-        service: Service,
+        instance: &str,
         provider: &ServerProvider,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pt = pt(cx);
         let count = provider.models.len();
-        let open = self.models_open.contains(&service) && count > 0;
+        let open = self.models_open.contains(instance) && count > 0;
         let help = if count == 0 {
             pt.no_models.to_owned()
         } else {
             (pt.model_count)(count)
         };
-        let toggle = Button::new(SharedString::from(format!("models-{}", service.driver())))
+        let instance = instance.to_owned();
+        let toggle = Button::new(SharedString::from(format!("models-{instance}")))
             .ghost()
             .small()
             .label(if open { pt.hide_models } else { pt.show_models })
             .disabled(count == 0)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.models_open.remove(&service) {
-                    this.models_open.insert(service);
+                if !this.models_open.remove(&instance) {
+                    this.models_open.insert(instance.clone());
                 }
                 cx.notify();
             }));
@@ -1642,10 +1704,17 @@ impl Render for ProvidersView {
                     .into_any_element();
             }
         };
-        let cards: Vec<AnyElement> = Service::ALL
-            .into_iter()
-            .map(|service| self.card(service, &state, window, cx))
-            .collect();
+        let providers = state.providers.clone().unwrap_or_default();
+        let mut cards: Vec<AnyElement> = Vec::new();
+        for service in Service::ALL {
+            let instances = provider_accounts::instances(service, &providers, &state.saved);
+            if instances.is_empty() {
+                cards.push(self.google_to_add(&state, cx));
+            }
+            for (index, instance) in instances.into_iter().enumerate() {
+                cards.push(self.card(service, instance, index == 0, &state, window, cx));
+            }
+        }
         v_flex()
             .w_full()
             .gap_4()
