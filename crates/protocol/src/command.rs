@@ -37,7 +37,10 @@ pub enum Command {
         created_by: CreatedBy,
         creation_source: CreationSource,
         dispatch_mode: DispatchMode,
-        delivery_intent: DeliveryIntent,
+        /// How a message that starts at once is delivered into a run under
+        /// way. A queued message has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delivery_intent: Option<DeliveryIntent>,
     },
     /// Renames a thread.
     #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]
@@ -294,6 +297,8 @@ pub enum CreationSource {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DispatchMode {
     StartImmediately,
+    /// Waits for the run under way and starts after it.
+    QueueAfterActive,
 }
 
 /// With [`DispatchMode::StartImmediately`], how the server delivers a message
@@ -304,6 +309,8 @@ pub enum DeliveryIntent {
     /// Steer the run, or queue the message after it, whichever the provider
     /// supports at that moment.
     Auto,
+    /// Join the run under way.
+    Steer,
 }
 
 /// Creates a thread and sends its first message. Takes a [`LaunchThread`] and

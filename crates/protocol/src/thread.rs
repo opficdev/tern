@@ -371,6 +371,9 @@ pub struct TurnCapabilities {
     /// New input can join by interrupting the turn and starting it again.
     #[serde(default)]
     pub supports_steering_by_interrupt_restart: bool,
+    /// A steer leaves an automatic compaction running.
+    #[serde(default)]
+    pub active_steering_during_compaction: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
