@@ -7,25 +7,47 @@ use super::*;
 /// The width of the border between the sidebar and the main area.
 const DIVIDER: f32 = 1.;
 
+/// The padding gpui-component's title bar gives its content in full screen
+/// (0.75rem), on top of the padding tern sets.
+const FULL_SCREEN_PADDING: f32 = 12.;
+
+/// Where the bar's content starts in full screen, from the window's left
+/// edge: the sidebar toggle then lines up with the sidebar's search icon.
+const FULL_SCREEN_START: f32 = 11.;
+
+/// Room for the traffic lights, where the bar's content starts otherwise.
+const TRAFFIC_LIGHTS: f32 = 80.;
+
 impl Workspace {
     /// The window's top bar, in place of the system title bar: the app and
     /// its sidebar controls beside the traffic lights, then what the main
     /// view shows, with its settings.
     pub(super) fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = t(cx);
-        // Room for the traffic lights, which full screen hides, so the bar's
-        // controls then sit at the left edge as in other full-screen apps.
-        let inset = if window.is_fullscreen() { 12. } else { 80. };
+        // Where the bar's content starts. Full screen hides the traffic
+        // lights, and gpui-component then pads the content itself, so tern
+        // sets no padding and moves the content by what is left over.
+        let (inset, padding, shift) = if window.is_fullscreen() {
+            (
+                FULL_SCREEN_START,
+                0.,
+                FULL_SCREEN_START - FULL_SCREEN_PADDING,
+            )
+        } else {
+            (TRAFFIC_LIGHTS, TRAFFIC_LIGHTS, 0.)
+        };
+        let (padding, shift) = (px(padding), px(shift));
         // The settings page has a column of its own below, and no thread.
         if self.settings.is_some() {
             return TitleBar::new()
-                .pl(px(inset))
+                .pl(padding)
                 .child(
                     h_flex()
                         .size_full()
                         .child(
                             h_flex()
                                 .flex_none()
+                                .ml(shift)
                                 .w(px(280. - inset - DIVIDER))
                                 .child(div().text_sm().font_semibold().child("tern")),
                         )
@@ -85,6 +107,7 @@ impl Workspace {
         // inside its width, so the divider here starts one border earlier.
         let left = h_flex()
             .flex_none()
+            .ml(shift)
             .when(!self.sidebar_hidden, |this| {
                 this.w(px(self.sidebar_width(window, cx) - inset - DIVIDER))
             })
@@ -110,7 +133,7 @@ impl Workspace {
         // As Orca's: the title, where it is in muted text, then ghost icon
         // buttons for what acts on it and for the panels.
         TitleBar::new()
-            .pl(px(inset))
+            .pl(padding)
             .child(
                 h_flex().size_full().child(left).child(
                     h_flex()
