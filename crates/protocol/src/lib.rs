@@ -17,6 +17,7 @@ pub mod rpc;
 pub mod search;
 pub mod server;
 pub mod shell;
+pub mod terminal;
 pub mod thread;
 pub mod usage_limits;
 pub mod vcs;
