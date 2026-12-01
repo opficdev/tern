@@ -75,6 +75,7 @@ mod local;
 mod mcp_sign_in;
 mod menus;
 mod mini_player;
+pub mod model_picker;
 mod palette;
 mod project_search;
 mod pull_requests;
@@ -181,8 +182,9 @@ pub struct Workspace {
     undos: Undos,
     /// Ends the undo notice a while after the latest action.
     _undo_expiry: Option<Task<()>>,
-    /// The top bar's model and permissions pickers, which shortcuts open.
-    model_picker_focus: FocusHandle,
+    /// The composer's model picker.
+    model_picker: model_picker::ModelPicker,
+    /// The composer's permissions picker, which a shortcut opens.
     mode_picker_focus: FocusHandle,
     /// The picker open now, if any.
     open_picker: Option<Picker>,
@@ -309,6 +311,7 @@ impl Workspace {
             }));
         });
         let git = git::DraftGit::new(window, cx);
+        let model_picker = model_picker::ModelPicker::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let search =
@@ -403,7 +406,7 @@ impl Workspace {
             regenerating: Vec::new(),
             undos: Undos::default(),
             _undo_expiry: None,
-            model_picker_focus: cx.focus_handle(),
+            model_picker,
             mode_picker_focus: cx.focus_handle(),
             open_picker: None,
             focus_before_picker: None,
@@ -582,6 +585,8 @@ impl Workspace {
             });
         }
         self.git.relocalize(strings.search_branches, window, cx);
+        self.model_picker
+            .relocalize(strings.search_models, window, cx);
         self.thread_view
             .update(cx, |view, cx| view.relocalize(locale, window, cx));
         cx.notify();

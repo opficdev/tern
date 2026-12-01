@@ -136,56 +136,91 @@ impl Workspace {
         h_flex().flex_none().gap_1().children(plan_toggle)
     }
 
+    /// The runtime mode of the thread or new thread on screen, and the
+    /// modes its provider supports.
+    fn runtime_settings(&self) -> Option<(Target, String, Vec<modes::RuntimeMode>)> {
+        let target = self.settings_target()?;
+        let (model, runtime, _) = self.current_settings(&target)?;
+        let current = self.models.iter().find(|choice| choice.is(&model));
+        let runtime_modes =
+            modes::runtime_modes(current.and_then(|choice| choice.runtime_modes.as_deref()));
+        Some((target, runtime, runtime_modes))
+    }
+
+    /// The permission mode menu: each mode the provider supports, the
+    /// current one checked.
+    fn mode_menu(
+        &self,
+        workspace: WeakEntity<Self>,
+        locale: Locale,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let settings = self.runtime_settings();
+        move |menu, _, _| {
+            let Some((target, runtime, runtime_modes)) = settings.clone() else {
+                return menu;
+            };
+            runtime_modes.iter().fold(menu, |menu, mode| {
+                let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
+                menu.item(
+                    PopupMenuItem::new(mode.label(locale))
+                        .checked(mode.id == runtime)
+                        .on_click(move |_, _, cx| {
+                            let target = target.clone();
+                            let _ = workspace
+                                .update(cx, |this, cx| this.set_runtime_mode(target, id, cx));
+                        }),
+                )
+            })
+        }
+    }
+
     /// The permission mode control in the composer: a shield that says how
     /// much the agent may do alone, opening the runtime mode menu.
     pub(crate) fn render_mode_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let target = self.settings_target()?;
+        self.settings_target()?;
         let locale = l10n::locale(cx);
-        let settings = self.current_settings(&target);
-        let current = settings
-            .as_ref()
-            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
-            .cloned();
-        let runtime = settings
-            .as_ref()
-            .map(|(_, runtime, _)| runtime.clone())
-            .unwrap_or_default();
-        let runtime_modes = modes::runtime_modes(
-            current
-                .as_ref()
-                .and_then(|choice| choice.runtime_modes.as_deref()),
-        );
-        let icon = match runtime.as_str() {
-            "approval-required" => Lucide::ShieldCheck,
-            "full-access" => Lucide::ShieldAlert,
-            _ => Lucide::Shield,
-        };
-        let workspace = cx.weak_entity();
-        let opened = workspace.clone();
-        let (workspace, target, label) = (
-            workspace.clone(),
-            target.clone(),
-            modes::runtime_mode_label(&runtime, locale),
-        );
-        let control = look::icon_button("mode-picker", icon, label)
-            .disabled(settings.is_none())
+        let runtime = self.runtime_settings().map(|(_, runtime, _)| runtime);
+        let label =
+            modes::runtime_mode_label(runtime.as_deref().unwrap_or_default(), locale).to_owned();
+        let opened = cx.weak_entity();
+        let control = look::icon_button("mode-picker", mode_icon(runtime.as_deref()), label)
+            .disabled(runtime.is_none())
             .track_focus(&self.mode_picker_focus)
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                runtime_modes.iter().fold(menu, |menu, mode| {
-                    let (workspace, target, id) = (workspace.clone(), target.clone(), mode.id);
-                    menu.item(
-                        PopupMenuItem::new(mode.label(locale))
-                            .checked(mode.id == runtime)
-                            .on_click(move |_, _, cx| {
-                                let target = target.clone();
-                                let _ = workspace
-                                    .update(cx, |this, cx| this.set_runtime_mode(target, id, cx));
-                            }),
-                    )
-                })
-            })
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, self.mode_menu(opened.clone(), locale))
             .on_open_change(picker_opened(&opened, Picker::Mode));
         Some(control.into_any_element())
+    }
+
+    /// The permission mode in the model picker's bar: its mark, its name and
+    /// a chevron, opening the same menu as the composer's shield.
+    pub(super) fn render_mode_menu_button(
+        &self,
+        workspace: &WeakEntity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (_, runtime, _) = self.runtime_settings()?;
+        let locale = l10n::locale(cx);
+        let t = t(cx);
+        let label = modes::runtime_mode_label(&runtime, locale).to_owned();
+        let muted = cx.theme().muted_foreground;
+        let button = Button::new("picker-mode")
+            .ghost()
+            .small()
+            .tooltip((t.permissions_mode)(&label))
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(Icon::new(mode_icon(Some(&runtime))).size_3p5())
+                    .child(label)
+                    .child(Icon::new(Lucide::ChevronUp).size_3()),
+            )
+            .dropdown_menu_with_anchor(
+                Anchor::BottomRight,
+                self.mode_menu(workspace.clone(), locale),
+            );
+        Some(button.into_any_element())
     }
 
     /// The commands and skills of the provider the composer sends to, for
@@ -213,116 +248,6 @@ impl Workspace {
             commands: catalog.commands.to_vec(),
             skills,
         }
-    }
-
-    /// The model control in the composer: the model and its first choice (such as the reasoning effort) in muted text.
-    /// It opens one menu with the models and the current model's options.
-    pub(crate) fn render_model_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let target = self.settings_target()?;
-        let t = t(cx);
-        let settings = self.current_settings(&target);
-        let current = settings
-            .as_ref()
-            .and_then(|(model, _, _)| self.models.iter().find(|choice| choice.is(model)))
-            .cloned();
-        let name = match (&current, &settings) {
-            (Some(choice), _) => choice.name.clone(),
-            // A model the server no longer lists, from an older thread.
-            (None, Some((model, _, _))) => model
-                .0
-                .get("model")
-                .and_then(|model| model.as_str())
-                .unwrap_or(t.model)
-                .to_owned(),
-            (None, None) => t.choose_a_model.to_owned(),
-        };
-        let selection = settings.as_ref().map(|(selection, _, _)| selection.clone());
-        // The first choice the model offers, such as its reasoning effort.
-        let effort = current
-            .as_ref()
-            .zip(selection.as_ref())
-            .and_then(|(choice, selection)| {
-                choice.options.iter().find_map(|option| {
-                    let OptionKind::Select { options, .. } = &option.kind else {
-                        return None;
-                    };
-                    let OptionValue::Choice(value) = models::option_value(selection, option) else {
-                        return None;
-                    };
-                    let label = options.iter().find(|choice| choice.id == value).map_or(
-                        value.clone(),
-                        |choice| {
-                            crate::l10n::choice_name(cx, &option.id, &choice.id, &choice.label)
-                        },
-                    );
-                    Some(label)
-                })
-            });
-        let muted = cx.theme().muted_foreground;
-        let workspace = cx.weak_entity();
-        let opened = workspace.clone();
-        let models = self.models.clone();
-        // The kind of each provider, for its mark over its models.
-        let drivers: Vec<(String, Option<String>)> = self
-            .providers()
-            .iter()
-            .map(|provider| (provider.instance_id.clone(), provider.driver.clone()))
-            .collect();
-        let button = Button::new("model-picker")
-            .ghost()
-            .small()
-            .disabled(models.is_empty())
-            .track_focus(&self.model_picker_focus)
-            .tooltip(t.choose_a_model)
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .child(name)
-                    .children(effort.map(|effort| div().text_color(muted).child(effort)))
-                    .child(Icon::new(Lucide::ChevronDown).size_3p5().text_color(muted)),
-            )
-            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, cx| {
-                // Only providers that can run offer models, as upstream's
-                // picker leaves the rest out. The trigger still names a
-                // thread's model from one that cannot. Each provider's models
-                // sit under its name, once, even when it is the only one.
-                let menu = models.iter().enumerate().fold(
-                    menu.scrollable(true),
-                    |menu, (index, choice)| {
-                        let first =
-                            index == 0 || models[index - 1].instance_id != choice.instance_id;
-                        let menu = if first {
-                            let menu = if index == 0 { menu } else { menu.separator() };
-                            let driver = drivers
-                                .iter()
-                                .find(|(instance, _)| instance == &choice.instance_id)
-                                .and_then(|(_, driver)| driver.clone());
-                            menu.item(provider_heading(choice.provider.clone(), driver))
-                        } else {
-                            menu
-                        };
-                        let (next, workspace, target) =
-                            (choice.selection(), workspace.clone(), target.clone());
-                        menu.item(
-                            PopupMenuItem::new(choice.name.clone())
-                                .checked(current.as_ref() == Some(choice))
-                                .on_click(move |_, _, cx| {
-                                    let (next, target) = (next.clone(), target.clone());
-                                    let _ = workspace
-                                        .update(cx, |this, cx| this.set_model(target, next, cx));
-                                }),
-                        )
-                    },
-                );
-                let (Some(choice), Some(selection)) = (&current, &selection) else {
-                    return menu;
-                };
-                choice.options.iter().fold(menu, |menu, option| {
-                    option_items(menu, option, selection, &workspace, &target, cx)
-                })
-            })
-            .on_open_change(picker_opened(&opened, Picker::Model));
-        Some(button.into_any_element())
     }
 
     /// The notice above the composer when the provider it sends to cannot
@@ -414,70 +339,12 @@ impl Workspace {
     }
 }
 
-/// The heading over a provider's models in the model menu: its mark and its
-/// name in muted text, which cannot be picked.
-fn provider_heading(name: String, driver: Option<String>) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, cx| {
-        h_flex()
-            .gap_1p5()
-            .text_xs()
-            .font_medium()
-            .text_color(cx.theme().muted_foreground)
-            .child(status_bar::provider_icon(driver.as_deref(), 13., cx))
-            .child(name.clone())
-    })
-    .disabled(true)
-}
-
-/// The entries of the model menu for one option of the current model: a
-/// heading and its choices, or a checked item for a flag.
-fn option_items(
-    menu: PopupMenu,
-    option: &OptionDescriptor,
-    selection: &ModelSelection,
-    workspace: &WeakEntity<Workspace>,
-    target: &Target,
-    cx: &App,
-) -> PopupMenu {
-    let value = models::option_value(selection, option);
-    let set = |next: ModelSelection| {
-        let (workspace, target) = (workspace.clone(), target.clone());
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let (next, target) = (next.clone(), target.clone());
-            let _ = workspace.update(cx, |this, cx| this.set_model(target, next, cx));
-        }
-    };
-    match (&option.kind, value) {
-        (OptionKind::Select { options, .. }, OptionValue::Choice(current)) => options.iter().fold(
-            menu.separator()
-                .label(crate::l10n::option_name(cx, &option.id, &option.label)),
-            |menu, choice| {
-                let next = models::with_option(
-                    selection,
-                    &option.id,
-                    OptionValue::Choice(choice.id.clone()),
-                );
-                menu.item(
-                    PopupMenuItem::new(crate::l10n::choice_name(
-                        cx,
-                        &option.id,
-                        &choice.id,
-                        &choice.label,
-                    ))
-                    .checked(choice.id == current)
-                    .on_click(set(next)),
-                )
-            },
-        ),
-        (_, value) => {
-            let on = value == OptionValue::Flag(true);
-            let next = models::with_option(selection, &option.id, OptionValue::Flag(!on));
-            menu.separator().item(
-                PopupMenuItem::new(crate::l10n::option_name(cx, &option.id, &option.label))
-                    .checked(on)
-                    .on_click(set(next)),
-            )
-        }
+/// The mark of runtime mode `id`.
+fn mode_icon(id: Option<&str>) -> Lucide {
+    match id {
+        Some("approval-required") => Lucide::ShieldCheck,
+        Some("full-access") => Lucide::ShieldAlert,
+        _ => Lucide::Shield,
     }
 }
 
@@ -500,7 +367,8 @@ pub(super) fn picker_opened(
             }
             // A shortcut left focus on the trigger; give it back.
             let trigger = match picker {
-                Picker::Model => &this.model_picker_focus,
+                // The popover gives focus back itself.
+                Picker::Model => return,
                 Picker::Mode => &this.mode_picker_focus,
                 Picker::Workspace => &this.git.workspace_focus,
             };

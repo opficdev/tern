@@ -97,6 +97,13 @@ impl Workspace {
 
     /// Opens the thread at `index` of the sidebar's list.
     pub(super) fn jump_to_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        // While the model picker is open, the same keys pick its models, as
+        // upstream binds them only while it is closed. A shortcut with no
+        // context outranks the picker's own in GPUI, so it hands them over.
+        if self.model_picker.open {
+            self.picker_jump(index + 1, cx);
+            return;
+        }
         let thread = self.listing(cx).threads().nth(index).cloned();
         if thread.is_some() {
             self.select(thread, cx);
@@ -329,6 +336,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if picker == Picker::Model {
+            let open = !self.model_picker.open;
+            self.set_model_picker_open(open, window, cx);
+            return;
+        }
         if self.open_picker == Some(picker) {
             // Focus is in its menu, which Escape closes.
             window.dispatch_action(Box::new(Cancel), cx);
@@ -348,7 +360,7 @@ impl Workspace {
             return;
         }
         let trigger = match picker {
-            Picker::Model => &self.model_picker_focus,
+            Picker::Model => return,
             Picker::Mode => &self.mode_picker_focus,
             Picker::Workspace => &self.git.workspace_focus,
         };

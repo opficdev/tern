@@ -426,6 +426,7 @@ fn main() {
             cx.on_action(|_: &NewScheduledTask, cx| cx.defer(|cx| open_scheduled_tasks(true, cx)));
             cx.set_global(prefs::load());
             terminal_view::init(cx);
+            workspace::model_picker::init(cx);
             keymap::apply(cx);
             cx.set_global(mutes::load());
             cx.set_global(l10n::SystemLocale(l10n::system_locale()));

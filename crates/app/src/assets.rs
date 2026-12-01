@@ -74,6 +74,7 @@ gpui_kit::assets::icon_assets!(
         UserRound,
         UserRoundX,
         WholeWord,
+        Workflow,
         Wrench,
         X,
         Zap,

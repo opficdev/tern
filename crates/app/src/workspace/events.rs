@@ -132,6 +132,8 @@ impl Workspace {
                     config.settings = settings.clone();
                 }
                 if active {
+                    // Hidden models and the user's order are settings.
+                    self.apply_providers(cx);
                     self.show_settings(settings, cx);
                 }
                 return;
