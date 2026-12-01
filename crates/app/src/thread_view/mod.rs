@@ -43,6 +43,7 @@ pub use rows::debug_mcp::{
 };
 
 mod attach;
+mod code_block;
 mod composer;
 mod composer_menu;
 mod menus;

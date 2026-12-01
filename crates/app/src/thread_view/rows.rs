@@ -1272,8 +1272,9 @@ pub(super) fn render_step(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    // Orca's tool line: the status, then the label in faint text that
-    // brightens on hover, then a chevron when there is more to show.
+    // Upstream's work row: the status, then the label in muted text that
+    // brightens on hover, then a chevron at the end when there is more to
+    // show.
     let status = match (&step.sign_in, step.status) {
         (Some(sign_in), _) => sign_in_status(&sign_in.state, cx),
         (None, WorkStatus::InProgress) => Spinner::new()
@@ -1376,14 +1377,13 @@ pub(super) fn render_step(
             let foreground = theme.foreground;
             this.cursor_pointer()
                 .child(
+                    // At the row's end, always shown, as upstream's work
+                    // rows end with their disclosure.
                     div()
                         .flex_none()
+                        .ml_auto()
+                        .pl_2()
                         .text_color(theme.muted_foreground)
-                        // Shown on hover, and while open, as Orca's disclosure.
-                        .when(!expanded, |this| {
-                            this.invisible()
-                                .group_hover(group.clone(), |style| style.visible())
-                        })
                         .child(
                             Icon::new(if expanded {
                                 Lucide::ChevronDown
@@ -1551,26 +1551,12 @@ pub(super) fn render_step(
 pub(super) const MESSAGE_GROUP: &str = "message";
 
 /// Markdown as the conversation shows it, as upstream's `.chat-markdown`
-/// (`index.css`) and `MarkdownCodeBlock`: selectable, code blocks at 13px on
-/// the code surface under a row with the language and a copy button, tables
+/// (`index.css`): selectable, code blocks drawn by [`code_block`], tables
 /// with only a rule between rows under a semibold header, and inline code on
 /// the text color at 10%.
 pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextView {
     let theme = cx.theme();
     let style = gpui_kit::component::text::TextViewStyle::default()
-        .code_block(
-            StyleRefinement::default()
-                .rounded(px(look::RADIUS_LG))
-                .bg(look::code_surface(cx))
-                .border_color(look::code_border(cx))
-                .text_size(rems(0.8125))
-                .line_height(relative(1.375))
-                // Upstream's header row (30px) over the code's own
-                // `py-[0.8rem] px-[0.9rem]`.
-                .pt(px(CODE_HEADER_HEIGHT + 12.8))
-                .pb(px(12.8))
-                .px(px(14.4)),
-        )
         .table(
             StyleRefinement::default()
                 .border_0()
@@ -1592,40 +1578,15 @@ pub(super) fn markdown(id: SharedString, text: SharedString, cx: &App) -> TextVi
             background_color: Some(theme.foreground.opacity(0.1)),
             ..HighlightStyle::default()
         });
+    let message = id.clone();
     TextView::markdown(id, text)
         .selectable(true)
         .style(style)
-        // gpui-component pins a code block's actions to its top right corner,
-        // so the language sits there beside the copy button, where upstream
-        // puts its badge on the left of the same row.
-        .code_block_actions(|block, _, cx| {
-            let code = block.code();
-            let theme = cx.theme();
-            h_flex()
-                .gap_1()
-                .children(block.lang().filter(|lang| !lang.is_empty()).map(|lang| {
-                    div()
-                        .px_1()
-                        .rounded(px(4.))
-                        .bg(theme.foreground.opacity(0.06))
-                        .text_size(px(11.))
-                        .line_height(px(14.))
-                        .text_color(theme.muted_foreground)
-                        .child(lang)
-                }))
-                .child(
-                    look::icon_button("copy", Lucide::Copy, t(cx).copy_tooltip).on_click(
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()))
-                        },
-                    ),
-                )
+        .markdown_block_parser(code_block::parse)
+        .markdown_block_renderer(code_block::NAME, move |node, window, cx| {
+            code_block::render(&message, node, window, cx)
         })
 }
-
-/// The height of the row over a code block, upstream's
-/// `chat-markdown-codeblock-header`.
-const CODE_HEADER_HEIGHT: f32 = 30.;
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
 /// output that every finished command shows in place of its own, to check how

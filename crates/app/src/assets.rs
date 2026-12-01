@@ -68,6 +68,7 @@ gpui_kit::assets::icon_assets!(
         SquareSlash,
         Terminal,
         TextSearch,
+        TextWrap,
         Trash,
         UnfoldHorizontal,
         UserCheck,
