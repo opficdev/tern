@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::DropdownButton;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use tern_client::git_actions::{
+use tern_git::git_actions::{
     self, Label as ActionLabel, MenuItem, Outcome, Progress, Reason, Request, Summary,
 };
 use tern_protocol::git::{ActionPhase, ActionProgressEvent, StackedAction};

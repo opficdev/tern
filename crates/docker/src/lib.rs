@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
-use crate::pull_request::Tone;
+use tern_git::pull_request::Tone;
 use tern_terminal::terminal::{CommandOutput, Line};
 
 /// The label compose puts on a container with the project it belongs to.

@@ -12,7 +12,6 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::changes::Scope;
 use tern_client::composer_attachments::Outgoing;
 use tern_client::file_links::{self, OpenWith};
 use tern_client::menus::LinkItem;
@@ -32,6 +31,7 @@ use tern_client::{
     pin_order, project,
 };
 use tern_client::{folders, search, snooze};
+use tern_git::changes::Scope;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};

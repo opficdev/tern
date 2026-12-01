@@ -16,8 +16,9 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::docker::{
-    self, ComposeAction, Container, ContainerAction, Group, LogBuffer, Port, Project, Status,
+use tern_docker::{
+    self as docker, ComposeAction, Container, ContainerAction, Group, LogBuffer, Port, Project,
+    Status,
 };
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};

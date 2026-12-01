@@ -1,6 +1,6 @@
 //! Actions on threads: starting, opening, moving, and the device a thread has open.
 
-use tern_client::branches;
+use tern_git::branches;
 
 use super::*;
 

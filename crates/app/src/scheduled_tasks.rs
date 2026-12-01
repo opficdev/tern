@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use tern_client::models::ModelChoice;
 use tern_client::modes;
 use tern_client::scheduled_tasks::{self as schedules, Draft, Kind, Preset, Unit};
-use tern_client::{branches, timestamps};
+use tern_client::timestamps;
+use tern_git::branches;
 use tern_protocol::ids::{ProjectId, ScheduledTaskId};
 use tern_protocol::scheduled_task::{
     RunStatus, Schedule, ScheduledTask, ScheduledTaskList, ScheduledTaskRef,

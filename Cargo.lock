@@ -7104,6 +7104,8 @@ dependencies = [
  "serde_json",
  "tern-client",
  "tern-devices",
+ "tern-docker",
+ "tern-git",
  "tern-protocol",
  "tern-terminal",
  "tokio",
@@ -7122,7 +7124,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tern-protocol",
- "tern-terminal",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -7140,6 +7141,29 @@ dependencies = [
  "serde",
  "serde_json",
  "tern-protocol",
+]
+
+[[package]]
+name = "tern-docker"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tern-git",
+ "tern-protocol",
+ "tern-terminal",
+]
+
+[[package]]
+name = "tern-git"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "tern-client",
+ "tern-protocol",
+ "uuid",
 ]
 
 [[package]]

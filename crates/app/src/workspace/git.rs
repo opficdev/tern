@@ -1,7 +1,7 @@
 //! Where a new thread works and on which branch, and the line under the
 //! composer that shows it, as upstream's branch toolbar does.
 
-use tern_client::branches::{self, BranchLabel, Choice, Pick, Refs, Workspace as Place};
+use tern_git::branches::{self, BranchLabel, Choice, Pick, Refs, Workspace as Place};
 use tern_protocol::vcs::{ListRefsResult, VcsRef};
 
 use super::*;

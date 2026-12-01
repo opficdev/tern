@@ -31,6 +31,8 @@ jiff.workspace = true
 serde_json.workspace = true
 tern-client.workspace = true
 tern-devices.workspace = true
+tern-docker.workspace = true
+tern-git.workspace = true
 tern-protocol.workspace = true
 tern-terminal = { workspace = true, features = ["view"] }
 # The Docker tab runs the docker CLI and reads its output as it streams.

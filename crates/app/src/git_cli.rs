@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tern_client::stash::{self, Done, Failure, Op, Stash};
+use tern_git::stash::{self, Done, Failure, Op, Stash};
 
 use crate::docker::{CheckError, is_executable};
 
