@@ -138,9 +138,52 @@ pub fn plain(markdown: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The rows on screen in an area `area` high: from `top`, scrolled
+/// `offset` into it, down as far as the rows reach by `height`, each row's
+/// height as last drawn. A row not drawn yet, such as one an older page just
+/// put above the others, counts as `estimate` high, so the rows lit do not
+/// jump to all of those below it until it draws. `None` with no rows or no
+/// area.
+pub fn visible_rows(
+    top: usize,
+    offset: f32,
+    rows: usize,
+    area: f32,
+    estimate: f32,
+    height: impl Fn(usize) -> Option<f32>,
+) -> Option<Range<usize>> {
+    if area <= 0. || rows == 0 || top >= rows {
+        return None;
+    }
+    let mut covered = -offset;
+    let mut end = top;
+    while end < rows && covered < area {
+        covered += height(end).unwrap_or(estimate).max(1.);
+        end += 1;
+    }
+    Some(top..end.max(top + 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rows_on_screen_are_those_the_area_reaches() {
+        let heights = [100., 50., 200., 80., 300.];
+        let height = |row: usize| heights.get(row).copied();
+        // From the second row, 20 into it, a 260 high area reaches the fourth.
+        assert_eq!(visible_rows(1, 20., 5, 260., 100., height), Some(1..4));
+        assert_eq!(visible_rows(0, 0., 0, 260., 100., height), None);
+        assert_eq!(visible_rows(0, 0., 5, 0., 100., height), None);
+    }
+
+    #[test]
+    fn a_row_not_drawn_yet_counts_as_the_estimate_not_as_the_rest() {
+        // Rows 1 and 2 have not drawn; at 100 each the area ends at row 2.
+        let height = |row: usize| (row != 1 && row != 2).then_some(100.);
+        assert_eq!(visible_rows(0, 0., 40, 250., 100., height), Some(0..3));
+    }
 
     #[test]
     fn a_short_thread_shows_no_rail() {
