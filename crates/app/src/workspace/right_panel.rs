@@ -146,6 +146,8 @@ impl Workspace {
                     backend.read_file(folder, path.clone(), None);
                 }
             }
+            // The Source Control tab marks the stash that shows.
+            ChangesEvent::StashLeft => cx.notify(),
             ChangesEvent::CopyPath(path) => {
                 let path = match folder {
                     Some(folder) => std::path::Path::new(&folder)
@@ -215,6 +217,7 @@ impl Workspace {
             PanelTab::Tool(ToolTab::Search) => {
                 self.project_search.as_ref()?.0.clone().into_any_element()
             }
+            PanelTab::Tool(ToolTab::SourceControl) => self.render_source_control(cx),
             // Later PRs fill the other tools.
             _ => return None,
         };
@@ -290,6 +293,10 @@ impl Workspace {
                 t(cx).docker.into(),
             ),
             PanelTab::Tool(ToolTab::Search) => (IconName::Search.into(), t(cx).search.into()),
+            PanelTab::Tool(ToolTab::SourceControl) => (
+                Icon::empty().path("icons/git-branch.svg"),
+                t(cx).source_control.into(),
+            ),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {
                 (IconName::LayoutDashboard.into(), SharedString::default())

@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tern_client::stash;
+use tern_client::stash::{self, Done, Failure, Op, Stash};
 
 use crate::docker::{CheckError, is_executable};
 
+/// How long a stash command may take. Stashing a large tree writes every
+/// changed file.
+const RUN_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long checking a chosen CLI may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -56,6 +59,7 @@ pub fn check(path: &Path) -> Result<String, CheckError> {
 
 /// What a finished command printed.
 struct Output {
+    success: bool,
     stdout: String,
     stderr: String,
 }
@@ -106,9 +110,55 @@ fn run(
             Err(error) => return Err(error.to_string()),
         }
     };
-    let _ = status;
     Ok(Output {
+        success: status.success(),
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
     })
+}
+
+/// What a failed command said.
+fn said(output: &Output) -> String {
+    let text = if output.stderr.trim().is_empty() {
+        &output.stdout
+    } else {
+        &output.stderr
+    };
+    text.trim().to_owned()
+}
+
+/// The stashes of the repository `cwd` is in, latest first.
+pub fn list(git: &Path, cwd: &str) -> Result<Vec<Stash>, String> {
+    let output = run(git, Some(cwd), &stash::list_args(), RUN_TIMEOUT)?;
+    if !output.success {
+        return Err(said(&output));
+    }
+    Ok(stash::parse_list(&output.stdout))
+}
+
+/// The changes of the stash whose commit is `oid`, as a patch.
+pub fn show(git: &Path, cwd: &str, oid: &str) -> Result<String, String> {
+    let output = run(git, Some(cwd), &stash::show_args(oid), RUN_TIMEOUT)?;
+    if !output.success {
+        return Err(said(&output));
+    }
+    Ok(output.stdout)
+}
+
+/// Runs `op` on the repository `cwd` is in. An action on a stash finds the
+/// name it has now first, as others may have come or gone since the list
+/// was read.
+pub fn perform(git: &Path, cwd: &str, op: &Op) -> Result<Done, Failure> {
+    let args = match op {
+        Op::Push {
+            message,
+            include_untracked,
+        } => stash::push_args(message, *include_untracked),
+        Op::Entry(action, oid) => {
+            let list = list(git, cwd).map_err(Failure::Other)?;
+            stash::action_args(*action, &list, oid).ok_or(Failure::Gone)?
+        }
+    };
+    let output = run(git, Some(cwd), &args, RUN_TIMEOUT).map_err(Failure::Other)?;
+    stash::outcome(op, output.success, &output.stdout, &output.stderr)
 }

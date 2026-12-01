@@ -87,6 +87,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             t.menu_view,
             Box::new(TogglePullRequest),
         ),
+        command(
+            t.toggle_source_control,
+            t.menu_view,
+            Box::new(ToggleSourceControl),
+        ),
         command(t.toggle_docker, t.menu_view, Box::new(ToggleDocker)),
         PaletteCommand {
             checked: prefs.status_bar,

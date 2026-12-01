@@ -1,5 +1,6 @@
 //! What the thread's runs changed, in a tab of the panel beside the
 //! conversation: the whole thread's changes or one turn's, a file at a time.
+//! It shows a stash's changes too, picked in the Source Control tab.
 //!
 //! Ported from `DiffPanel` in `upstream/apps/web/src/components`, with its
 //! turn scopes and a unified view. The patch is indexed off the UI thread,
@@ -14,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_client::changes::{Scope, TurnChanges};
 use tern_client::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
+use tern_client::stash::Action;
 use tern_protocol::diff::TurnDiff;
 use tern_protocol::ids::ThreadId;
 
@@ -34,6 +36,8 @@ pub enum ChangesEvent {
     OpenFile(String),
     /// A changed file whose path to copy.
     CopyPath(String),
+    /// The panel went back from a stash's changes to the thread's.
+    StashLeft,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -46,8 +50,21 @@ enum Load {
     Failed(SharedString),
 }
 
+/// What the Changes tab does to the stash whose changes show, from the
+/// buttons in its header.
+pub type StashActions = Rc<dyn Fn(Action, &mut Window, &mut App)>;
+
+/// The stash whose changes show in place of the thread's.
+struct ShownStash {
+    oid: String,
+    /// What the scope picker says for it.
+    label: String,
+    actions: StashActions,
+}
+
 pub struct ChangesPanel {
     thread: Option<ThreadId>,
+    stash: Option<ShownStash>,
     /// The thread's turns, latest first.
     turns: Vec<TurnChanges>,
     /// The scope the user picked. A turn that is gone shows the latest.
@@ -71,6 +88,7 @@ impl ChangesPanel {
     pub fn new() -> Self {
         Self {
             thread: None,
+            stash: None,
             turns: Vec::new(),
             chosen: Scope::Thread,
             range: None,
@@ -95,6 +113,9 @@ impl ChangesPanel {
     ) {
         if thread != self.thread {
             self.thread = thread;
+            if self.stash.take().is_some() {
+                cx.emit(ChangesEvent::StashLeft);
+            }
             self.chosen = Scope::Thread;
             self.range = None;
             self.load = Load::Nothing;
@@ -111,13 +132,93 @@ impl ChangesPanel {
     /// Shows the changes `scope` holds.
     pub fn show(&mut self, scope: Scope, cx: &mut Context<Self>) {
         self.chosen = scope;
+        self.leave_stash(cx);
         self.refresh(cx);
         cx.notify();
     }
 
+    /// Fetches the changes shown again, as after a stash command moved the
+    /// folder's files.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.stash.is_none() {
+            self.range = None;
+            self.refresh(cx);
+        }
+    }
+
+    /// The commit of the stash whose changes show, if one shows.
+    pub fn shown_stash(&self) -> Option<&str> {
+        self.stash.as_ref().map(|stash| stash.oid.as_str())
+    }
+
+    /// Shows the changes of the stash whose commit is `oid` in place of the
+    /// thread's, once they arrive in [`Self::receive_stash`].
+    pub fn show_stash(
+        &mut self,
+        oid: String,
+        label: String,
+        actions: StashActions,
+        cx: &mut Context<Self>,
+    ) {
+        self.stash = Some(ShownStash {
+            oid,
+            label,
+            actions,
+        });
+        self.range = None;
+        self._indexing = None;
+        self.select_none();
+        self.load = Load::Loading;
+        cx.notify();
+    }
+
+    /// Takes in a stash's changes as a patch, if that stash still shows.
+    pub fn receive_stash(
+        &mut self,
+        oid: &str,
+        result: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shown_stash() != Some(oid) {
+            return;
+        }
+        let patch = match result {
+            Ok(patch) => patch,
+            Err(error) => {
+                self.load = Load::Failed(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        let parsed = cx.background_spawn(async move { Patch::parse(&patch) });
+        let oid = oid.to_owned();
+        self._indexing = Some(cx.spawn(async move |this, cx| {
+            let patch = parsed.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.shown_stash() == Some(oid.as_str()) {
+                    this.load = Load::Loaded(Rc::new(patch));
+                    this.select(0, cx);
+                }
+            });
+        }));
+    }
+
+    /// Goes back from a stash's changes to the thread's.
+    pub fn leave_stash(&mut self, cx: &mut Context<Self>) {
+        if self.stash.take().is_some() {
+            self.range = None;
+            self.refresh(cx);
+            cx.emit(ChangesEvent::StashLeft);
+            cx.notify();
+        }
+    }
+
     /// Fetches the changes the scope holds now, unless they are the ones
-    /// shown or on their way.
+    /// shown or on their way, or a stash shows in their place.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.stash.is_some() {
+            return;
+        }
         let range = self.chosen.range(&self.turns);
         if range == self.range {
             return;
@@ -220,19 +321,28 @@ impl ChangesPanel {
             .into_iter()
             .map(|scope| (scope, self.scope_label(scope, cx)))
             .collect();
+        let stash = self.stash.as_ref().map(|stash| stash.label.clone());
         let panel = cx.weak_entity();
+        let label = stash.clone().unwrap_or_else(|| self.scope_label(shown, cx));
         let picker = Button::new("changes-scope")
             .ghost()
             .xsmall()
-            .label(self.scope_label(shown, cx))
+            .label(label)
             .dropdown_caret(true)
-            .disabled(self.turns.is_empty())
+            .disabled(self.turns.is_empty() && stash.is_none())
             .dropdown_menu(move |menu, _, _| {
+                let menu = match &stash {
+                    Some(label) => menu
+                        .item(PopupMenuItem::new(label.clone()).checked(true))
+                        .separator(),
+                    None => menu,
+                };
+                let in_stash = stash.is_some();
                 choices.iter().fold(menu, |menu, (scope, label)| {
                     let (scope, panel) = (*scope, panel.clone());
                     menu.item(
                         PopupMenuItem::new(label.clone())
-                            .checked(scope == shown)
+                            .checked(!in_stash && scope == shown)
                             .on_click(move |_, _, cx| {
                                 // The workspace drops the panel only with its tab.
                                 let _ = panel.update(cx, |panel, cx| panel.show(scope, cx));
@@ -258,6 +368,34 @@ impl ChangesPanel {
             .child(picker)
             .child(div().flex_1())
             .children(totals)
+            .children(self.render_stash_actions(cx))
+    }
+
+    /// For a stash that shows, buttons to apply, pop or drop it.
+    fn render_stash_actions(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let actions = self.stash.as_ref()?.actions.clone();
+        let t = t(cx);
+        let button = |action: Action, icon: Lucide, tooltip: &'static str| {
+            let actions = actions.clone();
+            look::icon_button(
+                SharedString::from(format!("shown-stash-{action:?}")),
+                icon,
+                tooltip,
+            )
+            .on_click(move |_, window, cx| actions(action, window, cx))
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .gap_0p5()
+                .child(button(
+                    Action::Apply,
+                    Lucide::ArrowDownToLine,
+                    t.stash_apply,
+                ))
+                .child(button(Action::Pop, Lucide::ArchiveRestore, t.stash_pop))
+                .child(button(Action::Drop, Lucide::Trash, t.stash_drop)),
+        )
     }
 
     fn render_files(&self, patch: &Rc<Patch>, cx: &mut Context<Self>) -> impl IntoElement {

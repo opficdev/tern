@@ -36,7 +36,7 @@ struct Running {
 
 impl Workspace {
     /// The thread on screen, its project and the folder it works in.
-    fn git_target(&self) -> Option<(ThreadId, ProjectId, String)> {
+    pub(super) fn git_target(&self) -> Option<(ThreadId, ProjectId, String)> {
         if self.draft.is_some() {
             return None;
         }
@@ -46,7 +46,7 @@ impl Workspace {
     }
 
     /// The state of the thread's folder, once read.
-    fn git_status(&self) -> Option<&VcsStatus> {
+    pub(super) fn git_status(&self) -> Option<&VcsStatus> {
         let (_, _, folder) = self.git_target()?;
         let (cwd, status) = self.thread_git.status.as_ref()?;
         (*cwd == folder).then_some(status)
@@ -277,12 +277,17 @@ impl Workspace {
                 }
             }));
         let items = git_actions::menu(Some(status), busy);
+        // Stashing runs the local git, so it shows only for a server on this
+        // Mac.
+        let stashes = self
+            .offers_stashes()
+            .then(|| self.stash_push_blocked(cx).is_none());
         let workspace = cx.weak_entity();
         let control = DropdownButton::new("git-actions")
             .button(button)
             .menu_accessibility_label(t.git_more_actions)
             .dropdown_menu(move |menu, _, cx| {
-                items.iter().fold(menu, |menu, (item, enabled)| {
+                let menu = items.iter().fold(menu, |menu, (item, enabled)| {
                     let (item, workspace) = (*item, workspace.clone());
                     let label = menu_label(item, cx);
                     menu.item(PopupMenuItem::new(label).disabled(!enabled).on_click(
@@ -292,7 +297,25 @@ impl Workspace {
                             });
                         },
                     ))
-                })
+                });
+                let Some(can_stash) = stashes else {
+                    return menu;
+                };
+                let t = l10n::t(cx);
+                let (stash, show) = (workspace.clone(), workspace.clone());
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new(t.stash_changes_ellipsis)
+                            .disabled(!can_stash)
+                            .on_click(move |_, window, cx| {
+                                let _ = stash.update(cx, |this, cx| this.ask_stash(window, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(t.show_stashes).on_click(move |_, _, cx| {
+                            let _ = show.update(cx, |this, cx| this.open_source_control(cx));
+                        }),
+                    )
             });
         let report = self
             .thread_git
