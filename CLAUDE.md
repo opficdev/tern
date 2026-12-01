@@ -26,6 +26,7 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 
 - Build the UI as T3 Code does. Follow the Orca app only where `docs/ui.md` says the user asked for it.
 - External tools and SDKs are found automatically, and the user can always set their path. See `docs/integrations.md`.
+- Claude accounts and switching between them are in `docs/accounts.md`. Never touch the real Claude credential while testing.
 - Korean text reads as a Korean app would say it, not as a translation. The rules are in `docs/l10n.md`.
 
 ## Commands
