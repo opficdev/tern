@@ -43,6 +43,7 @@ pub mod pull_request;
 pub mod questions;
 pub mod relocate;
 pub mod rewind;
+pub mod scheduled_tasks;
 pub mod search;
 pub mod selection;
 pub mod servers;

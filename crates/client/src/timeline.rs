@@ -142,7 +142,10 @@ pub fn entries<'a>(
                 ..
             } if item.status == TurnItemStatus::Pending => continue,
             TurnItemContent::UserMessage {
-                text, attachments, ..
+                text,
+                attachments,
+                scheduled_task_id,
+                ..
             } => Entry::Message(Message {
                 id: &item.id,
                 author: Author::User,
@@ -155,6 +158,7 @@ pub fn entries<'a>(
                 fork: None,
                 unfinished: None,
                 updated_at: item.updated_at.as_deref(),
+                scheduled_task: scheduled_task_id.as_ref(),
             }),
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
@@ -175,6 +179,7 @@ pub fn entries<'a>(
                     .map(|run| (&row.source_thread_id, run)),
                 unfinished: unfinished(item.status, locale),
                 updated_at: item.updated_at.as_deref(),
+                scheduled_task: None,
             }),
             TurnItemContent::ProposedPlan { markdown } => Entry::Plan {
                 id: &item.id,

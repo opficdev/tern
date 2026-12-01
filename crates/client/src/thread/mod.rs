@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use tern_protocol::ids::{RunId, RuntimeRequestId, ThreadId, TurnItemId};
+use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 
 use crate::Locale;
 use crate::timeline::{self, Entry};
@@ -56,6 +56,8 @@ pub struct Message<'a> {
     pub unfinished: Option<&'static str>,
     /// ISO 8601: when it last changed.
     pub updated_at: Option<&'a str>,
+    /// For a user message a schedule sent, its task.
+    pub scheduled_task: Option<&'a ScheduledTaskId>,
 }
 
 /// A message waiting for the run under way to end.
