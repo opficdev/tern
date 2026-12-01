@@ -19,6 +19,7 @@ use tern_core::drafts::{self, Drafts};
 use tern_core::mcp::{NoticeState, Notices};
 use tern_core::questions::{self, Draft};
 use tern_core::relocate;
+use tern_core::terminal::{CommandOutput, Pen};
 use tern_core::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_core::timestamps;
 use tern_core::user_message::{self, Attribution, SteerMark};
@@ -32,7 +33,6 @@ use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
     ThreadStreamItem, TurnItem, UserInputQuestion,
 };
-use tern_terminal::terminal::{CommandOutput, Pen};
 use tern_text::Locale;
 
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};

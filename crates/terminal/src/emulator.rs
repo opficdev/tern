@@ -23,7 +23,7 @@ use alacritty_terminal::vte::ansi::{
 
 use super::grid::GridSize;
 use super::keys::{KeyModes, MouseModes};
-use crate::terminal::Rgb;
+use tern_core::terminal::Rgb;
 
 /// How many lines of history a terminal keeps above its screen.
 pub const SCROLLBACK: usize = 10_000;

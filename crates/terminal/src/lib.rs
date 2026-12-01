@@ -1,6 +1,6 @@
-//! Terminals, GPUI-free unless the `view` feature is on: command output with
-//! its colors and styles (`terminal`, drawn by `command_output`), and the
-//! thread's interactive shells at the crate root.
+//! Terminals, GPUI-free unless the `view` feature is on: the thread's
+//! interactive shells at the crate root, and `command_output`, which draws
+//! the command output that `tern_core::terminal` keeps.
 //!
 //! The crate root is the thread's interactive shells, which the server runs in the thread's
 //! folder, as upstream's thread terminal drawer has them.
@@ -18,7 +18,6 @@ pub mod emulator;
 pub mod grid;
 pub mod keys;
 pub mod sessions;
-pub mod terminal;
 
 pub use emulator::{Cursor, CursorShape, Emulator, Frame, Palette, SelectionKind, Span};
 pub use grid::GridSize;

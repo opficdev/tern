@@ -7151,6 +7151,7 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-properties",
  "unicode-script",
+ "unicode-width",
  "ureq",
  "url",
  "uuid",
@@ -7172,9 +7173,9 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "tern-core",
  "tern-git",
  "tern-protocol",
- "tern-terminal",
 ]
 
 [[package]]
@@ -7228,8 +7229,8 @@ version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
  "gpui-kit",
+ "tern-core",
  "tern-protocol",
- "unicode-width",
 ]
 
 [[package]]

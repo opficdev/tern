@@ -1,6 +1,6 @@
 [package]
 name = "tern-terminal"
-description = "Terminals: command output and the thread's interactive shells"
+description = "Terminals: the thread's interactive shells, and drawing command output"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,8 +19,8 @@ view = ["dep:gpui-kit"]
 [dependencies]
 alacritty_terminal.workspace = true
 gpui-kit = { workspace = true, optional = true }
+tern-core.workspace = true
 tern-protocol.workspace = true
-unicode-width.workspace = true
 
 [lints]
 workspace = true

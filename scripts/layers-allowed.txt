@@ -8,7 +8,6 @@ tern-backend -> tern-terminal
 
 # Docker shows a pull request's Tone and command output (stage 3).
 tern-docker -> tern-git
-tern-docker -> tern-terminal
 
 # tern-ui holds every feature's strings (stages 2 to 15).
 tern-ui -> tern-core

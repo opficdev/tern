@@ -878,7 +878,7 @@ fn widest_line(log: &LogBuffer) -> Option<usize> {
 }
 
 /// One line of a log in its colors.
-fn log_line(line: &tern_terminal::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
+fn log_line(line: &tern_core::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut text = String::new();
     let mut spans = Vec::with_capacity(line.runs().len());
