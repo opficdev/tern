@@ -109,6 +109,7 @@ impl Workspace {
                 #[cfg(debug_assertions)]
                 status_bar::add_debug_limits(&mut config.providers);
                 server.config = Some(config);
+                self.limits_arrived(from, cx);
                 self.sidebar_epoch += 1;
                 if active {
                     self.apply_config(cx);
@@ -123,6 +124,7 @@ impl Workspace {
                 status_bar::add_debug_limits(&mut providers);
                 if let Some(config) = &mut server.config {
                     config.providers = providers;
+                    self.limits_arrived(from, cx);
                     self.sidebar_epoch += 1;
                     if active {
                         self.apply_providers(cx);

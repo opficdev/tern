@@ -258,6 +258,7 @@ enum Request {
     UpdateSettings(UpdateSettingsInput),
     RefreshLimits,
     RefreshProviders(Option<String>),
+    RecheckSignIn(String),
     ConsumeResetCredit(ConsumeResetCreditInput),
     ReadFile {
         cwd: String,
@@ -491,6 +492,13 @@ impl Backend {
     /// [`Event::ProvidersRefreshed`].
     pub fn refresh_providers(&self, instance: Option<String>) {
         let _ = self.requests.send(Request::RefreshProviders(instance));
+    }
+
+    /// Asks the server to check `instance` again past what it cached, as its
+    /// sign-in changed outside the server. The end arrives as
+    /// [`Event::ProvidersRefreshed`].
+    pub fn recheck_sign_in(&self, instance: String) {
+        let _ = self.requests.send(Request::RecheckSignIn(instance));
     }
 
     /// Redeems a banked reset of a provider's limits. What it did arrives as
@@ -1041,19 +1049,10 @@ async fn session(
                     });
                 }
                 Request::RefreshProviders(instance) => {
-                    let connection = connection.clone();
-                    let events = events.clone();
-                    tokio::spawn(async move {
-                        let result = connection
-                            .call::<serde_json::Value>(
-                                REFRESH_PROVIDERS,
-                                RefreshProvidersInput::status(instance),
-                            )
-                            .await
-                            .map(drop)
-                            .map_err(|error| error.to_string());
-                        let _ = events.send(Event::ProvidersRefreshed(result));
-                    });
+                    refresh_providers(&connection, events, RefreshProvidersInput::status(instance));
+                }
+                Request::RecheckSignIn(instance) => {
+                    refresh_providers(&connection, events, RefreshProvidersInput::sign_in(instance));
                 }
                 Request::ConsumeResetCredit(input) => {
                     let connection = connection.clone();
@@ -1590,6 +1589,25 @@ async fn older_page(
 }
 
 /// The HTTP origin of a server tern reaches at `origin` over WebSocket.
+/// Asks the server to check providers again with `input`. The end arrives
+/// as [`Event::ProvidersRefreshed`].
+fn refresh_providers(
+    connection: &Connection,
+    events: &mpsc::UnboundedSender<Event>,
+    input: RefreshProvidersInput,
+) {
+    let connection = connection.clone();
+    let events = events.clone();
+    tokio::spawn(async move {
+        let result = connection
+            .call::<serde_json::Value>(REFRESH_PROVIDERS, input)
+            .await
+            .map(drop)
+            .map_err(|error| error.to_string());
+        let _ = events.send(Event::ProvidersRefreshed(result));
+    });
+}
+
 fn http_origin(origin: &str) -> String {
     origin
         .trim_end_matches('/')

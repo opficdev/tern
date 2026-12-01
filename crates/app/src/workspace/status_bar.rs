@@ -224,6 +224,68 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Takes in the providers a server sent: shows the windows whose reset
+    /// time has passed as reset, since the numbers they carry are no longer
+    /// true, and readies a refresh for the moment the next one resets.
+    pub(super) fn limits_arrived(&mut self, from: &ServerKey, cx: &mut Context<Self>) {
+        let now = Timestamp::now();
+        let Some(server) = self.servers.get_mut(from) else {
+            return;
+        };
+        let Some(config) = &mut server.config else {
+            return;
+        };
+        usage_limits::clear_passed_resets(&mut config.providers, now);
+        let next = usage_limits::next_reset(&config.providers, now);
+        if server.reset_at == next {
+            return;
+        }
+        server.reset_at = next;
+        server._reset_timer = next.map(|at| {
+            let wait = Duration::try_from(at.duration_since(now)).unwrap_or_default()
+                + usage_limits::AFTER_RESET;
+            let key = from.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| this.window_reset(&key, cx));
+            })
+        });
+    }
+
+    /// A window of `from`'s limits reset: shows it so and reads the limits
+    /// again, without waiting out the interval automatic refreshes keep.
+    fn window_reset(&mut self, from: &ServerKey, cx: &mut Context<Self>) {
+        let Some(server) = self.servers.get_mut(from) else {
+            return;
+        };
+        server.reset_at = None;
+        if server.status == ConnectionStatus::Connected && server.limits_refresh.start_at_reset() {
+            server.backend.refresh_limits();
+        }
+        self.limits_arrived(from, cx);
+        cx.notify();
+    }
+
+    /// The Claude Code CLI on this Mac signed in or out, or to another
+    /// account: the servers on this Mac check their Claude providers again,
+    /// past the sign-in they cached, which reads the limits too, instead of
+    /// waiting for their own next check.
+    fn claude_sign_in_changed(&mut self, cx: &mut Context<Self>) {
+        for (key, server) in self.servers.iter() {
+            if !local_server::is_loopback(key.origin())
+                || server.status != ConnectionStatus::Connected
+            {
+                continue;
+            }
+            let providers = server.config.iter().flat_map(|config| &config.providers);
+            for provider in providers.filter(|provider| provider.driver.as_deref() == Some(CLAUDE))
+            {
+                server.backend.recheck_sign_in(provider.instance_id.clone());
+            }
+        }
+        cx.notify();
+    }
+
     /// Asks the active server to read every provider's limits again.
     pub(super) fn refresh_limits(&mut self, cx: &mut Context<Self>) {
         if let Some(server) = self.servers.active_mut() {
@@ -867,11 +929,68 @@ fn allow_access_dialog(
     });
 }
 
+/// For `TERN_DEBUG_USAGE_RESET_IN`: when the made-up Codex session resets,
+/// that many seconds after tern started.
+#[cfg(debug_assertions)]
+fn debug_reset() -> Option<String> {
+    static AT: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        let seconds: i64 = std::env::var("TERN_DEBUG_USAGE_RESET_IN")
+            .ok()?
+            .parse()
+            .ok()?;
+        let at = Timestamp::now().checked_add(jiff::SignedDuration::from_secs(seconds));
+        at.ok().map(|at| at.to_string())
+    });
+    AT.clone()
+}
+
+/// The driver of Claude Code providers.
+const CLAUDE: &str = "claudeAgent";
+
+/// Looks every couple of seconds at the Claude Code CLI's account on this
+/// Mac, off the UI thread, and tells the workspace when it changes.
+pub(super) fn watch_claude_sign_in(cx: &mut Context<Workspace>) -> Task<()> {
+    use tern_client::claude_sign_in::{self, SignInWatch};
+    cx.spawn(async move |this, cx| {
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR");
+        let path = claude_sign_in::config_path(&home, config_dir.as_deref());
+        let mut watch = SignInWatch::default();
+        loop {
+            cx.background_executor().timer(claude_sign_in::POLL).await;
+            let file = path.clone();
+            let (back, changed) = cx
+                .background_spawn(async move {
+                    let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+                    let changed = watch.changed(modified, || {
+                        let text = std::fs::read_to_string(&file).ok()?;
+                        claude_sign_in::account(&text)
+                    });
+                    (watch, changed)
+                })
+                .await;
+            watch = back;
+            let alive = this.update(cx, |this, cx| {
+                if changed {
+                    this.claude_sign_in_changed(cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+}
+
 /// For a debug build run with `TERN_DEBUG_USAGE_LIMITS` set: providers with
 /// made-up limits, so the bar can be seen without reading a real account.
 /// Each takes the place of the server's provider of its driver, if there is
 /// one, so no provider shows twice. Their instance ids name nothing on the
-/// server, so a refresh or a reset of them changes nothing there.
+/// server, so a refresh or a reset of them changes nothing there. With
+/// `TERN_DEBUG_USAGE_RESET_IN` set to a number of seconds, Codex's session
+/// resets that long after tern started, to see the bar refresh at a reset.
 #[cfg(debug_assertions)]
 pub(super) fn add_debug_limits(providers: &mut Vec<ServerProvider>) {
     if std::env::var_os("TERN_DEBUG_USAGE_LIMITS").is_none() {
@@ -908,7 +1027,7 @@ pub(super) fn add_debug_limits(providers: &mut Vec<ServerProvider>) {
         "checkedAt": checked,
         "windows": [
             { "id": "primary", "kind": "session", "label": "Session", "usedPercent": 95,
-              "resetsAt": at(42), "windowDurationMins": 300 },
+              "resetsAt": debug_reset().unwrap_or_else(|| at(42)), "windowDurationMins": 300 },
             { "id": "secondary", "kind": "weekly", "label": "Weekly", "usedPercent": 63,
               "resetsAt": at(9 * 24 * 60), "windowDurationMins": 10080 },
         ],

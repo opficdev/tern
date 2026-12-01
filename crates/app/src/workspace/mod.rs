@@ -134,6 +134,10 @@ struct Server {
     setup_watched: Vec<String>,
     /// Refreshes of the server's usage limits.
     limits_refresh: usage_limits::LimitsRefresh,
+    /// When a window of its limits next resets, and the timer that reads
+    /// them again then.
+    reset_at: Option<Timestamp>,
+    _reset_timer: Option<Task<()>>,
     _follow: Task<()>,
 }
 
@@ -273,6 +277,8 @@ pub struct Workspace {
     visit_query: Option<String>,
     /// Redraws now and then, so a snooze that ends puts its thread back.
     _clock: Task<()>,
+    /// Looks for a sign-in or sign-out with the Claude Code CLI.
+    _claude_sign_in: Task<()>,
     /// The connect form, shown while no server is connected.
     pair_server: Entity<InputState>,
     pair_code: Entity<InputState>,
@@ -469,6 +475,7 @@ impl Workspace {
             folder_browser: WeakEntity::new_invalid(),
             file_picker: WeakEntity::new_invalid(),
             visit_query: None,
+            _claude_sign_in: status_bar::watch_claude_sign_in(cx),
             _clock: cx.spawn(async move |this, cx| {
                 let mut ticks = 0u32;
                 loop {
@@ -664,6 +671,8 @@ impl Workspace {
                 provider_setup: Default::default(),
                 setup_watched: Vec::new(),
                 limits_refresh: Default::default(),
+                reset_at: None,
+                _reset_timer: None,
                 _follow: follow,
             },
         );
