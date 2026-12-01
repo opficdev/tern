@@ -11,6 +11,7 @@ use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InlineToken, InputContent, InputToken, MoveDown, MoveUp,
 };
 use tern_composer::composer_menu::{self, CommandAction, CommandItem, Place, Trigger, TriggerKind};
+use tern_composer_view::text::t;
 use tern_core::file_picker::{self, FileMatch};
 use tern_protocol::project::{ProjectEntry, SearchEntriesResult};
 use tern_protocol::server::{ProviderSkill, ProviderSlashCommand};

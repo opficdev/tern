@@ -1,0 +1,243 @@
+//! The composer's text, in English and Korean: its placeholder, the `@`
+//! `/` `$` menu, its controls and attachments, the queue, its menu items and
+//! shortcuts, and the settings it reads. `docs/l10n.md` governs how it reads.
+
+use gpui_kit::App;
+use tern_composer::attachments::AttachError;
+use tern_text::Locale;
+
+/// The composer's text in the language the window shows.
+pub fn t(cx: &App) -> &'static Text {
+    tern_ui::text::pick(cx, &EN, &KO)
+}
+
+/// The composer's text in `locale`.
+pub fn text(locale: Locale) -> &'static Text {
+    tern_text::pick(locale, &EN, &KO)
+}
+
+pub struct Text {
+    // The composer's text field: its placeholder, and the keys of a suggested prompt.
+    pub composer_placeholder: &'static str,
+    /// The composer's placeholder while approvals wait.
+    pub decline_and_redirect: &'static str,
+    pub suggestion_keys: &'static str,
+
+    // The `@` `/` `$` menu.
+    /// What `/model` in the composer's command menu does.
+    pub model_command: &'static str,
+    /// What a provider's command does, when it does not say.
+    pub provider_command: &'static str,
+    pub no_matching_commands: &'static str,
+    pub no_matching_skills: &'static str,
+    pub skill_scope: fn(&str) -> String,
+    pub provider_skill: &'static str,
+    /// The file picker shows this word too, from `tern_ui::l10n`.
+    pub searching_files: &'static str,
+    /// The file picker shows this word too, from `tern_ui::l10n`.
+    pub no_matching_files: &'static str,
+    /// The file picker shows this word too, from `tern_ui::l10n`.
+    pub no_files: &'static str,
+
+    // The card's controls and attachments.
+    pub attach: &'static str,
+    pub attach_tooltip: &'static str,
+    pub remove_named: fn(&str) -> String,
+    pub preparing: &'static str,
+    pub send: &'static str,
+    pub stop: &'static str,
+    /// The conversation shows this word too, from `tern_ui::l10n`.
+    pub stopping: &'static str,
+    pub could_not_send: fn(&str) -> String,
+    pub attach_error: fn(&AttachError) -> String,
+    /// The send button's tooltip during a run, by what a click does, with
+    /// the alternate shortcut when it has one.
+    pub click_to_steer: fn(Option<&str>) -> String,
+    pub click_to_queue: fn(Option<&str>) -> String,
+
+    // The queue.
+    pub edit_queued_message: &'static str,
+    pub queued_paused: &'static str,
+    pub queued_waiting: &'static str,
+    pub resume: &'static str,
+    pub resume_tooltip: &'static str,
+    pub send_now: &'static str,
+    pub send_now_tooltip: &'static str,
+    pub edit: &'static str,
+    pub edit_tooltip: &'static str,
+    pub cancel_queued_tooltip: &'static str,
+    /// Other features show this word too, from `tern_ui::l10n`.
+    pub cancel: &'static str,
+    /// Other features show this word too, from `tern_ui::l10n`.
+    pub save: &'static str,
+
+    // The menus, the palette and the key map.
+    pub send_next_queued: &'static str,
+    pub suggest_next_prompt: &'static str,
+    /// The command that sends the other way during a run.
+    pub send_alternate: &'static str,
+    pub shortcut_group_composer: &'static str,
+
+    // The settings the composer reads.
+    pub setting_suggestions: &'static str,
+    pub setting_suggestions_help: &'static str,
+    pub setting_suggestions_unknown: &'static str,
+    pub setting_suggestions_keywords: &'static str,
+    pub setting_skills_in_slash_menu: &'static str,
+    pub setting_skills_in_slash_menu_help: &'static str,
+    pub setting_skills_in_slash_menu_keywords: &'static str,
+    pub setting_follow_up: &'static str,
+    pub setting_follow_up_help: &'static str,
+    pub setting_follow_up_keywords: &'static str,
+    /// The two choices of what a message sent during a run does.
+    pub follow_up_queue: &'static str,
+    pub follow_up_steer: &'static str,
+}
+
+static EN: Text = Text {
+    composer_placeholder: "Ask anything. @ to mention a file, $ to use a skill, / to run a command.",
+    decline_and_redirect: "Send a message to decline and redirect the agent",
+    suggestion_keys: "→ to use, Esc to dismiss",
+
+    model_command: "Switch the model for this thread",
+    provider_command: "Run the provider's command",
+    no_matching_commands: "No matching commands.",
+    no_matching_skills: "No skills found. Try / to browse provider commands.",
+    skill_scope: |scope| format!("{scope} skill"),
+    provider_skill: "Run the provider's skill",
+    searching_files: "Searching files…",
+    no_matching_files: "No matching files.",
+    no_files: "No files found.",
+
+    attach: "Attach",
+    attach_tooltip: "Attach images or files",
+    remove_named: |name| format!("Remove {name}"),
+    preparing: "Preparing",
+    send: "Send",
+    stop: "Stop",
+    stopping: "Stopping…",
+    could_not_send: |reason| format!("Could not send: {reason}"),
+    attach_error: AttachError::to_string,
+    click_to_steer: |shortcut| match shortcut {
+        Some(shortcut) => format!("Click to steer, ⌘-click or {shortcut} to queue"),
+        None => "Click to steer, ⌘-click to queue".into(),
+    },
+    click_to_queue: |shortcut| match shortcut {
+        Some(shortcut) => format!("Click to queue, ⌘-click or {shortcut} to steer"),
+        None => "Click to queue, ⌘-click to steer".into(),
+    },
+
+    edit_queued_message: "Edit queued message",
+    queued_paused: "Queued. Held since the stop.",
+    queued_waiting: "Queued. Sends when the run ends.",
+    resume: "Resume",
+    resume_tooltip: "Send the queued messages",
+    send_now: "Send now",
+    send_now_tooltip: "Send this message into the run under way",
+    edit: "Edit",
+    edit_tooltip: "Change this message before it is sent",
+    cancel_queued_tooltip: "Drop this message before it is sent",
+    cancel: "Cancel",
+    save: "Save",
+
+    send_next_queued: "Send Next Queued Message Now",
+    suggest_next_prompt: "Suggest Next Prompt",
+    send_alternate: "Send the Other Way",
+    shortcut_group_composer: "Composer",
+
+    setting_suggestions: "Suggest next prompt",
+    setting_suggestions_help: "Let the server guess the next prompt after a turn. This is saved on the server.",
+    setting_suggestions_unknown: "Shown once the server sends its settings.",
+    setting_suggestions_keywords: "prompt suggestion",
+    setting_skills_in_slash_menu: "Skills in the / menu",
+    setting_skills_in_slash_menu_help: "Also list skills in the / command menu. Skills always show when you type $.",
+    setting_skills_in_slash_menu_keywords: "skill slash command composer",
+    setting_follow_up: "Follow-up behavior",
+    setting_follow_up_help: "What a message sent while a run goes does: wait for the run to end, or go into it now. ⌘-click the send button, or use the Send the Other Way shortcut, to do the other for one message.",
+    setting_follow_up_keywords: "follow-up queue steer send run composer",
+    follow_up_queue: "Queue",
+    follow_up_steer: "Steer",
+};
+
+static KO: Text = Text {
+    composer_placeholder: "무엇이든 물어보세요. @로 파일 참조, $로 스킬 사용, /로 명령 실행",
+    decline_and_redirect: "메시지를 보내면 승인을 거절하고 방향을 바꿔요",
+    suggestion_keys: "→ 키로 사용, Esc로 닫기",
+
+    model_command: "이 스레드의 모델 바꾸기",
+    provider_command: "에이전트 명령 실행",
+    no_matching_commands: "일치하는 명령이 없어요.",
+    no_matching_skills: "일치하는 스킬이 없어요. /를 입력하면 에이전트 명령을 볼 수 있어요.",
+    skill_scope: |scope| format!("{scope} 스킬"),
+    provider_skill: "에이전트 스킬 실행",
+    searching_files: "파일을 찾는 중…",
+    no_matching_files: "일치하는 파일이 없어요.",
+    no_files: "파일이 없어요.",
+
+    attach: "첨부",
+    attach_tooltip: "이미지나 파일 첨부",
+    remove_named: |name| format!("{name} 삭제"),
+    preparing: "준비 중",
+    send: "보내기",
+    stop: "중지",
+    stopping: "중지하는 중…",
+    could_not_send: |reason| format!("보내지 못했어요: {reason}"),
+    attach_error: |error| match error {
+        AttachError::TooLarge(name) => {
+            format!("{name}: 이미지는 10 MiB까지 첨부할 수 있어요")
+        }
+        AttachError::FileTooLarge(name) => format!("{name}: 파일은 50 MiB까지 첨부할 수 있어요"),
+        AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
+        AttachError::Unreadable(name) => format!("{name}을(를) 읽지 못했어요"),
+        AttachError::Unsupported(name) => format!(
+            "{name}: 에이전트가 받지 않는 이미지 형식이에요. GIF, JPEG, PNG, WebP 이미지를 첨부하세요"
+        ),
+        AttachError::TooMany => "메시지 하나에 100개까지 첨부할 수 있어요".to_owned(),
+        AttachError::TooMuch => {
+            "메시지 하나에 이미지는 합쳐서 80 MiB까지 첨부할 수 있어요".to_owned()
+        }
+    },
+    click_to_steer: |shortcut| match shortcut {
+        Some(shortcut) => {
+            format!("클릭하면 지금 보내요. ⌘-클릭이나 {shortcut}는 실행이 끝난 뒤 보내요")
+        }
+        None => "클릭하면 지금 보내요. ⌘-클릭은 실행이 끝난 뒤 보내요".into(),
+    },
+    click_to_queue: |shortcut| match shortcut {
+        Some(shortcut) => {
+            format!("클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭이나 {shortcut}는 지금 보내요")
+        }
+        None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
+    },
+
+    edit_queued_message: "대기 중인 메시지 편집",
+    queued_paused: "대기 중. 중지해서 보류했어요.",
+    queued_waiting: "대기 중. 실행이 끝나면 보내요.",
+    resume: "재개",
+    resume_tooltip: "대기 중인 메시지 보내기",
+    send_now: "지금 보내기",
+    send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
+    edit: "편집",
+    edit_tooltip: "보내기 전에 이 메시지 수정",
+    cancel_queued_tooltip: "보내기 전에 이 메시지 삭제",
+    cancel: "취소",
+    save: "저장",
+
+    send_next_queued: "대기 중인 다음 메시지 지금 보내기",
+    suggest_next_prompt: "다음 프롬프트 제안",
+    send_alternate: "반대로 보내기",
+    shortcut_group_composer: "입력창",
+
+    setting_suggestions: "다음 프롬프트 제안",
+    setting_suggestions_help: "답변이 끝나면 서버가 다음에 보낼 프롬프트를 추천해요. 이 설정은 서버에 저장돼요.",
+    setting_suggestions_unknown: "서버에서 설정을 받으면 표시돼요.",
+    setting_suggestions_keywords: "추천 prompt",
+    setting_skills_in_slash_menu: "/ 메뉴에 스킬 표시",
+    setting_skills_in_slash_menu_help: "/ 명령 메뉴에 스킬도 함께 보여요. $를 입력하면 스킬이 항상 보여요.",
+    setting_skills_in_slash_menu_keywords: "skill 스킬 슬래시 명령 입력창",
+    setting_follow_up: "실행 중에 보낸 메시지",
+    setting_follow_up_help: "실행 중에 보낸 메시지를 실행이 끝난 뒤 보낼지, 지금 실행에 보낼지 정해요. 보내기 버튼을 ⌘-클릭하거나 '반대로 보내기' 단축키를 누르면 그 메시지만 반대로 보내요.",
+    setting_follow_up_keywords: "follow-up queue steer 대기 지금 보내기 실행 입력창",
+    follow_up_queue: "끝나면 보내기",
+    follow_up_steer: "지금 보내기",
+};

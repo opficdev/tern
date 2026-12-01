@@ -18,6 +18,7 @@ use tern_command_output::{CommandOutput, Pen};
 use tern_composer::composer_attachments::Staged;
 use tern_composer::drafts::{self, Drafts};
 use tern_composer::relocate;
+use tern_composer_view::text as composer_text;
 use tern_core::mcp::{NoticeState, Notices};
 use tern_core::outgoing::Outgoing;
 use tern_core::questions::{self, Draft};
@@ -506,7 +507,7 @@ impl ThreadView {
             TextareaState::new(window, cx)
                 .auto_grow(2, 10)
                 .submit_on_enter(true)
-                .placeholder(l10n::strings(locale).composer_placeholder)
+                .placeholder(composer_text::text(locale).composer_placeholder)
         });
         // Enter sends and Shift+Enter adds a line, as in other chat clients.
         let composer_events =
@@ -554,7 +555,7 @@ impl ThreadView {
             place: None,
             suggestion: None,
             dismissed_suggestion: None,
-            placeholder: l10n::strings(locale).composer_placeholder.into(),
+            placeholder: composer_text::text(locale).composer_placeholder.into(),
             rewind_supported: true,
             restore: None,
             thread: Thread::default(),
@@ -607,7 +608,7 @@ impl ThreadView {
     /// Shows tern's text in `locale`, rebuilding what was built in another.
     pub fn relocalize(&mut self, locale: Locale, window: &mut Window, cx: &mut Context<Self>) {
         self.locale = locale;
-        let strings = l10n::strings(locale);
+        let strings = composer_text::text(locale);
         self.placeholder = strings.composer_placeholder.into();
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(strings.composer_placeholder, window, cx)

@@ -244,7 +244,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
                 t.menu_thread,
                 Box::new(RegenerateTitle),
             ),
-            command(t.send_next_queued, t.menu_thread, Box::new(SteerQueued)),
+            command(
+                tern_composer_view::text::t(cx).send_next_queued,
+                t.menu_thread,
+                Box::new(SteerQueued),
+            ),
         ]);
         // Stashing runs the local git, so it is offered only for a server
         // on this Mac.
@@ -301,7 +305,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         commands.push(PaletteCommand {
             checked: on,
             ..command(
-                t.suggest_next_prompt,
+                tern_composer_view::text::t(cx).suggest_next_prompt,
                 t.menu_thread,
                 Box::new(ToggleSuggestions),
             )

@@ -18,6 +18,7 @@ use tern_composer::attachments::{self, AttachError};
 use tern_composer::composer_attachments::{
     self, ComposerAttachments, Finished, Kind, Staged, State, chip_links,
 };
+use tern_composer_view::text::t;
 use tern_protocol::attachments::Attachment;
 
 use super::*;

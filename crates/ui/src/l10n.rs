@@ -5,7 +5,6 @@
 //! Text from the server or the agent is shown as it came.
 
 use gpui_kit::App;
-use tern_composer::attachments::AttachError;
 use tern_text::Locale;
 
 use crate::text::locale;
@@ -78,10 +77,8 @@ pub struct Strings {
     pub show_status_bar: &'static str,
     pub menu_go: &'static str,
     pub menu_thread: &'static str,
-    pub send_next_queued: &'static str,
     pub choose_model: &'static str,
     pub choose_permissions: &'static str,
-    pub suggest_next_prompt: &'static str,
 
     // The top bar.
     pub add_project: &'static str,
@@ -158,15 +155,6 @@ pub struct Strings {
     pub select_a_thread: &'static str,
 
     // The conversation.
-    pub composer_placeholder: &'static str,
-    /// What `/model` in the composer's command menu does.
-    pub model_command: &'static str,
-    /// What a provider's command does, when it does not say.
-    pub provider_command: &'static str,
-    pub no_matching_commands: &'static str,
-    pub no_matching_skills: &'static str,
-    pub skill_scope: fn(&str) -> String,
-    pub provider_skill: &'static str,
     pub start_thread_in: fn(&str) -> String,
     pub thread_not_loaded: &'static str,
     pub no_messages_yet: &'static str,
@@ -175,7 +163,6 @@ pub struct Strings {
     pub earlier_failed: fn(&str) -> String,
     pub working: &'static str,
     pub stopping: &'static str,
-    pub stop: &'static str,
     pub attached: fn(&str) -> String,
     pub rewind_tooltip: &'static str,
     pub copy: &'static str,
@@ -226,17 +213,8 @@ pub struct Strings {
     pub rewind_conversation: &'static str,
     pub nothing_to_rewind: &'static str,
 
-    // The composer.
-    pub attach: &'static str,
-    pub attach_tooltip: &'static str,
-    pub remove_named: fn(&str) -> String,
-    pub preparing: &'static str,
-    pub send: &'static str,
-    pub suggestion_keys: &'static str,
-    pub could_not_send: fn(&str) -> String,
-    pub attach_error: fn(&AttachError) -> String,
-    pub choose_a_model: &'static str,
     // The model picker.
+    pub choose_a_model: &'static str,
     pub search_models: &'static str,
     pub favorites: &'static str,
     pub add_to_favorites: &'static str,
@@ -270,13 +248,7 @@ pub struct Strings {
     pub context_cache_expired: &'static str,
     pub context_after_compaction: &'static str,
 
-    // The queue.
-    pub edit_queued_message: &'static str,
-    pub queued_paused: &'static str,
-    pub queued_waiting: &'static str,
-    pub resume: &'static str,
-    pub resume_tooltip: &'static str,
-    pub send_now: &'static str,
+    // A sent message's sender and its steer mark.
     /// Names the sender of a message another agent sent, when its thread
     /// has no title to show.
     pub agent_sender: &'static str,
@@ -291,18 +263,6 @@ pub struct Strings {
     pub steer_unread_tooltip: &'static str,
     /// Over a message the server sent on its own.
     pub sent_by_server: &'static str,
-    /// The send button's tooltip during a run, by what a click does, with
-    /// the alternate shortcut when it has one.
-    pub click_to_steer: fn(Option<&str>) -> String,
-    pub click_to_queue: fn(Option<&str>) -> String,
-    /// The composer's placeholder while approvals wait.
-    pub decline_and_redirect: &'static str,
-    /// The command that sends the other way during a run.
-    pub send_alternate: &'static str,
-    pub send_now_tooltip: &'static str,
-    pub edit: &'static str,
-    pub edit_tooltip: &'static str,
-    pub cancel_queued_tooltip: &'static str,
 
     // What the provider waits on.
     /// The composer's placeholder while a question with options is shown.
@@ -370,19 +330,6 @@ pub struct Strings {
     pub setting_notifications: &'static str,
     pub setting_notifications_help: &'static str,
     pub setting_notifications_keywords: &'static str,
-    pub setting_suggestions: &'static str,
-    pub setting_suggestions_help: &'static str,
-    pub setting_suggestions_unknown: &'static str,
-    pub setting_suggestions_keywords: &'static str,
-    pub setting_skills_in_slash_menu: &'static str,
-    pub setting_skills_in_slash_menu_help: &'static str,
-    pub setting_skills_in_slash_menu_keywords: &'static str,
-    pub setting_follow_up: &'static str,
-    pub setting_follow_up_help: &'static str,
-    pub setting_follow_up_keywords: &'static str,
-    /// The two choices of what a message sent during a run does.
-    pub follow_up_queue: &'static str,
-    pub follow_up_steer: &'static str,
     pub shortcuts_search: &'static str,
     pub shortcuts_reset_all: &'static str,
     pub no_shortcuts_found: fn(&str) -> String,
@@ -407,7 +354,6 @@ pub struct Strings {
     pub reveal_picked_file: &'static str,
     pub shortcut_group_general: &'static str,
     pub shortcut_group_threads: &'static str,
-    pub shortcut_group_composer: &'static str,
     pub shortcut_group_view: &'static str,
 
     // The file and device panels.
@@ -544,10 +490,8 @@ pub static EN: Strings = Strings {
     show_status_bar: "Show Status Bar",
     menu_go: "Go",
     menu_thread: "Thread",
-    send_next_queued: "Send Next Queued Message Now",
     choose_model: "Choose Model",
     choose_permissions: "Choose Permissions",
-    suggest_next_prompt: "Suggest Next Prompt",
 
     add_project: "Add project",
     add_project_prompt: "Add",
@@ -623,13 +567,6 @@ pub static EN: Strings = Strings {
     no_threads_yet: "This server has no threads yet. Press + beside a project to start one.",
     select_a_thread: "Select a thread.",
 
-    composer_placeholder: "Ask anything. @ to mention a file, $ to use a skill, / to run a command.",
-    model_command: "Switch the model for this thread",
-    provider_command: "Run the provider's command",
-    no_matching_commands: "No matching commands.",
-    no_matching_skills: "No skills found. Try / to browse provider commands.",
-    skill_scope: |scope| format!("{scope} skill"),
-    provider_skill: "Run the provider's skill",
     start_thread_in: |project| format!("Send a message to start a thread in {project}."),
     thread_not_loaded: "This thread could not be loaded.",
     no_messages_yet: "No messages yet.",
@@ -638,7 +575,6 @@ pub static EN: Strings = Strings {
     earlier_failed: |reason| format!("Earlier messages did not load. {reason}"),
     working: "Working…",
     stopping: "Stopping…",
-    stop: "Stop",
     attached: |names| format!("Attached {names}"),
     rewind_tooltip: "Go back to before this message",
     copy: "Copy",
@@ -683,14 +619,6 @@ pub static EN: Strings = Strings {
     rewind_conversation: "Rewind Conversation",
     nothing_to_rewind: "There is nothing to rewind to here anymore.",
 
-    attach: "Attach",
-    attach_tooltip: "Attach images or files",
-    remove_named: |name| format!("Remove {name}"),
-    preparing: "Preparing",
-    send: "Send",
-    suggestion_keys: "→ to use, Esc to dismiss",
-    could_not_send: |reason| format!("Could not send: {reason}"),
-    attach_error: AttachError::to_string,
     choose_a_model: "Choose a model",
     search_models: "Search models...",
     favorites: "Favorites",
@@ -723,12 +651,6 @@ pub static EN: Strings = Strings {
     context_cache_expired: "Cache expired",
     context_after_compaction: "Measured after the last compaction.",
 
-    edit_queued_message: "Edit queued message",
-    queued_paused: "Queued. Held since the stop.",
-    queued_waiting: "Queued. Sends when the run ends.",
-    resume: "Resume",
-    resume_tooltip: "Send the queued messages",
-    send_now: "Send now",
     agent_sender: "Agent",
     open_sender_thread: "Open thread",
     show_full_message: "Show full message",
@@ -738,20 +660,6 @@ pub static EN: Strings = Strings {
     steer_promoted_tooltip: "Originally queued, then promoted to steer the active turn",
     steer_unread_tooltip: "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
     sent_by_server: "Sent by the server",
-    click_to_steer: |shortcut| match shortcut {
-        Some(shortcut) => format!("Click to steer, ⌘-click or {shortcut} to queue"),
-        None => "Click to steer, ⌘-click to queue".into(),
-    },
-    click_to_queue: |shortcut| match shortcut {
-        Some(shortcut) => format!("Click to queue, ⌘-click or {shortcut} to steer"),
-        None => "Click to queue, ⌘-click to steer".into(),
-    },
-    decline_and_redirect: "Send a message to decline and redirect the agent",
-    send_alternate: "Send the Other Way",
-    send_now_tooltip: "Send this message into the run under way",
-    edit: "Edit",
-    edit_tooltip: "Change this message before it is sent",
-    cancel_queued_tooltip: "Drop this message before it is sent",
 
     own_answer_placeholder: "Type your own answer, or leave this blank to use the selected option",
     type_your_answer: "Type your answer",
@@ -819,18 +727,6 @@ pub static EN: Strings = Strings {
     setting_notifications: "Notifications",
     setting_notifications_help: "Tell me when a thread finishes or needs me while tern is in the background.",
     setting_notifications_keywords: "alert banner",
-    setting_suggestions: "Suggest next prompt",
-    setting_suggestions_help: "Let the server guess the next prompt after a turn. This is saved on the server.",
-    setting_suggestions_unknown: "Shown once the server sends its settings.",
-    setting_suggestions_keywords: "prompt suggestion",
-    setting_skills_in_slash_menu: "Skills in the / menu",
-    setting_skills_in_slash_menu_help: "Also list skills in the / command menu. Skills always show when you type $.",
-    setting_skills_in_slash_menu_keywords: "skill slash command composer",
-    setting_follow_up: "Follow-up behavior",
-    setting_follow_up_help: "What a message sent while a run goes does: wait for the run to end, or go into it now. ⌘-click the send button, or use the Send the Other Way shortcut, to do the other for one message.",
-    setting_follow_up_keywords: "follow-up queue steer send run composer",
-    follow_up_queue: "Queue",
-    follow_up_steer: "Steer",
     shortcuts_search: "Search commands or keys",
     shortcuts_reset_all: "Reset All",
     no_shortcuts_found: |query| format!("No shortcuts found for “{query}”"),
@@ -848,7 +744,6 @@ pub static EN: Strings = Strings {
     reveal_picked_file: "Reveal Picked File in Finder",
     shortcut_group_general: "General",
     shortcut_group_threads: "Threads",
-    shortcut_group_composer: "Composer",
     shortcut_group_view: "View",
 
     close: "Close",
@@ -1010,10 +905,8 @@ pub static KO: Strings = Strings {
     show_status_bar: "상태 표시줄 표시",
     menu_go: "이동",
     menu_thread: "스레드",
-    send_next_queued: "대기 중인 다음 메시지 지금 보내기",
     choose_model: "모델 선택",
     choose_permissions: "권한 선택",
-    suggest_next_prompt: "다음 프롬프트 제안",
 
     add_project: "프로젝트 추가",
     add_project_prompt: "추가",
@@ -1087,13 +980,6 @@ pub static KO: Strings = Strings {
     no_threads_yet: "이 서버에는 아직 스레드가 없어요. 프로젝트 옆의 +를 눌러 시작하세요.",
     select_a_thread: "스레드를 선택하세요.",
 
-    composer_placeholder: "무엇이든 물어보세요. @로 파일 참조, $로 스킬 사용, /로 명령 실행",
-    model_command: "이 스레드의 모델 바꾸기",
-    provider_command: "에이전트 명령 실행",
-    no_matching_commands: "일치하는 명령이 없어요.",
-    no_matching_skills: "일치하는 스킬이 없어요. /를 입력하면 에이전트 명령을 볼 수 있어요.",
-    skill_scope: |scope| format!("{scope} 스킬"),
-    provider_skill: "에이전트 스킬 실행",
     start_thread_in: |project| format!("메시지를 보내면 {project}에서 새 스레드가 시작돼요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",
     no_messages_yet: "아직 메시지가 없어요.",
@@ -1102,7 +988,6 @@ pub static KO: Strings = Strings {
     earlier_failed: |reason| format!("이전 메시지를 불러오지 못했어요. {reason}"),
     working: "작업 중…",
     stopping: "중지하는 중…",
-    stop: "중지",
     attached: |names| format!("첨부: {names}"),
     rewind_tooltip: "이 메시지 전으로 돌아가기",
     copy: "복사",
@@ -1147,28 +1032,6 @@ pub static KO: Strings = Strings {
     rewind_conversation: "대화 되감기",
     nothing_to_rewind: "여기서는 더 이상 되감을 곳이 없어요.",
 
-    attach: "첨부",
-    attach_tooltip: "이미지나 파일 첨부",
-    remove_named: |name| format!("{name} 삭제"),
-    preparing: "준비 중",
-    send: "보내기",
-    suggestion_keys: "→ 키로 사용, Esc로 닫기",
-    could_not_send: |reason| format!("보내지 못했어요: {reason}"),
-    attach_error: |error| match error {
-        AttachError::TooLarge(name) => {
-            format!("{name}: 이미지는 10 MiB까지 첨부할 수 있어요")
-        }
-        AttachError::FileTooLarge(name) => format!("{name}: 파일은 50 MiB까지 첨부할 수 있어요"),
-        AttachError::Empty(name) => format!("{name}은(는) 빈 파일이에요"),
-        AttachError::Unreadable(name) => format!("{name}을(를) 읽지 못했어요"),
-        AttachError::Unsupported(name) => format!(
-            "{name}: 에이전트가 받지 않는 이미지 형식이에요. GIF, JPEG, PNG, WebP 이미지를 첨부하세요"
-        ),
-        AttachError::TooMany => "메시지 하나에 100개까지 첨부할 수 있어요".to_owned(),
-        AttachError::TooMuch => {
-            "메시지 하나에 이미지는 합쳐서 80 MiB까지 첨부할 수 있어요".to_owned()
-        }
-    },
     choose_a_model: "모델 선택",
     search_models: "모델 검색...",
     favorites: "즐겨찾기",
@@ -1201,12 +1064,6 @@ pub static KO: Strings = Strings {
     context_cache_expired: "캐시 만료됨",
     context_after_compaction: "마지막 압축 이후 기준이에요.",
 
-    edit_queued_message: "대기 중인 메시지 편집",
-    queued_paused: "대기 중. 중지해서 보류했어요.",
-    queued_waiting: "대기 중. 실행이 끝나면 보내요.",
-    resume: "재개",
-    resume_tooltip: "대기 중인 메시지 보내기",
-    send_now: "지금 보내기",
     agent_sender: "에이전트",
     open_sender_thread: "스레드 열기",
     show_full_message: "전체 메시지 보기",
@@ -1216,24 +1073,6 @@ pub static KO: Strings = Strings {
     steer_promoted_tooltip: "대기 중이던 메시지를 진행 중인 실행에 보냈어요",
     steer_unread_tooltip: "에이전트가 아직 읽지 않았어요. 실행 중인 명령이 끝나면 단계 사이에 읽어요.",
     sent_by_server: "서버가 보냄",
-    click_to_steer: |shortcut| match shortcut {
-        Some(shortcut) => {
-            format!("클릭하면 지금 보내요. ⌘-클릭이나 {shortcut}는 실행이 끝난 뒤 보내요")
-        }
-        None => "클릭하면 지금 보내요. ⌘-클릭은 실행이 끝난 뒤 보내요".into(),
-    },
-    click_to_queue: |shortcut| match shortcut {
-        Some(shortcut) => {
-            format!("클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭이나 {shortcut}는 지금 보내요")
-        }
-        None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
-    },
-    decline_and_redirect: "메시지를 보내면 승인을 거절하고 방향을 바꿔요",
-    send_alternate: "반대로 보내기",
-    send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
-    edit: "편집",
-    edit_tooltip: "보내기 전에 이 메시지 수정",
-    cancel_queued_tooltip: "보내기 전에 이 메시지 삭제",
 
     own_answer_placeholder: "직접 답을 입력하거나, 비워 두면 고른 답으로 보내요",
     type_your_answer: "답을 입력하세요",
@@ -1301,18 +1140,6 @@ pub static KO: Strings = Strings {
     setting_notifications: "알림",
     setting_notifications_help: "다른 앱을 쓰는 동안 스레드가 끝나거나 확인이 필요하면 알림을 보내요.",
     setting_notifications_keywords: "배너 notification",
-    setting_suggestions: "다음 프롬프트 제안",
-    setting_suggestions_help: "답변이 끝나면 서버가 다음에 보낼 프롬프트를 추천해요. 이 설정은 서버에 저장돼요.",
-    setting_suggestions_unknown: "서버에서 설정을 받으면 표시돼요.",
-    setting_suggestions_keywords: "추천 prompt",
-    setting_skills_in_slash_menu: "/ 메뉴에 스킬 표시",
-    setting_skills_in_slash_menu_help: "/ 명령 메뉴에 스킬도 함께 보여요. $를 입력하면 스킬이 항상 보여요.",
-    setting_skills_in_slash_menu_keywords: "skill 스킬 슬래시 명령 입력창",
-    setting_follow_up: "실행 중에 보낸 메시지",
-    setting_follow_up_help: "실행 중에 보낸 메시지를 실행이 끝난 뒤 보낼지, 지금 실행에 보낼지 정해요. 보내기 버튼을 ⌘-클릭하거나 '반대로 보내기' 단축키를 누르면 그 메시지만 반대로 보내요.",
-    setting_follow_up_keywords: "follow-up queue steer 대기 지금 보내기 실행 입력창",
-    follow_up_queue: "끝나면 보내기",
-    follow_up_steer: "지금 보내기",
     shortcuts_search: "명령이나 키로 검색",
     shortcuts_reset_all: "모두 되돌리기",
     no_shortcuts_found: |query| format!("“{query}”에 해당하는 단축키가 없어요"),
@@ -1330,7 +1157,6 @@ pub static KO: Strings = Strings {
     reveal_picked_file: "고른 파일을 Finder에서 보기",
     shortcut_group_general: "일반",
     shortcut_group_threads: "스레드",
-    shortcut_group_composer: "입력창",
     shortcut_group_view: "보기",
 
     close: "닫기",

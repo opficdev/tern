@@ -25,6 +25,7 @@ use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::workspace::{self, ServerSettingsShown};
 use search::Searchable;
+use tern_composer_view::text::t as composer_text;
 use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_docker_view::text::t as docker_text;
@@ -324,19 +325,19 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             d.setting_xcode_keywords,
         ],
         Item::Suggestions => [
-            t.setting_suggestions,
-            t.setting_suggestions_help,
-            t.setting_suggestions_keywords,
+            composer_text(cx).setting_suggestions,
+            composer_text(cx).setting_suggestions_help,
+            composer_text(cx).setting_suggestions_keywords,
         ],
         Item::SkillsInSlashMenu => [
-            t.setting_skills_in_slash_menu,
-            t.setting_skills_in_slash_menu_help,
-            t.setting_skills_in_slash_menu_keywords,
+            composer_text(cx).setting_skills_in_slash_menu,
+            composer_text(cx).setting_skills_in_slash_menu_help,
+            composer_text(cx).setting_skills_in_slash_menu_keywords,
         ],
         Item::FollowUp => [
-            t.setting_follow_up,
-            t.setting_follow_up_help,
-            t.setting_follow_up_keywords,
+            composer_text(cx).setting_follow_up,
+            composer_text(cx).setting_follow_up_help,
+            composer_text(cx).setting_follow_up_keywords,
         ],
         Item::GitCli => [
             git_text(cx).setting_git_cli,
@@ -1226,7 +1227,7 @@ impl SettingsPage {
                 let help = if on.is_some() {
                     help
                 } else {
-                    t.setting_suggestions_unknown
+                    composer_text(cx).setting_suggestions_unknown
                 };
                 return row(
                     label,
@@ -1248,8 +1249,8 @@ impl SettingsPage {
                 "follow-up",
                 FollowUp::ALL.map(|choice| {
                     let label = match choice {
-                        FollowUp::Queue => t.follow_up_queue,
-                        FollowUp::Steer => t.follow_up_steer,
+                        FollowUp::Queue => composer_text(cx).follow_up_queue,
+                        FollowUp::Steer => composer_text(cx).follow_up_steer,
                     };
                     (choice, label)
                 }),

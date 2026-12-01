@@ -34,7 +34,7 @@ impl Group {
         match self {
             Group::General => t.shortcut_group_general,
             Group::Threads => t.shortcut_group_threads,
-            Group::Composer => t.shortcut_group_composer,
+            Group::Composer => tern_composer_view::text::text(locale).shortcut_group_composer,
             Group::View => t.shortcut_group_view,
             Group::Terminal => tern_terminal_view::text::text(locale).shortcut_group_terminal,
         }
@@ -286,7 +286,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-enter"),
         None,
         SteerQueued,
-        |t| t.send_next_queued
+        |locale l| tern_composer_view::text::text(l).send_next_queued
     ),
     shortcut!(
         Threads,
@@ -361,7 +361,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-enter"),
         Some(thread_view::COMPOSER_INPUT_CONTEXT),
         SendAlternate,
-        |t| t.send_alternate
+        |locale l| tern_composer_view::text::text(l).send_alternate
     ),
     shortcut!(
         Composer,
@@ -369,7 +369,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         None,
         None,
         ToggleSuggestions,
-        |t| t.suggest_next_prompt
+        |locale l| tern_composer_view::text::text(l).suggest_next_prompt
     ),
     shortcut!(
         View,

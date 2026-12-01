@@ -2,6 +2,7 @@
 
 use super::*;
 use tern_composer::command;
+use tern_composer_view::text::t;
 
 impl ThreadView {
     pub(super) fn resume_queue(&mut self, cx: &mut Context<Self>) {

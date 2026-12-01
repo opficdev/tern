@@ -212,13 +212,13 @@ impl ThreadView {
         let placeholder: SharedString = match question {
             Some(placeholder) => placeholder.into(),
             // Sending declines the approvals, as upstream's composer says.
-            None if approvals => strings.decline_and_redirect.into(),
+            None if approvals => composer_text::text(self.locale).decline_and_redirect.into(),
             None => self
                 .thread
                 .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
                 .filter(|_| self.attachments.is_empty())
                 .map_or_else(
-                    || strings.composer_placeholder.into(),
+                    || composer_text::text(self.locale).composer_placeholder.into(),
                     |suggestion| suggestion.text.clone().into(),
                 ),
         };
@@ -265,7 +265,7 @@ impl ThreadView {
         Button::new("stop")
             .secondary()
             .icon(Icon::new(Lucide::Square).size_3p5())
-            .tooltip(t(cx).stop)
+            .tooltip(composer_text::t(cx).stop)
             .disabled(self.stopping)
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
             .size_8()
@@ -284,6 +284,7 @@ impl ThreadView {
         let somewhere = self.open.is_some() || self.draft.is_some();
         let focused = self.composer.read(cx).focus_handle(cx).is_focused(window);
         let t = t(cx);
+        let composer_t = composer_text::t(cx);
         // The keys that take or put away the suggested prompt, which the
         // placeholder shows, in the controls row's free room.
         let suggestion_keys = self.offered_suggestion(cx).map(|_| {
@@ -293,7 +294,7 @@ impl ThreadView {
                 .px_1()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(t.suggestion_keys)
+                .child(composer_t.suggestion_keys)
         });
         let attachments = self.render_attachment_strip(cx);
         // While a run goes and there is nothing to send, the button stops
@@ -380,15 +381,15 @@ impl ThreadView {
                 let tooltip = if self.thread.can_steer() {
                     let shortcut = keymap::symbols_for("composer.sendAlternate", cx);
                     match prefs::get(cx).follow_up.alternate() {
-                        FollowUp::Queue => (t.click_to_steer)(shortcut.as_deref()),
-                        FollowUp::Steer => (t.click_to_queue)(shortcut.as_deref()),
+                        FollowUp::Queue => (composer_t.click_to_steer)(shortcut.as_deref()),
+                        FollowUp::Steer => (composer_t.click_to_queue)(shortcut.as_deref()),
                     }
                 } else {
-                    t.follow_up_queue.to_owned()
+                    composer_t.follow_up_queue.to_owned()
                 };
                 (icon, tooltip.into())
             } else {
-                (Lucide::ArrowUp, t.send.into())
+                (Lucide::ArrowUp, composer_t.send.into())
             };
             Button::new("send")
                 .primary()
@@ -451,7 +452,7 @@ impl ThreadView {
                         .gap_1()
                         .cursor_default()
                         .child(
-                            look::icon_button("attach", Lucide::Plus, t.attach_tooltip)
+                            look::icon_button("attach", Lucide::Plus, composer_t.attach_tooltip)
                                 .disabled(!somewhere)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.pick_attachments(window, cx)
@@ -519,7 +520,7 @@ impl ThreadView {
                         .text_xs()
                         .text_color(cx.theme().danger)
                         .child(Icon::new(Lucide::CircleAlert).size_3p5().flex_none())
-                        .child((t.could_not_send)(&reason)),
+                        .child((composer_t.could_not_send)(&reason)),
                 )
             })
             .child(card)

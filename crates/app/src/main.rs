@@ -15,6 +15,7 @@ mod window_state;
 mod workspace;
 
 use gpui_kit::*;
+use tern_composer_view::text::t as composer_text;
 use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
@@ -312,7 +313,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(sidebar_text(cx).pin_or_unpin, TogglePin),
             MenuItem::action(sidebar_text(cx).settle_or_unsettle, ToggleSettle),
             MenuItem::action(sidebar_text(cx).regenerate_title, RegenerateTitle),
-            MenuItem::action(t.send_next_queued, SteerQueued),
+            MenuItem::action(composer_text(cx).send_next_queued, SteerQueued),
             MenuItem::separator(),
             MenuItem::action(t.choose_model, ToggleModelPicker),
             MenuItem::action(t.choose_permissions, ToggleModePicker),
@@ -327,7 +328,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(git_text(cx).copy_pull_request_number, CopyPullRequestNumber),
             MenuItem::separator(),
             MenuItem::Action {
-                name: t.suggest_next_prompt.into(),
+                name: composer_text(cx).suggest_next_prompt.into(),
                 action: Box::new(ToggleSuggestions),
                 os_action: None,
                 checked: suggestions == Some(true),
