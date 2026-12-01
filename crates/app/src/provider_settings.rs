@@ -395,6 +395,11 @@ impl ProvidersView {
                 }
             }
             AccountAction::SignOut => self.confirm_sign_out(service, instance, window, cx),
+            // Claude signs in from here, in a terminal on the server, as
+            // adding an account does.
+            AccountAction::RunLogin if service == Service::Claude => {
+                workspace::add_claude_account(cx)
+            }
             AccountAction::RunLogin => {
                 let binary = shown(cx).and_then(|state| saved_path(&state, service));
                 self.run_login(service, binary);
@@ -1179,6 +1184,9 @@ impl ProvidersView {
     ) -> AnyElement {
         let pt = pt(cx);
         let account = settings::account(service, provider, setup.auth.as_ref(), enabled, local);
+        // Claude's sign-in waits while an account is being added, which runs it.
+        let busy =
+            busy || (service == Service::Claude && workspace::claude_add_shown(cx).is_some());
         let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
         let line: AnyElement = match &account.line {
             AccountLine::SignedIn(Some(email)) => {
@@ -1233,6 +1241,12 @@ impl ProvidersView {
             }
             AccountLine::EnterCredentials => help_text(pt.enter_credentials, cx),
             AccountLine::SignIn => help_text(pt.sign_in_here, cx),
+            AccountLine::SignInWithCli
+                if service == Service::Claude
+                    && account.actions.contains(&AccountAction::RunLogin) =>
+            {
+                help_text(pt.sign_in_in_app, cx)
+            }
             AccountLine::SignInWithCli => {
                 let command =
                     settings::login_command(service, saved_binary.as_deref()).unwrap_or_default();
@@ -1256,6 +1270,9 @@ impl ProvidersView {
                         .label(pt.open_browser),
                     AccountAction::SignOut => Button::new(id).ghost().small().label(pt.sign_out),
                     AccountAction::Cancel => Button::new(id).ghost().small().label(t(cx).cancel),
+                    AccountAction::RunLogin if service == Service::Claude => {
+                        Button::new(id).outline().small().label(pt.sign_in)
+                    }
                     AccountAction::RunLogin => Button::new(id)
                         .outline()
                         .small()
