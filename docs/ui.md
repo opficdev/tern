@@ -49,13 +49,13 @@ Dialogs and palettes are placed against the whole window, not the main area besi
 
 The colors below are T3 Code's, from `upstream/apps/web/src/index.css` and its components in `upstream/apps/web/src/components/ui`. Upstream writes them as Tailwind colors in oklch, `color-mix()` and `--alpha()`; tern keeps them as hex, with alpha where upstream mixes with transparent. Each value names the variable it comes from. The accent color keeps tern's own values.
 
-The type, spacing, corners and controls below were taken from the Orca app and are being moved to T3 Code's. Until a part is moved, keep it as it is; once it is, its T3 Code values replace the Orca ones here.
+The type, spacing, corners and controls below are T3 Code's too, from the same `index.css` and `components/ui`.
 
 ### Theme
 
 - tern has one light and one dark theme, `tern Light` and `tern Dark`, in `crates/app/themes/tern.json`. They are gpui-component theme JSON, built into the binary and registered in `ThemeRegistry` by `crates/app/src/theme.rs`. `prefs::apply_appearance` installs them before it switches light or dark.
 - The JSON maps T3 Code's variables onto every gpui-component theme color: background, foreground, popover (T3's `--card` and `--popover`, which are the same), primary, secondary, muted, accent, destructive (`danger`), border, input, ring, the sidebar set, list and table hover and active, scrollbar, tabs, title and status bar, success, warning, info and the charts.
-- Corners are still Orca's: `radius` 8px (`rounded-md`), `radius.lg` 10px (`rounded-lg`).
+- Corners are T3 Code's: `radius` 8px, upstream's `--control-radius` for buttons and fields, and `radius.lg` 8px, upstream's `rounded-lg` (`--radius`) for popovers.
 - The colors gpui-component has no slot for live beside them, under `surfaces`, and `theme.rs` reads them: `message`, T3's `--message-surface`.
 - To change a color, change the JSON. Hovers and pressed states are written out there too: filled colors at 90% and 80% over the page, as T3's `hover:bg-*/90`.
 
@@ -99,28 +99,32 @@ The type, spacing, corners and controls below were taken from the Orca app and a
 
 ### Type
 
-| Use | Orca | tern |
+| Use | T3 Code | tern |
 | --- | --- | --- |
-| Body, messages | 13px chat, 14px UI, `leading-relaxed` | `text_sm` |
+| Body, messages | `text-sm` 14px at `leading-relaxed` (1.625); an answer `text-foreground/90` | `text_sm`; the answer `foreground` at 90% |
 | Small, meta, timestamps | `text-xs` 12px, muted | `text_xs`, `muted_foreground` |
-| Labels, buttons | `text-xs` or `text-sm`, `font-medium` | `text_xs`, `font_medium` |
-| Titles | `text-sm` `font-semibold`; Markdown h1 1.29em, h2 1.14em, h3 1.07em | `text_sm`, `font_semibold` |
-| Code | 13px mono in code blocks, as T3 Code's; inline code 12/13em | `rems(0.8125)` in code blocks, `text_xs` elsewhere, `mono_font_family` |
+| Smaller labels | `text-2xs` 11px | `text_size(px(11.))` |
+| Labels, buttons | `text-sm` (`text-xs` in an `xs` or `compact` button), `font-medium` | `text_sm` or `text_xs`, `font_medium` |
+| Markdown headings | `.chat-markdown` h1 1.25rem, h2 1.125rem, h3 1rem, h4 to h6 0.875rem, `font-semibold` at 1.3, full `foreground` (h6 muted) | `rows::markdown`'s heading style, the same `rems` |
+| Code | 13px mono at `leading-snug` (1.375) in code blocks; inline code on the text color at 10% | `rems(0.8125)` in code blocks, `text_xs` elsewhere, `mono_font_family` |
 
 The text size setting sets the rem, so every size above follows it.
 
 ### Spacing
 
-4px steps (`gap_1` is 4px). Rows use `gap_2 px_2 py_1p5`; cards `px_3p5 py_3`; the user's message `p_3`, as T3 Code's; the composer card `p_1p5`. The conversation column is 46rem, or 72rem wide (#67).
+4px steps (`gap_1` is 4px), as Tailwind's. A work log row is at least 24px with `py-0.5`; the user's message `p_3`; cards `p_3` to `p_4`; the composer card `p_1p5`; a code block's code `12.8px 14.4px` in. The conversation column is 46rem, or 72rem wide (#67).
 
 ### Corners
 
-| Radius | Orca | tern |
+| Radius | T3 Code | tern |
 | --- | --- | --- |
-| 8px | `rounded-md`: buttons, inputs, rows | `theme.radius` |
-| 10px | `rounded-lg`: code blocks, popovers | `theme.radius_lg`, `look::RADIUS_LG` |
-| 14px | `rounded-xl`: the user's bubble, the composer, cards | `look::RADIUS_XL` |
-| full | send button, pills, badges | `rounded_full` |
+| 4px | `rounded-sm`: language badges, `micro` buttons | `px(4.)` |
+| 6px | `rounded-md`: sidebar rows, tabs, option rows | `look::RADIUS_MD` |
+| 8px | `--control-radius`: buttons and fields | `theme.radius` |
+| 8px | `rounded-lg`: code blocks, popovers, cards inside a page | `theme.radius_lg`, `look::RADIUS_LG` |
+| 12px | `rounded-xl`: cards over the page, the question banner's header | `look::RADIUS_XL` |
+| 16px | `rounded-2xl`: the user's message, the composer card | `look::RADIUS_2XL`, `look::RADIUS_COMPOSER` |
+| full | the send button, pills, avatars | `rounded_full` |
 
 ### Surfaces
 
@@ -137,14 +141,17 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 ### Controls
 
-| Control | Orca | tern |
+Upstream's desktop sizes (its `sm:` sizes), from `components/ui/button.tsx` and `input.tsx`:
+
+| Control | T3 Code | tern |
 | --- | --- | --- |
 | Icon button | `icon-xs` 24px, ghost | `look::icon_button` (`Button::small`) |
-| Icon button in a row | 20px to 24px | `look::row_icon_button` (`Button::xsmall`) |
-| Text button | `xs` 24px, `toolbar` 28px | `Button::small` 24px, `Button::medium` 32px |
-| Input | 36px, `rounded-md`, `border-input` | `Input` |
-| Tool row | at least 26px | `min_h(px(26.))` |
-| Title bar | 36px | `TitleBar` |
+| Icon button in a row | `icon-micro` 20px | `look::row_icon_button` (`Button::xsmall`) |
+| Top bar button | `icon-sm` 28px | `BAR_BUTTON` |
+| Text button | `xs` 24px; default 32px | `Button::small` 24px; `Button::medium` 32px |
+| Inline action | `InlineButton`: plain text, muted until hovered, underlined on hover | text in a `div`, or `Button::text()` with `muted_foreground` where it opens a menu |
+| Input | 32px (`h-7.5` and its border), `rounded-lg`, `border-input` | `Input` |
+| Top bar | `--workspace-topbar-height` 52px | `TOP_BAR_HEIGHT` |
 
 ### States
 
@@ -167,8 +174,8 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 - **Rhythm:** each row keeps its own room below, as upstream's timeline rows do: 16px under the user's message (`pb-4`), 8px under an answer (`pb-2`), nothing between steps, and 8px under the last step before anything else.
 - **Tool call:** an MCP tool shows its tool name, then its server in muted `text_xs`. Opened, it lists the input field by field (the name muted) and then the result as text. A result with an MCP app, which tern cannot show, ends with a muted note that says so.
 - **MCP sign-in notice:** a step row whose sentence tern builds around the server's name in `foreground`. Its status is a `warning` key while the server needs a sign-in, a spinner while one is under way, a `success` check once done and a `danger` circle-x with the reason after a failure. Its one action is `look::row_button`: Sign In, or Try Again after a failure. The sign-in itself is a dialog.
-- **Markdown:** as upstream's `.chat-markdown` and `MarkdownCodeBlock`. A code block is tern's own (`thread_view/code_block.rs`), since the text view pins its actions to the top right: on the code surface with `look::code_border`, a 30px header row with the language's badge on the left (its short name, such as "TS", on `info` at 15%) and two 24px icon buttons on the right, the wrap toggle (selected while lines wrap, the default) and copy, then the code `12.8px 14.4px` in, 13px mono at 1.375. Turned off, wrapping leaves each line whole and the code scrolls sideways; the choice is kept per block while tern runs. Code is colored by tree-sitter in the Pierre palette upstream uses (`@pierre/highlights` `pierre-light` and `pierre-dark`), the `highlight.syntax` of each theme in `tern.json`. A table has no frame or column lines, only a `border` between rows, its cells `0 12px 0 0`, and its header row is `font_semibold` with no fill. Inline code sits on the text color at 10%.
-- **Approval:** a row of the work log, last in the conversation, as upstream's `TimelinePendingApprovalRow`. The step it waits on leaves its group while it waits. The row is the step row's 24px icon slot with the kind's icon (terminal, square pen, eye, hammer, wrench), then the command in mono at 13px or the kind's name; under it, 30px in and in `text_xs`, the reason in muted text, then a `warning` shield and "승인 대기 중", a muted dot, Decline in muted text and Approve in `foreground` (underlined on hover), and a ghost "더 보기" button whose menu holds the rest: Cancel and "이 세션 동안 항상 허용". When the provider process is gone, the actions give way to a `warning` line that says so.
+- **Markdown:** as upstream's `.chat-markdown` and `MarkdownCodeBlock`. A code block is tern's own (`thread_view/code_block.rs`), since the text view pins its actions to the top right: on the code surface with `look::code_border`, a 30px header row with the language's badge on the left (its short name, such as "TS", on `info` at 15%) and two 24px icon buttons on the right, the wrap toggle (selected while lines wrap, the default) and copy, then the code `12.8px 14.4px` in, 13px mono at 1.375. Turned off, wrapping leaves each line whole and the code scrolls sideways; the choice is kept per block while tern runs. Code is colored by tree-sitter in the Pierre palette upstream uses (`@pierre/highlights` `pierre-light` and `pierre-dark`), the `highlight.syntax` of each theme in `tern.json`. A table has no frame or column lines, only a `border` between rows, its cells `0 12px 0 0`, and its header row is `font_semibold` with no fill. Inline code sits on the text color at 10%. Headings are 1.25rem, 1.125rem, 1rem, then 0.875rem, semibold at 1.3, in the full `foreground` (h6 muted); list markers take the text's color.
+- **Approval:** a row of the work log, last in the conversation, as upstream's `TimelinePendingApprovalRow`. The step it waits on leaves its group while it waits. The row is the step row's 24px icon slot with the kind's icon (terminal, square pen, eye, hammer, wrench), then the command in mono at 13px or the kind's name; under it, 30px in and in `text_xs`, the reason in muted text, then a `warning` shield and "승인 대기 중", a muted dot, Decline in muted text and Approve in `foreground` (underlined on hover), and "더 보기" in muted text, upstream's muted `InlineButton`, whose menu holds the rest: Cancel and "이 세션 동안 항상 허용". When the provider process is gone, the actions give way to a `warning` line that says so.
 - **Question:** upstream's `ComposerPendingUserInputPanel`, a banner attached above the composer card. It is 22px in from the card's sides, with 16px top corners, a `border` and the card's surface, and reaches 17px under the card, which covers its bottom edge. Its header row, `text_xs` in muted text, holds the question's header, "1/3" when there are more, and a chevron; clicking it folds the banner to that line with the question after a dot. Under it the question in `text_sm` at 85%, then the options: a 16px radio (a checkbox when several can be chosen), the label `text_sm` `font_medium`, the description at 11px in muted text, and the digit 1 to 9 as a key chip on the right. A chosen option is `foreground`, the rest 70% with a `muted` 30% fill on hover. Questions go one at a time. Choosing an option of a one-choice question moves on 200ms later, and after the last question sends the answers. Keys 1 to 9 choose while the banner has focus (a click on it takes focus from the composer). The composer takes a typed answer: its placeholder says so, and its send button becomes "이전" and a pill, "다음 질문" or "답변 보내기", which Enter also presses.
 - **Empty state:** `look::empty_state`, an icon on a `muted` tile, one line, an optional hint.
 
