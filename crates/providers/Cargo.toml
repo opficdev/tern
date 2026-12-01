@@ -1,0 +1,23 @@
+[package]
+name = "tern-providers"
+description = "Providers: adding an account to an agent, and naming each account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "providers"
+part = "logic"
+
+[dependencies]
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+unicode-properties.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

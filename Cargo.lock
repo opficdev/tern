@@ -7197,6 +7197,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-providers"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+ "unicode-properties",
+ "uuid",
+]
+
+[[package]]
 name = "tern-server"
 version = "0.0.0"
 dependencies = [

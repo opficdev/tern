@@ -27,6 +27,7 @@ tern-devices = { path = "crates/devices" }
 tern-docker = { path = "crates/docker" }
 tern-git = { path = "crates/git" }
 tern-protocol = { path = "crates/protocol" }
+tern-providers = { path = "crates/providers" }
 tern-terminal = { path = "crates/terminal" }
 tern-text = { path = "crates/text" }
 tern-ui = { path = "crates/ui" }
