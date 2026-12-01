@@ -8,11 +8,11 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use tern_providers::claude_accounts::Offer;
 use tern_providers::usage_limits;
-use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
 
 use crate::host::{accounts_shown, open_claude_accounts, switch_claude_account};
 use crate::prefs;
+use crate::text::t;
 
 /// The menu a switch opens: the other accounts, the one most likely to have
 /// room first, each with its known use, then the way to the settings.

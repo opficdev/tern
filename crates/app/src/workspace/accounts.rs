@@ -564,7 +564,7 @@ impl Workspace {
                     .and_then(|list| list.get(&id))
                     .map(|account| account.name().to_owned())
                     .unwrap_or(id);
-                let at = &t(cx).accounts;
+                let at = &tern_providers_view::text::t(cx).accounts;
                 this.claude.running_notice = None;
                 let notice = if !resume.is_empty() {
                     Some((at.switched_resuming)(&name))
@@ -850,7 +850,10 @@ impl Workspace {
             Some(Decided::Resume(resume)) => {
                 self.claude.told_all_limited = None;
                 self.claude.restored = None;
-                self.notice = Some((t(cx).accounts.limit_reset)(!resume.is_empty()).into());
+                self.notice = Some(
+                    (tern_providers_view::text::t(cx).accounts.limit_reset)(!resume.is_empty())
+                        .into(),
+                );
                 self.resume_claude_runs(resume);
                 cx.notify();
             }
@@ -858,7 +861,9 @@ impl Workspace {
             Some(Decided::Wait(wake)) if self.claude.told_all_limited != Some(wake) => {
                 self.claude.told_all_limited = Some(wake);
                 let when = wake.map(|at| tern_core::timestamps::ahead_now(at, text::locale(cx)));
-                self.notice = Some((t(cx).accounts.all_limited)(when.as_deref()).into());
+                self.notice = Some(
+                    (tern_providers_view::text::t(cx).accounts.all_limited)(when.as_deref()).into(),
+                );
                 cx.notify();
             }
             Some(Decided::Wait(_)) | None => {}

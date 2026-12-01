@@ -267,7 +267,7 @@ impl Workspace {
             selection.as_ref(),
             matches!(target, Target::Draft(_)),
         )?;
-        let t = t(cx);
+        let t = tern_providers_view::text::t(cx);
         let theme = cx.theme();
         let (icon, color) = match notice.kind {
             NoticeKind::Limited => (Lucide::TriangleAlert, theme.warning),

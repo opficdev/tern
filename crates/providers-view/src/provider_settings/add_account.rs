@@ -22,7 +22,7 @@ use tern_providers::provider_settings::{self as settings, Service};
 
 use super::{help_text, pt, server_text, shown};
 use crate::host::{self, ProvidersShown};
-use tern_ui::l10n::t;
+use crate::text::t;
 use tern_ui::look::{self, Lucide};
 
 enum Stage {

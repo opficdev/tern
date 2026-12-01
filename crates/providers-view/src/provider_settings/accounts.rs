@@ -21,7 +21,7 @@ use tern_providers::usage_limits;
 
 use crate::host::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
 use crate::prefs::{self, Prefs};
-use tern_ui::l10n::{AccountStrings, t};
+use crate::text::{AccountStrings, t};
 use tern_ui::look::{self, Lucide};
 
 fn at(cx: &App) -> &'static AccountStrings {

@@ -38,9 +38,9 @@ use tern_providers::provider_settings::{
 
 use crate::host::{self, ProvidersShown, ProvidersState, SetupState};
 use crate::prefs::Prefs;
+use crate::text::{ProviderStrings, t};
 use crate::usage::provider_icon;
 use tern_backend::SetupCall;
-use tern_ui::l10n::{ProviderStrings, t};
 use tern_ui::look::{self, Lucide};
 
 fn pt(cx: &App) -> &'static ProviderStrings {
@@ -106,7 +106,7 @@ impl ProvidersView {
     /// `accounts_at` marks where the Claude accounts are, for the page to
     /// scroll to them.
     pub fn new(accounts_at: ScrollAnchor, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let automatic = t(cx).docker_cli_automatic;
+        let automatic = t(cx).automatic;
         let paths =
             Service::ALL.map(|_| cx.new(|cx| InputState::new(window, cx).placeholder(automatic)));
         let mut subscriptions = Vec::new();
@@ -143,7 +143,7 @@ impl ProvidersView {
         );
         // Placeholders in the language the user picks.
         subscriptions.push(cx.observe_global_in::<Prefs>(window, |this, window, cx| {
-            let automatic = t(cx).docker_cli_automatic;
+            let automatic = t(cx).automatic;
             for path in &this.paths {
                 path.update(cx, |input, cx| input.set_placeholder(automatic, window, cx));
             }

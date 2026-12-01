@@ -554,7 +554,9 @@ fn card(workspace: &WeakEntity<Workspace>, instance: &str, cx: &mut App) -> AnyE
     let accounts = (item.driver == Some(accounts::CLAUDE)).then(|| {
         match tern_providers_view::switch::switch_control("usage-card", false, cx) {
             Some(control) => h_flex().child(control).into_any_element(),
-            None => note(t.accounts.remote.into()).into_any_element(),
+            None => {
+                note(tern_providers_view::text::t(cx).accounts.remote.into()).into_any_element()
+            }
         }
     });
     let workspace = workspace.clone();
