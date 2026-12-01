@@ -477,14 +477,24 @@ impl ThreadView {
     }
 }
 
-/// `text` for the composer, with its file mentions as chips.
+/// `text` for the composer, with its file mentions and attachments as
+/// chips.
 pub(super) fn with_mention_chips(text: String) -> InputContent {
-    let mentions = composer_menu::file_mentions(&text);
+    let mentions = composer_menu::file_mentions(&text)
+        .into_iter()
+        .map(|mention| {
+            let label = composer_menu::file_name(&mention.path).to_owned();
+            (mention.range, mention.path, label)
+        });
+    let attachments = tern_client::composer_attachments::chip_links(&text)
+        .into_iter()
+        .map(|chip| (chip.range, chip.context_id, chip.label));
+    let mut tokens: Vec<_> = mentions.chain(attachments).collect();
+    tokens.sort_by_key(|(range, _, _)| range.start);
     let mut content = InputContent::new(text.clone());
-    for mention in mentions {
-        let token = InlineToken::new(mention.path.clone(), text[mention.range.clone()].to_owned())
-            .with_label(composer_menu::file_name(&mention.path).to_owned());
-        match content.clone().with_token(mention.range, token) {
+    for (range, id, label) in tokens {
+        let token = InlineToken::new(id, text[range.clone()].to_owned()).with_label(label);
+        match content.clone().with_token(range, token) {
             Ok(next) => content = next,
             Err(_) => continue,
         }

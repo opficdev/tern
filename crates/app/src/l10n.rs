@@ -392,12 +392,12 @@ pub struct Strings {
     // The composer.
     pub attach: &'static str,
     pub attach_tooltip: &'static str,
-    pub remove_attachment: &'static str,
+    pub remove_named: fn(&str) -> String,
+    pub preparing: &'static str,
     pub send: &'static str,
     pub suggested: fn(&str) -> String,
     pub suggestion_keys: &'static str,
     pub could_not_send: fn(&str) -> String,
-    pub could_not_read: fn(&str, &str) -> String,
     pub attach_error: fn(&AttachError) -> String,
     pub model: &'static str,
     pub choose_a_model: &'static str,
@@ -1267,12 +1267,12 @@ pub static EN: Strings = Strings {
 
     attach: "Attach",
     attach_tooltip: "Attach images or files",
-    remove_attachment: "Remove",
+    remove_named: |name| format!("Remove {name}"),
+    preparing: "Preparing",
     send: "Send",
     suggested: |text| format!("Suggested: {text}"),
     suggestion_keys: "→ to use, Esc to dismiss",
     could_not_send: |reason| format!("Could not send: {reason}"),
-    could_not_read: |name, error| format!("{name}: {error}"),
     attach_error: AttachError::to_string,
     model: "Model",
     choose_a_model: "Choose a model",
@@ -2263,12 +2263,12 @@ pub static KO: Strings = Strings {
 
     attach: "첨부",
     attach_tooltip: "이미지나 파일 첨부",
-    remove_attachment: "삭제",
+    remove_named: |name| format!("{name} 삭제"),
+    preparing: "준비 중",
     send: "보내기",
     suggested: |text| format!("제안: {text}"),
     suggestion_keys: "→ 키로 사용, Esc로 닫기",
     could_not_send: |reason| format!("보내지 못했어요: {reason}"),
-    could_not_read: |name, error| format!("{name}: {error}"),
     attach_error: |error| match error {
         AttachError::TooLarge(name) => {
             format!("{name}: 이미지는 10 MiB까지 첨부할 수 있어요")

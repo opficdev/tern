@@ -6,16 +6,18 @@
 
 use std::time::Duration;
 
+use tern_client::composer_attachments::{self, Outgoing};
 use tern_client::device::ScreenConfig;
 use tern_client::project_search;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
 use tern_protocol::attachments::{
-    Attachment, CREATE_UPLOAD_URL, CreateUploadUrlInput, FileUpload, ImageUpload,
-    PERSIST_CHAT_ATTACHMENTS, PersistChatAttachments, PersistedAttachments, UploadUrl,
-    file_attachment,
+    AssetUrl, Attachment, CREATE_ASSET_URL, CREATE_UPLOAD_URL, CreateAssetUrlInput,
+    CreateUploadUrlInput, FileUpload, ImageUpload, PERSIST_CHAT_ATTACHMENTS,
+    PersistChatAttachments, PersistedAttachments, UploadUrl, file_attachment,
 };
 use tern_protocol::command::{
-    Command, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult, LaunchThread,
+    Command, ContextRecord, DISPATCH_COMMAND, DispatchResult, LAUNCH_THREAD, LaunchResult,
+    LaunchThread, MessageContext,
 };
 use tern_protocol::device::{DeviceServiceState, SUBSCRIBE_DEVICE_STATE};
 use tern_protocol::diff::{GET_TURN_DIFF, GetTurnDiffInput, TurnDiff};
@@ -82,6 +84,9 @@ const HISTORY_TIMEOUT: Duration = Duration::from_secs(6);
 /// The most a page of older history may hold. The server stops a page at
 /// 1 MiB of rows, which decode larger without the compact encodings.
 const HISTORY_LIMIT: u64 = 32 * 1024 * 1024;
+/// The most bytes of a stored attachment fetched to show it: a little over
+/// the largest image a message takes.
+const ATTACHMENT_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionStatus {
@@ -197,6 +202,9 @@ pub enum Event {
         cursor: String,
         result: Result<ThreadHistoryPage, String>,
     },
+    /// The bytes of a stored attachment, such as an image a message carries,
+    /// by its id, or why they did not load.
+    AttachmentBytes(String, Result<Vec<u8>, String>),
     /// A pull request's checks, `None` when the host reports none, or why
     /// they did not load.
     PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
@@ -223,8 +231,9 @@ pub enum Event {
 enum Request {
     /// Follow this thread instead of the one followed so far, if any.
     Open(Option<ThreadId>),
-    Dispatch(Command, Vec<Attachment>),
-    Launch(Box<LaunchThread>, Vec<Attachment>),
+    Dispatch(Command, Vec<Outgoing>),
+    Launch(Box<LaunchThread>, Vec<Outgoing>),
+    LoadAttachment(String),
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
@@ -341,9 +350,16 @@ impl Backend {
         self.dispatch_with(command, Vec::new());
     }
 
-    /// Sends `command`, a message, with `images` stored first and attached.
-    pub fn dispatch_with(&self, command: Command, images: Vec<Attachment>) {
-        let _ = self.requests.send(Request::Dispatch(command, images));
+    /// Sends `command`, a message, with `attachments` stored first and
+    /// attached, and the records of their chips.
+    pub fn dispatch_with(&self, command: Command, attachments: Vec<Outgoing>) {
+        let _ = self.requests.send(Request::Dispatch(command, attachments));
+    }
+
+    /// Fetches a stored attachment's bytes, to show an image a message
+    /// carries. They arrive as [`Event::AttachmentBytes`].
+    pub fn load_attachment(&self, id: String) {
+        let _ = self.requests.send(Request::LoadAttachment(id));
     }
 
     /// Streams a running command's output, as [`Event::CommandOutput`], until
@@ -588,7 +604,7 @@ impl Backend {
 
     /// Starts a thread. Success arrives as [`Event::Launched`], and a failure
     /// as [`Event::CommandFailed`].
-    pub fn launch(&self, launch: LaunchThread, images: Vec<Attachment>) {
+    pub fn launch(&self, launch: LaunchThread, images: Vec<Outgoing>) {
         let _ = self
             .requests
             .send(Request::Launch(Box::new(launch), images));
@@ -800,6 +816,15 @@ async fn session(
                                 break;
                             }
                         }
+                    });
+                }
+                Request::LoadAttachment(id) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    let endpoint = endpoint.clone();
+                    tokio::spawn(async move {
+                        let result = attachment_bytes(&connection, &endpoint, &id).await;
+                        let _ = events.send(Event::AttachmentBytes(id, result));
                     });
                 }
                 Request::LoadOlder(thread, cursor) => {
@@ -1190,7 +1215,11 @@ async fn session(
                         )
                         .await;
                         match stored {
-                            Ok(stored) => launch.initial_message.attachments = stored,
+                            Ok((stored, records)) => {
+                                let message = &mut launch.initial_message;
+                                message.attachments = stored;
+                                add_records(&mut message.context, records);
+                            }
                             Err(error) => {
                                 let _ = events.send(Event::CommandFailed(error.to_string()));
                                 return;
@@ -1216,6 +1245,7 @@ async fn session(
                             thread_id,
                             message_id,
                             attachments,
+                            context,
                             ..
                         } = &mut command
                         {
@@ -1227,9 +1257,11 @@ async fn session(
                                 images,
                             )
                             .await;
-                            match stored
-                            {
-                                Ok(stored) => *attachments = stored,
+                            match stored {
+                                Ok((stored, records)) => {
+                                    *attachments = stored;
+                                    add_records(context, records);
+                                }
                                 Err(error) => {
                                     let _ = events.send(Event::CommandFailed(error.to_string()));
                                     return;
@@ -1249,17 +1281,35 @@ async fn session(
     }
 }
 
+/// Adds the records of a message's attachment chips to its context.
+fn add_records(context: &mut Option<MessageContext>, records: Vec<ContextRecord>) {
+    if records.is_empty() {
+        return;
+    }
+    context
+        .get_or_insert(MessageContext {
+            version: 1,
+            records: Vec::new(),
+        })
+        .records
+        .extend(records);
+}
+
 /// Stores what goes with a message and returns what to attach to it, in the
-/// order it was attached: images inline with `assets.persistChatAttachments`,
-/// other files each uploaded to a URL the server hands out. Nothing to store is
-/// nothing to attach.
+/// order it was attached, with the records of its chips: images inline with
+/// `assets.persistChatAttachments`, other files each uploaded to a URL the
+/// server hands out. Nothing to store is nothing to attach.
 async fn persist(
     connection: &Connection,
     endpoint: &Endpoint,
     thread_id: ThreadId,
     message_id: MessageId,
-    attachments: Vec<Attachment>,
-) -> Result<Vec<serde_json::Value>, String> {
+    outgoing: Vec<Outgoing>,
+) -> Result<(Vec<serde_json::Value>, Vec<ContextRecord>), String> {
+    let (attachments, chips): (Vec<Attachment>, Vec<_>) = outgoing
+        .into_iter()
+        .map(|outgoing| (outgoing.attachment, outgoing.chip))
+        .unzip();
     let images: Vec<ImageUpload> = attachments
         .iter()
         .filter_map(|attachment| match attachment {
@@ -1289,7 +1339,46 @@ async fn persist(
             Attachment::File(file) => stored.push(upload(connection, endpoint, file).await?),
         }
     }
-    Ok(stored)
+    let records = composer_attachments::context_records(chips, &stored);
+    Ok((stored, records))
+}
+
+/// Fetches the bytes of the stored attachment `id` from the URL the server
+/// hands out for it.
+async fn attachment_bytes(
+    connection: &Connection,
+    endpoint: &Endpoint,
+    id: &str,
+) -> Result<Vec<u8>, String> {
+    let url: AssetUrl = connection
+        .call(CREATE_ASSET_URL, CreateAssetUrlInput::attachment(id))
+        .await
+        .map_err(|error| error.to_string())?;
+    let target = format!("{}{}", http_origin(&endpoint.origin), url.relative_url);
+    let token = endpoint.bearer_token.clone();
+    // ureq blocks, so the request runs off the runtime's threads.
+    tokio::task::spawn_blocking(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get(&target)
+            .header("authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("the server answered {}", response.status()));
+        }
+        response
+            .body_mut()
+            .with_config()
+            .limit(ATTACHMENT_LIMIT)
+            .read_to_vec()
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Uploads a file and returns the attachment that names it.

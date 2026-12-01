@@ -14,8 +14,8 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::attachments;
 use tern_client::changes::{self, TurnChanges};
+use tern_client::composer_attachments::{Outgoing, Staged};
 use tern_client::drafts::{self, Drafts};
 use tern_client::mcp::{NoticeState, Notices};
 use tern_client::questions::{self, Draft};
@@ -25,7 +25,6 @@ use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_client::timestamps;
 use tern_client::work_log::{self, Action};
 use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
-use tern_protocol::attachments::Attachment;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 use tern_protocol::mcp::McpSignInStartInput;
@@ -44,6 +43,7 @@ pub use rows::debug_mcp::{
     PROVIDER_THREAD as DEBUG_MCP_PROVIDER_THREAD, skills as debug_mcp_skills,
 };
 
+mod attach;
 mod composer;
 mod composer_menu;
 mod menus;
@@ -63,8 +63,10 @@ enum Row {
         author: Author,
         text: SharedString,
         streaming: bool,
-        /// The names of what came with it, such as images.
+        /// The names of the files that came with it.
         attachments: Option<SharedString>,
+        /// The images that came with it.
+        images: Rc<[attach::SentImageRef]>,
         /// Where a fork from it starts, for a finished answer.
         fork: Option<(ThreadId, RunId)>,
         /// For an answer that did not complete, its status.
@@ -280,10 +282,14 @@ pub struct ThreadView {
     composer: Entity<TextareaState>,
     /// Why the last command failed, until the next one goes out.
     command_error: Option<SharedString>,
-    /// Images to send with the next message.
-    attachments: Vec<Attachment>,
+    /// Why the last attachment was turned away, until the next comes in.
+    attach_error: Option<SharedString>,
+    /// Images and files to send with the next message.
+    attachments: attach::Attachments,
     /// The drafts of the threads, and new threads, not on screen.
-    drafts: Drafts<Place, Attachment>,
+    drafts: Drafts<Place, Staged<attach::Preview>>,
+    /// The images sent messages carry, as fetched.
+    sent_images: attach::SentImages,
     /// Where the composer's draft belongs.
     place: Option<Place>,
     /// The provider's guess at the next prompt for the open thread.
@@ -382,10 +388,12 @@ enum Place {
 pub enum ThreadViewEvent {
     /// A command for the backend to send.
     Dispatch(Command),
-    /// A message to send with images, stored first.
-    Send(Command, Vec<Attachment>),
+    /// A message to send with attachments, stored first.
+    Send(Command, Vec<Outgoing>),
     /// The first message of a new thread.
-    StartThread(String, Vec<Attachment>),
+    StartThread(String, Vec<Outgoing>),
+    /// A stored attachment whose bytes to fetch, to show a sent image.
+    LoadAttachment(String),
     /// A turn item to fetch whole, for what the stream left out.
     FetchItem(ThreadId, TurnItemId),
     /// A running command whose output to stream.
@@ -438,8 +446,13 @@ impl ThreadView {
                 window,
                 |this, _, event, window, cx| match event {
                     InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
-                    // The send button follows whether there is anything to send.
-                    InputEvent::Change => cx.notify(),
+                    // An attachment follows its chip, and the send button
+                    // whether there is anything to send.
+                    InputEvent::Change => {
+                        let text = this.composer.read(cx).value();
+                        this.attachments.reconcile(&text);
+                        cx.notify();
+                    }
                     _ => {}
                 },
             );
@@ -488,7 +501,9 @@ impl ThreadView {
             scroller,
             composer,
             command_error: None,
-            attachments: Vec::new(),
+            attach_error: None,
+            attachments: attach::Attachments::default(),
+            sent_images: attach::SentImages::default(),
             responding: HashSet::new(),
             stopping: false,
             question_drafts: HashMap::new(),
@@ -677,8 +692,15 @@ impl Render for ThreadView {
         self.tick_while_working(cx);
         let width = column_width(cx);
         v_flex()
+            .id("thread-view")
+            .group(attach::drop_group())
             .size_full()
             .min_h_0()
+            // Files dropped anywhere on the conversation are attached, as
+            // upstream takes them.
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.drop_files(paths, window, cx)
+            }))
             .child(div().flex_1().min_h_0().child(body))
             .when_some(self.closed.clone(), |this, reason| {
                 this.child(in_column(

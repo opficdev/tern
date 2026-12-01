@@ -110,6 +110,7 @@ impl ThreadView {
                 scroller.remeasure_items(changed, cx);
             }
         });
+        self.load_sent_images(cx);
     }
 
     /// Sets the thread's folder, which step labels show paths relative to
@@ -285,6 +286,7 @@ impl ThreadView {
         let rows = self.rows.clone();
         let expanded = self.expanded.clone();
         let view = cx.weak_entity();
+        let images = self.sent_images.clone();
         let width = column_width(cx);
         let measures = self.measures.clone();
         // The list asks only for rows it was told about, and `set_rows` tells it
@@ -295,8 +297,11 @@ impl ThreadView {
             "conversation",
             self.scroller.clone(),
             move |index, _, cx| {
-                let row = in_column(render_row(index, &rows[index], &expanded, &view, cx), width)
-                    .pb(row_gap(&rows[index]));
+                let row = in_column(
+                    render_row(index, &rows[index], &expanded, &view, &images, cx),
+                    width,
+                )
+                .pb(row_gap(&rows[index]));
                 rail::measured(row, index, &measures).into_any_element()
             },
         )
@@ -480,11 +485,25 @@ pub(super) fn row(
                 author: message.author,
                 text: share(old_text, &relocate::display_text(message.text)),
                 streaming: message.streaming,
-                attachments: (!message.attachments.is_empty()).then(|| {
-                    let names: Vec<&str> =
-                        message.attachments.iter().map(|sent| sent.name).collect();
-                    (l10n::strings(locale).attached)(&names.join(", ")).into()
-                }),
+                attachments: {
+                    let files: Vec<&str> = message
+                        .attachments
+                        .iter()
+                        .filter(|sent| !sent.image)
+                        .map(|sent| sent.name)
+                        .collect();
+                    (!files.is_empty())
+                        .then(|| (l10n::strings(locale).attached)(&files.join(", ")).into())
+                },
+                images: message
+                    .attachments
+                    .iter()
+                    .filter(|sent| sent.image)
+                    .map(|sent| attach::SentImageRef {
+                        id: sent.id.to_owned().into(),
+                        name: sent.name.to_owned().into(),
+                    })
+                    .collect(),
                 fork: message
                     .fork
                     .map(|(thread, run)| (thread.clone(), run.clone())),
@@ -643,6 +662,7 @@ pub(super) fn render_row(
     row: &Row,
     expanded: &HashSet<SharedString>,
     view: &WeakEntity<ThreadView>,
+    images: &attach::SentImages,
     cx: &App,
 ) -> AnyElement {
     match row {
@@ -652,6 +672,7 @@ pub(super) fn render_row(
             text,
             streaming,
             attachments,
+            images: sent,
             fork,
             unfinished,
             rewind,
@@ -760,6 +781,14 @@ pub(super) fn render_row(
                                 window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
                             })
                     });
+                    // Images sit above the bubble as their own shape, and
+                    // images alone need no bubble, as upstream shows them.
+                    let has_bubble = folded.is_some()
+                        || (show_text && !text.is_empty())
+                        || attachments.is_some()
+                        || sent.is_empty();
+                    let shown_images = (!sent.is_empty())
+                        .then(|| attach::sent_images(id, sent, images, has_bubble, cx));
                     let bubble = v_flex()
                         .when(folded.is_some(), |this| this.w(relative(0.8)))
                         .max_w(relative(0.8))
@@ -790,7 +819,8 @@ pub(super) fn render_row(
                         .w_full()
                         .items_end()
                         .gap_1()
-                        .child(bubble)
+                        .children(shown_images)
+                        .when(has_bubble, |this| this.child(bubble))
                         .child(
                             h_flex()
                                 .text_xs()

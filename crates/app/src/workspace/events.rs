@@ -291,6 +291,11 @@ impl Workspace {
                     .update(cx, |view, cx| view.older_page(&thread, &cursor, result, cx));
                 return;
             }
+            Event::AttachmentBytes(id, result) => {
+                self.thread_view
+                    .update(cx, |view, cx| view.attachment_bytes(id, result, cx));
+                return;
+            }
             Event::TurnItem(thread, item) => {
                 self.thread_view
                     .update(cx, |view, cx| view.fetched(&thread, *item, cx));

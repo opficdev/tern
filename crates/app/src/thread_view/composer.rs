@@ -8,33 +8,39 @@ use gpui_kit::component::hover_card::HoverCard;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_client::context::{self, ContextUsage, Part};
 
-use super::composer_menu;
 use super::*;
 
 impl ThreadView {
     /// Sends what the composer holds and empties it. The message shows once
-    /// the server echoes it back, which is a moment later.
+    /// the server echoes it back, which is a moment later. Nothing goes
+    /// while an attachment is still on its way in.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.composer.read(cx).value();
-        let has_images = !self.attachments.is_empty();
+        if self.attachments.preparing() {
+            return;
+        }
+        let typed = self.composer.read(cx).value().to_string();
+        if typed.trim().is_empty() && !self.attachments.any_ready() {
+            return;
+        }
         let event = match &self.open {
-            Some(thread) => match command::send_message(thread.clone(), &text, has_images) {
-                Some(command) => {
-                    ThreadViewEvent::Send(command, std::mem::take(&mut self.attachments))
+            Some(thread) => {
+                let thread = thread.clone();
+                let (text, outgoing) = self.attachments.outgoing(&typed);
+                match command::send_message(thread, &text, !outgoing.is_empty()) {
+                    Some(command) => ThreadViewEvent::Send(command, outgoing),
+                    None => return,
                 }
-                None => return,
-            },
-            None if self.draft.is_some() && (!text.trim().is_empty() || has_images) => {
-                ThreadViewEvent::StartThread(
-                    text.to_string(),
-                    std::mem::take(&mut self.attachments),
-                )
+            }
+            None if self.draft.is_some() => {
+                let (text, outgoing) = self.attachments.outgoing(&typed);
+                ThreadViewEvent::StartThread(text, outgoing)
             }
             None => return,
         };
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
         self.command_error = None;
+        self.attach_error = None;
         cx.emit(event);
         cx.notify();
     }
@@ -50,59 +56,6 @@ impl ThreadView {
         self.command_error = None;
         cx.emit(ThreadViewEvent::Dispatch(command::stop_thread(thread)));
         cx.notify();
-    }
-
-    /// Asks for images and attaches those a provider takes.
-    pub(super) fn pick_attachments(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(t(cx).attach.into()),
-        });
-        let t = t(cx);
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            // Reading and encoding is slow for large images, so it runs off the UI thread.
-            let read = cx
-                .background_executor()
-                .spawn(async move {
-                    paths
-                        .into_iter()
-                        .map(|path| {
-                            let name = path
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            std::fs::read(&path)
-                                .map_err(|error| (t.could_not_read)(&name, &error.to_string()))
-                                .and_then(|bytes| {
-                                    attachments::attach(&name, bytes)
-                                        .map_err(|error| (t.attach_error)(&error))
-                                })
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.command_error = None;
-                for image in read {
-                    let checked = image.and_then(|image| {
-                        attachments::check_more(&this.attachments, &image)
-                            .map(|()| image)
-                            .map_err(|error| (t.attach_error)(&error))
-                    });
-                    match checked {
-                        Ok(image) => this.attachments.push(image),
-                        Err(error) => this.command_error = Some(error.into()),
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Keeps the composer's draft for where it was, and brings back the one
@@ -123,13 +76,14 @@ impl ThreadView {
             .unwrap_or_else(|| self.composer.read(cx).value().to_string());
         let current = drafts::Draft {
             text,
-            attachments: std::mem::take(&mut self.attachments),
+            attachments: self.attachments.take(),
         };
         let kept = self
             .drafts
             .switch(self.place.take(), current, place.as_ref());
         self.place = place;
-        self.attachments = kept.attachments;
+        self.attachments = attach::Attachments::from_items(kept.attachments);
+        self.attach_error = None;
         self.restore = Some(kept.text);
         cx.notify();
     }
@@ -216,39 +170,7 @@ impl ThreadView {
                 )
                 .child(div().flex_none().child(t.suggestion_keys))
         });
-        let theme = cx.theme();
-        let attachments = (!self.attachments.is_empty()).then(|| {
-            h_flex().flex_wrap().gap_1p5().px_1().pt_1().children(
-                self.attachments.iter().enumerate().map(|(index, image)| {
-                    h_flex()
-                        .h_6()
-                        .gap_1()
-                        .pl_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.muted)
-                        .text_xs()
-                        .child(Icon::new(Lucide::Image).size_3p5())
-                        .child(SharedString::from(image.name().to_owned()))
-                        .child(
-                            look::row_icon_button(
-                                ("remove-attachment", index),
-                                Lucide::X,
-                                t.remove_attachment,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if index < this.attachments.len() {
-                                        this.attachments.remove(index);
-                                    }
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                }),
-            )
-        });
+        let attachments = self.render_attachment_strip(cx);
         // While a run goes and there is nothing to send, the button stops
         // it. Anything typed meanwhile is sent, and queues behind the run.
         let stop = self.thread.is_working() && empty;
@@ -262,7 +184,7 @@ impl ThreadView {
                 .size_8()
                 .rounded(ButtonRounded::Size(px(16.)))
                 .into_any_element()
-        } else if empty || !somewhere {
+        } else if empty || !somewhere || self.attachments.preparing() {
             // Nothing to send: a quiet gray disc, as chat apps show it.
             let theme = cx.theme();
             div()
@@ -293,53 +215,58 @@ impl ThreadView {
             .unwrap_or_default();
         let theme = cx.theme();
         let composer = self.composer.clone();
-        let card = v_flex()
-            .id("composer")
-            .w_full()
-            .p_1p5()
-            .gap_1()
-            .rounded(px(look::RADIUS_COMPOSER))
-            .border_1()
-            .border_color(if focused { theme.ring } else { theme.input })
-            .bg(if theme.is_dark() {
-                theme.popover
-            } else {
-                theme.background
-            })
-            .when(!theme.is_dark(), |this| this.shadow_sm())
-            .cursor_text()
-            // A click on the card's empty room puts the caret in the text.
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.composer.focus_handle(cx).focus(window, cx);
-            }))
-            .children(attachments)
-            .child(
-                // The text starts where the + icon below starts.
-                div().ml(px(-4.5)).pt_1().child(
-                    Textarea::new(&self.composer)
-                        .appearance(false)
-                        .token(composer_menu::mention_chip)
-                        .context_menu(move |menu, _, cx| {
-                            let selected = !composer.read(cx).selected_range().is_empty();
-                            menus::composer_menu(menu, selected, cx)
-                        }),
-                ),
-            )
-            .child(
-                h_flex()
-                    .gap_1()
-                    .cursor_default()
-                    .child(
-                        look::icon_button("attach", Lucide::Plus, t.attach_tooltip)
-                            .disabled(!somewhere)
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
-                    )
-                    .children(parts.mode)
-                    .child(div().flex_1())
-                    .children(parts.model)
-                    .children(self.render_context_meter(cx))
-                    .child(send),
-            );
+        let card =
+            v_flex()
+                .id("composer")
+                .w_full()
+                .p_1p5()
+                .gap_1()
+                .rounded(px(look::RADIUS_COMPOSER))
+                .border_1()
+                .border_color(if focused { theme.ring } else { theme.input })
+                .bg(if theme.is_dark() {
+                    theme.popover
+                } else {
+                    theme.background
+                })
+                .when(!theme.is_dark(), |this| this.shadow_sm())
+                .cursor_text()
+                // A click on the card's empty room puts the caret in the text.
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.composer.focus_handle(cx).focus(window, cx);
+                }))
+                .children(attachments)
+                .child(
+                    // The text starts where the + icon below starts.
+                    div().ml(px(-4.5)).pt_1().child(
+                        Textarea::new(&self.composer)
+                            .appearance(false)
+                            .token(self.token_renderer())
+                            .on_paste(self.paste_handler(cx))
+                            .context_menu(move |menu, _, cx| {
+                                let selected = !composer.read(cx).selected_range().is_empty();
+                                menus::composer_menu(menu, selected, cx)
+                            }),
+                    ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .cursor_default()
+                        .child(
+                            look::icon_button("attach", Lucide::Plus, t.attach_tooltip)
+                                .disabled(!somewhere)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_attachments(window, cx)
+                                })),
+                        )
+                        .children(parts.mode)
+                        .child(div().flex_1())
+                        .children(parts.model)
+                        .children(self.render_context_meter(cx))
+                        .child(send),
+                );
+        let card = attach::drop_highlight(card, cx);
         let menu = self.render_mention_menu(window, cx);
         let card = div().relative().child(card).children(menu);
         // The composer with what shows above it, such as approvals and
@@ -380,6 +307,17 @@ impl ThreadView {
             )
             .children(suggestion)
             .children(parts.notice)
+            .when_some(self.attach_error.clone(), |this, reason| {
+                this.child(
+                    h_flex()
+                        .gap_1p5()
+                        .px_1()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(Icon::new(Lucide::CircleAlert).size_3p5().flex_none())
+                        .child(reason),
+                )
+            })
             .when_some(self.command_error.clone(), |this, reason| {
                 this.child(
                     h_flex()
