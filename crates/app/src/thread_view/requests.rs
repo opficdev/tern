@@ -460,8 +460,7 @@ impl ThreadView {
                     .gap(px(10.))
                     .py_1p5()
                     .pl_1p5()
-                    // `rounded-md`, the radius less 2px.
-                    .rounded(px(look::RADIUS_LG - 2.))
+                    .rounded(px(look::RADIUS_MD))
                     .text_color(if selected {
                         theme.foreground
                     } else {
@@ -696,9 +695,13 @@ pub(super) fn approval_row(
         .when(!more.is_empty(), |this| {
             let (view, request) = (view.clone(), request.clone());
             this.child(
+                // Upstream's muted `InlineButton`: plain text that turns
+                // `foreground` under the pointer, beside Decline and Approve.
                 Button::new(("approval-more", index))
-                    .ghost()
+                    .text()
                     .xsmall()
+                    .font_medium()
+                    .text_color(theme.muted_foreground)
                     .label(t.more)
                     .disabled(disabled)
                     .dropdown_menu(move |menu, _, _| {

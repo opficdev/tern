@@ -1614,6 +1614,7 @@ pub(super) fn markdown(
 ) -> base::text::TextView {
     let theme = cx.theme();
     let radius = theme.semantic_tokens().radius.md;
+    let (heading, muted) = (theme.foreground, theme.muted_foreground);
     let style = base::text::TextViewStyle::default()
         .with_foreground(foreground)
         .with_muted_foreground(theme.muted_foreground)
@@ -1646,11 +1647,28 @@ pub(super) fn markdown(
             background_color: Some(theme.foreground.opacity(0.1)),
             ..HighlightStyle::default()
         })
+        .with_heading(move |level| {
+            // Upstream's `.chat-markdown h1` to `h6`: 1.25rem, 1.125rem, 1rem,
+            // then 0.875rem, semibold at 1.3, in the full foreground (h6 muted).
+            let size = match level {
+                1 => rems(1.25),
+                2 => rems(1.125),
+                3 => rems(1.),
+                _ => rems(0.875),
+            };
+            StyleRefinement::default()
+                .text_size(size)
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(relative(1.3))
+                .text_color(if level == 6 { muted } else { heading })
+        })
         .with_dark(theme.is_dark());
     let message = id.clone();
     base::text::TextView::markdown(id, text)
         .selectable(true)
         .style(style)
+        // List markers in the text's own color, as the browser draws them.
+        .list_style(StyleRefinement::default().text_color(foreground))
         .markdown_block_parser(code_block::parse)
         .markdown_block_renderer(code_block::NAME, move |node, window, cx| {
             code_block::render(&message, node, window, cx)
