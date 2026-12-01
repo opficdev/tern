@@ -57,6 +57,25 @@ pub fn send_message(
     })
 }
 
+/// The command that resumes `run` of `thread`, which a usage limit stopped,
+/// as upstream's Resume does: the server sends its own prompt to go on, so
+/// the run picks up where it stopped, on whatever account is signed in now.
+pub fn continue_run(thread: ThreadId, run: RunId) -> Command {
+    Command::MessageDispatch {
+        command_id: new_id(),
+        thread_id: thread,
+        message_id: MessageId(Uuid::new_v4().to_string()),
+        text: String::new(),
+        attachments: Vec::new(),
+        context: None,
+        created_by: CreatedBy::User,
+        creation_source: CreationSource::Web,
+        dispatch_mode: DispatchMode::StartImmediately,
+        delivery_intent: None,
+        manual_continuation_of_run_id: Some(run),
+    }
+}
+
 /// The command that answers an approval.
 pub fn respond_to_approval(
     thread: ThreadId,
@@ -452,6 +471,24 @@ mod tests {
             modes(Auto),
             (DispatchMode::StartImmediately, Some(DeliveryIntent::Auto))
         );
+    }
+
+    #[test]
+    fn resuming_a_run_sends_no_text_and_starts_now() {
+        let run = RunId("r1".into());
+        match continue_run(thread(), run.clone()) {
+            Command::MessageDispatch {
+                text,
+                dispatch_mode,
+                manual_continuation_of_run_id,
+                ..
+            } => {
+                assert_eq!(text, "");
+                assert_eq!(dispatch_mode, DispatchMode::StartImmediately);
+                assert_eq!(manual_continuation_of_run_id, Some(run));
+            }
+            other => panic!("expected a message, got {other:?}"),
+        }
     }
 
     #[test]

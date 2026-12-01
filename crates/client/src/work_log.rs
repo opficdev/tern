@@ -858,6 +858,7 @@ mod tests {
             files: Vec::new(),
             image: None,
             failed: false,
+            usage_limit: false,
             alone: false,
             notice: false,
             run: Some(run("r1")),

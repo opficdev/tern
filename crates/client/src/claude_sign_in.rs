@@ -51,6 +51,12 @@ struct Seen {
 }
 
 impl SignInWatch {
+    /// The account signed in at the last look, or `None` when signed out or
+    /// before the first look.
+    pub fn signed_in(&self) -> Option<&str> {
+        self.seen.as_ref()?.account.as_deref()
+    }
+
     /// Takes the config file's modified time, or `None` when there is no
     /// file, and reads the account with `read` only when that time changed.
     /// Returns whether the account changed since the last look; the first
@@ -110,7 +116,9 @@ mod tests {
         let t = |seconds: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
         let mut watch = SignInWatch::default();
         // The first look remembers.
+        assert_eq!(watch.signed_in(), None);
         assert!(!watch.changed(t(1), || Some("a-1".into())));
+        assert_eq!(watch.signed_in(), Some("a-1"));
         // An unchanged file is not read again.
         assert!(!watch.changed(t(1), || panic!("read an unchanged file")));
         // Rewritten for something else: same account.

@@ -56,6 +56,8 @@ pub struct Work<'a> {
     pub image: Option<&'a str>,
     /// Whether it failed or was declined.
     pub failed: bool,
+    /// Whether it is the error of a run a usage limit stopped.
+    pub usage_limit: bool,
     /// Whether it shows on a row of its own instead of in a group, as an
     /// error, a notice or the task list does.
     pub alone: bool,
@@ -716,6 +718,10 @@ fn work<'a>(
         files,
         image,
         failed,
+        usage_limit: matches!(
+            &item.content,
+            TurnItemContent::Error { failure } if failure.class == "usage_limit"
+        ),
         alone,
         notice: matches!(item.content, TurnItemContent::SystemNotice { .. }),
         run: item.run_id.as_ref(),
@@ -1340,6 +1346,7 @@ mod tests {
         assert_eq!(work.label, "Usage limit reached");
         assert_eq!(work.tone, Tone::Error);
         assert_eq!(work.detail, Some(Detail::Text("try later")));
+        assert!(work.usage_limit);
 
         let rows = [row(TurnItemContent::Error {
             failure: failure("provider_error"),
