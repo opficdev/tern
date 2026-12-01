@@ -14,10 +14,16 @@ part = "view"
 
 [dependencies]
 gpui-kit.workspace = true
+jiff.workspace = true
 tern-core.workspace = true
+tern-protocol.workspace = true
 tern-sidebar.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
+
+[dev-dependencies]
+# The example shows the list on a fake server's threads.
+tern-sidebar = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

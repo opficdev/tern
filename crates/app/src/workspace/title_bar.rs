@@ -188,8 +188,10 @@ impl Workspace {
                                             .gap_1p5()
                                             .text_color(theme.muted_foreground)
                                             .child(
-                                                super::sidebar::project_badge(&project, cx)
-                                                    .size(px(14.)),
+                                                tern_sidebar_view::card::project_badge(
+                                                    &project, cx,
+                                                )
+                                                .size(px(14.)),
                                             )
                                             .child(div().min_w_0().truncate().child(project))
                                     }))
