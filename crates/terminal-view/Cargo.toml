@@ -20,5 +20,10 @@ tern-terminal.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 
+[dev-dependencies]
+# The example shows a terminal on a fake shell, with no server behind it.
+tern-backend = { workspace = true, features = ["testing"] }
+tern-terminal = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

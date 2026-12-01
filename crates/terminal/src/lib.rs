@@ -15,6 +15,8 @@ pub mod grid;
 pub mod keys;
 pub mod server;
 pub mod sessions;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 pub use emulator::{Cursor, CursorShape, Emulator, Frame, Palette, SelectionKind, Span};
 pub use grid::GridSize;

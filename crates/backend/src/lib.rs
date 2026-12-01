@@ -426,6 +426,14 @@ impl Backend {
         (Self { requests }, receiver)
     }
 
+    /// A backend with no server behind it: what is sent to it goes nowhere,
+    /// and nothing comes back.
+    #[cfg(feature = "testing")]
+    pub fn unconnected() -> Self {
+        let (requests, _) = mpsc::unbounded_channel();
+        Self { requests }
+    }
+
     /// Follows `thread` as well as the shell, or no thread for `None`. Its
     /// stream starts with a snapshot.
     pub fn open_thread(&self, thread: Option<ThreadId>) {

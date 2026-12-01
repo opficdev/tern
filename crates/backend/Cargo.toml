@@ -10,6 +10,10 @@ publish.workspace = true
 [package.metadata.tern]
 layer = "core"
 
+[features]
+# A backend with no server behind it, for other crates' tests and examples.
+testing = []
+
 [dependencies]
 futures-util.workspace = true
 jiff.workspace = true
