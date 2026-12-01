@@ -141,21 +141,25 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 ### 4. devices
 
 - **Scope:** `tern-devices` gains `device_stream` and `device_video` (from `tern-backend`, macOS only). Create `tern-devices-view` with `device_art`, `device_list`, `device_panel`, `device_setup`, `xcode`, `mac_app`, `mac_app_panel`, `place` and `pop_out` from `crates/app/src`, the device glue from `workspace/devices.rs`, its strings (`DeviceStrings`, `MacAppStrings` and the other device words in `l10n.rs`) in its own `text.rs`, its settings global (`device_frame`, `xcode_path`), and the `SetUpDevices` action. Its calls go through Core's call and subscribe. Add a `testing` feature with a fake device state, and an example that shows the device list on it.
+- **Partial start:** a partial start is on `wip/3c-view-crates` (view crates, prefs globals, actions and CLI runners for devices, terminal, git and docker, built on `main` before stage 1). Its strings are still in `tern-ui`, and its `tern-docker-view` uses `tern-git-view` and `tern-terminal-view` directly. Reuse it or drop it.
 - **Done:** the app holds no device view or device string; `cargo run -p tern-devices-view --example <name>` opens; the allow list loses the device edges.
 
 ### 5. terminal
 
 - **Scope:** `tern-terminal-view` with `terminal_view.rs` and the terminal glue from `workspace/terminals.rs`, its strings, its key context and actions (bound by the app's key map). Terminal calls go through Core. Example: a terminal view on a fake session, if it costs little.
+- **Partial start:** a partial start is on `wip/3c-view-crates` (view crates, prefs globals, actions and CLI runners for devices, terminal, git and docker, built on `main` before stage 1). Its strings are still in `tern-ui`, and its `tern-docker-view` uses `tern-git-view` and `tern-terminal-view` directly. Reuse it or drop it.
 - **Done:** as for devices.
 
 ### 6. git
 
 - **Scope:** `tern-git` gains the `git` CLI runner (`crates/app/src/git_cli.rs`). `tern-git-view` with `changes_panel`, `pull_request_panel`, the glue from `workspace/git.rs`, `git_actions.rs`, `pull_requests.rs` and `stash.rs`, its strings and the `CopyPullRequestNumber` action. Add `tern-git-interface` only for what docker's view needs. Example: the Changes tab on a recorded diff.
+- **Partial start:** a partial start is on `wip/3c-view-crates` (view crates, prefs globals, actions and CLI runners for devices, terminal, git and docker, built on `main` before stage 1). Its strings are still in `tern-ui`, and its `tern-docker-view` uses `tern-git-view` and `tern-terminal-view` directly. Reuse it or drop it.
 - **Done:** as for devices.
 
 ### 7. docker
 
 - **Scope:** `tern-docker` gains the `docker` CLI runner (`crates/app/src/docker.rs`). `tern-docker-view` with `docker_panel.rs`, the glue from `workspace/docker.rs`, its strings and its settings global (`docker_cli`).
+- **Partial start:** a partial start is on `wip/3c-view-crates` (view crates, prefs globals, actions and CLI runners for devices, terminal, git and docker, built on `main` before stage 1). Its strings are still in `tern-ui`, and its `tern-docker-view` uses `tern-git-view` and `tern-terminal-view` directly. Reuse it or drop it.
 - **Done:** as for devices.
 
 ### 8. scheduled
