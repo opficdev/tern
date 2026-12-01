@@ -14,6 +14,18 @@ T3 Code shows some screens as overlays and others beside the sidebar, with no ru
 - **Dialog:** a short task or a confirmation, such as renaming, deleting, adding a project or picking a folder. It is centered with a dimmed backdrop, and Esc or Cancel closes it.
 - **Palette:** a quick picker, such as commands, files or threads. It opens near the top center, filters as you type, and Esc closes it.
 - **Popover or menu:** a small choice anchored to the control that opened it, such as a model, a mode, a snooze or a context menu.
+- **Floating card:** a live screen kept in view over the conversation, such as a device floated out of the panel. See below.
+
+## Floating windows
+
+A screen from the panel, such as a device, can float as a card over the conversation, as T3 Code's preview mini player does (`upstream/apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx`).
+
+- **Card:** the screen alone, without the device's frame, with its own rounded corners (at least 12px), a `border` and a soft shadow. It opens in the bottom right, 12px from the edges, above the composer and never over it.
+- **Size:** it keeps the screen's shape. It starts in a 320px box, is never smaller than 240 by 150, and never larger than the conversation area. When the window or a panel narrows, it shrinks to fit without forgetting its size.
+- **Controls:** a pill in its top right corner shows on hover, with icon buttons for the right panel, a separate window and close. Only the screen scales with the card: the pill and its buttons keep their `look.rs` sizes at every card size, and never carry text that scales.
+- **Moving:** drag the pill to move the card and its edges or corners to resize it. A press becomes a drag after 6px.
+- **One at a time:** the card hides while the panel shows the same screen, and each thread keeps its own card for the session.
+- **Separate window:** the panel's ⋯ menu and the pill open the screen in a small window of its own, titled with the screen's name. It stays above other windows and on every Space, opens without taking focus, takes input as the panel does, and follows the light or dark setting. The same item closes it.
 
 ## Placing dialogs and palettes
 
