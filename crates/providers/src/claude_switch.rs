@@ -1,0 +1,640 @@
+//! Which Claude account tern switches to, and when. The user keeps the
+//! accounts in an order and picks how tern chooses among them: the one
+//! with the most room, or the first in their order that has room. tern can
+//! also go back to the first account once its limit resets.
+//!
+//! An automatic switch, going back included, waits until no Claude turn
+//! runs on a server on this Mac, so a turn never changes accounts between
+//! its requests. A switch the user makes happens at once. Changing the
+//! order or the strategy never switches by itself.
+//!
+//! Codex and Google accounts are provider instances of their own, which the
+//! model picker chooses between, so none of this applies to them.
+
+use jiff::Timestamp;
+use tern_core::claude_accounts::{self as accounts, Account, Pick};
+use tern_protocol::shell::ThreadShell;
+
+/// How tern chooses the account to switch to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Strategy {
+    /// The least used of those with room; ties go to the first in the
+    /// user's order.
+    #[default]
+    MostRoom,
+    /// The first in the user's order that has room.
+    InOrder,
+}
+
+impl Strategy {
+    pub const ALL: [Strategy; 2] = [Strategy::MostRoom, Strategy::InOrder];
+
+    /// The value tern's settings store.
+    pub fn key(self) -> &'static str {
+        match self {
+            Strategy::MostRoom => "mostRoom",
+            Strategy::InOrder => "inOrder",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+}
+
+/// The account to switch to from `active` at `now`, chosen by `strategy`
+/// among `accounts`, which are in the user's order. An account whose limits
+/// tern has not seen counts as having room.
+pub fn pick<'a>(
+    accounts: &'a [Account],
+    active: Option<&str>,
+    now: Timestamp,
+    strategy: Strategy,
+) -> Pick<'a> {
+    match strategy {
+        Strategy::MostRoom => accounts::pick(accounts, active, now),
+        Strategy::InOrder => {
+            let others: Vec<&Account> = accounts
+                .iter()
+                .filter(|account| Some(account.id.as_str()) != active)
+                .collect();
+            if others.is_empty() {
+                return Pick::NoOther;
+            }
+            match others.iter().find(|account| account.has_room(now)) {
+                Some(account) => Pick::Switch(account),
+                None => Pick::AllLimited(others.iter().filter_map(|a| a.room_at(now)).min()),
+            }
+        }
+    }
+}
+
+/// The accounts other than `active`, as a switch menu lists them: the one
+/// [`pick`] chooses first, then the rest in the user's order.
+pub fn others<'a>(
+    accounts: &'a [Account],
+    active: Option<&str>,
+    now: Timestamp,
+    strategy: Strategy,
+) -> Vec<&'a Account> {
+    let mut others: Vec<&Account> = accounts
+        .iter()
+        .filter(|account| Some(account.id.as_str()) != active)
+        .collect();
+    if let Pick::Switch(best) = pick(accounts, active, now, strategy)
+        && let Some(at) = others.iter().position(|account| account.id == best.id)
+    {
+        let best = others.remove(at);
+        others.insert(0, best);
+    }
+    others
+}
+
+/// Which way an account moves in the user's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Up,
+    Down,
+}
+
+/// Moves account `id` one place `by` in `accounts`. Returns whether it
+/// moved; the first cannot go up nor the last down.
+pub fn move_account(accounts: &mut [Account], id: &str, by: Move) -> bool {
+    let Some(at) = accounts.iter().position(|account| account.id == id) else {
+        return false;
+    };
+    let to = match by {
+        Move::Up => at.checked_sub(1),
+        Move::Down => (at + 1 < accounts.len()).then_some(at + 1),
+    };
+    let Some(to) = to else {
+        return false;
+    };
+    accounts.swap(at, to);
+    true
+}
+
+/// Whether `account` was at its limit when tern last saw its limits: a
+/// window was full then, whether or not it has reset since.
+fn was_full(account: &Account) -> bool {
+    account
+        .limits
+        .as_ref()
+        .is_some_and(|limits| limits.windows.iter().any(|w| w.used_percent >= 100.))
+}
+
+/// Going back to the first account in the user's order once its limit
+/// resets. tern goes back only to a first account it saw at its limit, so
+/// leaving it by hand while it has room, or moving another account to the
+/// top, does not bring tern back to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReturnToFirst {
+    /// The first account, once tern saw it at its limit.
+    armed: Option<String>,
+}
+
+impl ReturnToFirst {
+    /// Starts from the accounts as tern saved them: a first account saved
+    /// at its limit is one to go back to, even if it reset while tern was
+    /// closed.
+    pub fn loaded(accounts: &[Account]) -> Self {
+        Self {
+            armed: accounts
+                .first()
+                .filter(|first| was_full(first))
+                .map(|first| first.id.clone()),
+        }
+    }
+
+    /// Takes in a new order. The new first account is one to go back to
+    /// only once tern sees it at its limit, so the change itself never
+    /// switches.
+    pub fn reordered(&mut self, accounts: &[Account], now: Timestamp) {
+        self.armed = accounts
+            .first()
+            .filter(|first| !first.has_room(now))
+            .map(|first| first.id.clone());
+    }
+
+    /// Takes in the accounts with `active` signed in at `now`, and returns
+    /// the first account when tern should go back to it: tern saw it at its
+    /// limit, it has room again, and another account is signed in.
+    pub fn observe<'a>(
+        &mut self,
+        accounts: &'a [Account],
+        active: Option<&str>,
+        now: Timestamp,
+    ) -> Option<&'a Account> {
+        let first = accounts.first()?;
+        if !first.has_room(now) {
+            self.armed = Some(first.id.clone());
+            return None;
+        }
+        if active == Some(first.id.as_str()) {
+            // Back on it with room: leaving it again is the user's choice.
+            self.armed = None;
+            return None;
+        }
+        (active.is_some() && self.armed.as_deref() == Some(first.id.as_str())).then_some(first)
+    }
+}
+
+/// Whether a Claude turn is under way on `threads`, those `is_claude` runs
+/// on Claude: about to start, running, or waiting on the user mid-turn.
+pub fn turn_running<'a>(
+    threads: impl IntoIterator<Item = &'a ThreadShell>,
+    is_claude: impl Fn(&ThreadShell) -> bool,
+) -> bool {
+    threads.into_iter().any(|thread| {
+        thread.status.is_live()
+            && thread.archived_at.is_none()
+            && thread.deleted_at.is_none()
+            && is_claude(thread)
+    })
+}
+
+/// What tern knows when it decides on an automatic switch.
+#[derive(Debug, Clone, Copy)]
+pub struct Situation<'a> {
+    /// The accounts, in the user's order.
+    pub accounts: &'a [Account],
+    pub active: Option<&'a str>,
+    pub now: Timestamp,
+    pub strategy: Strategy,
+    /// The first account to go back to, when the setting is on and
+    /// [`ReturnToFirst::observe`] names it.
+    pub back_to: Option<&'a Account>,
+    /// Whether a Claude turn runs on a server on this Mac ([`turn_running`]).
+    pub turn_running: bool,
+}
+
+/// What to do now.
+#[derive(Debug, PartialEq)]
+pub enum Next<'a, R> {
+    Nothing,
+    /// A switch is wanted, after the turns under way end.
+    Wait,
+    /// Switch to `to`, then resume `resume`.
+    Switch {
+        to: &'a Account,
+        resume: Vec<R>,
+        /// Whether it goes back to the first account rather than away from
+        /// a limit.
+        back: bool,
+    },
+    /// Every other account is at its limit too, with when the soonest has
+    /// room again, if any says. The runs to resume are dropped.
+    AllLimited(Option<Timestamp>),
+}
+
+/// An automatic switch tern owes: a limit it has not switched away from
+/// yet, with the turns it stopped, which are resumed after the switch.
+#[derive(Debug)]
+pub struct Pending<R> {
+    limited: bool,
+    resume: Vec<R>,
+}
+
+impl<R> Default for Pending<R> {
+    fn default() -> Self {
+        Self {
+            limited: false,
+            resume: Vec::new(),
+        }
+    }
+}
+
+impl<R: PartialEq> Pending<R> {
+    /// Notes that the account in use hit its limit, stopping `resume`.
+    pub fn limit_hit(&mut self, resume: impl IntoIterator<Item = R>) {
+        self.limited = true;
+        for run in resume {
+            if !self.resume.contains(&run) {
+                self.resume.push(run);
+            }
+        }
+    }
+
+    /// Whether a limit waits to be switched away from.
+    pub fn is_limited(&self) -> bool {
+        self.limited
+    }
+
+    /// Drops what it owes, as when the user switched by hand.
+    pub fn clear(&mut self) {
+        self.limited = false;
+        self.resume.clear();
+    }
+
+    /// What to do in `now`: nothing while a Claude turn runs, then switch
+    /// away from a limit, or else go back to the first account.
+    pub fn next<'a>(&mut self, now: Situation<'a>) -> Next<'a, R> {
+        let wanted = self.limited || now.back_to.is_some();
+        if !wanted {
+            return Next::Nothing;
+        }
+        if now.turn_running {
+            return Next::Wait;
+        }
+        if !self.limited {
+            return match now.back_to {
+                Some(first) => Next::Switch {
+                    to: first,
+                    resume: Vec::new(),
+                    back: true,
+                },
+                None => Next::Nothing,
+            };
+        }
+        self.limited = false;
+        let resume = std::mem::take(&mut self.resume);
+        match pick(now.accounts, now.active, now.now, now.strategy) {
+            Pick::Switch(to) => Next::Switch {
+                to,
+                resume,
+                back: false,
+            },
+            Pick::AllLimited(soonest) => Next::AllLimited(soonest),
+            Pick::NoOther => Next::Nothing,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tern_core::claude_accounts::{KnownLimits, KnownWindow};
+    use tern_protocol::shell::ShellThreadStatus;
+
+    use super::*;
+
+    const NOW: &str = "2026-12-01T12:00:00Z";
+    const BEFORE: &str = "2026-12-01T11:00:00Z";
+    const LATER: &str = "2026-12-01T13:00:00Z";
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    /// An account with one window per `(used, resets)`; none means its
+    /// limits are unknown.
+    fn account(id: &str, windows: &[(f64, Option<&str>)]) -> Account {
+        Account {
+            id: id.to_owned(),
+            label: None,
+            email: Some(format!("{id}@example.com")),
+            organization: None,
+            oauth_account: json!({ "accountUuid": id }),
+            limits: (!windows.is_empty()).then(|| KnownLimits {
+                checked_at: BEFORE.to_owned(),
+                windows: windows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (used, resets))| KnownWindow {
+                        id: format!("w{index}"),
+                        kind: "session".to_owned(),
+                        label: "Session".to_owned(),
+                        used_percent: *used,
+                        resets_at: resets.map(str::to_owned),
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    fn picked(pick: Pick<'_>) -> Option<&str> {
+        match pick {
+            Pick::Switch(account) => Some(account.id.as_str()),
+            _ => None,
+        }
+    }
+
+    fn ids(accounts: &[Account]) -> Vec<&str> {
+        accounts.iter().map(|account| account.id.as_str()).collect()
+    }
+
+    #[test]
+    fn most_room_picks_the_least_used_and_in_order_the_first_with_room() {
+        let accounts = [
+            account("a", &[]),
+            account("b", &[(100., Some(LATER))]),
+            account("c", &[(60., None)]),
+            account("d", &[(20., None)]),
+        ];
+        let now = at(NOW);
+        // Known room first, the least used of it.
+        assert_eq!(
+            picked(pick(&accounts, Some("d"), now, Strategy::MostRoom)),
+            Some("c")
+        );
+        assert_eq!(
+            picked(pick(&accounts, Some("a"), now, Strategy::MostRoom)),
+            Some("d")
+        );
+        // In order: the first with room, unknown limits counting as room.
+        assert_eq!(
+            picked(pick(&accounts, Some("d"), now, Strategy::InOrder)),
+            Some("a")
+        );
+        // The full one is passed over, and the active one is never picked.
+        assert_eq!(
+            picked(pick(&accounts, Some("a"), now, Strategy::InOrder)),
+            Some("c")
+        );
+    }
+
+    #[test]
+    fn ties_go_to_the_first_in_the_users_order() {
+        let mut accounts = [account("a", &[(30., None)]), account("b", &[(30., None)])];
+        let now = at(NOW);
+        assert_eq!(
+            picked(pick(&accounts, None, now, Strategy::MostRoom)),
+            Some("a")
+        );
+        assert!(move_account(&mut accounts, "b", Move::Up));
+        assert_eq!(
+            picked(pick(&accounts, None, now, Strategy::MostRoom)),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn in_order_says_when_every_other_account_is_full() {
+        let accounts = [
+            account("a", &[(10., None)]),
+            account("b", &[(100., Some(LATER))]),
+            account("c", &[(100., Some("2026-12-01T12:30:00Z"))]),
+        ];
+        let now = at(NOW);
+        assert_eq!(
+            pick(&accounts, Some("a"), now, Strategy::InOrder),
+            Pick::AllLimited(Some(at("2026-12-01T12:30:00Z")))
+        );
+        assert_eq!(
+            pick(&accounts[..1], Some("a"), now, Strategy::InOrder),
+            Pick::NoOther
+        );
+        // A window that has reset counts as empty.
+        let reset = [account("a", &[]), account("b", &[(100., Some(BEFORE))])];
+        assert_eq!(
+            picked(pick(&reset, Some("a"), now, Strategy::InOrder)),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn the_menu_lists_the_pick_first_then_the_users_order() {
+        let accounts = [
+            account("a", &[(90., None)]),
+            account("b", &[(100., Some(LATER))]),
+            account("c", &[(10., None)]),
+            account("d", &[]),
+        ];
+        let now = at(NOW);
+        let listed = |strategy| {
+            others(&accounts, Some("d"), now, strategy)
+                .into_iter()
+                .map(|account| account.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(Strategy::MostRoom), ["c", "a", "b"]);
+        assert_eq!(listed(Strategy::InOrder), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn moving_an_account_stops_at_the_ends() {
+        let mut accounts = [account("a", &[]), account("b", &[]), account("c", &[])];
+        assert!(move_account(&mut accounts, "c", Move::Up));
+        assert_eq!(ids(&accounts), ["a", "c", "b"]);
+        assert!(move_account(&mut accounts, "a", Move::Down));
+        assert_eq!(ids(&accounts), ["c", "a", "b"]);
+        assert!(!move_account(&mut accounts, "c", Move::Up));
+        assert!(!move_account(&mut accounts, "b", Move::Down));
+        assert!(!move_account(&mut accounts, "x", Move::Up));
+        assert_eq!(ids(&accounts), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn tern_goes_back_to_the_first_account_once_its_limit_resets() {
+        let full = [account("a", &[(100., Some(LATER))]), account("b", &[])];
+        let mut back = ReturnToFirst::default();
+        // Full: tern stays on the other account.
+        assert_eq!(back.observe(&full, Some("b"), at(NOW)), None);
+        // Reset: back to it.
+        let back_to = back.observe(&full, Some("b"), at("2026-12-01T13:00:01Z"));
+        assert_eq!(back_to.map(|a| a.id.as_str()), Some("a"));
+        // Signed out: nothing to go back from.
+        assert_eq!(back.observe(&full, None, at("2026-12-01T13:00:01Z")), None);
+        // Once on it again, tern no longer goes back to it.
+        let fresh = [account("a", &[(5., None)]), account("b", &[])];
+        assert_eq!(back.observe(&fresh, Some("a"), at(LATER)), None);
+        assert_eq!(back.observe(&fresh, Some("b"), at(LATER)), None);
+    }
+
+    #[test]
+    fn leaving_the_first_account_with_room_is_not_undone() {
+        let accounts = [account("a", &[(40., None)]), account("b", &[])];
+        let mut back = ReturnToFirst::loaded(&accounts);
+        assert_eq!(back.observe(&accounts, Some("b"), at(NOW)), None);
+        assert_eq!(back, ReturnToFirst::default());
+    }
+
+    #[test]
+    fn a_first_account_saved_full_is_gone_back_to_after_a_restart() {
+        // It reset while tern was closed.
+        let accounts = [account("a", &[(100., Some(BEFORE))]), account("b", &[])];
+        let mut back = ReturnToFirst::loaded(&accounts);
+        let back_to = back.observe(&accounts, Some("b"), at(NOW));
+        assert_eq!(back_to.map(|a| a.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn changing_the_order_never_switches() {
+        let mut accounts = [account("a", &[]), account("b", &[(100., Some(BEFORE))])];
+        let mut back = ReturnToFirst::loaded(&accounts);
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
+        // b was full and has reset: moving it to the top does not go to it.
+        move_account(&mut accounts, "b", Move::Up);
+        back.reordered(&accounts, at(NOW));
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
+        // A first account still full is gone back to once it resets.
+        let mut accounts = [account("a", &[]), account("b", &[(100., Some(LATER))])];
+        move_account(&mut accounts, "b", Move::Up);
+        back.reordered(&accounts, at(NOW));
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
+        let back_to = back.observe(&accounts, Some("a"), at("2026-12-01T13:00:01Z"));
+        assert_eq!(back_to.map(|a| a.id.as_str()), Some("b"));
+    }
+
+    fn thread(status: &str, instance: &str) -> ThreadShell {
+        serde_json::from_value(json!({
+            "id": "t", "projectId": "p", "title": "t",
+            "modelSelection": {"instanceId": instance, "model": "m"},
+            "runtimeMode": "full-access", "interactionMode": "default",
+            "lineage": {"relationshipToParent": null}, "status": status,
+            "pendingRuntimeRequest": null, "latestVisibleMessage": null,
+            "createdAt": BEFORE, "updatedAt": BEFORE,
+            "archivedAt": null, "deletedAt": null,
+            "providerInstanceId": instance,
+        }))
+        .unwrap()
+    }
+
+    fn claude(thread: &ThreadShell) -> bool {
+        thread.provider_instance_id.as_deref() == Some("claudeAgent")
+    }
+
+    #[test]
+    fn only_a_live_claude_turn_holds_a_switch_back() {
+        for status in ["running", "starting", "preparing", "queued", "waiting"] {
+            let threads = [thread(status, "claudeAgent")];
+            assert!(turn_running(&threads, claude), "{status}");
+        }
+        let threads = [
+            thread("failed", "claudeAgent"),
+            thread("completed", "claudeAgent"),
+            thread("idle", "claudeAgent"),
+            thread("running", "codex"),
+        ];
+        assert!(!turn_running(&threads, claude));
+        let mut deleted = thread("running", "claudeAgent");
+        deleted.deleted_at = Some(BEFORE.to_owned());
+        assert!(!turn_running([&deleted], claude));
+        assert_eq!(deleted.status, ShellThreadStatus::Running);
+    }
+
+    fn situation<'a>(
+        accounts: &'a [Account],
+        back_to: Option<&'a Account>,
+        turn_running: bool,
+    ) -> Situation<'a> {
+        Situation {
+            accounts,
+            active: Some("a"),
+            now: at(NOW),
+            strategy: Strategy::InOrder,
+            back_to,
+            turn_running,
+        }
+    }
+
+    fn switched_to<'a, R>(next: &Next<'a, R>) -> Option<(&'a str, bool)> {
+        match next {
+            Next::Switch { to, back, .. } => Some((to.id.as_str(), *back)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_limit_waits_for_the_running_turns_then_switches_and_resumes() {
+        let accounts = [account("a", &[(100., Some(LATER))]), account("b", &[])];
+        let mut pending = Pending::default();
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::Nothing
+        );
+
+        pending.limit_hit(["run-1"]);
+        assert_eq!(pending.next(situation(&accounts, None, true)), Next::Wait);
+        // Another turn stops while tern waits: both resume, each once.
+        pending.limit_hit(["run-2", "run-1"]);
+        assert_eq!(pending.next(situation(&accounts, None, true)), Next::Wait);
+
+        let next = pending.next(situation(&accounts, None, false));
+        assert_eq!(switched_to(&next), Some(("b", false)));
+        let Next::Switch { resume, .. } = next else {
+            unreachable!()
+        };
+        assert_eq!(resume, ["run-1", "run-2"]);
+        // Owed once.
+        assert!(!pending.is_limited());
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::Nothing
+        );
+    }
+
+    #[test]
+    fn a_limit_with_no_room_anywhere_drops_the_runs() {
+        let accounts = [
+            account("a", &[(100., Some(LATER))]),
+            account("b", &[(100., Some(LATER))]),
+        ];
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::AllLimited(Some(at(LATER)))
+        );
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::Nothing
+        );
+    }
+
+    #[test]
+    fn going_back_waits_for_the_running_turns_and_gives_way_to_a_limit() {
+        let accounts = [account("b", &[]), account("a", &[(100., Some(LATER))])];
+        let first = &accounts[0];
+        let mut pending: Pending<&str> = Pending::default();
+        assert_eq!(
+            pending.next(situation(&accounts, Some(first), true)),
+            Next::Wait
+        );
+        let next = pending.next(situation(&accounts, Some(first), false));
+        assert_eq!(switched_to(&next), Some(("b", true)));
+
+        // A limit owed is switched away from by the strategy.
+        pending.limit_hit(["run-1"]);
+        let next = pending.next(situation(&accounts, Some(first), false));
+        assert_eq!(switched_to(&next), Some(("b", false)));
+
+        // The user switched by hand: nothing is owed.
+        pending.limit_hit(["run-1"]);
+        pending.clear();
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::Nothing
+        );
+    }
+}

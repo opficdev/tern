@@ -1,6 +1,6 @@
 [package]
 name = "tern-providers"
-description = "Providers: adding an account to an agent, and naming each account"
+description = "Providers: adding an account to an agent, naming each account, and choosing the Claude account to switch to"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ feature = "providers"
 part = "logic"
 
 [dependencies]
+jiff.workspace = true
 serde_json.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true

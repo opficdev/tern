@@ -7225,6 +7225,7 @@ dependencies = [
 name = "tern-providers"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "serde_json",
  "tern-core",
  "tern-protocol",
