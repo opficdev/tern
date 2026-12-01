@@ -2,7 +2,7 @@
 
 ## Layout
 
-The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle, the right panel beside it and one top bar across. tern has no app rail or other Orca layout. Its look, the rest of this document, still comes from Orca.
+The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle with the thread's terminal drawer under it, the right panel beside them and one top bar across. tern has no app rail or other Orca layout. Its look, the rest of this document, still comes from Orca.
 
 ## Presenting screens
 
@@ -10,6 +10,7 @@ T3 Code shows some screens as overlays and others beside the sidebar, with no ru
 
 - **Page:** a destination of its own, such as settings, the archive or usage. It replaces the main area and remembers the view it replaced. Esc or a Back control returns to that view. Settings also replaces the sidebar with its own section list and search.
 - **Right panel:** about the thread on screen, such as a file, a diff, a device or a pull request. It opens beside the conversation and keeps it in view. There is one panel area, with a tab per open item. Tools, the fixed views such as the device or the pull request, come first in the order the user keeps, and the user can hide one. Items opened from the conversation, such as a file or a diff, follow them. Closing the last tab hides the panel, and dragging its edge resizes it. The top bar's panel button puts the panel away with its tabs kept, or brings it back, and showing any tab brings it back too.
+- **Drawer:** the thread's terminals, as upstream's thread terminal drawer and Orca's terminal pane. It opens under the conversation, in the main area beside the right panel, with a tab per terminal, and dragging its top edge resizes it. Each thread keeps its own terminals and whether its drawer shows. Cmd-J or the top bar's terminal button shows or hides it, and hiding it leaves the shells running.
 - **Dialog:** a short task or a confirmation, such as renaming, deleting, adding a project or picking a folder. It is centered with a dimmed backdrop, and Esc or Cancel closes it.
 - **Palette:** a quick picker, such as commands, files or threads. It opens near the top center, filters as you type, and Esc closes it.
 - **Popover or menu:** a small choice anchored to the control that opened it, such as a model, a mode, a snooze or a context menu.
@@ -139,6 +140,13 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 
 - **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
 - **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
+
+### Terminal
+
+- **Text:** the theme's monospaced font at its mono size, rows 1.25 times the font size, each glyph in its own cell.
+- **Colors:** the page's `background` and `foreground`, the cursor in `caret`, the selection in `selection`. The 16 ANSI colors are the `terminal` object of each theme in `tern.json`; programs can still set 256 and true colors.
+- **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
+- **Keys:** everything goes to the shell, Control and Option included, except Command shortcuts, which stay the app's. A focused terminal keeps Cmd-C, Cmd-V and Cmd-A for copy, paste and select all, Cmd-T, Cmd-W, Ctrl-Tab and Ctrl-Shift-Tab for its tabs, and Cmd-Left, Cmd-Right and Cmd-Backspace as line editing. Option-Left and Option-Right move by word.
 
 ### Settings
 
