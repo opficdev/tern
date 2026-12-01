@@ -557,6 +557,8 @@ pub struct Strings {
 
     // The file and device panels.
     pub close: &'static str,
+    /// The "+" after the right panel's tabs.
+    pub add_panel_tool: &'static str,
     pub file_line: fn(u32) -> String,
     pub file_line_cut_short: fn(u32) -> String,
     pub cut_short: &'static str,
@@ -1589,6 +1591,7 @@ pub static EN: Strings = Strings {
     shortcut_group_view: "View",
 
     close: "Close",
+    add_panel_tool: "Add to panel",
     file_line: |line| format!("line {line}"),
     file_line_cut_short: |line| format!("line {line}, cut short by the server"),
     cut_short: "cut short by the server",
@@ -2763,6 +2766,7 @@ pub static KO: Strings = Strings {
     shortcut_group_view: "보기",
 
     close: "닫기",
+    add_panel_tool: "패널에 추가",
     file_line: |line| format!("{line}행"),
     file_line_cut_short: |line| format!("{line}행, 서버에서 잘림"),
     cut_short: "서버에서 잘림",
