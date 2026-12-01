@@ -1,3 +1,4 @@
+mod app_nap;
 mod claude_accounts;
 mod docker;
 mod docker_panel;

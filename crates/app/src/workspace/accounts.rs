@@ -51,8 +51,20 @@ pub(super) struct ClaudeAccounts {
     /// The account the user switched to while Claude turns ran, which they
     /// pick up from their next request, until those turns end.
     running_notice: Option<String>,
-    /// The soonest reset tern last said, so it says it once.
+    /// When tern last said it carries on with every account at its limit,
+    /// so it says it once.
     told_all_limited: Option<Option<Timestamp>>,
+    /// Since when every account was at its limit when tern last closed, as
+    /// the accounts were saved, until the wait is taken back or over.
+    restored: Option<Timestamp>,
+    /// The servers on this Mac whose first look at their threads came, whose
+    /// runs a limit stopped wait again when tern closed waiting.
+    to_restore: Vec<ServerKey>,
+    /// Looking again when the soonest account resets, with every account at
+    /// its limit.
+    _wake: Option<(Timestamp, Task<()>)>,
+    /// Out of App Nap while every account is at its limit.
+    _awake: Option<crate::app_nap::Awake>,
     _resume: Option<Task<()>>,
     /// Adding an account from the app, while it lasts.
     adding: Option<Adding>,
@@ -107,6 +119,9 @@ pub struct AccountsShown {
     pub limited_runs: std::collections::HashSet<RunId>,
     /// Whether a switch away from a limit waits for Claude turns to end.
     pub waiting: bool,
+    /// Every account is at its limit, with when tern carries on if an
+    /// account says when it resets.
+    pub all_limited: Option<Option<Timestamp>>,
     /// The account the user switched to while Claude turns ran, until they
     /// end.
     pub running_notice: Option<String>,
@@ -134,6 +149,17 @@ impl AccountsShown {
             strategy,
         )
     }
+}
+
+/// What [`Workspace::run_auto_switch`] decided.
+enum Decided {
+    /// Switch to the account, resume the runs, and whether it goes back to
+    /// the first account.
+    Switch(String, Vec<(ServerKey, ThreadId, RunId)>, bool),
+    /// Resume the runs on the account in use.
+    Resume(Vec<(ServerKey, ThreadId, RunId)>),
+    /// Every account is at its limit, with when tern looks again.
+    Wait(Option<Timestamp>),
 }
 
 /// Why tern switches accounts, which says what the notice tells.
@@ -177,7 +203,10 @@ impl Workspace {
             let list = cx.background_spawn(async move { store::load() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.claude.back = ReturnToFirst::loaded(&list.accounts);
+                // Read before limits come in over the saved ones.
+                this.claude.restored = switching::waiting_when_saved(&list.accounts);
                 this.claude.list = Some(list);
+                this.restore_claude_wait(cx);
                 this.record_shown_limits(cx);
                 this.show_accounts(cx);
                 this.keep_claude_sign_in(cx);
@@ -236,6 +265,7 @@ impl Workspace {
             error: claude.error.clone(),
             limited_runs,
             waiting: claude.pending.is_limited(),
+            all_limited: claude.pending.all_limited(),
             running_notice: claude.running_notice.clone(),
         });
         cx.notify();
@@ -252,6 +282,7 @@ impl Workspace {
                 claude.told_all_limited = None;
                 // A limit owed was the account left's.
                 claude.pending.clear();
+                claude.restored = None;
             }
             claude.watched = true;
             claude.signed_in = account;
@@ -586,6 +617,7 @@ impl Workspace {
                 this.claude.auto.switched(Timestamp::now());
                 this.claude.told_all_limited = None;
                 this.claude.pending.clear();
+                this.claude.restored = None;
                 this.claude.signed_in = Some(id.clone());
                 let name = this
                     .claude
@@ -632,17 +664,47 @@ impl Workspace {
         }
         self.claude._resume = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(logic::RESUME_AFTER).await;
-            let _ = this.update(cx, |this, _| {
-                for (key, thread, run) in resume {
-                    if let Some(server) = this.servers.get(&key)
-                        && server.status == ConnectionStatus::Connected
-                        && server.limited_runs.still_limited(&thread, &run)
-                    {
-                        server.backend.dispatch(command::continue_run(thread, run));
-                    }
-                }
-            });
+            let _ = this.update(cx, |this, _| this.resume_claude_runs(resume));
         }));
+    }
+
+    /// Resumes each run of `resume` still stopped by its limit.
+    fn resume_claude_runs(&self, resume: Vec<(ServerKey, ThreadId, RunId)>) {
+        for (key, thread, run) in resume {
+            if let Some(server) = self.servers.get(&key)
+                && server.status == ConnectionStatus::Connected
+                && server.limited_runs.still_limited(&thread, &run)
+            {
+                server.backend.dispatch(command::continue_run(thread, run));
+            }
+        }
+    }
+
+    /// Takes back the wait tern was in when it closed, with every account
+    /// at its limit: the runs a limit stopped on each server on this Mac,
+    /// as its first look found them, wait for an account to reset again.
+    fn restore_claude_wait(&mut self, cx: &mut Context<Self>) {
+        if self.claude.list.is_none() {
+            return;
+        }
+        let servers = std::mem::take(&mut self.claude.to_restore);
+        let Some(since) = self.claude.restored else {
+            return;
+        };
+        if !prefs::get(cx).auto_switch_claude {
+            return;
+        }
+        for key in servers {
+            let Some(server) = self.servers.get(&key) else {
+                continue;
+            };
+            let stopped: Vec<_> = server
+                .limited_runs
+                .stopped()
+                .map(|(thread, run)| (key.clone(), thread.clone(), run.clone()))
+                .collect();
+            self.claude.pending.restore(since, stopped);
+        }
     }
 
     fn rename_claude_account(&mut self, id: String, label: String, cx: &mut Context<Self>) {
@@ -762,6 +824,7 @@ impl Workspace {
             return;
         };
         let config = server.config.as_ref();
+        let first_look = !server.limited_runs.primed();
         let before = server.limited_runs.runs().count();
         let stopped = server
             .limited_runs
@@ -776,13 +839,18 @@ impl Workspace {
                 .map(|(thread, run)| (from.clone(), thread, run));
             self.claude.pending.limit_hit(resume);
         }
+        if first_look && local_server::is_loopback(from.origin()) {
+            self.claude.to_restore.push(from.clone());
+            self.restore_claude_wait(cx);
+        }
         self.run_auto_switch(cx);
     }
 
     /// Makes the automatic switch tern owes, once no Claude turn runs on a
     /// server on this Mac: away from a limit by the user's strategy, or back
     /// to the first account once its limit resets. When no account has
-    /// room, it says when the soonest one resets.
+    /// room, the stopped runs wait for the soonest account to reset, and it
+    /// says when they carry on.
     fn run_auto_switch(&mut self, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let (on, strategy) = (prefs.auto_switch_claude, prefs.claude_strategy);
@@ -790,6 +858,7 @@ impl Workspace {
         let running = self.claude_turn_running();
         let shown = (
             self.claude.pending.is_limited(),
+            self.claude.pending.all_limited(),
             self.claude.running_notice.is_some(),
         );
         if !running {
@@ -809,7 +878,9 @@ impl Workspace {
                     .back
                     .observe(&list.accounts, active, now)
                     .filter(|_| return_to_first && claude.auto.due(now));
-                if claude.busy {
+                // Until the sign-in watch looks, the account in use is
+                // unknown and could be picked as another.
+                if claude.busy || !claude.watched {
                     None
                 } else {
                     match claude.pending.next(Situation {
@@ -821,9 +892,10 @@ impl Workspace {
                         turn_running: running,
                     }) {
                         Next::Switch { to, resume, back } => {
-                            Some(Ok((to.id.clone(), resume, back)))
+                            Some(Decided::Switch(to.id.clone(), resume, back))
                         }
-                        Next::AllLimited(soonest) => Some(Err(soonest)),
+                        Next::Resume(resume) => Some(Decided::Resume(resume)),
+                        Next::AllLimited(wake) => Some(Decided::Wait(wake)),
                         Next::Nothing | Next::Wait => None,
                     }
                 }
@@ -831,28 +903,67 @@ impl Workspace {
             None => None,
         };
         match decided {
-            Some(Ok((id, resume, back))) => {
+            Some(Decided::Switch(id, resume, back)) => {
                 let why = if back { Why::Back } else { Why::Limit };
                 self.switch_claude_account(id, resume, why, cx);
             }
-            // Said once for the same soonest reset.
-            Some(Err(soonest)) if self.claude.told_all_limited != Some(soonest) => {
-                self.claude.told_all_limited = Some(soonest);
-                let locale = text::locale(cx);
-                let resets =
-                    soonest.and_then(|at| usage_limits::resets_now(&at.to_string(), locale));
-                self.notice = Some((t(cx).accounts.all_limited)(resets.as_deref()).into());
+            // The account in use reset first: its credential stays, so the
+            // runs carry on at once.
+            Some(Decided::Resume(resume)) => {
+                self.claude.told_all_limited = None;
+                self.claude.restored = None;
+                self.notice = Some((t(cx).accounts.limit_reset)(!resume.is_empty()).into());
+                self.resume_claude_runs(resume);
                 cx.notify();
             }
-            Some(Err(_)) | None => {}
+            // Said once for the same time.
+            Some(Decided::Wait(wake)) if self.claude.told_all_limited != Some(wake) => {
+                self.claude.told_all_limited = Some(wake);
+                let when = wake.map(|at| tern_core::timestamps::ahead_now(at, text::locale(cx)));
+                self.notice = Some((t(cx).accounts.all_limited)(when.as_deref()).into());
+                cx.notify();
+            }
+            Some(Decided::Wait(_)) | None => {}
         }
+        self.wake_claude_on_reset(cx);
         let now_shown = (
             self.claude.pending.is_limited(),
+            self.claude.pending.all_limited(),
             self.claude.running_notice.is_some(),
         );
         if now_shown != shown {
             self.show_accounts(cx);
         }
+    }
+
+    /// With every account at its limit, looks again when the soonest one
+    /// resets, and keeps tern out of App Nap until then, so the wait holds
+    /// with tern in the background. With no reset known, the limits the
+    /// servers read again bring the next look.
+    fn wake_claude_on_reset(&mut self, cx: &mut Context<Self>) {
+        let all_limited = self.claude.pending.all_limited();
+        match (all_limited.is_some(), self.claude._awake.is_some()) {
+            (true, false) => {
+                self.claude._awake = Some(crate::app_nap::Awake::begin(
+                    "Waiting for a Claude usage limit to reset",
+                ));
+            }
+            (false, true) => self.claude._awake = None,
+            _ => {}
+        }
+        let wake = all_limited.flatten();
+        if self.claude._wake.as_ref().map(|(at, _)| *at) == wake {
+            return;
+        }
+        self.claude._wake = wake.map(|at| {
+            let wait = std::time::Duration::try_from(at.duration_since(Timestamp::now()))
+                .unwrap_or_default();
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| this.run_auto_switch(cx));
+            });
+            (at, task)
+        });
     }
 
     /// Shows the Claude accounts in the settings.

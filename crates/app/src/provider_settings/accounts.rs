@@ -137,7 +137,16 @@ impl ClaudeAccountsView {
                 .child(text)
         };
         let remote = (!shown.local).then(|| info(at.remote.to_owned()));
-        let waiting = shown.waiting.then(|| info(at.waiting_for_turns.to_owned()));
+        // Every account at its limit says when tern carries on; else a
+        // switch may wait for the turns running.
+        let waiting = match shown.all_limited {
+            Some(wake) => {
+                let locale = tern_ui::text::locale(cx);
+                let when = wake.map(|at| tern_core::timestamps::ahead_now(at, locale));
+                Some(info((at.all_limited)(when.as_deref())))
+            }
+            None => shown.waiting.then(|| info(at.waiting_for_turns.to_owned())),
+        };
         let running = shown
             .running_notice
             .as_deref()

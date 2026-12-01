@@ -11,7 +11,7 @@
 //! Codex and Google accounts are provider instances of their own, which the
 //! model picker chooses between, so none of this applies to them.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tern_core::claude_accounts::{self as accounts, Account, Pick};
 use tern_protocol::shell::ThreadShell;
 
@@ -193,6 +193,31 @@ pub fn turn_running<'a>(
     })
 }
 
+/// How long after an account's reset tern counts it as having room, so the
+/// reset has happened on Anthropic's side as well.
+pub const AFTER_RESET: SignedDuration = SignedDuration::from_secs(30);
+
+/// When `account`'s limits were read.
+fn checked_at(account: &Account) -> Option<Timestamp> {
+    account.limits.as_ref()?.checked_at.parse().ok()
+}
+
+/// Since when tern waited for an account to reset when it last ran: every
+/// account was saved at its limit, so it had nothing to switch to. That is
+/// the earliest those limits were read. `None` when an account was saved
+/// with room, or its limits unknown, since tern would have switched to it.
+pub fn waiting_when_saved(accounts: &[Account]) -> Option<Timestamp> {
+    if accounts.is_empty() {
+        return None;
+    }
+    accounts
+        .iter()
+        .map(|account| checked_at(account).filter(|_| was_full(account)))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min()
+}
+
 /// What tern knows when it decides on an automatic switch.
 #[derive(Debug, Clone, Copy)]
 pub struct Situation<'a> {
@@ -222,8 +247,13 @@ pub enum Next<'a, R> {
         /// a limit.
         back: bool,
     },
-    /// Every other account is at its limit too, with when the soonest has
-    /// room again, if any says. The runs to resume are dropped.
+    /// The account in use has room again before any other: resume `resume`
+    /// on it, at once, since the credential stays the same.
+    Resume(Vec<R>),
+    /// Every account is at its limit, the one in use included. The runs to
+    /// resume wait, with when tern looks again: the soonest reset, plus
+    /// [`AFTER_RESET`], if any account says when it resets. Otherwise tern
+    /// looks again when limits arrive.
     AllLimited(Option<Timestamp>),
 }
 
@@ -233,6 +263,17 @@ pub enum Next<'a, R> {
 pub struct Pending<R> {
     limited: bool,
     resume: Vec<R>,
+    /// Every account was at its limit.
+    waiting: Option<Waiting>,
+}
+
+/// Waiting for an account to reset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Waiting {
+    /// When the account in use was last known at its limit.
+    since: Timestamp,
+    /// When tern looks again, if an account says when it resets.
+    wake: Option<Timestamp>,
 }
 
 impl<R> Default for Pending<R> {
@@ -240,6 +281,7 @@ impl<R> Default for Pending<R> {
         Self {
             limited: false,
             resume: Vec::new(),
+            waiting: None,
         }
     }
 }
@@ -260,42 +302,109 @@ impl<R: PartialEq> Pending<R> {
         self.limited
     }
 
+    /// Whether every account is at its limit, with when tern looks again
+    /// if an account says when it resets.
+    pub fn all_limited(&self) -> Option<Option<Timestamp>> {
+        self.waiting.map(|waiting| waiting.wake)
+    }
+
+    /// Takes back the wait tern was in when it closed
+    /// ([`waiting_when_saved`]), since `since`, with the runs a limit
+    /// stopped then.
+    pub fn restore(&mut self, since: Timestamp, resume: impl IntoIterator<Item = R>) {
+        let before = self.resume.len();
+        for run in resume {
+            if !self.resume.contains(&run) {
+                self.resume.push(run);
+            }
+        }
+        if self.resume.len() == before && self.waiting.is_none() {
+            return;
+        }
+        let since = self
+            .waiting
+            .map_or(since, |waiting| waiting.since.min(since));
+        self.waiting = Some(Waiting { since, wake: None });
+    }
+
     /// Drops what it owes, as when the user switched by hand.
     pub fn clear(&mut self) {
         self.limited = false;
         self.resume.clear();
+        self.waiting = None;
     }
 
     /// What to do in `now`: nothing while a Claude turn runs, then switch
-    /// away from a limit, or else go back to the first account.
+    /// away from a limit, or else go back to the first account. When every
+    /// account is at its limit, it waits for the first to reset, by the
+    /// strategy when several do at once, and resumes the stopped runs on
+    /// it: after a switch, or at once when it is the account in use.
     pub fn next<'a>(&mut self, now: Situation<'a>) -> Next<'a, R> {
-        let wanted = self.limited || now.back_to.is_some();
+        let wanted = self.limited || self.waiting.is_some() || now.back_to.is_some();
         if !wanted {
             return Next::Nothing;
         }
         if now.turn_running {
             return Next::Wait;
         }
-        if !self.limited {
-            return match now.back_to {
-                Some(first) => Next::Switch {
-                    to: first,
-                    resume: Vec::new(),
-                    back: true,
-                },
-                None => Next::Nothing,
-            };
-        }
+        let since = match (self.limited, self.waiting) {
+            // A new limit: the account in use is at it now.
+            (true, _) => now.now,
+            (false, Some(waiting)) => waiting.since,
+            (false, None) => {
+                return match now.back_to {
+                    Some(first) => Next::Switch {
+                        to: first,
+                        resume: Vec::new(),
+                        back: true,
+                    },
+                    None => Next::Nothing,
+                };
+            }
+        };
         self.limited = false;
-        let resume = std::mem::take(&mut self.resume);
-        match pick(now.accounts, now.active, now.now, now.strategy) {
-            Pick::Switch(to) => Next::Switch {
-                to,
-                resume,
-                back: false,
-            },
-            Pick::AllLimited(soonest) => Next::AllLimited(soonest),
-            Pick::NoOther => Next::Nothing,
+        // Waiting, an account counts as reset a little after its reset time.
+        let at = if self.waiting.is_some() {
+            now.now.checked_sub(AFTER_RESET).unwrap_or(now.now)
+        } else {
+            now.now
+        };
+        let active = now
+            .active
+            .and_then(|id| now.accounts.iter().find(|account| account.id == id));
+        // The account in use has room again only once tern sees it reset:
+        // it was full with a known reset when tern began to wait, or limits
+        // read since say it has room. Older limits may predate its limit.
+        let active_reset = active.is_some_and(|account| {
+            account.has_room(at)
+                && (account.room_at(since).is_some()
+                    || checked_at(account).is_some_and(|checked| checked > since))
+        });
+        let from = if active_reset { None } else { now.active };
+        match pick(now.accounts, from, at, now.strategy) {
+            Pick::Switch(to) => {
+                self.waiting = None;
+                let resume = std::mem::take(&mut self.resume);
+                if Some(to.id.as_str()) == now.active {
+                    Next::Resume(resume)
+                } else {
+                    Next::Switch {
+                        to,
+                        resume,
+                        back: false,
+                    }
+                }
+            }
+            Pick::AllLimited(_) | Pick::NoOther => {
+                let wake = now
+                    .accounts
+                    .iter()
+                    .filter_map(|account| account.room_at(at))
+                    .min()
+                    .map(|reset| reset + AFTER_RESET);
+                self.waiting = Some(Waiting { since, wake });
+                Next::AllLimited(wake)
+            }
         }
     }
 }
@@ -594,22 +703,235 @@ mod tests {
         );
     }
 
+    fn at_time<'a>(accounts: &'a [Account], now: &str, strategy: Strategy) -> Situation<'a> {
+        Situation {
+            now: at(now),
+            strategy,
+            ..situation(accounts, None, false)
+        }
+    }
+
+    fn wake(reset: &str) -> Option<Timestamp> {
+        Some(at(reset) + AFTER_RESET)
+    }
+
     #[test]
-    fn a_limit_with_no_room_anywhere_drops_the_runs() {
+    fn a_limit_with_no_room_anywhere_keeps_the_runs_until_one_resets() {
         let accounts = [
-            account("a", &[(100., Some(LATER))]),
+            account("a", &[(100., Some("2026-12-01T14:00:00Z"))]),
             account("b", &[(100., Some(LATER))]),
         ];
         let mut pending = Pending::default();
         pending.limit_hit(["run-1"]);
         assert_eq!(
             pending.next(situation(&accounts, None, false)),
-            Next::AllLimited(Some(at(LATER)))
+            Next::AllLimited(wake(LATER))
         );
+        assert_eq!(pending.all_limited(), Some(wake(LATER)));
+        // A turn that stops while tern waits joins the others.
+        pending.limit_hit(["run-2"]);
+        assert_eq!(
+            pending.next(at_time(
+                &accounts,
+                "2026-12-01T12:10:00Z",
+                Strategy::InOrder
+            )),
+            Next::AllLimited(wake(LATER))
+        );
+        // Not right at the reset, but a little after it.
+        assert_eq!(
+            pending.next(at_time(&accounts, LATER, Strategy::InOrder)),
+            Next::AllLimited(wake(LATER))
+        );
+        let next = pending.next(at_time(
+            &accounts,
+            "2026-12-01T13:00:30Z",
+            Strategy::InOrder,
+        ));
+        assert_eq!(switched_to(&next), Some(("b", false)));
+        let Next::Switch { resume, .. } = next else {
+            unreachable!()
+        };
+        assert_eq!(resume, ["run-1", "run-2"]);
+        assert_eq!(pending.all_limited(), None);
+    }
+
+    #[test]
+    fn the_account_in_use_resetting_first_resumes_without_a_switch() {
+        let accounts = [
+            account("a", &[(100., Some("2026-12-01T12:30:00Z"))]),
+            account("b", &[(100., Some(LATER))]),
+        ];
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
         assert_eq!(
             pending.next(situation(&accounts, None, false)),
-            Next::Nothing
+            Next::AllLimited(wake("2026-12-01T12:30:00Z"))
         );
+        // Still the gate: no Claude turn may be running.
+        let mut busy = at_time(&accounts, "2026-12-01T12:31:00Z", Strategy::InOrder);
+        busy.turn_running = true;
+        assert_eq!(pending.next(busy), Next::Wait);
+        busy.turn_running = false;
+        assert_eq!(pending.next(busy), Next::Resume(vec!["run-1"]));
+        assert_eq!(pending.next(busy), Next::Nothing);
+    }
+
+    #[test]
+    fn several_accounts_resetting_at_once_go_by_the_strategy_and_the_order() {
+        let reset = "2026-12-01T12:30:00Z";
+        let accounts = [
+            account("c", &[(100., Some(reset))]),
+            account("a", &[(100., Some(reset))]),
+            account("b", &[(100., Some(reset))]),
+        ];
+        let after = "2026-12-01T12:31:00Z";
+        for strategy in Strategy::ALL {
+            let mut pending = Pending::default();
+            pending.limit_hit(["run-1"]);
+            pending.next(at_time(&accounts, NOW, strategy));
+            let next = pending.next(at_time(&accounts, after, strategy));
+            assert_eq!(switched_to(&next), Some(("c", false)), "{strategy:?}");
+        }
+        // The account in use first in the order: no switch.
+        let mut accounts = accounts;
+        move_account(&mut accounts, "a", Move::Up);
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
+        pending.next(at_time(&accounts, NOW, Strategy::InOrder));
+        assert_eq!(
+            pending.next(at_time(&accounts, after, Strategy::InOrder)),
+            Next::Resume(vec!["run-1"])
+        );
+    }
+
+    #[test]
+    fn the_account_in_use_needs_limits_read_after_its_limit() {
+        // Its limits were read before it hit the limit, so they show room.
+        let mut accounts = [
+            account("a", &[(80., None)]),
+            account("b", &[(100., Some(LATER))]),
+        ];
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::AllLimited(wake(LATER))
+        );
+        assert_eq!(
+            pending.next(at_time(
+                &accounts,
+                "2026-12-01T12:20:00Z",
+                Strategy::InOrder
+            )),
+            Next::AllLimited(wake(LATER))
+        );
+        // Limits read since say it has room.
+        accounts[0].limits.as_mut().unwrap().checked_at = "2026-12-01T12:15:00Z".to_owned();
+        accounts[0].limits.as_mut().unwrap().windows[0].used_percent = 3.;
+        assert_eq!(
+            pending.next(at_time(
+                &accounts,
+                "2026-12-01T12:20:00Z",
+                Strategy::InOrder
+            )),
+            Next::Resume(vec!["run-1"])
+        );
+    }
+
+    #[test]
+    fn with_no_reset_known_tern_waits_for_limits_without_spinning() {
+        let mut accounts = [account("a", &[(100., None)]), account("b", &[(100., None)])];
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
+        for _ in 0..3 {
+            assert_eq!(
+                pending.next(situation(&accounts, None, false)),
+                Next::AllLimited(None)
+            );
+        }
+        // b's limits come in with room.
+        accounts[1].limits.as_mut().unwrap().windows[0].used_percent = 0.;
+        let next = pending.next(at_time(
+            &accounts,
+            "2026-12-01T12:05:00Z",
+            Strategy::InOrder,
+        ));
+        assert_eq!(switched_to(&next), Some(("b", false)));
+    }
+
+    #[test]
+    fn a_single_account_waits_for_its_own_reset() {
+        let accounts = [account("a", &[(100., Some(LATER))])];
+        let mut pending = Pending::default();
+        pending.limit_hit(["run-1"]);
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::AllLimited(wake(LATER))
+        );
+        assert_eq!(
+            pending.next(at_time(
+                &accounts,
+                "2026-12-01T13:01:00Z",
+                Strategy::InOrder
+            )),
+            Next::Resume(vec!["run-1"])
+        );
+    }
+
+    #[test]
+    fn a_restart_while_every_account_was_full_takes_the_wait_back() {
+        // Saved full, read at 11:00. b reset at 11:30 while tern was closed.
+        let accounts = [
+            account("a", &[(100., Some(LATER))]),
+            account("b", &[(100., Some("2026-12-01T11:30:00Z"))]),
+        ];
+        let since = waiting_when_saved(&accounts);
+        assert_eq!(since, Some(at(BEFORE)));
+        let mut pending = Pending::default();
+        pending.restore(since.unwrap(), ["run-1"]);
+        let next = pending.next(situation(&accounts, None, false));
+        assert_eq!(switched_to(&next), Some(("b", false)));
+
+        // a, the account in use, reset first: resumed on it.
+        let accounts = [
+            account("a", &[(100., Some("2026-12-01T11:30:00Z"))]),
+            account("b", &[(100., Some(LATER))]),
+        ];
+        let mut pending = Pending::default();
+        pending.restore(waiting_when_saved(&accounts).unwrap(), ["run-1"]);
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::Resume(vec!["run-1"])
+        );
+
+        // Neither reset yet: the wait goes on.
+        let accounts = [
+            account("a", &[(100., Some(LATER))]),
+            account("b", &[(100., Some(LATER))]),
+        ];
+        let mut pending = Pending::default();
+        pending.restore(waiting_when_saved(&accounts).unwrap(), ["run-1"]);
+        assert_eq!(
+            pending.next(situation(&accounts, None, false)),
+            Next::AllLimited(wake(LATER))
+        );
+    }
+
+    #[test]
+    fn a_restart_takes_nothing_back_unless_every_account_was_full() {
+        let one_with_room = [
+            account("a", &[(100., Some(LATER))]),
+            account("b", &[(40., None)]),
+        ];
+        assert_eq!(waiting_when_saved(&one_with_room), None);
+        let one_unknown = [account("a", &[(100., Some(LATER))]), account("b", &[])];
+        assert_eq!(waiting_when_saved(&one_unknown), None);
+        assert_eq!(waiting_when_saved(&[]), None);
+        // Nothing stopped: nothing to wait for.
+        let mut pending: Pending<&str> = Pending::default();
+        pending.restore(at(BEFORE), []);
+        assert_eq!(pending.all_limited(), None);
     }
 
     #[test]
