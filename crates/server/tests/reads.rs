@@ -125,6 +125,8 @@ fn recorded(name: &str, world: &World) -> Vec<Call> {
 fn read_of(method: &str) -> Read {
     match method {
         "server.getHostResources" => Read::HostResources,
+        "filesystem.browse" => Read::Browse,
+        "filesystem.getMetadata" => Read::Metadata,
         other => panic!("{other} is not a read"),
     }
 }
@@ -134,6 +136,21 @@ fn expected(exit: &Value) -> Outcome {
     match exit["_tag"].as_str() {
         Some("Success") => Outcome::Value(exit["value"].clone()),
         _ => Outcome::Failure(exit["cause"][0]["error"].clone()),
+    }
+}
+
+/// Checks every recorded call of a fixture.
+fn check(name: &str) {
+    let world = World::new();
+    for call in recorded(name, &world) {
+        let actual = world.answer(read_of(&call.method), &call.payload);
+        assert_eq!(
+            actual,
+            expected(&call.exit),
+            "{} {}",
+            call.method,
+            call.payload
+        );
     }
 }
 
@@ -173,4 +190,9 @@ fn host_resources_are_left_to_upstream_without_its_base_folder() {
         .unwrap()
         .block_on(reads::answer(Read::HostResources, Some(&payload), &reads));
     assert_eq!(outcome, Outcome::Forward);
+}
+
+#[test]
+fn browsing_and_metadata_answer_as_upstream() {
+    check("reads-browse.jsonl");
 }

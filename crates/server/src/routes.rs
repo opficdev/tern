@@ -25,6 +25,7 @@ pub struct Method {
 }
 
 const ORCHESTRATION_READ: &str = "orchestration:read";
+const FILESYSTEM_READ: &str = "filesystem:read";
 
 pub const METHODS: &[Method] = &[
     Method {
@@ -36,6 +37,16 @@ pub const METHODS: &[Method] = &[
         tag: "server.getHostResources",
         route: Route::Rust(Handler::Read(Read::HostResources)),
         scope: ORCHESTRATION_READ,
+    },
+    Method {
+        tag: "filesystem.browse",
+        route: Route::Rust(Handler::Read(Read::Browse)),
+        scope: FILESYSTEM_READ,
+    },
+    Method {
+        tag: "filesystem.getMetadata",
+        route: Route::Rust(Handler::Read(Read::Metadata)),
+        scope: FILESYSTEM_READ,
     },
 ];
 
@@ -67,6 +78,16 @@ mod tests {
                 Handler::Read(Read::HostResources),
                 ORCHESTRATION_READ,
             ),
+            (
+                "filesystem.browse",
+                Handler::Read(Read::Browse),
+                FILESYSTEM_READ,
+            ),
+            (
+                "filesystem.getMetadata",
+                Handler::Read(Read::Metadata),
+                FILESYSTEM_READ,
+            ),
         ] {
             let (method, handler) = rust_method(tag).unwrap();
             assert_eq!(handler, expected, "{tag}");
@@ -78,8 +99,6 @@ mod tests {
             "orchestration.dispatchCommand",
             "terminal.attach",
             "projects.writeFile",
-            "filesystem.browse",
-            "filesystem.getMetadata",
             "projects.readFile",
             "projects.listEntries",
             "projects.listIgnoredFiles",

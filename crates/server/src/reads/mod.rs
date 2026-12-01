@@ -9,7 +9,10 @@
 //! learns them from upstream's base folder and answers those methods only
 //! when that folder's runtime file names the upstream it forwards to.
 
+pub mod browse;
+mod collation;
 pub mod host;
+pub mod metadata;
 pub mod node;
 pub mod wire;
 
@@ -32,6 +35,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
     HostResources,
+    Browse,
+    Metadata,
 }
 
 /// What the reads share across sockets.
@@ -131,6 +136,20 @@ fn real_path_or_resolved(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
 }
 
+/// A folder's children in the order Node's `readdir` gives them: libuv's
+/// `scandir` sorts names byte by byte.
+pub fn read_dir(path: &str) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut children: Vec<std::fs::DirEntry> =
+        std::fs::read_dir(path)?.filter_map(Result::ok).collect();
+    children.sort_by(|left, right| {
+        left.file_name()
+            .as_bytes()
+            .cmp(right.file_name().as_bytes())
+    });
+    Ok(children)
+}
+
 /// `fs.realpath` as a string.
 pub fn real_path(path: &str) -> std::io::Result<String> {
     std::fs::canonicalize(path).map(|path| path.to_string_lossy().into_owned())
@@ -151,6 +170,8 @@ pub async fn answer(
     let reads = reads.clone();
     tokio::task::spawn_blocking(move || match read {
         Read::HostResources => host::answer(&reads, &payload),
+        Read::Browse => browse::answer(&reads, &payload),
+        Read::Metadata => metadata::answer(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)
