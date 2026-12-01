@@ -398,7 +398,6 @@ pub struct Strings {
     pub remove_named: fn(&str) -> String,
     pub preparing: &'static str,
     pub send: &'static str,
-    pub suggested: fn(&str) -> String,
     pub suggestion_keys: &'static str,
     pub could_not_send: fn(&str) -> String,
     pub attach_error: fn(&AttachError) -> String,
@@ -1418,7 +1417,6 @@ pub static EN: Strings = Strings {
     remove_named: |name| format!("Remove {name}"),
     preparing: "Preparing",
     send: "Send",
-    suggested: |text| format!("Suggested: {text}"),
     suggestion_keys: "→ to use, Esc to dismiss",
     could_not_send: |reason| format!("Could not send: {reason}"),
     attach_error: AttachError::to_string,
@@ -2575,7 +2573,6 @@ pub static KO: Strings = Strings {
     remove_named: |name| format!("{name} 삭제"),
     preparing: "준비 중",
     send: "보내기",
-    suggested: |text| format!("제안: {text}"),
     suggestion_keys: "→ 키로 사용, Esc로 닫기",
     could_not_send: |reason| format!("보내지 못했어요: {reason}"),
     attach_error: |error| match error {

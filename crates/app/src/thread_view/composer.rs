@@ -111,6 +111,27 @@ impl ThreadView {
             .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
     }
 
+    /// Shows the suggested prompt as the composer's placeholder while one
+    /// is offered, as upstream's composer does, so offering it or putting it
+    /// away never moves anything. The placeholder shows only while the
+    /// composer is empty, which is when the suggestion is offered.
+    pub(super) fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder: SharedString = self
+            .thread
+            .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
+            .filter(|_| self.attachments.is_empty())
+            .map_or_else(
+                || l10n::strings(self.locale).composer_placeholder.into(),
+                |suggestion| suggestion.text.clone().into(),
+            );
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder.clone();
+            self.composer.update(cx, |composer, cx| {
+                composer.set_placeholder(placeholder, window, cx)
+            });
+        }
+    }
+
     /// Takes the suggestion with Right Arrow, or puts it away with Escape,
     /// before the composer sees the key. Tab stays for moving focus.
     pub(super) fn suggestion_key(
@@ -153,22 +174,16 @@ impl ThreadView {
         let somewhere = self.open.is_some() || self.draft.is_some();
         let focused = self.composer.read(cx).focus_handle(cx).is_focused(window);
         let t = t(cx);
-        let suggestion = self.offered_suggestion(cx).map(|suggestion| {
-            let text = &suggestion.text;
-            h_flex()
-                .gap_2()
+        // The keys that take or put away the suggested prompt, which the
+        // placeholder shows, in the controls row's free room.
+        let suggestion_keys = self.offered_suggestion(cx).map(|_| {
+            div()
+                .min_w_0()
+                .truncate()
                 .px_1()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(Icon::new(Lucide::Sparkles).size_3p5().flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(SharedString::from((t.suggested)(text))),
-                )
-                .child(div().flex_none().child(t.suggestion_keys))
+                .child(t.suggestion_keys)
         });
         let attachments = self.render_attachment_strip(cx);
         // While a run goes and there is nothing to send, the button stops
@@ -261,7 +276,13 @@ impl ThreadView {
                                 })),
                         )
                         .children(parts.mode)
-                        .child(div().flex_1())
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .justify_end()
+                                .children(suggestion_keys),
+                        )
                         .children(parts.model)
                         .children(self.render_context_meter(cx))
                         .child(send),
@@ -283,7 +304,6 @@ impl ThreadView {
             )
             .flex_none()
             .gap_2()
-            .px_4()
             .pt_2()
             .pb_4()
             .capture_key_down(cx.listener(Self::suggestion_key));
@@ -305,7 +325,6 @@ impl ThreadView {
                     .map(|(index, pending)| self.render_questions(index, pending, cx))
                     .collect::<Vec<_>>(),
             )
-            .children(suggestion)
             .children(parts.notice)
             .when_some(self.attach_error.clone(), |this, reason| {
                 this.child(

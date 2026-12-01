@@ -305,6 +305,9 @@ pub struct ThreadView {
     suggestion: Option<PromptSuggestion>,
     /// The run whose suggestion the user put away.
     dismissed_suggestion: Option<RunId>,
+    /// The composer's placeholder as last set: the suggested prompt while
+    /// one is offered, or the usual line.
+    placeholder: SharedString,
     /// Whether the thread's provider can rewind a conversation.
     rewind_supported: bool,
     /// Text to put in the composer at the next render, which has the window
@@ -492,6 +495,7 @@ impl ThreadView {
             place: None,
             suggestion: None,
             dismissed_suggestion: None,
+            placeholder: l10n::strings(locale).composer_placeholder.into(),
             rewind_supported: true,
             restore: None,
             thread: Thread::default(),
@@ -540,6 +544,7 @@ impl ThreadView {
     pub fn relocalize(&mut self, locale: Locale, window: &mut Window, cx: &mut Context<Self>) {
         self.locale = locale;
         let strings = l10n::strings(locale);
+        self.placeholder = strings.composer_placeholder.into();
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(strings.composer_placeholder, window, cx)
         });
@@ -698,6 +703,7 @@ impl Render for ThreadView {
             });
         }
         self.sync_menu(window, cx);
+        self.sync_placeholder(window, cx);
         self.prepare_questions(window, cx);
         let t = t(cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {
@@ -739,7 +745,14 @@ impl Render for ThreadView {
                     width,
                 ))
             })
-            .child(in_column(self.render_composer(window, cx), width).flex_none())
+            // The conversation's rows sit in the list's 12px gutters, so the
+            // composer keeps the same ones and its edges line up with theirs.
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .child(in_column(self.render_composer(window, cx), width)),
+            )
             .children(self.render_menu())
     }
 }
