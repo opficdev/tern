@@ -12,7 +12,6 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::changes::Scope;
 use tern_client::composer_attachments::Outgoing;
 use tern_client::file_links::{self, OpenWith};
 use tern_client::menus::LinkItem;
@@ -32,6 +31,7 @@ use tern_client::{
     pin_order, project,
 };
 use tern_client::{folders, search, snooze};
+use tern_git::changes::Scope;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
@@ -272,7 +272,7 @@ pub struct Workspace {
     device_setup: WeakEntity<crate::device_setup::DeviceSetup>,
     /// The devices the user opened, by thread, the latest last. Closing one
     /// closes it on the server.
-    user_devices: Vec<(ThreadId, tern_client::devices::DeviceKey)>,
+    user_devices: Vec<(ThreadId, tern_devices::DeviceKey)>,
     /// A device whose tab the user closed while the thread keeps it open.
     closed_device: Option<String>,
     /// The screens the threads float over the conversation.

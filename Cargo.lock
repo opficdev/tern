@@ -7103,7 +7103,11 @@ dependencies = [
  "security-framework",
  "serde_json",
  "tern-client",
+ "tern-devices",
+ "tern-docker",
+ "tern-git",
  "tern-protocol",
+ "tern-terminal",
  "tokio",
  "tokio-tungstenite",
  "ureq",
@@ -7113,7 +7117,6 @@ dependencies = [
 name = "tern-client"
 version = "0.0.0"
 dependencies = [
- "alacritty_terminal",
  "base64 0.22.1",
  "futures-util",
  "jiff",
@@ -7127,9 +7130,40 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-properties",
  "unicode-script",
- "unicode-width",
  "ureq",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "tern-devices"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-docker"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tern-git",
+ "tern-protocol",
+ "tern-terminal",
+]
+
+[[package]]
+name = "tern-git"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "tern-client",
+ "tern-protocol",
  "uuid",
 ]
 
@@ -7165,6 +7199,16 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-properties",
+]
+
+[[package]]
+name = "tern-terminal"
+version = "0.0.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-kit",
+ "tern-protocol",
+ "unicode-width",
 ]
 
 [[package]]

@@ -16,8 +16,9 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_client::docker::{
-    self, ComposeAction, Container, ContainerAction, Group, LogBuffer, Port, Project, Status,
+use tern_docker::{
+    self as docker, ComposeAction, Container, ContainerAction, Group, LogBuffer, Port, Project,
+    Status,
 };
 
 use crate::docker::{Docker, Event, Status as CliStatus, Target};
@@ -877,7 +878,7 @@ fn widest_line(log: &LogBuffer) -> Option<usize> {
 }
 
 /// One line of a log in its colors.
-fn log_line(line: &tern_client::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
+fn log_line(line: &tern_terminal::terminal::Line, background: Hsla, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut text = String::new();
     let mut spans = Vec::with_capacity(line.runs().len());
@@ -886,7 +887,7 @@ fn log_line(line: &tern_client::terminal::Line, background: Hsla, cx: &App) -> A
         text.push_str(&run.text.replace('\t', " "));
         spans.push((run.text.len(), run.pen));
     }
-    let highlights = crate::command_output::highlights(spans, background, cx);
+    let highlights = tern_terminal::command_output::highlights(spans, background, cx);
     div()
         .px_3()
         .font_family(theme.mono_font_family.clone())

@@ -13,9 +13,9 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::changes::{Scope, TurnChanges};
-use tern_client::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
-use tern_client::stash::Action;
+use tern_git::changes::{Scope, TurnChanges};
+use tern_git::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
+use tern_git::stash::Action;
 use tern_protocol::diff::TurnDiff;
 use tern_protocol::ids::ThreadId;
 

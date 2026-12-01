@@ -11,7 +11,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use tern_client::panel::{PanelTab, ToolTab};
 use tern_client::sidebar::status::Ago;
-use tern_client::stash::{self, Action, Blocked, Done, Failure, Op, Stash};
+use tern_git::stash::{self, Action, Blocked, Done, Failure, Op, Stash};
 
 use super::*;
 use crate::git_cli;

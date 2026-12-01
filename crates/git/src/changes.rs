@@ -210,7 +210,7 @@ mod tests {
 
     /// The recorded showcase thread: one completed run.
     fn recorded() -> ThreadProjection {
-        let mut thread = crate::Thread::default();
+        let mut thread = tern_client::Thread::default();
         include_str!("../../protocol/tests/fixtures/thread-stream.jsonl")
             .lines()
             .flat_map(|frame| decode_frame(frame).unwrap())

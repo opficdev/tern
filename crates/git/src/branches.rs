@@ -8,7 +8,7 @@ use tern_protocol::command::WorkspaceStrategy;
 use tern_protocol::ids::ProjectId;
 use tern_protocol::vcs::VcsRef;
 
-use crate::Shell;
+use tern_client::Shell;
 
 /// The folder a new thread works in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

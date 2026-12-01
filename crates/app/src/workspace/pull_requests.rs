@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use tern_client::branches::{Choice, Workspace as Place};
 use tern_client::panel::{PanelTab, ToolTab};
-use tern_client::pull_request::{self, DisplayState};
+use tern_git::branches::{Choice, Workspace as Place};
+use tern_git::pull_request::{self, DisplayState};
 use tern_protocol::pull_request::{
     PrepareMode, PreparePullRequestThreadInput, PreparePullRequestThreadResult,
     PullRequestRefInput, ResolvedPullRequest, ThreadPullRequestLink,

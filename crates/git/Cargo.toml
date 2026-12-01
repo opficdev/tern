@@ -1,0 +1,17 @@
+[package]
+name = "tern-git"
+description = "Git: branches, changes, diffs, Git actions, pull requests and stashes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+tern-client.workspace = true
+tern-protocol.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

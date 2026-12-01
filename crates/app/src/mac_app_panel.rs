@@ -11,8 +11,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_client::device::fit;
-use tern_client::mac_app::{Picture, capture_size, key_code, key_press};
+use tern_devices::device::fit;
+use tern_devices::mac_app::{Picture, capture_size, key_code, key_press};
 
 use crate::look::{self, Lucide};
 use crate::mac_app::{self, AppWindow, Button as MouseKind, Capture, Modifiers, Mouse, Target};

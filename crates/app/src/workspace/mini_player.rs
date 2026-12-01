@@ -11,9 +11,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use tern_client::mini_player::{self, Edge, Players, Source};
 use tern_client::panel::{PanelTab, ToolTab};
 use tern_client::servers::ServerThread;
+use tern_devices::mini_player::{self, Edge, Players, Source};
 
 use super::right_panel::NoDragImage;
 use super::*;

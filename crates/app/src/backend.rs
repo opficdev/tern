@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use tern_client::activity::{self, Presence};
 use tern_client::composer_attachments::{self, Outgoing};
-use tern_client::device::ScreenConfig;
 use tern_client::project_search;
 use tern_client::{ConnectError, Connection, Endpoint, RpcError, Subscription};
+use tern_devices::device::ScreenConfig;
 use tern_protocol::activity::REPORT_CLIENT_ACTIVITY;
 use tern_protocol::attachments::{
     AssetUrl, Attachment, CREATE_ASSET_URL, CREATE_UPLOAD_URL, CreateAssetUrlInput,

@@ -7,12 +7,12 @@
 use gpui_kit::{App, Global};
 use tern_client::Locale;
 use tern_client::attachments::AttachError;
-use tern_client::docker::Elapsed as Uptime;
-use tern_client::git_actions::Summary;
 use tern_client::pairing::PairingError;
 use tern_client::provider_status::NoticeKind;
 use tern_client::sidebar::status::{Ago, Elapsed};
 use tern_client::undo::Action;
+use tern_docker::Elapsed as Uptime;
+use tern_git::git_actions::Summary;
 use tern_protocol::git::ActionPhase;
 
 use crate::prefs::{self, Language};

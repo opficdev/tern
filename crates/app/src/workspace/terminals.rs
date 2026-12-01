@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use tern_client::terminals::{Label, Sessions, Toggled};
 use tern_protocol::terminal::{AttachEvent, MetadataEvent};
+use tern_terminal::{Label, Sessions, Toggled};
 
 use super::right_panel::NoDragImage;
 use super::*;

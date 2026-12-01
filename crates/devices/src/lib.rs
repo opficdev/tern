@@ -1,9 +1,19 @@
-//! What the device tab and its setup show, from the server's device state:
+//! Devices, GPUI-free: the device hub's state, the screens it streams, the
+//! frames Simulator.app draws around them, the floating player, the Xcode
+//! tern reads simulator art from, and mirroring another Mac app's window.
+//!
+//! The crate root is what the device tab and its setup show, from the server's device state:
 //! whether the hub is ready, what each platform needs, the devices to list,
 //! and which device a thread shows.
 //!
 //! Ported from `upstream/apps/web/src/components/device/DevicePanel.tsx` and
 //! `DeviceSetup.tsx`.
+
+pub mod device;
+pub mod device_frame;
+pub mod mac_app;
+pub mod mini_player;
+pub mod xcode;
 
 use tern_protocol::device::{
     DevicePlatform, DeviceServiceState, DeviceSession, DeviceSummary, HostKind, HostStatus,
