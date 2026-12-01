@@ -454,12 +454,19 @@ pub struct Strings {
     pub cancel_queued_tooltip: &'static str,
 
     // What the provider waits on.
+    /// The composer's placeholder while a question with options is shown.
     pub own_answer_placeholder: &'static str,
-    pub choose_any: fn(&str) -> String,
+    /// The composer's placeholder while a question without options is shown.
+    pub type_your_answer: &'static str,
+    /// The composer's placeholder while a question takes only its options.
+    pub choose_option_above: &'static str,
+    pub previous_question: &'static str,
+    pub next_question: &'static str,
+    pub submit_answer: &'static str,
     pub submit_answers: &'static str,
+    pub submitting: &'static str,
     pub provider_gone: &'static str,
-    /// Heads the card of questions the provider asks.
-    pub question_title: &'static str,
+    pub waiting_for_approval: &'static str,
     /// The heading and the line above the prompt, per kind of approval.
     pub command_approval: (&'static str, &'static str),
     pub file_change_approval: (&'static str, &'static str),
@@ -1487,11 +1494,16 @@ pub static EN: Strings = Strings {
     edit_tooltip: "Change this message before it is sent",
     cancel_queued_tooltip: "Drop this message before it is sent",
 
-    own_answer_placeholder: "Or type your own answer",
-    choose_any: |header| format!("{header} · Choose any"),
+    own_answer_placeholder: "Type your own answer, or leave this blank to use the selected option",
+    type_your_answer: "Type your answer",
+    choose_option_above: "Choose an option above",
+    previous_question: "Previous",
+    next_question: "Next question",
+    submit_answer: "Submit answer",
     submit_answers: "Submit answers",
+    submitting: "Submitting...",
     provider_gone: "Provider process is gone. Interrupt or restart the run to respond.",
-    question_title: "Question",
+    waiting_for_approval: "Waiting for approval",
     command_approval: ("Command approval", "Command"),
     file_change_approval: ("File change approval", "File change"),
     file_read_approval: ("File read approval", "File to read"),
@@ -2656,11 +2668,16 @@ pub static KO: Strings = Strings {
     edit_tooltip: "보내기 전에 이 메시지 수정",
     cancel_queued_tooltip: "보내기 전에 이 메시지 삭제",
 
-    own_answer_placeholder: "또는 직접 답을 입력하세요",
-    choose_any: |header| format!("{header} (여러 개 선택 가능)"),
-    submit_answers: "답변 제출",
+    own_answer_placeholder: "직접 답을 입력하거나, 비워 두면 고른 답으로 보내요",
+    type_your_answer: "답을 입력하세요",
+    choose_option_above: "위에서 답을 고르세요",
+    previous_question: "이전",
+    next_question: "다음 질문",
+    submit_answer: "답변 보내기",
+    submit_answers: "답변 보내기",
+    submitting: "보내는 중…",
     provider_gone: "AI 서비스 프로세스가 종료됐어요. 응답하려면 실행을 중단하거나 다시 시작하세요.",
-    question_title: "질문",
+    waiting_for_approval: "승인 대기 중",
     command_approval: ("명령 승인", "명령"),
     file_change_approval: ("파일 변경 승인", "파일 변경"),
     file_read_approval: ("파일 읽기 승인", "읽을 파일"),
