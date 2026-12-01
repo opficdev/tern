@@ -188,6 +188,7 @@ Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and button
 - **Column:** at most 784px, `px_8 pt_6`, headed by the section's title in `text_sm font_semibold` and its help in muted `text_xs`.
 - **Rows:** the label in `text_sm font_medium` and the help in muted `text_xs` on the left, the control against the right edge, a `border` under each. A row with help is at least 64px, one without 44px, whatever its control.
 - **Controls:** a choice of two or three is a segmented control (`text_xs`, the chosen one `accent`), a longer one a select ending in a chevron, and on or off a switch.
+- **Providers:** a card each for Codex, Claude Code and Google (`RADIUS_XL`, `border`), as upstream's provider cards hold: the mark, name, maker and version, a status dot with a short headline and the sign-in method as a muted label beside it, the switch, then rows for the run mode (Codex), the runtime, the account, the models and the binary path. A signed-out provider is a `warning` dot whatever the server's status says; `danger` is for one that is not installed or fails. Google connects only over ACP, shown as a muted detail on its card and in one sentence of the add dialog. Server messages tern knows are shown in the user's language.
 
 ### Composer
 

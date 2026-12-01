@@ -24,6 +24,7 @@ use tern_client::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use crate::l10n::{Strings, t};
 use crate::look::{self, Lucide};
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
+use crate::provider_settings::ProvidersView;
 use crate::scheduled_tasks::ScheduledTasksView;
 use crate::workspace::{self, ServerSettingsShown};
 use crate::xcode::XcodeCheck;
@@ -42,6 +43,7 @@ enum Section {
     Integrations,
     LocalServer,
     ScheduledTasks,
+    Providers,
     Ai,
     Shortcuts,
 }
@@ -77,12 +79,14 @@ enum Item {
     T3Cli,
     /// The scheduled tasks, which the section draws itself.
     ScheduledTasks,
+    /// The AI service cards, which the section draws itself.
+    Providers,
     /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
 }
 
 impl Section {
-    const ALL: [Section; 10] = [
+    const ALL: [Section; 11] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
@@ -91,6 +95,7 @@ impl Section {
         Section::Integrations,
         Section::LocalServer,
         Section::ScheduledTasks,
+        Section::Providers,
         Section::Ai,
         Section::Shortcuts,
     ];
@@ -105,6 +110,7 @@ impl Section {
             Section::Integrations => t.section_integrations,
             Section::LocalServer => t.section_local_server,
             Section::ScheduledTasks => t.scheduled.section,
+            Section::Providers => t.providers.section,
             Section::Ai => t.section_ai,
             Section::Shortcuts => t.section_shortcuts,
         }
@@ -121,6 +127,7 @@ impl Section {
             Section::Integrations => Lucide::Container,
             Section::LocalServer => Lucide::Server,
             Section::ScheduledTasks => Lucide::CalendarClock,
+            Section::Providers => Lucide::Bot,
             Section::Ai => Lucide::Sparkles,
             Section::Shortcuts => Lucide::Keyboard,
         }
@@ -136,6 +143,7 @@ impl Section {
             Section::Integrations => t.section_integrations_help,
             Section::LocalServer => t.section_local_server_help,
             Section::ScheduledTasks => t.scheduled.section_help,
+            Section::Providers => t.providers.section_help,
             Section::Ai => t.section_ai_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
@@ -173,6 +181,7 @@ impl Section {
                 Item::T3Cli,
             ],
             Section::ScheduledTasks => vec![Item::ScheduledTasks],
+            Section::Providers => vec![Item::Providers],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
@@ -197,7 +206,12 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
         ),
         (
             t.group_server,
-            &[Section::LocalServer, Section::ScheduledTasks, Section::Ai],
+            &[
+                Section::LocalServer,
+                Section::ScheduledTasks,
+                Section::Providers,
+                Section::Ai,
+            ],
         ),
         (t.group_help, &[Section::Shortcuts]),
     ]
@@ -331,6 +345,11 @@ fn item_texts(item: Item, t: &Strings) -> [&'static str; 3] {
             t.scheduled.section_help,
             t.scheduled.keywords,
         ],
+        Item::Providers => [
+            t.providers.section,
+            t.providers.section_help,
+            t.providers.keywords,
+        ],
         Item::Shortcut(_) => ["", "", ""],
     }
 }
@@ -443,6 +462,8 @@ pub struct SettingsPage {
     _git_check_task: Option<Task<()>>,
     /// The scheduled tasks section.
     scheduled: Entity<ScheduledTasksView>,
+    /// The providers section.
+    providers: Entity<ProvidersView>,
     _changes: [Subscription; 9],
 }
 
@@ -567,6 +588,7 @@ impl SettingsPage {
             git_check: GitCheck::Checking,
             _git_check_task: None,
             scheduled: cx.new(ScheduledTasksView::new),
+            providers: cx.new(|cx| ProvidersView::new(window, cx)),
             _changes: [
                 typing,
                 prefs,
@@ -1184,7 +1206,9 @@ impl SettingsPage {
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
             // The sections draw these themselves.
-            Item::Shortcut(_) | Item::ScheduledTasks => return div().into_any_element(),
+            Item::Shortcut(_) | Item::ScheduledTasks | Item::Providers => {
+                return div().into_any_element();
+            }
         };
         row(label, Some(help), control, cx)
     }
@@ -1310,6 +1334,8 @@ impl Render for SettingsPage {
                     .unwrap_or_default();
                 let body: Vec<AnyElement> = if section == Section::ScheduledTasks {
                     vec![self.scheduled.clone().into_any_element()]
+                } else if section == Section::Providers {
+                    vec![self.providers.clone().into_any_element()]
                 } else if section == Section::Shortcuts {
                     let found: Vec<usize> = items
                         .iter()

@@ -1,0 +1,1761 @@
+//! The providers section of the settings: a card for each of Codex, Claude
+//! Code and Google, with its status, its switch, its sign-in, its runtime,
+//! its models and its binary path.
+//!
+//! Ported from `ProviderSettingsPanel.tsx`, `ProviderInstanceCard.tsx`,
+//! `ProviderAuthenticationSection.tsx`, `ProviderSetupSection.tsx`,
+//! `ProviderModelsSection.tsx`, `CodexSetupSection.tsx` and
+//! `ChatGptAccountPicker.tsx` in `upstream/apps/web/src/components/settings`,
+//! laid out as the rest of tern's settings. What each card shows and offers
+//! is decided in `tern_client::provider_settings`.
+
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputContentType, InputEvent, InputState};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::radio::Radio;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::Value;
+use tern_client::provider_settings::{
+    self as settings, AccountAction, AccountLine, AuthMethodLabel, CodexMode, InstallAction,
+    InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
+};
+use tern_protocol::provider_setup::{
+    AuthInteraction, AuthMethod, AuthRespondInput, AuthResponse, AuthStartInput, BrowserAction,
+    CredentialField, FlowInput, InstallCancelInput, SetupInput,
+};
+use tern_protocol::server::ServerProvider;
+
+use crate::backend::SetupCall;
+use crate::l10n::{ProviderStrings, t};
+use crate::look::{self, Lucide};
+use crate::prefs::Prefs;
+use crate::workspace::{self, ProvidersShown, ProvidersState, SetupState};
+
+fn pt(cx: &App) -> &'static ProviderStrings {
+    &t(cx).providers
+}
+
+/// The index of a service's field among [`ProvidersView::paths`].
+fn slot(service: Service) -> usize {
+    match service {
+        Service::Codex => 0,
+        Service::Claude => 1,
+        Service::Google => 2,
+    }
+}
+
+fn name(service: Service) -> &'static str {
+    match service {
+        Service::Codex => "Codex",
+        Service::Claude => "Claude Code",
+        Service::Google => "Google",
+    }
+}
+
+fn maker(service: Service, cx: &App) -> &'static str {
+    let pt = pt(cx);
+    match service {
+        Service::Codex => pt.maker_codex,
+        Service::Claude => pt.maker_claude,
+        Service::Google => pt.maker_google,
+    }
+}
+
+/// The providers, as the settings page shows them.
+pub struct ProvidersView {
+    /// Each service's binary path, as typed.
+    paths: [Entity<InputState>; 3],
+    /// The saved path each field was last filled from, so a path saved
+    /// elsewhere replaces what it shows.
+    filled: [Option<Option<String>>; 3],
+    /// What checking each saved path found, and the path it checked.
+    checks: [Option<(Option<String>, PathCheck)>; 3],
+    /// The services whose models are listed.
+    models_open: HashSet<Service>,
+    /// The services whose account shows in full, as upstream reveals a
+    /// hidden email on a click.
+    revealed: HashSet<Service>,
+    /// The fields of the sign-in step that asks for them, by field name.
+    credentials: HashMap<String, Entity<InputState>>,
+    /// The step [`Self::credentials`] belong to.
+    credentials_for: Option<String>,
+    /// What the user types into a sign-in's terminal.
+    terminal: Entity<InputState>,
+    /// Services with a step on its way, whose controls wait for it.
+    busy: HashSet<Service>,
+    /// Why a service's last step failed.
+    errors: HashMap<Service, SharedString>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ProvidersView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let automatic = t(cx).docker_cli_automatic;
+        let paths =
+            Service::ALL.map(|_| cx.new(|cx| InputState::new(window, cx).placeholder(automatic)));
+        let mut subscriptions = Vec::new();
+        for service in Service::ALL {
+            subscriptions.push(cx.subscribe_in(
+                &paths[slot(service)],
+                window,
+                move |this, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        let typed = input.read(cx).value().to_string();
+                        this.save_path(service, Some(typed), cx);
+                    }
+                },
+            ));
+        }
+        let terminal =
+            cx.new(|cx| InputState::new(window, cx).placeholder(pt(cx).terminal_placeholder));
+        subscriptions.push(cx.subscribe_in(
+            &terminal,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let typed = input.read(cx).value().to_string();
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                    this.type_into_terminal(typed, cx);
+                }
+            },
+        ));
+        subscriptions.push(
+            cx.observe_global_in::<ProvidersShown>(window, |this, window, cx| {
+                this.fill_paths(window, cx);
+                cx.notify();
+            }),
+        );
+        // Placeholders in the language the user picks.
+        subscriptions.push(cx.observe_global_in::<Prefs>(window, |this, window, cx| {
+            let automatic = t(cx).docker_cli_automatic;
+            for path in &this.paths {
+                path.update(cx, |input, cx| input.set_placeholder(automatic, window, cx));
+            }
+            let typing = pt(cx).terminal_placeholder;
+            this.terminal
+                .update(cx, |input, cx| input.set_placeholder(typing, window, cx));
+        }));
+        let mut view = Self {
+            paths,
+            filled: Default::default(),
+            checks: Default::default(),
+            models_open: HashSet::new(),
+            revealed: HashSet::new(),
+            credentials: HashMap::new(),
+            credentials_for: None,
+            terminal,
+            busy: HashSet::new(),
+            errors: HashMap::new(),
+            _subscriptions: subscriptions,
+        };
+        view.fill_paths(window, cx);
+        view
+    }
+
+    /// Fills each path field with its saved path, unless the user is typing
+    /// in it.
+    fn fill_paths(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = shown(cx) else {
+            return;
+        };
+        for service in Service::ALL {
+            let saved = saved_path(&state, service);
+            let index = slot(service);
+            if self.filled[index].as_ref() == Some(&saved) {
+                continue;
+            }
+            let input = &self.paths[index];
+            if input.focus_handle(cx).is_focused(window) {
+                continue;
+            }
+            self.filled[index] = Some(saved.clone());
+            input.update(cx, |input, cx| {
+                input.set_value(saved.unwrap_or_default(), window, cx)
+            });
+        }
+    }
+
+    /// Saves `path` as the service's binary, or automatic for `None` or an
+    /// empty one, unless it is saved already.
+    fn save_path(&mut self, service: Service, path: Option<String>, cx: &mut Context<Self>) {
+        let Some(state) = shown(cx) else {
+            return;
+        };
+        let Some(instance) = card_instance(&state, service) else {
+            return;
+        };
+        let path = path
+            .map(|path| path.trim().to_owned())
+            .filter(|path| !path.is_empty());
+        if path == saved_path(&state, service) {
+            return;
+        }
+        let saved = state.saved.get(&instance);
+        let value = settings::with_binary_path(
+            saved,
+            &driver_of(&state, &instance, service),
+            path.as_deref(),
+        );
+        workspace::save_provider_instance(&instance, value, cx);
+    }
+
+    /// Lets the user pick the service's binary, and saves it.
+    fn choose_path(&mut self, service: Service, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some((pt(cx).choose_binary)(name(service)).into()),
+        });
+        let field = self.paths[slot(service)].clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.first() else {
+                return;
+            };
+            let path = path.to_string_lossy().into_owned();
+            let _ = this.update_in(cx, |this, window, cx| {
+                field.update(cx, |input, cx| input.set_value(path.clone(), window, cx));
+                this.save_path(service, Some(path), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Sends a setup step for `service` and shows why it failed, if it did.
+    fn run(&mut self, service: Service, call: SetupCall, cx: &mut Context<Self>) {
+        let Some(answer) = workspace::provider_setup(call, cx) else {
+            return;
+        };
+        self.busy.insert(service);
+        self.errors.remove(&service);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy.remove(&service);
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        this.errors.insert(service, server_text(&error, cx).into());
+                    }
+                    Err(_) => {
+                        this.errors.insert(service, pt(cx).setup_failed.into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sends what the user typed to the sign-in terminal that waits for it.
+    fn type_into_terminal(&mut self, typed: String, cx: &mut Context<Self>) {
+        let Some(state) = shown(cx) else {
+            return;
+        };
+        for service in Service::ALL {
+            let Some(instance) = card_instance(&state, service) else {
+                continue;
+            };
+            let Some(auth) = state
+                .setup
+                .get(&instance)
+                .and_then(|setup| setup.auth.as_ref())
+            else {
+                continue;
+            };
+            if let (Some(flow), Some(AuthInteraction::Terminal { id, .. })) =
+                (auth.flow_id.clone(), auth.interaction.as_ref())
+            {
+                let mut data = typed.clone();
+                data.push('\r');
+                let input = AuthRespondInput {
+                    instance_id: instance.clone(),
+                    flow_id: flow,
+                    interaction_id: id.clone(),
+                    response: AuthResponse::Terminal {
+                        data: data.chars().take(4_096).collect(),
+                    },
+                };
+                self.run(service, SetupCall::Respond(input), cx);
+                return;
+            }
+        }
+    }
+
+    /// Opens the sign-in page, agreeing to it first when the provider asks.
+    fn open_page(
+        &mut self,
+        service: Service,
+        instance: &str,
+        url: String,
+        copy: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if copy {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        }
+        if let Some(state) = shown(cx)
+            && let Some(auth) = state
+                .setup
+                .get(instance)
+                .and_then(|setup| setup.auth.as_ref())
+            && let (
+                Some(flow),
+                Some(AuthInteraction::Browser {
+                    id,
+                    requires_consent: true,
+                    ..
+                }),
+            ) = (auth.flow_id.clone(), auth.interaction.as_ref())
+        {
+            let input = AuthRespondInput {
+                instance_id: instance.to_owned(),
+                flow_id: flow,
+                interaction_id: id.clone(),
+                response: AuthResponse::Browser {
+                    action: BrowserAction::Accept,
+                },
+            };
+            self.run(service, SetupCall::Respond(input), cx);
+        }
+        // Only web pages: the server supplies the address.
+        if !copy && (url.starts_with("https://") || url.starts_with("http://")) {
+            cx.open_url(&url);
+        }
+    }
+
+    /// Runs the service's own sign-in in Terminal, with the binary the user
+    /// set.
+    fn run_login(&self, service: Service, binary: Option<String>) {
+        let Some(command) = settings::login_command(service, binary.as_deref()) else {
+            return;
+        };
+        let script = std::env::temp_dir().join(format!("tern-{}-login.command", service.driver()));
+        let body = format!("#!/bin/zsh -l\n{command}\n");
+        if std::fs::write(&script, body).is_err() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700));
+        }
+        let _ = std::process::Command::new("open").arg(&script).spawn();
+    }
+
+    fn act(
+        &mut self,
+        service: Service,
+        instance: String,
+        action: AccountAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let flow = shown(cx).and_then(|state| {
+            state
+                .setup
+                .get(&instance)
+                .and_then(|setup| setup.auth.as_ref())
+                .and_then(|auth| auth.flow_id.clone())
+        });
+        match action {
+            AccountAction::SignIn | AccountAction::RetrySignIn | AccountAction::ChangeAccount => {
+                let input = AuthStartInput {
+                    instance_id: instance,
+                    method_id: None,
+                };
+                self.run(service, SetupCall::SignIn(input), cx);
+            }
+            AccountAction::ChooseAccount => self.open_picker(service, instance, window, cx),
+            AccountAction::OpenPage(url) => self.open_page(service, &instance, url, false, cx),
+            AccountAction::CopyLink(url) => self.open_page(service, &instance, url, true, cx),
+            AccountAction::Cancel => {
+                if let Some(flow_id) = flow {
+                    let input = FlowInput {
+                        instance_id: instance,
+                        flow_id,
+                    };
+                    self.run(service, SetupCall::CancelSignIn(input), cx);
+                }
+            }
+            AccountAction::SignOut => self.confirm_sign_out(service, instance, window, cx),
+            AccountAction::RunLogin => {
+                let binary = shown(cx).and_then(|state| saved_path(&state, service));
+                self.run_login(service, binary);
+            }
+            AccountAction::OpenDocs(url) => {
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    cx.open_url(&url);
+                }
+            }
+        }
+    }
+
+    fn confirm_sign_out(
+        &mut self,
+        service: Service,
+        instance: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (view, instance, pt) = (view.clone(), instance.clone(), pt(cx));
+            crate::surfaces::alert(alert, cx)
+                .title((pt.sign_out_title)(name(service)))
+                .description(pt.sign_out_body)
+                .ok_text(pt.sign_out)
+                .cancel_text(t(cx).cancel)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    let input = SetupInput {
+                        instance_id: instance.clone(),
+                    };
+                    let _ = view.update(cx, |view, cx| {
+                        view.run(service, SetupCall::SignOut(input), cx)
+                    });
+                    true
+                })
+        });
+    }
+
+    fn install_action(
+        &mut self,
+        service: Service,
+        instance: String,
+        action: InstallAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = SetupInput {
+            instance_id: instance.clone(),
+        };
+        match action {
+            InstallAction::Install
+            | InstallAction::Update
+            | InstallAction::Reinstall
+            | InstallAction::RetryInstall
+            | InstallAction::InstallManaged => self.run(service, SetupCall::Install(input), cx),
+            InstallAction::Cancel => {
+                let operation = shown(cx).and_then(|state| {
+                    state
+                        .setup
+                        .get(&instance)
+                        .and_then(|setup| setup.install.as_ref())
+                        .and_then(|install| install.operation_id.clone())
+                });
+                if let Some(operation_id) = operation {
+                    let input = InstallCancelInput {
+                        instance_id: instance,
+                        operation_id,
+                    };
+                    self.run(service, SetupCall::CancelInstall(input), cx);
+                }
+            }
+            InstallAction::Remove => {
+                let view = cx.weak_entity();
+                window.open_alert_dialog(cx, move |alert, _, cx| {
+                    let (view, instance, pt) = (view.clone(), instance.clone(), pt(cx));
+                    crate::surfaces::alert(alert, cx)
+                        .title(pt.remove_runtime_title)
+                        .description(pt.remove_runtime_body)
+                        .ok_text(t(cx).remove)
+                        .cancel_text(t(cx).cancel)
+                        .ok_variant(ButtonVariant::Danger)
+                        .show_cancel(true)
+                        .on_ok(move |_, _, cx| {
+                            let input = SetupInput {
+                                instance_id: instance.clone(),
+                            };
+                            let _ = view.update(cx, |view, cx| {
+                                view.run(service, SetupCall::RemoveInstall(input), cx)
+                            });
+                            true
+                        })
+                });
+            }
+        }
+    }
+
+    /// Asks before adding Google, then adds its ACP instance.
+    fn confirm_add_google(window: &mut Window, cx: &mut App) {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let pt = pt(cx);
+            crate::surfaces::alert(alert, cx)
+                .title(pt.add_google_title)
+                .description(pt.add_google_body)
+                .ok_text(pt.add)
+                .cancel_text(t(cx).cancel)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    let (id, instance) = settings::google_to_add();
+                    workspace::save_provider_instance(id, instance, cx);
+                    true
+                })
+        });
+    }
+
+    /// Asks before removing Google, then forgets its instance's settings.
+    fn confirm_remove_google(instance: String, window: &mut Window, cx: &mut App) {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (pt, instance) = (pt(cx), instance.clone());
+            crate::surfaces::alert(alert, cx)
+                .title(pt.remove_google_title)
+                .description(pt.remove_google_body)
+                .ok_text(t(cx).remove)
+                .cancel_text(t(cx).cancel)
+                .ok_variant(ButtonVariant::Danger)
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    workspace::remove_provider_instance(&instance, cx);
+                    true
+                })
+        });
+    }
+
+    /// Opens the ChatGPT account picker for Codex.
+    fn open_picker(
+        &mut self,
+        service: Service,
+        instance: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let methods = shown(cx)
+            .and_then(|state| {
+                state
+                    .setup
+                    .get(&instance)
+                    .and_then(|setup| setup.auth.as_ref())
+                    .and_then(|auth| auth.methods.clone())
+            })
+            .unwrap_or_default();
+        let picker = cx.new(|_| AccountPicker {
+            chosen: settings::picked_account(&methods, None),
+            methods,
+        });
+        let view = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let pt = pt(cx);
+            let state = picker.read(cx);
+            let chosen = state.chosen.clone();
+            let removable = state
+                .methods
+                .iter()
+                .any(|method| method.id == chosen && method.can_remove == Some(true));
+            let (start, remove) = (view.clone(), view.clone());
+            let (start_instance, remove_instance) = (instance.clone(), instance.clone());
+            let (start_chosen, remove_chosen) = (chosen.clone(), chosen.clone());
+            let remove_picker = picker.clone();
+            crate::surfaces::dialog(dialog, cx)
+                .title(pt.picker_title)
+                .child(picker.clone())
+                .footer(
+                    DialogFooter::new()
+                        .when(removable, |footer| {
+                            footer.child(
+                                Button::new("picker-remove")
+                                    .ghost()
+                                    .label(pt.picker_remove)
+                                    .on_click(move |_, _, cx| {
+                                        let input =
+                                            tern_protocol::provider_setup::AuthRemoveMethodInput {
+                                                instance_id: remove_instance.clone(),
+                                                method_id: remove_chosen.clone(),
+                                            };
+                                        let _ = remove.update(cx, |view, cx| {
+                                            view.run(service, SetupCall::RemoveAccount(input), cx)
+                                        });
+                                        remove_picker.update(cx, |picker, cx| {
+                                            picker
+                                                .methods
+                                                .retain(|method| method.id != remove_chosen);
+                                            picker.chosen =
+                                                settings::picked_account(&picker.methods, None);
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                        .child(crate::surfaces::dialog_cancel(t(cx).cancel))
+                        .child(
+                            Button::new("picker-continue")
+                                .primary()
+                                .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                                .label(pt.picker_continue)
+                                .on_click(move |_, window, cx| {
+                                    let input = AuthStartInput {
+                                        instance_id: start_instance.clone(),
+                                        method_id: Some(start_chosen.clone()),
+                                    };
+                                    let _ = start.update(cx, |view, cx| {
+                                        view.run(service, SetupCall::SignIn(input), cx)
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        ),
+                )
+        });
+    }
+
+    fn card(
+        &mut self,
+        service: Service,
+        state: &ProvidersState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let providers = state.providers.as_deref().unwrap_or_default();
+        let Some(instance) = settings::instance(service, providers, &state.saved) else {
+            return self.google_to_add(state, cx);
+        };
+        let id = instance.id.clone();
+        let saved = state.saved.get(&id);
+        let provider = settings::provider(providers, &id);
+        let driver = driver_of(state, &id, service);
+        let enabled = settings::is_enabled(saved, &driver);
+        let setup = state.setup.get(&id).cloned().unwrap_or_default();
+        let busy = self.busy.contains(&service) || !state.connected;
+        let theme = cx.theme();
+        let pt = pt(cx);
+
+        let status = settings::status(provider, enabled);
+        let tone = settings::tone(provider, enabled);
+        let dot = match tone {
+            Tone::Ready => theme.success,
+            Tone::Warning => theme.warning,
+            Tone::Error => theme.danger,
+            Tone::Neutral => theme.muted_foreground,
+            Tone::Disabled => theme.muted_foreground.opacity(0.5),
+        };
+        let method = settings::auth_method(provider).map(|method| match method {
+            AuthMethodLabel::CustomEndpoint => pt.custom_endpoint.to_owned(),
+            AuthMethodLabel::Named(name) => name,
+        });
+        let headline: SharedString = match status {
+            Status::Checking => pt.status_checking.into(),
+            Status::Disabled => pt.status_disabled.into(),
+            Status::NotInstalled => pt.status_not_installed.into(),
+            Status::SignedOut => pt.status_signed_out.into(),
+            Status::SignInUnchecked => pt.status_unchecked.into(),
+            Status::NeedsAttention => pt.status_attention.into(),
+            Status::Unavailable => pt.status_unavailable.into(),
+            Status::SignedIn => pt.status_signed_in.into(),
+            Status::Available => pt.status_available.into(),
+        };
+        let version =
+            settings::version_label(provider.and_then(|provider| provider.version.as_deref()));
+        // What the server said is wrong, under the header.
+        let detail = provider
+            .filter(|_| {
+                enabled
+                    && !matches!(
+                        status,
+                        Status::SignedIn
+                            | Status::Available
+                            // The account row says how to sign in, in the user's language.
+                            | Status::SignedOut
+                    )
+            })
+            .and_then(|provider| provider.message.as_deref())
+            .map(|message| server_text(message, cx))
+            .or_else(|| {
+                // Upstream's words when the server gives none.
+                let fallback = match status {
+                    Status::NotInstalled => pt.not_installed_detail,
+                    Status::NeedsAttention => pt.attention_detail,
+                    Status::Unavailable => pt.unavailable_detail,
+                    Status::Checking if enabled => pt.checking_detail,
+                    _ => return None,
+                };
+                Some(fallback.to_owned())
+            });
+        let detail_color = match tone {
+            Tone::Error => theme.danger,
+            Tone::Warning => theme.warning,
+            _ => theme.muted_foreground,
+        };
+
+        let switch_saved = saved.cloned();
+        let switch_id = id.clone();
+        let switch_driver = driver.clone();
+        let header = h_flex()
+            .w_full()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(32.))
+                    .rounded(px(look::RADIUS_LG))
+                    .bg(theme.muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(workspace::provider_icon(Some(service.driver()), 18., cx)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_baseline()
+                            .child(div().text_sm().font_semibold().child(name(service)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(maker(service, cx)),
+                            )
+                            .children(version.map(|version| {
+                                div()
+                                    .text_xs()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_color(theme.muted_foreground)
+                                    .child(version)
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
+                            .child(div().min_w_0().truncate().child(headline))
+                            // How it signs in, as a muted label of its own.
+                            .when_some(
+                                method.filter(|_| {
+                                    matches!(status, Status::SignedIn | Status::SignedOut)
+                                }),
+                                |this, method| {
+                                    this.child(
+                                        div()
+                                            .min_w_0()
+                                            .ml_1p5()
+                                            .truncate()
+                                            .text_color(theme.muted_foreground.opacity(0.8))
+                                            .child(method),
+                                    )
+                                },
+                            )
+                            // How Google connects, as a detail beside its status.
+                            .when(instance.via.is_some(), |this| {
+                                this.child(
+                                    div()
+                                        .flex_none()
+                                        .ml_1p5()
+                                        .text_color(theme.muted_foreground.opacity(0.8))
+                                        .child(pt.via_acp),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        look::icon_button(
+                            SharedString::from(format!("refresh-{}", service.driver())),
+                            Lucide::RefreshCw,
+                            pt.refresh,
+                        )
+                        .disabled(!state.connected)
+                        .on_click({
+                            let id = id.clone();
+                            move |_, _, cx| workspace::refresh_provider(Some(id.clone()), cx)
+                        }),
+                    )
+                    .when(service == Service::Google, |this| {
+                        let id = id.clone();
+                        this.child(
+                            look::icon_button("remove-google", Lucide::Trash, pt.remove_google)
+                                .disabled(!state.connected)
+                                .on_click(move |_, window, cx| {
+                                    Self::confirm_remove_google(id.clone(), window, cx)
+                                }),
+                        )
+                    })
+                    .child(
+                        Switch::new(SharedString::from(format!("enabled-{}", service.driver())))
+                            .checked(enabled)
+                            .disabled(!state.connected)
+                            .tooltip(pt.enabled)
+                            .on_change(move |on, _, cx| {
+                                let value = settings::with_enabled(
+                                    switch_saved.as_ref(),
+                                    &switch_driver,
+                                    *on,
+                                );
+                                workspace::save_provider_instance(&switch_id, value, cx);
+                            }),
+                    ),
+            );
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if let Some(provider) = provider {
+            let codex_mode = settings::codex_mode(saved);
+            if service == Service::Codex {
+                rows.push(self.codex_mode_row(&id, saved, codex_mode, busy, cx));
+            }
+            if settings::has_runtime(service, codex_mode) {
+                rows.push(
+                    self.runtime_row(service, &id, provider, &setup, saved, enabled, busy, cx),
+                );
+            }
+            rows.push(self.account_row(
+                service,
+                &id,
+                provider,
+                &setup,
+                enabled,
+                state.local,
+                busy,
+                window,
+                cx,
+            ));
+            rows.push(self.models_row(service, provider, cx));
+        }
+        rows.push(self.path_row(service, provider, enabled, state.local, cx));
+
+        let error = self.errors.get(&service).cloned();
+        let theme = cx.theme();
+        v_flex()
+            .w_full()
+            .rounded(px(look::RADIUS_XL))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .overflow_hidden()
+            .child(header)
+            .children(detail.map(|detail| {
+                div()
+                    .px_4()
+                    .pb_3()
+                    .text_xs()
+                    .text_color(detail_color)
+                    .child(look::with_code(&detail, cx))
+            }))
+            .children(error.map(|error| {
+                div()
+                    .px_4()
+                    .pb_3()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(error)
+            }))
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// Google's card before it was added.
+    fn google_to_add(&self, state: &ProvidersState, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let pt = pt(cx);
+        h_flex()
+            .w_full()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .rounded(px(look::RADIUS_XL))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(32.))
+                    .rounded(px(look::RADIUS_LG))
+                    .bg(theme.muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(workspace::provider_icon(Some("antigravity"), 18., cx)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_baseline()
+                            .child(div().text_sm().font_semibold().child(name(Service::Google)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(pt.maker_google),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(pt.google_not_added),
+                    ),
+            )
+            .child(
+                Button::new("add-google")
+                    .outline()
+                    .small()
+                    .icon(Lucide::Plus)
+                    .label(pt.add_google)
+                    .disabled(!state.connected)
+                    .on_click(|_, window, cx| Self::confirm_add_google(window, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn codex_mode_row(
+        &self,
+        instance: &str,
+        saved: Option<&Value>,
+        mode: CodexMode,
+        busy: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let pt = pt(cx);
+        let theme = cx.theme();
+        let options = [
+            (CodexMode::Existing, pt.codex_mode_existing),
+            (CodexMode::Managed, pt.codex_mode_managed),
+        ];
+        let segmented = h_flex()
+            .p_0p5()
+            .gap_0p5()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background.opacity(0.5))
+            .children(options.into_iter().map(|(value, label)| {
+                let chosen = value == mode;
+                let (instance, saved) = (instance.to_owned(), saved.cloned());
+                div()
+                    .id(SharedString::from(format!("codex-mode-{value:?}")))
+                    .px_2p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .text_xs()
+                    .cursor_pointer()
+                    .map(|this| {
+                        if chosen {
+                            this.bg(theme.accent)
+                                .font_medium()
+                                .text_color(theme.accent_foreground)
+                        } else {
+                            this.text_color(theme.muted_foreground)
+                                .hover(|this| this.text_color(theme.foreground))
+                        }
+                    })
+                    .when(!chosen && !busy, |this| {
+                        this.on_click(move |_, _, cx| {
+                            let value = settings::with_codex_mode(saved.as_ref(), value);
+                            workspace::save_provider_instance(&instance, value, cx);
+                        })
+                    })
+                    .child(label)
+            }));
+        row(
+            pt.codex_mode,
+            help_text(pt.codex_mode_help, cx),
+            segmented.into_any_element(),
+            None,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn runtime_row(
+        &self,
+        service: Service,
+        instance: &str,
+        provider: &ServerProvider,
+        setup: &SetupState,
+        saved: Option<&Value>,
+        enabled: bool,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pt = pt(cx);
+        let custom = settings::binary_path(saved).is_some();
+        let install = settings::install(service, provider, setup.install.as_ref(), custom, enabled);
+        let old_server = provider.setup.is_none();
+        let line: SharedString = if old_server {
+            pt.old_server.into()
+        } else {
+            match &install.line {
+                InstallLine::Checking => pt.runtime_checking.into(),
+                InstallLine::Downloading(done, total) => (pt.downloading)(*done, *total).into(),
+                InstallLine::Extracting => pt.extracting.into(),
+                InstallLine::Verifying => pt.verifying_download.into(),
+                InstallLine::Installed => pt.installed.into(),
+                InstallLine::UsingLocal(version) => (pt.using_local)(version.as_deref()).into(),
+                InstallLine::Managed(version) => (pt.managed_copy)(version.as_deref()).into(),
+                InstallLine::CustomUnavailable => pt.custom_unavailable.into(),
+                InstallLine::CustomUnchecked => pt.custom_unchecked.into(),
+                InstallLine::Download(size) => (pt.download_size)(*size).into(),
+                InstallLine::NotInstalled => pt.not_installed.into(),
+            }
+        };
+        let progress = match (&install.line, setup.install.as_ref()) {
+            (InstallLine::Downloading(_, Some(_)), Some(state)) => state
+                .total_bytes
+                .filter(|total| *total > 0)
+                .map(|total| state.downloaded_bytes as f32 / total as f32 * 100.),
+            _ => None,
+        };
+        let theme = cx.theme();
+        let mut notes: Vec<AnyElement> = Vec::new();
+        if let Some(value) = progress {
+            notes.push(
+                Progress::new(SharedString::from(format!("download-{}", service.driver())))
+                    .value(value)
+                    .into_any_element(),
+            );
+        }
+        if let Some(message) = &install.message {
+            notes.push(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(server_text(message, cx))
+                    .into_any_element(),
+            );
+        }
+        if install.cannot_install && !old_server {
+            notes.push(
+                div()
+                    .text_xs()
+                    .text_color(theme.warning)
+                    .child(pt.cannot_install)
+                    .into_any_element(),
+            );
+        }
+        let actions = if old_server {
+            Vec::new()
+        } else {
+            install.actions
+        };
+        let controls = h_flex()
+            .gap_1p5()
+            .children(actions.into_iter().map(|action| {
+                let instance = instance.to_owned();
+                let id = SharedString::from(format!("install-{}-{action:?}", service.driver()));
+                let button = match action {
+                    InstallAction::Remove => {
+                        look::icon_button(id, Lucide::Trash, pt.remove_runtime)
+                    }
+                    _ => {
+                        let label = match action {
+                            InstallAction::Install => pt.install,
+                            InstallAction::Update => pt.update,
+                            InstallAction::Reinstall => pt.reinstall,
+                            InstallAction::RetryInstall => pt.retry_install,
+                            InstallAction::InstallManaged => pt.install_managed,
+                            InstallAction::Cancel | InstallAction::Remove => t(cx).cancel,
+                        };
+                        Button::new(id).outline().small().label(label)
+                    }
+                };
+                button
+                    .disabled(busy && action != InstallAction::Cancel)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.install_action(service, instance.clone(), action, window, cx)
+                    }))
+            }));
+        row(
+            pt.runtime,
+            v_flex()
+                .gap_0p5()
+                .child(help_text(pt.runtime_help, cx))
+                .child(div().text_xs().text_color(theme.foreground).child(line))
+                .into_any_element(),
+            controls.into_any_element(),
+            (!notes.is_empty()).then(|| v_flex().gap_1p5().children(notes).into_any_element()),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn account_row(
+        &mut self,
+        service: Service,
+        instance: &str,
+        provider: &ServerProvider,
+        setup: &SetupState,
+        enabled: bool,
+        local: bool,
+        busy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pt = pt(cx);
+        let account = settings::account(service, provider, setup.auth.as_ref(), enabled, local);
+        let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
+        let line: AnyElement = match &account.line {
+            AccountLine::SignedIn(Some(email)) => {
+                let revealed = self.revealed.contains(&service);
+                let shown = if revealed {
+                    email.clone()
+                } else {
+                    settings::mask_email(email)
+                };
+                div()
+                    .id(SharedString::from(format!("email-{}", service.driver())))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.revealed.remove(&service) {
+                            this.revealed.insert(service);
+                        }
+                        cx.notify();
+                    }))
+                    .child(help_text(&(pt.signed_in_as)(&shown), cx))
+                    .into_any_element()
+            }
+            AccountLine::SignedIn(None) => help_text(pt.signed_in, cx),
+            AccountLine::Starting => help_text(pt.starting, cx),
+            AccountLine::Verifying => help_text(pt.verifying, cx),
+            AccountLine::FinishInBrowser => help_text(pt.finish_in_browser, cx),
+            AccountLine::EnterCode(code) => h_flex()
+                .gap_1p5()
+                .child(help_text(pt.enter_code, cx))
+                .child(
+                    div()
+                        .px_1p5()
+                        .rounded_sm()
+                        .bg(cx.theme().muted)
+                        .text_sm()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_color(cx.theme().foreground)
+                        .child(code.clone()),
+                )
+                .into_any_element(),
+            AccountLine::FinishInTerminal => help_text(pt.finish_in_terminal, cx),
+            // A page to open first gives the code to paste, as Google's does.
+            AccountLine::EnterCredentials
+                if account
+                    .actions
+                    .iter()
+                    .any(|action| matches!(action, AccountAction::OpenPage(_))) =>
+            {
+                help_text(pt.paste_code, cx)
+            }
+            AccountLine::EnterCredentials => help_text(pt.enter_credentials, cx),
+            AccountLine::SignIn => help_text(pt.sign_in_here, cx),
+            AccountLine::SignInWithCli => {
+                let command =
+                    settings::login_command(service, saved_binary.as_deref()).unwrap_or_default();
+                help_text(&(pt.sign_in_with_cli)(&command), cx)
+            }
+            AccountLine::Unknown => help_text(pt.sign_in_unknown, cx),
+            AccountLine::ExternalSetup => help_text(pt.external_setup, cx),
+        };
+        let signed_in = matches!(account.line, AccountLine::SignedIn(_));
+        let controls = h_flex()
+            .gap_1p5()
+            .children(account.actions.iter().cloned().map(|action| {
+                let id = SharedString::from(format!(
+                    "account-{}-{}",
+                    service.driver(),
+                    action_key(&action)
+                ));
+                let button = match &action {
+                    AccountAction::CopyLink(_) => look::icon_button(id, Lucide::Copy, pt.copy_link),
+                    AccountAction::OpenPage(_) => Button::new(id)
+                        .outline()
+                        .small()
+                        .icon(Lucide::ExternalLink)
+                        .label(pt.open_browser),
+                    AccountAction::SignOut => Button::new(id).ghost().small().label(pt.sign_out),
+                    AccountAction::Cancel => Button::new(id).ghost().small().label(t(cx).cancel),
+                    AccountAction::RunLogin => Button::new(id)
+                        .outline()
+                        .small()
+                        .icon(Lucide::SquareTerminal)
+                        .label(pt.run_login),
+                    AccountAction::OpenDocs(_) => {
+                        Button::new(id).outline().small().label(pt.open_guide)
+                    }
+                    // Codex signs in with ChatGPT, as upstream's ChatGPT button.
+                    AccountAction::SignIn if service == Service::Codex => Button::new(id)
+                        .outline()
+                        .small()
+                        .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                        .label(pt.picker_continue),
+                    AccountAction::SignIn => Button::new(id).outline().small().label(pt.sign_in),
+                    AccountAction::RetrySignIn => {
+                        Button::new(id).outline().small().label(pt.retry_sign_in)
+                    }
+                    AccountAction::ChangeAccount => {
+                        Button::new(id).outline().small().label(pt.change_account)
+                    }
+                    AccountAction::ChooseAccount => Button::new(id)
+                        .outline()
+                        .small()
+                        .icon(workspace::provider_icon(Some("codex"), 14., cx))
+                        .label(if signed_in {
+                            pt.change_account
+                        } else {
+                            pt.sign_in
+                        }),
+                };
+                let instance = instance.to_owned();
+                let waits = !matches!(
+                    action,
+                    AccountAction::Cancel | AccountAction::CopyLink(_) | AccountAction::OpenDocs(_)
+                );
+                button
+                    .disabled(busy && waits)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(service, instance.clone(), action.clone(), window, cx)
+                    }))
+            }));
+        let mut extra: Vec<AnyElement> = Vec::new();
+        if let Some(AuthInteraction::Credentials { id, fields }) = &account.step {
+            extra.push(self.credentials_form(service, instance, id, fields, busy, window, cx));
+        }
+        let theme = cx.theme();
+        if let Some(AuthInteraction::Terminal { output, .. }) = &account.step {
+            // The end of the output, as a terminal shows its last screen.
+            let lines: Vec<&str> = output.lines().collect();
+            let shown = lines[lines.len().saturating_sub(24)..].join("\n");
+            extra.push(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "auth-terminal-{}",
+                                service.driver()
+                            )))
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .rounded(px(look::RADIUS_LG))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(look::code_surface(cx))
+                            .text_xs()
+                            .font_family(theme.mono_font_family.clone())
+                            .whitespace_normal()
+                            .child(shown),
+                    )
+                    .child(Input::new(&self.terminal).small())
+                    .into_any_element(),
+            );
+        }
+        if let Some(failure) = account.failure {
+            extra.push(
+                div()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(server_text(&failure, cx))
+                    .into_any_element(),
+            );
+        }
+        row(
+            pt.account,
+            line,
+            controls.into_any_element(),
+            (!extra.is_empty()).then(|| v_flex().gap_2().children(extra).into_any_element()),
+            cx,
+        )
+    }
+
+    /// The fields a sign-in asks for, such as the code Google's page shows,
+    /// and the button that sends them.
+    #[allow(clippy::too_many_arguments)]
+    fn credentials_form(
+        &mut self,
+        service: Service,
+        instance: &str,
+        interaction: &str,
+        fields: &[CredentialField],
+        busy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.credentials_for.as_deref() != Some(interaction) {
+            self.credentials.clear();
+            self.credentials_for = Some(interaction.to_owned());
+        }
+        let mut inputs = Vec::new();
+        for field in fields {
+            let input = self
+                .credentials
+                .entry(field.name.clone())
+                .or_insert_with(|| cx.new(|cx| InputState::new(window, cx)))
+                .clone();
+            inputs.push((field.clone(), input));
+        }
+        let theme = cx.theme();
+        let fields_shown = inputs.iter().map(|(field, input)| {
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(field.label.clone()),
+                )
+                .child(Input::new(input).small().when(field.secret, |input| {
+                    input.content_type(InputContentType::Password)
+                }))
+        });
+        let (instance, interaction) = (instance.to_owned(), interaction.to_owned());
+        let sent = inputs.clone();
+        let send = Button::new(SharedString::from(format!(
+            "credentials-{}",
+            service.driver()
+        )))
+        .outline()
+        .small()
+        .label(pt(cx).submit_credentials)
+        .disabled(busy)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let Some(flow_id) = shown(cx).and_then(|state| {
+                state
+                    .setup
+                    .get(&instance)
+                    .and_then(|setup| setup.auth.as_ref())
+                    .and_then(|auth| auth.flow_id.clone())
+            }) else {
+                return;
+            };
+            let values = sent
+                .iter()
+                .map(|(field, input)| {
+                    let value = input.read(cx).value().trim().to_owned();
+                    (field.name.clone(), Value::String(value))
+                })
+                .collect();
+            let input = AuthRespondInput {
+                instance_id: instance.clone(),
+                flow_id,
+                interaction_id: interaction.clone(),
+                response: AuthResponse::Credentials { values },
+            };
+            this.run(service, SetupCall::Respond(input), cx);
+        }));
+        v_flex()
+            .gap_2()
+            .children(fields_shown)
+            .child(h_flex().child(send))
+            .into_any_element()
+    }
+
+    fn models_row(
+        &self,
+        service: Service,
+        provider: &ServerProvider,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pt = pt(cx);
+        let count = provider.models.len();
+        let open = self.models_open.contains(&service) && count > 0;
+        let help = if count == 0 {
+            pt.no_models.to_owned()
+        } else {
+            (pt.model_count)(count)
+        };
+        let toggle = Button::new(SharedString::from(format!("models-{}", service.driver())))
+            .ghost()
+            .small()
+            .label(if open { pt.hide_models } else { pt.show_models })
+            .disabled(count == 0)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.models_open.remove(&service) {
+                    this.models_open.insert(service);
+                }
+                cx.notify();
+            }));
+        let theme = cx.theme();
+        let list = open.then(|| {
+            v_flex()
+                .gap_0p5()
+                .children(provider.models.iter().map(|model| {
+                    h_flex()
+                        .gap_2()
+                        .py_0p5()
+                        .text_xs()
+                        .child(div().text_color(theme.foreground).child(model.name.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_color(theme.muted_foreground)
+                                .child(model.slug.clone()),
+                        )
+                        .when(model.is_default == Some(true), |this| {
+                            this.child(
+                                div()
+                                    .px_1p5()
+                                    .rounded_full()
+                                    .bg(theme.muted)
+                                    .text_color(theme.muted_foreground)
+                                    .child(pt.default_model),
+                            )
+                        })
+                }))
+                .into_any_element()
+        });
+        row(
+            pt.models,
+            help_text(&help, cx),
+            toggle.into_any_element(),
+            list,
+            cx,
+        )
+    }
+
+    fn path_row(
+        &mut self,
+        service: Service,
+        provider: Option<&ServerProvider>,
+        enabled: bool,
+        local: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pt = pt(cx);
+        let saved = shown(cx).and_then(|state| saved_path(&state, service));
+        let index = slot(service);
+        if self.checks[index]
+            .as_ref()
+            .is_none_or(|(path, _)| path != &saved)
+        {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            let check = settings::check_path(
+                saved.as_deref().unwrap_or_default(),
+                home.as_deref(),
+                settings::probe,
+            );
+            self.checks[index] = Some((saved.clone(), check));
+        }
+        let check = self.checks[index]
+            .as_ref()
+            .map(|(_, check)| check.clone())
+            .unwrap_or(PathCheck::Automatic);
+        let installed = provider.is_some_and(|provider| provider.installed);
+        let version =
+            settings::version_label(provider.and_then(|provider| provider.version.as_deref()));
+        let reason = provider
+            .and_then(|provider| provider.message.clone())
+            .filter(|_| enabled && !installed);
+        let theme = cx.theme();
+        let shown_path = |path: &std::path::Path| path.display().to_string();
+        let (status, color): (String, Hsla) = match (&check, local) {
+            // The server checks it only while it is on.
+            _ if !enabled => (pt.path_unchecked.to_owned(), theme.muted_foreground),
+            (PathCheck::NotAbsolute, true) => (pt.path_not_absolute.to_owned(), theme.danger),
+            (PathCheck::Missing(path), true) => {
+                ((pt.path_missing)(&shown_path(path)), theme.danger)
+            }
+            (PathCheck::Folder(path), true) => ((pt.path_folder)(&shown_path(path)), theme.danger),
+            (PathCheck::NotExecutable(path), true) => {
+                ((pt.path_not_executable)(&shown_path(path)), theme.danger)
+            }
+            // What the server found where the path leads.
+            (_, _) if installed => match &check {
+                PathCheck::Runs(path) => (
+                    (pt.path_runs)(&shown_path(path), version.as_deref()),
+                    theme.muted_foreground,
+                ),
+                PathCheck::Command(name) => (
+                    (pt.path_runs)(name, version.as_deref()),
+                    theme.muted_foreground,
+                ),
+                _ => (
+                    (pt.path_found_auto)(version.as_deref()),
+                    theme.muted_foreground,
+                ),
+            },
+            (_, _) => match (&check, &reason) {
+                (PathCheck::Automatic, _) => (pt.path_not_found_auto.to_owned(), theme.warning),
+                (_, Some(reason)) => (
+                    (pt.path_server_failed)(&server_text(reason, cx)),
+                    theme.danger,
+                ),
+                (PathCheck::Runs(path), None) => (
+                    (pt.path_runs)(&shown_path(path), None),
+                    theme.muted_foreground,
+                ),
+                (PathCheck::Command(name), None) => {
+                    ((pt.path_runs)(name, None), theme.muted_foreground)
+                }
+                (_, None) => (pt.path_not_found_auto.to_owned(), theme.warning),
+            },
+        };
+        let help = match service.default_binary() {
+            Some(binary) => (pt.binary_path_help)(binary),
+            None => pt.runtime_path_help.to_owned(),
+        };
+        let chosen = saved.is_some();
+        let field = v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.paths[index]).small()),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "choose-path-{}",
+                            service.driver()
+                        )))
+                        .outline()
+                        .small()
+                        .label(t(cx).choose_ellipsis)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.choose_path(service, window, cx),
+                        )),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "reset-path-{}",
+                            service.driver()
+                        )))
+                        .ghost()
+                        .small()
+                        .label(t(cx).reset_to_automatic)
+                        .disabled(!chosen)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.paths[slot(service)]
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                this.save_path(service, None, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(div().text_xs().text_color(color).child(status));
+        v_flex()
+            .w_full()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(div().text_sm().font_medium().child(pt.binary_path))
+                    .child(help_text(&help, cx)),
+            )
+            .child(field)
+            .into_any_element()
+    }
+}
+
+impl Render for ProvidersView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pt = pt(cx);
+        let Some(state) = shown(cx) else {
+            return v_flex()
+                .py_6()
+                .child(look::empty_state(Lucide::Bot, pt.disconnected, None, cx))
+                .into_any_element();
+        };
+        if state.providers.is_none() {
+            let content = if state.connected {
+                look::loading_state(pt.loading, cx).into_any_element()
+            } else {
+                look::empty_state(Lucide::Bot, pt.disconnected, None, cx).into_any_element()
+            };
+            return v_flex().py_6().child(content).into_any_element();
+        }
+        let cards: Vec<AnyElement> = Service::ALL
+            .into_iter()
+            .map(|service| self.card(service, &state, window, cx))
+            .collect();
+        v_flex()
+            .w_full()
+            .gap_4()
+            .pt_2()
+            .children(cards)
+            .into_any_element()
+    }
+}
+
+/// The ChatGPT accounts to sign Codex in with, as upstream's account picker.
+struct AccountPicker {
+    methods: Vec<AuthMethod>,
+    /// The method the sign-in starts with.
+    chosen: String,
+}
+
+impl Render for AccountPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pt = pt(cx);
+        let theme = cx.theme();
+        let mut options: Vec<(String, String)> = settings::chatgpt_profiles(&self.methods)
+            .into_iter()
+            .map(|method| (method.id.clone(), method.name.clone()))
+            .collect();
+        options.push((
+            settings::CHATGPT_OTHER_ACCOUNT.to_owned(),
+            pt.picker_other.to_owned(),
+        ));
+        v_flex()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(pt.picker_body),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .children(options.into_iter().enumerate().map(|(index, (id, label))| {
+                        let chosen = id == self.chosen;
+                        h_flex()
+                            .id(("account", index))
+                            .gap_3()
+                            .px_3()
+                            .py_3()
+                            .rounded(px(look::RADIUS_LG))
+                            .border_1()
+                            .border_color(if chosen { theme.ring } else { theme.border })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.chosen = id.clone();
+                                cx.notify();
+                            }))
+                            .child(Radio::new(("account-radio", index)).checked(chosen))
+                            .child(div().min_w_0().text_sm().font_medium().child(label))
+                    })),
+            )
+    }
+}
+
+/// The active server's providers, once the workspace said.
+fn shown(cx: &App) -> Option<ProvidersState> {
+    cx.try_global::<ProvidersShown>()
+        .and_then(|shown| shown.0.clone())
+}
+
+/// The instance `service`'s card shows.
+fn card_instance(state: &ProvidersState, service: Service) -> Option<String> {
+    let providers = state.providers.as_deref().unwrap_or_default();
+    settings::instance(service, providers, &state.saved).map(|instance| instance.id)
+}
+
+/// The driver of a card's instance: its saved one, else the server's, else
+/// the service's own.
+fn driver_of(state: &ProvidersState, instance: &str, service: Service) -> String {
+    state
+        .saved
+        .get(instance)
+        .and_then(|saved| saved.get("driver"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            state
+                .providers
+                .as_deref()
+                .and_then(|providers| settings::provider(providers, instance))
+                .and_then(|provider| provider.driver.as_deref())
+        })
+        .unwrap_or(service.driver())
+        .to_owned()
+}
+
+fn saved_path(state: &ProvidersState, service: Service) -> Option<String> {
+    let instance = card_instance(state, service)?;
+    settings::binary_path(state.saved.get(&instance))
+}
+
+fn action_key(action: &AccountAction) -> &'static str {
+    match action {
+        AccountAction::SignIn => "sign-in",
+        AccountAction::RetrySignIn => "retry",
+        AccountAction::ChangeAccount => "change",
+        AccountAction::ChooseAccount => "choose",
+        AccountAction::OpenPage(_) => "open",
+        AccountAction::CopyLink(_) => "copy",
+        AccountAction::Cancel => "cancel",
+        AccountAction::SignOut => "sign-out",
+        AccountAction::RunLogin => "login",
+        AccountAction::OpenDocs(_) => "docs",
+    }
+}
+
+/// What the server said, in tern's words when tern knows it, such as
+/// Google's ACP messages, else as the server said it.
+fn server_text(message: &str, cx: &App) -> String {
+    let pt = pt(cx);
+    match settings::known_message(message) {
+        Some(KnownMessage::AcpRuntimeMissing) => pt.acp_runtime_missing.to_owned(),
+        Some(KnownMessage::AcpAuthFailed) => pt.acp_auth_failed.to_owned(),
+        Some(KnownMessage::GoogleUnchecked) => pt.google_unchecked.to_owned(),
+        Some(KnownMessage::GoogleSignInExpired) => pt.google_sign_in_expired.to_owned(),
+        Some(KnownMessage::GoogleSignInFailed) => pt.google_sign_in_failed.to_owned(),
+        Some(KnownMessage::GoogleSignInCancelled) => pt.google_sign_in_cancelled.to_owned(),
+        None => message.to_owned(),
+    }
+}
+
+/// Muted help under a row's label, with commands as code.
+fn help_text(text: &str, cx: &App) -> AnyElement {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(look::with_code(text, cx))
+        .into_any_element()
+}
+
+/// A row of a card: its label and what it says on the left, its controls on
+/// the right, and anything it shows under them.
+fn row(
+    label: &'static str,
+    help: AnyElement,
+    controls: AnyElement,
+    under: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .gap_2()
+        .px_4()
+        .py_3()
+        .border_t_1()
+        .border_color(theme.border)
+        .child(
+            h_flex()
+                .w_full()
+                .gap_6()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_medium().child(label))
+                        .child(help),
+                )
+                .child(div().flex_none().child(controls)),
+        )
+        .children(under)
+        .into_any_element()
+}

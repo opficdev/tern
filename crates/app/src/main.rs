@@ -28,6 +28,7 @@ mod place;
 #[cfg(target_os = "macos")]
 mod pop_out;
 mod prefs;
+mod provider_settings;
 mod pull_request_panel;
 mod saved;
 mod scheduled_tasks;
