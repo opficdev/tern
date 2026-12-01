@@ -13,8 +13,9 @@ use tern_protocol::thread::{
 };
 
 use crate::Locale;
-use crate::thread::{Author, Message, SentAttachment};
+use crate::thread::{Author, Message, Sender, SentAttachment};
 use crate::tool_output::{self, ToolInput};
+use crate::user_message::{self, SteerMark};
 use crate::work_log::{self, Action};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -205,32 +206,75 @@ pub fn entries<'a>(
                 ..
             } if item.status == TurnItemStatus::Pending => continue,
             TurnItemContent::UserMessage {
+                message_id,
                 text,
+                input_intent,
                 attachments,
                 scheduled_task_id,
-                ..
-            } => Entry::Message(Message {
-                id: &item.id,
-                author: Author::User,
-                text,
-                streaming: false,
-                attachments: attachments
-                    .iter()
-                    .filter_map(SentAttachment::from_value)
-                    .collect(),
-                fork: None,
-                unfinished: None,
-                updated_at: item.updated_at.as_deref(),
-                scheduled_task: scheduled_task_id.as_ref(),
-                started_at: item.started_at.as_deref(),
-                run: item.run_id.as_ref(),
-            }),
+                sender_thread_id,
+                linked_sender,
+                created_by,
+                creation_source,
+            } => {
+                let (text, attribution) = user_message::presentation(
+                    text,
+                    &message_id.0,
+                    created_by.as_deref(),
+                    creation_source.as_deref(),
+                    scheduled_task_id.is_some(),
+                );
+                let sender = match (linked_sender, sender_thread_id) {
+                    (Some(linked), _) => Some(Sender {
+                        thread: &linked.thread_id,
+                        title: Some(linked.title.as_str()).filter(|title| !title.trim().is_empty()),
+                        linked: true,
+                    }),
+                    (None, Some(thread)) => Some(Sender {
+                        thread,
+                        title: None,
+                        linked: false,
+                    }),
+                    (None, None) => None,
+                };
+                let steer = match input_intent {
+                    UserMessageInputIntent::Steer => Some(false),
+                    UserMessageInputIntent::PromotedQueuedToSteer => Some(true),
+                    _ => None,
+                }
+                .map(|promoted| SteerMark {
+                    promoted,
+                    unread: item.status == TurnItemStatus::Pending,
+                });
+                Entry::Message(Message {
+                    id: &item.id,
+                    author: Author::User,
+                    text,
+                    attribution,
+                    sender: sender
+                        .filter(|_| attribution == Some(user_message::Attribution::Agent)),
+                    steer,
+                    streaming: false,
+                    attachments: attachments
+                        .iter()
+                        .filter_map(SentAttachment::from_value)
+                        .collect(),
+                    fork: None,
+                    unfinished: None,
+                    updated_at: item.updated_at.as_deref(),
+                    scheduled_task: scheduled_task_id.as_ref(),
+                    started_at: item.started_at.as_deref(),
+                    run: item.run_id.as_ref(),
+                })
+            }
             TurnItemContent::AssistantMessage {
                 text, streaming, ..
             } => Entry::Message(Message {
                 id: &item.id,
                 author: Author::Assistant,
                 text,
+                attribution: None,
+                sender: None,
+                steer: None,
                 streaming: *streaming,
                 attachments: Vec::new(),
                 // As `canForkProjectedAssistantItem` in
@@ -974,8 +1018,59 @@ mod tests {
             input_intent: UserMessageInputIntent::TurnStart,
             attachments: Vec::new(),
             scheduled_task_id: None,
+            sender_thread_id: None,
+            linked_sender: None,
+            created_by: None,
+            creation_source: None,
         });
         assert_eq!(fork_of(&user), None);
+    }
+
+    #[test]
+    fn a_message_another_agent_sent_names_its_thread_and_a_steer_carries_its_mark() {
+        let from = |created_by: &str, intent| {
+            row(TurnItemContent::UserMessage {
+                message_id: MessageId("u".into()),
+                text: "hi".into(),
+                input_intent: intent,
+                attachments: Vec::new(),
+                scheduled_task_id: None,
+                sender_thread_id: Some(ThreadId("sender".into())),
+                linked_sender: None,
+                created_by: Some(created_by.into()),
+                creation_source: Some("web".into()),
+            })
+        };
+        let message = |row: &ProjectedTurnItem| match entries(
+            std::slice::from_ref(row),
+            none(),
+            None,
+            Locale::English,
+        )
+        .into_iter()
+        .next()
+        {
+            Some(Entry::Message(message)) => (
+                message.attribution,
+                message.sender.map(|sender| sender.thread.0.clone()),
+                message.steer,
+            ),
+            other => panic!("expected a message, got {other:?}"),
+        };
+        let agent = from("agent", UserMessageInputIntent::TurnStart);
+        assert_eq!(
+            message(&agent),
+            (
+                Some(user_message::Attribution::Agent),
+                Some("sender".to_owned()),
+                None
+            )
+        );
+        // The user's own message names no sender, whatever it carries.
+        let own = from("user", UserMessageInputIntent::Steer);
+        let (attribution, sender, steer) = message(&own);
+        assert_eq!((attribution, sender), (None, None));
+        assert_eq!(steer.map(|steer| steer.promoted), Some(false));
     }
 
     fn only_work(rows: &[ProjectedTurnItem]) -> Work<'_> {

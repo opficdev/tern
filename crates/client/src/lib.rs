@@ -69,6 +69,7 @@ pub mod title;
 pub mod tool_output;
 pub mod undo;
 pub mod usage_limits;
+pub mod user_message;
 pub mod visits;
 pub mod work_log;
 pub mod xcode;
@@ -77,5 +78,6 @@ pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription}
 pub use locale::Locale;
 pub use shell::{Shell, ThreadActivity, has_unseen_completion, is_settled, matches_query};
 pub use thread::{
-    Author, Message, PendingApproval, PendingQuestions, QueuedMessage, SentAttachment, Thread,
+    Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Sender, SentAttachment,
+    Thread,
 };

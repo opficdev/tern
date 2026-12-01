@@ -9,6 +9,7 @@ use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, Tur
 
 use crate::Locale;
 use crate::timeline::{self, Entry};
+use crate::user_message::{Attribution, SteerMark};
 use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
     ProviderSession, ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus,
@@ -46,6 +47,12 @@ pub struct Message<'a> {
     pub id: &'a TurnItemId,
     pub author: Author,
     pub text: &'a str,
+    /// For a user message, who sent it when it was not the user.
+    pub attribution: Option<Attribution>,
+    /// For a message an agent sent, the thread it sent it from.
+    pub sender: Option<Sender<'a>>,
+    /// For a message that steered a running turn, its mark.
+    pub steer: Option<SteerMark>,
     /// Whether more of the text is still on its way.
     pub streaming: bool,
     /// What came with it, such as images.
@@ -63,6 +70,16 @@ pub struct Message<'a> {
     pub started_at: Option<&'a str>,
     /// The run it starts or answers in.
     pub run: Option<&'a RunId>,
+}
+
+/// The thread whose agent sent a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sender<'a> {
+    pub thread: &'a ThreadId,
+    /// Its title, as the message carries it from a linked server.
+    pub title: Option<&'a str>,
+    /// Whether it is on a linked server rather than this one.
+    pub linked: bool,
 }
 
 /// An attachment a message carries, as the server stored it.
