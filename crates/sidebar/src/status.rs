@@ -10,7 +10,7 @@
 use jiff::Timestamp;
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
-use crate::has_unseen_completion;
+use tern_core::has_unseen_completion;
 
 /// A thread's status, where a row shows one in place of its time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,31 +115,6 @@ impl Elapsed {
     }
 }
 
-/// How long ago something happened, rounded down to the largest unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ago {
-    /// Under a minute ago, or in the future, as a clock a little ahead puts it.
-    Now,
-    Minutes(i64),
-    Hours(i64),
-    Days(i64),
-}
-
-impl Ago {
-    pub fn between(at: Timestamp, now: Timestamp) -> Self {
-        let seconds = now.duration_since(at).as_secs();
-        if seconds < 60 {
-            Self::Now
-        } else if seconds < 60 * 60 {
-            Self::Minutes(seconds / 60)
-        } else if seconds < 24 * 60 * 60 {
-            Self::Hours(seconds / 3600)
-        } else {
-            Self::Days(seconds / 86_400)
-        }
-    }
-}
-
 fn parse(at: Option<&str>) -> Option<Timestamp> {
     at?.parse().ok()
 }
@@ -167,19 +142,5 @@ mod tests {
         assert_eq!(after(2 * 3600 + 5 * 60 + 9), Elapsed::HoursMinutes(2, 5));
         // A server clock a little ahead does not count backwards.
         assert_eq!(after(-5), Elapsed::Seconds(0));
-    }
-
-    #[test]
-    fn relative_time_rounds_down_to_minutes_hours_and_days() {
-        let now = at("2026-11-30T03:00:00Z");
-        let ago = |seconds: i64| Ago::between(now - jiff::SignedDuration::from_secs(seconds), now);
-        assert_eq!(ago(-30), Ago::Now);
-        assert_eq!(ago(59), Ago::Now);
-        assert_eq!(ago(60), Ago::Minutes(1));
-        assert_eq!(ago(3599), Ago::Minutes(59));
-        assert_eq!(ago(3 * 3600 + 59 * 60), Ago::Hours(3));
-        assert_eq!(ago(20 * 3600), Ago::Hours(20));
-        assert_eq!(ago(24 * 3600), Ago::Days(1));
-        assert_eq!(ago(9 * 86_400 + 3600), Ago::Days(9));
     }
 }

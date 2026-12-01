@@ -4,12 +4,26 @@
 //!
 //! The list is plain data, so the app draws only the entries on screen and
 //! the shortcuts that step through threads follow the same order.
+//!
+//! The crate also holds what the sidebar does to threads: pins and their
+//! order, snoozes, settles and their undo, the archive, the threads picked
+//! together, title regeneration, which threads the user saw, and the search
+//! of the threads' messages. It knows nothing about the UI.
 
+pub mod archive;
 pub mod badge;
+pub mod command;
 pub mod groups;
+pub mod pin_order;
 pub mod row_layout;
+pub mod search;
+pub mod selection;
 pub mod settings;
+pub mod snooze;
 pub mod status;
+pub mod title;
+pub mod undo;
+pub mod visits;
 pub mod width;
 
 use std::collections::BTreeSet;
@@ -18,9 +32,9 @@ use jiff::Timestamp;
 use tern_protocol::ids::{ProjectId, ThreadId};
 use tern_protocol::shell::ThreadShell;
 
-use crate::shell::{Section, Shelves, section};
-use crate::{Shell, matches_query};
 pub use settings::SidebarSettings;
+use tern_core::shell::{Section, Shelves, section};
+use tern_core::{Shell, matches_query};
 
 /// What the list depends on besides the shell.
 #[derive(Debug, Clone, Copy)]
@@ -112,13 +126,28 @@ fn on_shelf(thread: &ThreadShell, view: &View) -> bool {
     view.settings.working_shelf && status::is_working(thread)
 }
 
-impl Shell {
+/// The sidebar's list of a server's shell.
+pub trait ShellSidebar {
+    /// The sidebar's entries under `view`.
+    fn sidebar(&self, view: &View) -> Listing;
+
+    /// The thread to open once `current` and `also` are settled. See
+    /// [`Shell`]'s implementation.
+    fn after_settling_in(
+        &self,
+        current: &ThreadId,
+        also: &[ThreadId],
+        view: &View,
+    ) -> Option<ThreadId>;
+}
+
+impl ShellSidebar for Shell {
     /// The sidebar's entries under `view`.
     ///
     /// Each thread shows once. A snooze outranks Settled, Settled a pin,
     /// and a pin the working shelf. While searching, every shelf and group
     /// opens, and a group with no match is left out.
-    pub fn sidebar(&self, view: &View) -> Listing {
+    fn sidebar(&self, view: &View) -> Listing {
         let searching = view.searching();
         let listed: Vec<(&ThreadShell, Section)> = self
             .threads
@@ -261,7 +290,7 @@ impl Shell {
     ///
     /// Ported from `planForwardNavigation` in
     /// `upstream/apps/web/src/components/Sidebar.tsx`.
-    pub fn after_settling_in(
+    fn after_settling_in(
         &self,
         current: &ThreadId,
         also: &[ThreadId],

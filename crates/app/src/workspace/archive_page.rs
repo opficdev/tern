@@ -171,7 +171,7 @@ impl Workspace {
                     .on_click(move |_, _, cx| {
                         dispatch(
                             &restore_workspace,
-                            command::unarchive_thread(restore_id.clone()),
+                            sidebar_command::unarchive_thread(restore_id.clone()),
                             cx,
                         )
                     }),
@@ -184,7 +184,11 @@ impl Workspace {
                     (menu_id.clone(), title.clone(), workspace.clone()),
                 );
                 menu.item(PopupMenuItem::new(st.restore).on_click(move |_, _, cx| {
-                    dispatch(&restore.1, command::unarchive_thread(restore.0.clone()), cx)
+                    dispatch(
+                        &restore.1,
+                        sidebar_command::unarchive_thread(restore.0.clone()),
+                        cx,
+                    )
                 }))
                 .separator()
                 .item(

@@ -3,7 +3,7 @@
 //! the menu of a project's header.
 
 use tern_core::menus::{self, LinkItem, ReadMark};
-use tern_core::sidebar::settings::Grouping;
+use tern_sidebar::settings::Grouping;
 
 use super::*;
 
@@ -98,13 +98,13 @@ impl Workspace {
             }
             PickedAction::MarkUnread => {
                 for id in bulk.mark_unread {
-                    self.send(command::mark_unread(id), cx);
+                    self.send(sidebar_command::mark_unread(id), cx);
                 }
             }
             PickedAction::Settle => self.settle_all(bulk.settle, cx),
             PickedAction::Archive => {
                 for id in bulk.archive {
-                    self.send(command::archive_thread(id), cx);
+                    self.send(sidebar_command::archive_thread(id), cx);
                 }
             }
         }
@@ -221,7 +221,7 @@ pub(super) fn thread_extra_items(
                 }
             }),
             ReadMark::MarkUnread => PopupMenuItem::new(t.mark_unread).on_click(move |_, _, cx| {
-                dispatch(&workspace, command::mark_unread(id.clone()), cx)
+                dispatch(&workspace, sidebar_command::mark_unread(id.clone()), cx)
             }),
         }
     };
@@ -312,7 +312,7 @@ pub(super) fn project_menu(
             let sidebar = prefs::get(cx).sidebar;
             let set = sidebar
                 .grouping_overrides
-                .get(&tern_core::sidebar::groups::folder_key(&folder))
+                .get(&tern_sidebar::groups::folder_key(&folder))
                 .copied();
             let choice = |label: String, mode: Option<Grouping>| {
                 let folder = folder.clone();

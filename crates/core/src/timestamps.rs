@@ -1,4 +1,4 @@
-//! Times as the conversation shows them.
+//! Times as the conversation and the lists show them.
 //!
 //! Ported from `formatDayAwareTimestamp` in
 //! `upstream/apps/web/src/timestampFormat.ts`, in its en-US form and a
@@ -74,6 +74,31 @@ pub fn ahead_now(at: Timestamp, locale: Locale) -> String {
 /// [`day_aware`] for now, in the system's time zone.
 pub fn day_aware_now(at: &str, locale: Locale) -> Option<String> {
     day_aware(at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
+/// How long ago something happened, rounded down to the largest unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ago {
+    /// Under a minute ago, or in the future, as a clock a little ahead puts it.
+    Now,
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Ago {
+    pub fn between(at: Timestamp, now: Timestamp) -> Self {
+        let seconds = now.duration_since(at).as_secs();
+        if seconds < 60 {
+            Self::Now
+        } else if seconds < 60 * 60 {
+            Self::Minutes(seconds / 60)
+        } else if seconds < 24 * 60 * 60 {
+            Self::Hours(seconds / 3600)
+        } else {
+            Self::Days(seconds / 86_400)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -160,5 +185,20 @@ mod tests {
     #[test]
     fn an_unreadable_time_shows_nothing() {
         assert_eq!(shown("soon", "2026-11-30T03:00:00Z"), None);
+    }
+
+    #[test]
+    fn relative_time_rounds_down_to_minutes_hours_and_days() {
+        let at = |text: &str| -> Timestamp { text.parse().unwrap() };
+        let now = at("2026-11-30T03:00:00Z");
+        let ago = |seconds: i64| Ago::between(now - jiff::SignedDuration::from_secs(seconds), now);
+        assert_eq!(ago(-30), Ago::Now);
+        assert_eq!(ago(59), Ago::Now);
+        assert_eq!(ago(60), Ago::Minutes(1));
+        assert_eq!(ago(3599), Ago::Minutes(59));
+        assert_eq!(ago(3 * 3600 + 59 * 60), Ago::Hours(3));
+        assert_eq!(ago(20 * 3600), Ago::Hours(20));
+        assert_eq!(ago(24 * 3600), Ago::Days(1));
+        assert_eq!(ago(9 * 86_400 + 3600), Ago::Days(9));
     }
 }

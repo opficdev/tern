@@ -38,6 +38,7 @@ tern-scheduled = { path = "crates/scheduled" }
 tern-scheduled-view = { path = "crates/scheduled-view" }
 tern-servers = { path = "crates/servers" }
 tern-servers-view = { path = "crates/servers-view" }
+tern-sidebar = { path = "crates/sidebar" }
 tern-sidebar-view = { path = "crates/sidebar-view" }
 tern-terminal = { path = "crates/terminal" }
 tern-terminal-view = { path = "crates/terminal-view" }

@@ -9,7 +9,7 @@ use jiff::ZonedDateTime;
 use jiff::civil::{Date, Weekday};
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
-use crate::timestamps::clock;
+use tern_core::timestamps::clock;
 use tern_text::Locale;
 
 /// A wake so far out it never comes: the thread stays snoozed until woken by
@@ -179,9 +179,9 @@ pub fn can_snooze(thread: &ThreadShell) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::is_snoozed;
     use jiff::Timestamp;
     use jiff::tz::TimeZone;
+    use tern_core::shell::is_snoozed;
     use tern_protocol::shell::PendingRuntimeRequestSummary;
 
     fn at(local: &str) -> ZonedDateTime {
@@ -269,7 +269,7 @@ mod tests {
     }
 
     fn thread() -> ThreadShell {
-        let mut shell = crate::Shell::default();
+        let mut shell = tern_core::Shell::default();
         include_str!("../../protocol/tests/fixtures/shell-stream.jsonl")
             .lines()
             .flat_map(|frame| tern_protocol::rpc::decode_frame(frame).unwrap())

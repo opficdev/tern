@@ -1,0 +1,33 @@
+[package]
+name = "tern-sidebar"
+description = "Sidebar: the thread list's rows, groups and order, pins, snoozes, settles and their undo, the archive, picked threads, titles, visits and the message search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "sidebar"
+part = "logic"
+
+[features]
+# Fake threads and projects for the sidebar's example.
+testing = []
+
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+tern-text.workspace = true
+unicode-properties.workspace = true
+unicode-script.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

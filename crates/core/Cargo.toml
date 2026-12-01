@@ -23,7 +23,6 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 unicode-properties.workspace = true
-unicode-script.workspace = true
 uuid.workspace = true
 
 [lints]

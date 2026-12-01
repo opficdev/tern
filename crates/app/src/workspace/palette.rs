@@ -508,7 +508,7 @@ impl CommandPalette {
         };
         // Every thread, in the sidebar's order with every shelf and group open.
         let prefs = prefs::get(cx);
-        let everything = shell.sidebar(&tern_core::sidebar::View {
+        let everything = shell.sidebar(&tern_sidebar::View {
             settings: &prefs.sidebar,
             query: "",
             shelves: Shelves {

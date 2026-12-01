@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::component::menu::ContextMenuExt as _;
-use tern_core::sidebar::row_layout::Item;
-use tern_core::sidebar::status::{self, Ago, Elapsed, Status};
-use tern_core::sidebar::{Entry, Group, Heading, SidebarSettings, View, badge, width};
+use tern_core::timestamps::Ago;
+use tern_sidebar::row_layout::Item;
+use tern_sidebar::status::{self, Elapsed, Status};
+use tern_sidebar::{Entry, Group, Heading, SidebarSettings, View, badge, width};
 
 use super::*;
 
@@ -271,7 +272,7 @@ impl Workspace {
 
     /// The active server's list as the sidebar shows it now, for the
     /// shortcuts that step through it.
-    pub(super) fn listing(&self, cx: &App) -> tern_core::sidebar::Listing {
+    pub(super) fn listing(&self, cx: &App) -> tern_sidebar::Listing {
         let prefs = prefs::get(cx);
         let query = self.search.read(cx).value();
         self.shell().sidebar(&View {
@@ -1380,19 +1381,19 @@ fn thread_menu(
         };
     let pin = if data.pinned {
         action(st.unpin, |id, _, workspace, _, cx| {
-            dispatch(&workspace, command::unpin_thread(id), cx)
+            dispatch(&workspace, sidebar_command::unpin_thread(id), cx)
         })
     } else {
         action(st.pin, |id, _, workspace, _, cx| {
             let key = workspace
                 .upgrade()
                 .and_then(|this| pin_order::top_key(this.read(cx).shell()));
-            dispatch(&workspace, command::pin_thread(id, key), cx)
+            dispatch(&workspace, sidebar_command::pin_thread(id, key), cx)
         })
     };
     let settle = if data.settled {
         action(st.unsettle, |id, _, workspace, _, cx| {
-            dispatch(&workspace, command::unsettle_thread(id), cx)
+            dispatch(&workspace, sidebar_command::unsettle_thread(id), cx)
         })
     } else {
         action(st.settle, |id, _, workspace, _, cx| {
@@ -1401,7 +1402,7 @@ fn thread_menu(
         })
     };
     let wake = action(st.wake, |id, _, workspace, _, cx| {
-        dispatch(&workspace, command::wake_thread(id), cx)
+        dispatch(&workspace, sidebar_command::wake_thread(id), cx)
     });
     let move_up = action(st.move_up, |id, _, workspace, _, cx| {
         move_pin(&workspace, id, true, cx)
@@ -1434,7 +1435,11 @@ fn thread_menu(
                         };
                         menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                             let until = preset.until.clone();
-                            dispatch(&workspace, command::snooze_thread(id.clone(), until), cx)
+                            dispatch(
+                                &workspace,
+                                sidebar_command::snooze_thread(id.clone(), until),
+                                cx,
+                            )
                         }))
                     })
             });
@@ -1464,7 +1469,7 @@ fn thread_menu(
             .disabled(data.regenerating),
         )
         .item(action(st.archive, |id, _, workspace, _, cx| {
-            dispatch(&workspace, command::archive_thread(id), cx)
+            dispatch(&workspace, sidebar_command::archive_thread(id), cx)
         }))
         .separator()
         .item(action(t.delete_ellipsis, delete_dialog))

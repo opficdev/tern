@@ -18,9 +18,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_core::dispatch::FollowUp;
 use tern_core::file_links::OpenWith;
-use tern_core::sidebar::row_layout::{Item as RowItem, Line};
-use tern_core::sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 use tern_docker::{self as docker, Version};
+use tern_sidebar::row_layout::{Item as RowItem, Line};
+use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 
 use crate::prefs::{self, Appearance, ChatWidth, Language, Prefs, TextSize};
 use crate::workspace::{self, ServerSettingsShown};

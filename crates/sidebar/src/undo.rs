@@ -10,11 +10,12 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use tern_core::Shell;
 use tern_protocol::command::Command;
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::ThreadShell;
 
-use crate::{Shell, command, pin_order};
+use crate::{command, pin_order};
 
 /// How long the notice stays after the latest action.
 pub const NOTICE_FOR: Duration = Duration::from_secs(5);

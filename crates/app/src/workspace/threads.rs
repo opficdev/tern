@@ -122,7 +122,7 @@ impl Workspace {
         let id = thread.id.clone();
         if is_settled(thread) {
             self.error = None;
-            self.send(command::unsettle_thread(id), cx);
+            self.send(sidebar_command::unsettle_thread(id), cx);
         } else {
             self.settle(id, cx);
         }
@@ -142,12 +142,12 @@ impl Workspace {
         }
         self.error = None;
         for thread in &threads {
-            self.send(command::settle_thread(thread.clone()), cx);
+            self.send(sidebar_command::settle_thread(thread.clone()), cx);
         }
         if let Some(open) = self.selected.clone().filter(|open| threads.contains(open)) {
             let prefs = prefs::get(cx);
             let query = self.search.read(cx).value();
-            let view = tern_core::sidebar::View {
+            let view = tern_sidebar::View {
                 settings: &prefs.sidebar,
                 query: &query,
                 shelves: self.shelves_shown(&query),
@@ -279,9 +279,9 @@ impl Workspace {
         };
         let id = thread.id.clone();
         let command = if thread.pinned_at.is_some() {
-            command::unpin_thread(id)
+            sidebar_command::unpin_thread(id)
         } else {
-            command::pin_thread(id, pin_order::top_key(self.shell()))
+            sidebar_command::pin_thread(id, pin_order::top_key(self.shell()))
         };
         self.send(command, cx);
     }
@@ -378,7 +378,7 @@ impl Workspace {
     pub(super) fn move_pin(&mut self, thread: &ThreadId, up: bool, cx: &mut Context<Self>) {
         self.error = None;
         for (id, key) in pin_order::move_in(self.shell(), thread, up, Timestamp::now()) {
-            self.send(command::reorder_pin(id, key), cx);
+            self.send(sidebar_command::reorder_pin(id, key), cx);
         }
         cx.notify();
     }

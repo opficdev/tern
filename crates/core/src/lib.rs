@@ -4,7 +4,6 @@
 //! crate knows nothing about the UI, so it runs in tests without GPUI.
 
 pub mod activity;
-pub mod archive;
 pub mod attachments;
 pub mod cli;
 pub mod command;
@@ -27,26 +26,18 @@ pub mod new_thread;
 pub mod notifications;
 pub mod palette;
 pub mod panel;
-pub mod pin_order;
 pub mod project_search;
 pub mod provider_status;
 pub mod questions;
 pub mod relocate;
 pub mod rewind;
-pub mod search;
-pub mod selection;
 pub mod shell;
-pub mod sidebar;
-pub mod snooze;
 mod thread;
 pub mod timeline;
 pub mod timestamps;
-pub mod title;
 pub mod tone;
 pub mod tool_output;
-pub mod undo;
 pub mod user_message;
-pub mod visits;
 pub mod work_log;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};

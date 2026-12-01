@@ -7108,6 +7108,7 @@ dependencies = [
  "tern-scheduled-view",
  "tern-servers",
  "tern-servers-view",
+ "tern-sidebar",
  "tern-sidebar-view",
  "tern-terminal",
  "tern-terminal-view",
@@ -7156,7 +7157,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "unicode-properties",
- "unicode-script",
  "uuid",
 ]
 
@@ -7389,11 +7389,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-sidebar"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+ "tern-text",
+ "unicode-properties",
+ "unicode-script",
+ "uuid",
+]
+
+[[package]]
 name = "tern-sidebar-view"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
  "tern-core",
+ "tern-sidebar",
  "tern-text",
  "tern-ui",
 ]

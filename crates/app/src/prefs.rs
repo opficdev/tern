@@ -14,9 +14,9 @@ use tern_core::dispatch::FollowUp;
 use tern_core::file_links::OpenWith;
 use tern_core::keymap::Overrides;
 use tern_core::panel::{ToolLayout, ToolTab};
-use tern_core::sidebar::{SidebarSettings, width};
 use tern_providers::claude_switch::Strategy;
 use tern_providers::usage_limits::ProviderChoices;
+use tern_sidebar::{SidebarSettings, width};
 use tern_text::Locale;
 use tern_ui::text;
 

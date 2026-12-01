@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::ThreadShell;
 
-use crate::Shell;
+use tern_core::Shell;
 
 const DIGITS: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const TIER: &str = "0";

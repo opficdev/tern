@@ -6,8 +6,8 @@
 use tern_protocol::search::{QUERY_MAX_LENGTH, ThreadSearchMatch};
 use tern_protocol::shell::ThreadShell;
 
-use crate::Shell;
-use crate::shell::matches_query;
+use tern_core::Shell;
+use tern_core::shell::matches_query;
 
 /// How long typing must pause before the query goes to the server.
 pub const DEBOUNCE_MS: u64 = 120;

@@ -15,6 +15,7 @@ part = "view"
 [dependencies]
 gpui-kit.workspace = true
 tern-core.workspace = true
+tern-sidebar.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 

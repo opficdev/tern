@@ -4,7 +4,7 @@
 //! `docs/l10n.md` governs how it reads.
 
 use gpui_kit::App;
-use tern_core::sidebar::status::Ago;
+use tern_core::timestamps::Ago;
 use tern_git::git_actions::Summary;
 use tern_protocol::git::ActionPhase;
 use tern_text::Locale;

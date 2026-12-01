@@ -51,7 +51,7 @@ mod tests {
     use tern_protocol::shell::LastTitleRegeneration;
 
     fn thread() -> ThreadShell {
-        let mut shell = crate::Shell::default();
+        let mut shell = tern_core::Shell::default();
         include_str!("../../protocol/tests/fixtures/shell-stream.jsonl")
             .lines()
             .flat_map(|frame| tern_protocol::rpc::decode_frame(frame).unwrap())

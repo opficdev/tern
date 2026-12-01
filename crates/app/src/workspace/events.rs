@@ -322,7 +322,7 @@ impl Workspace {
             Event::Launched(thread) if self.moving_from.is_some() => {
                 // The work goes on in the new thread, so the old one is done.
                 if let (Some(source), Some(backend)) = (self.moving_from.take(), self.backend()) {
-                    backend.dispatch(command::settle_thread(source));
+                    backend.dispatch(sidebar_command::settle_thread(source));
                 }
                 self.launched = Some(thread);
                 self.open_launched(cx);

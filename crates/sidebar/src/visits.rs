@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use tern_protocol::shell::ThreadShell;
 
-use crate::has_unseen_completion;
+use tern_core::has_unseen_completion;
 
 /// While a run streams, a thread's `updatedAt` moves several times a second,
 /// and every visit is a command the server broadcasts to all clients.
@@ -88,7 +88,7 @@ impl VisitTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Shell;
+    use tern_core::Shell;
     use tern_protocol::rpc::{ServerMessage, decode_frame};
     use tern_protocol::shell::{ShellStreamItem, ShellThreadStatus};
 
