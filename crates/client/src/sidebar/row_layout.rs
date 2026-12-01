@@ -216,7 +216,10 @@ impl RowLayout {
             .unwrap_or(Line::Hidden)
     }
 
-    /// Moves `item` to the end of `line`. The title cannot be hidden.
+    /// Moves `item` onto `line`, at the end of what sits before the line's
+    /// spacer, so it joins the left of the line instead of being pushed to
+    /// its right edge; on a line without a spacer, at its end. The title
+    /// cannot be hidden.
     pub fn move_item(&mut self, item: Item, line: Line) {
         if item == Item::Spacer || (item == Item::Title && line == Line::Hidden) {
             return;
@@ -227,7 +230,17 @@ impl RowLayout {
         for items in &mut self.lines {
             items.retain(|placed| *placed != item);
         }
-        self.lines[line.index()].push(item);
+        let items = &mut self.lines[line.index()];
+        let at = items
+            .iter()
+            .position(|placed| *placed == Item::Spacer)
+            .unwrap_or(items.len());
+        items.insert(at, item);
+    }
+
+    /// Puts every item back on its default line, in its default order.
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 
     /// What each line of one row holds, or `None` for a line that folds
@@ -353,6 +366,38 @@ mod tests {
             layout.items(Line::Hidden),
             [Item::ProjectIcon, Item::Branch]
         );
+    }
+
+    #[test]
+    fn a_moved_item_joins_the_left_of_its_line() {
+        let mut layout = RowLayout::default();
+        layout.move_item(Item::Branch, Line::Bottom);
+        assert_eq!(
+            layout.items(Line::Bottom),
+            [
+                Item::Environment,
+                Item::Branch,
+                Item::Spacer,
+                Item::PullRequest,
+                Item::Agents
+            ]
+        );
+        layout.move_item(Item::Environment, Line::Hidden);
+        layout.move_item(Item::Environment, Line::Bottom);
+        assert_eq!(
+            layout.items(Line::Bottom),
+            [
+                Item::Branch,
+                Item::Environment,
+                Item::Spacer,
+                Item::PullRequest,
+                Item::Agents
+            ]
+        );
+        layout.move_item(Item::Time, Line::Middle);
+        assert_eq!(layout.items(Line::Middle), [Item::Title, Item::Time]);
+        layout.reset();
+        assert_eq!(layout, RowLayout::default());
     }
 
     #[test]
