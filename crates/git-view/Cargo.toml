@@ -22,5 +22,9 @@ tern-protocol.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 
+[dev-dependencies]
+# The example shows the Changes tab on a recorded thread's changes.
+tern-git = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true
