@@ -447,6 +447,14 @@ pub struct Strings {
     pub resume: &'static str,
     pub resume_tooltip: &'static str,
     pub send_now: &'static str,
+    /// The send button's tooltip during a run, by what a click does, with
+    /// the alternate shortcut when it has one.
+    pub click_to_steer: fn(Option<&str>) -> String,
+    pub click_to_queue: fn(Option<&str>) -> String,
+    /// The composer's placeholder while approvals wait.
+    pub decline_and_redirect: &'static str,
+    /// The command that sends the other way during a run.
+    pub send_alternate: &'static str,
     pub send_now_tooltip: &'static str,
     pub edit: &'static str,
     pub edit_tooltip: &'static str,
@@ -525,6 +533,12 @@ pub struct Strings {
     pub setting_skills_in_slash_menu: &'static str,
     pub setting_skills_in_slash_menu_help: &'static str,
     pub setting_skills_in_slash_menu_keywords: &'static str,
+    pub setting_follow_up: &'static str,
+    pub setting_follow_up_help: &'static str,
+    pub setting_follow_up_keywords: &'static str,
+    /// The two choices of what a message sent during a run does.
+    pub follow_up_queue: &'static str,
+    pub follow_up_steer: &'static str,
     pub shortcuts_search: &'static str,
     pub shortcuts_reset_all: &'static str,
     pub no_shortcuts_found: fn(&str) -> String,
@@ -1490,6 +1504,16 @@ pub static EN: Strings = Strings {
     resume: "Resume",
     resume_tooltip: "Send the queued messages",
     send_now: "Send now",
+    click_to_steer: |shortcut| match shortcut {
+        Some(shortcut) => format!("Click to steer, ⌘-click or {shortcut} to queue"),
+        None => "Click to steer, ⌘-click to queue".into(),
+    },
+    click_to_queue: |shortcut| match shortcut {
+        Some(shortcut) => format!("Click to queue, ⌘-click or {shortcut} to steer"),
+        None => "Click to queue, ⌘-click to steer".into(),
+    },
+    decline_and_redirect: "Send a message to decline and redirect the agent",
+    send_alternate: "Send the Other Way",
     send_now_tooltip: "Send this message into the run under way",
     edit: "Edit",
     edit_tooltip: "Change this message before it is sent",
@@ -1527,7 +1551,7 @@ pub static EN: Strings = Strings {
     section_notifications: "Notifications",
     section_notifications_help: "Alerts when a thread finishes or needs you",
     section_ai: "AI",
-    section_ai_help: "Prompt suggestions and skills",
+    section_ai_help: "Prompt suggestions, skills and follow-ups",
     section_shortcuts: "Keyboard shortcuts",
     section_shortcuts_help: "Click a shortcut, then press the new keys",
     setting_theme: "Theme",
@@ -1568,6 +1592,11 @@ pub static EN: Strings = Strings {
     setting_skills_in_slash_menu: "Skills in the / menu",
     setting_skills_in_slash_menu_help: "Also list skills in the / command menu. Skills always show when you type $.",
     setting_skills_in_slash_menu_keywords: "skill slash command composer",
+    setting_follow_up: "Follow-up behavior",
+    setting_follow_up_help: "What a message sent while a run goes does: wait for the run to end, or go into it now. ⌘-click the send button, or use the Send the Other Way shortcut, to do the other for one message.",
+    setting_follow_up_keywords: "follow-up queue steer send run composer",
+    follow_up_queue: "Queue",
+    follow_up_steer: "Steer",
     shortcuts_search: "Search commands or keys",
     shortcuts_reset_all: "Reset All",
     no_shortcuts_found: |query| format!("No shortcuts found for “{query}”"),
@@ -2665,6 +2694,20 @@ pub static KO: Strings = Strings {
     resume: "재개",
     resume_tooltip: "대기 중인 메시지 보내기",
     send_now: "지금 보내기",
+    click_to_steer: |shortcut| match shortcut {
+        Some(shortcut) => {
+            format!("클릭하면 지금 보내요. ⌘-클릭이나 {shortcut}는 실행이 끝난 뒤 보내요")
+        }
+        None => "클릭하면 지금 보내요. ⌘-클릭은 실행이 끝난 뒤 보내요".into(),
+    },
+    click_to_queue: |shortcut| match shortcut {
+        Some(shortcut) => {
+            format!("클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭이나 {shortcut}는 지금 보내요")
+        }
+        None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
+    },
+    decline_and_redirect: "메시지를 보내면 거절하고 방향을 바꿔요",
+    send_alternate: "반대로 보내기",
     send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
     edit: "편집",
     edit_tooltip: "보내기 전에 이 메시지 수정",
@@ -2702,7 +2745,7 @@ pub static KO: Strings = Strings {
     section_notifications: "알림",
     section_notifications_help: "스레드가 끝나거나 확인이 필요할 때",
     section_ai: "AI",
-    section_ai_help: "다음 프롬프트 제안과 스킬",
+    section_ai_help: "다음 프롬프트 제안, 스킬, 실행 중에 보낸 메시지",
     section_shortcuts: "키보드 단축키",
     section_shortcuts_help: "단축키를 클릭하고 새 키를 누르세요",
     setting_theme: "테마",
@@ -2743,6 +2786,11 @@ pub static KO: Strings = Strings {
     setting_skills_in_slash_menu: "/ 메뉴에 스킬 표시",
     setting_skills_in_slash_menu_help: "/ 명령 메뉴에 스킬도 함께 보여요. $를 입력하면 스킬이 항상 보여요.",
     setting_skills_in_slash_menu_keywords: "skill 스킬 슬래시 명령 입력창",
+    setting_follow_up: "실행 중에 보낸 메시지",
+    setting_follow_up_help: "실행 중에 보낸 메시지를 실행이 끝난 뒤 보낼지, 지금 실행에 보낼지 정해요. 보내기 버튼을 ⌘-클릭하거나 '반대로 보내기' 단축키를 누르면 그 메시지만 반대로 보내요.",
+    setting_follow_up_keywords: "follow-up queue steer 대기 지금 보내기 실행 입력창",
+    follow_up_queue: "끝나면 보내기",
+    follow_up_steer: "지금 보내기",
     shortcuts_search: "명령이나 키로 검색",
     shortcuts_reset_all: "모두 되돌리기",
     no_shortcuts_found: |query| format!("“{query}”에 해당하는 단축키가 없어요"),
