@@ -1,5 +1,8 @@
 //! Approvals and questions the provider waits on.
 
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use tern_protocol::thread::ApprovalOption;
+
 use super::*;
 
 impl ThreadView {
@@ -100,295 +103,671 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Gives each pending question its starting draft, and a text field when it
-    /// takes typed answers. Fields need the window, so this runs as the view
-    /// renders.
-    pub(super) fn prepare_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting: Vec<(RuntimeRequestId, UserInputQuestion)> = self
-            .thread
-            .pending_questions()
-            .into_iter()
-            .flat_map(|pending| {
-                pending
-                    .questions
-                    .iter()
-                    .map(|question| (pending.request_id.clone(), question.clone()))
-            })
-            .collect();
-        for (request, question) in waiting {
-            let draft = self
+    /// Gives each pending question its starting draft.
+    pub(super) fn prepare_questions(&mut self) {
+        for pending in self.thread.pending_questions() {
+            let drafts = self
                 .question_drafts
-                .entry(request.clone())
-                .or_default()
-                .entry(question.id.clone())
-                .or_insert_with(|| questions::initial_draft(&question))
-                .clone();
-            let key = (request.clone(), question.id.clone());
-            if question.allow_custom_answer == Some(false)
-                || self.question_inputs.contains_key(&key)
-            {
-                continue;
+                .entry(pending.request_id.clone())
+                .or_default();
+            for question in pending.questions {
+                drafts
+                    .entry(question.id.clone())
+                    .or_insert_with(|| questions::initial_draft(question));
             }
-            let state = cx.new(|cx| {
-                let mut state =
-                    InputState::new(window, cx).placeholder(t(cx).own_answer_placeholder);
-                if let Some(text) = &draft.custom {
-                    state.set_value(text.clone(), window, cx);
-                }
-                state
-            });
-            let changes = cx.subscribe(&state, move |this, state, event, cx| {
-                if let InputEvent::Change = event {
-                    let text = state.read(cx).value();
-                    this.set_typed_answer(request.clone(), question.id.clone(), &text, cx);
-                }
-            });
-            self.question_inputs.insert(
-                key,
-                QuestionInput {
-                    state,
-                    _changes: changes,
-                },
-            );
         }
     }
 
-    /// Ported from `ComposerPendingUserInputPanel` in `upstream/apps/web`.
-    pub(super) fn render_questions(
-        &self,
-        index: usize,
-        pending: PendingQuestions<'_>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let request = pending.request_id.clone();
-        let empty = HashMap::new();
-        let drafts = self.question_drafts.get(&request).unwrap_or(&empty);
-        let ready = questions::answers(pending.questions, drafts).is_some();
-        let responding = self.responding.contains(&request);
-        let mut option_index = 0;
+    /// The question shown: of the oldest request waiting on answers, the one
+    /// the user is on, with its place among the request's questions.
+    pub(super) fn active_question(&self) -> Option<ActiveQuestion> {
+        let pending = self.thread.pending_questions().into_iter().next()?;
+        let last = pending.questions.len().checked_sub(1)?;
+        let index = self
+            .question_index
+            .get(pending.request_id)
+            .copied()
+            .unwrap_or(0)
+            .min(last);
+        Some(ActiveQuestion {
+            request: pending.request_id.clone(),
+            index,
+            count: pending.questions.len(),
+            question: pending.questions[index].clone(),
+            can_respond: pending.can_respond,
+        })
+    }
 
-        let questions = pending.questions.iter().map(|question| {
-            let draft = drafts.get(&question.id);
-            let options = question.options.iter().map(|option| {
-                let value = questions::option_value(option).to_owned();
-                let selected = questions::is_selected(question, draft, &value);
-                option_index += 1;
-                let (request, question) = (request.clone(), question.id.clone());
-                let hover = look::hover_fill(cx);
-                h_flex()
-                    .id(("question-option", index * 1024 + option_index))
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if selected { theme.ring } else { theme.border })
-                    .when(selected, |this| this.bg(hover))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
+    /// Takes what is typed in the composer as the answer to the question
+    /// shown, when it takes typed answers.
+    pub(super) fn type_answer(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        if active.question.allow_custom_answer == Some(false) {
+            return;
+        }
+        self.set_typed_answer(active.request, active.question.id, text, cx);
+    }
+
+    /// Picks `value` for the question shown, as a click or a digit key does.
+    /// A single choice moves on 200ms later, as upstream's; picking clears
+    /// what was typed.
+    pub(super) fn pick_option(
+        &mut self,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        if !active.can_respond || self.responding.contains(&active.request) {
+            return;
+        }
+        self.toggle_option(
+            active.request.clone(),
+            active.question.id.clone(),
+            value,
+            cx,
+        );
+        if !self.composer.read(cx).value().is_empty() {
+            self.composer
+                .update(cx, |composer, cx| composer.set_value("", window, cx));
+        }
+        if active.question.multi_select == Some(true) {
+            return;
+        }
+        let shown = (active.request, active.index);
+        self._question_advance = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Only if the user is still on that question.
+                if this
+                    .active_question()
+                    .is_some_and(|active| (active.request, active.index) == shown)
+                {
+                    this.advance_question(window, cx);
+                }
+            });
+        }));
+    }
+
+    /// Moves on from the question shown: to the next one, or, after the
+    /// last, sends the answers.
+    pub(super) fn advance_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        let Some(pending) = self
+            .thread
+            .pending_questions()
+            .into_iter()
+            .find(|pending| pending.request_id == &active.request)
+        else {
+            return;
+        };
+        let empty = HashMap::new();
+        let drafts = self.question_drafts.get(&active.request).unwrap_or(&empty);
+        let next = match questions::advance(pending.questions, drafts, active.index) {
+            questions::Advance::Next(next) => {
+                let typed = pending.questions.get(next).and_then(|question| {
+                    drafts
+                        .get(&question.id)
+                        .and_then(|draft| draft.custom.clone())
+                });
+                Some((next, typed.unwrap_or_default()))
+            }
+            questions::Advance::Submit => None,
+            questions::Advance::Stay => return,
+        };
+        match next {
+            Some((next, typed)) => {
+                self.question_index.insert(active.request, next);
+                self.composer
+                    .update(cx, |composer, cx| composer.set_value(typed, window, cx));
+            }
+            None => {
+                self.answer(active.request, cx);
+                self.composer
+                    .update(cx, |composer, cx| composer.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// What was typed for the question at `index` of `request`.
+    fn typed_answer(&self, request: &RuntimeRequestId, index: usize) -> String {
+        let question = self
+            .thread
+            .pending_questions()
+            .into_iter()
+            .find(|pending| pending.request_id == request)
+            .and_then(|pending| {
+                pending
+                    .questions
+                    .get(index)
+                    .map(|question| question.id.clone())
+            });
+        question
+            .and_then(|question| {
+                self.question_drafts
+                    .get(request)?
+                    .get(&question)?
+                    .custom
+                    .clone()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Goes back to the question before the one shown.
+    pub(super) fn previous_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        let Some(previous) = active.index.checked_sub(1) else {
+            return;
+        };
+        self._question_advance = None;
+        let typed = self.typed_answer(&active.request, previous);
+        self.question_index.insert(active.request, previous);
+        self.composer
+            .update(cx, |composer, cx| composer.set_value(typed, window, cx));
+        cx.notify();
+    }
+
+    /// Whether the question shown can move on, or be sent when it is the
+    /// last, as it stands.
+    pub(super) fn question_can_advance(&self, active: &ActiveQuestion) -> bool {
+        let Some(pending) = self
+            .thread
+            .pending_questions()
+            .into_iter()
+            .find(|pending| pending.request_id == &active.request)
+        else {
+            return false;
+        };
+        let empty = HashMap::new();
+        let drafts = self.question_drafts.get(&active.request).unwrap_or(&empty);
+        questions::advance(pending.questions, drafts, active.index) != questions::Advance::Stay
+    }
+
+    /// Picks an option of the question shown with its digit, 1 to 9, while
+    /// the composer does not have focus, as upstream's shortcuts.
+    pub(super) fn question_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified()
+            || self.composer.read(cx).focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        if self.question_folded.as_ref() == Some(&(active.request.clone(), active.index)) {
+            return;
+        }
+        let Some(digit) = event
+            .keystroke
+            .key
+            .parse::<usize>()
+            .ok()
+            .filter(|d| (1..=9).contains(d))
+        else {
+            return;
+        };
+        let Some(option) = active.question.options.get(digit - 1) else {
+            return;
+        };
+        let value = questions::option_value(option).to_owned();
+        cx.stop_propagation();
+        self.pick_option(value, window, cx);
+    }
+
+    /// The question shown, as a banner attached above the composer: upstream's
+    /// `ComposerPendingUserInputPanel`. Its header line folds it; under it the
+    /// question and its options, each with its digit.
+    pub(super) fn render_question_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let active = self.active_question()?;
+        let theme = cx.theme();
+        let t = t(cx);
+        let key = (active.request.clone(), active.index);
+        let folded = self.question_folded.as_ref() == Some(&key);
+        let drafts = self.question_drafts.get(&active.request);
+        let draft = drafts.and_then(|drafts| drafts.get(&active.question.id));
+        let responding = self.responding.contains(&active.request);
+        let disabled = responding || !active.can_respond;
+        let multi = active.question.multi_select == Some(true);
+        let row_hover = theme.foreground.opacity(0.05);
+        let header = h_flex()
+            .id("question-header")
+            .w_full()
+            .min_w_0()
+            .gap_1()
+            // The header starts where the question under it starts.
+            .pl(px(21.))
+            .pr_4()
+            .py_1p5()
+            .rounded(px(look::RADIUS_XL))
+            .text_xs()
+            .cursor_pointer()
+            .hover(move |style| style.bg(row_hover))
+            .child(
+                div()
+                    .min_w_0()
+                    .when(folded, |this| this.max_w(relative(0.5)).truncate())
+                    .text_color(theme.muted_foreground)
+                    .child(active.question.header.clone()),
+            )
+            .when(folded, |this| {
+                this.child(div().text_color(theme.muted_foreground).child("·"))
                     .child(
                         div()
-                            .flex_none()
-                            .size_4()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if selected { theme.primary } else { theme.input })
-                            .when(selected, |this| {
-                                this.bg(theme.primary).child(
-                                    Icon::new(Lucide::Check)
-                                        .size_3()
-                                        .text_color(theme.primary_foreground),
-                                )
-                            }),
-                    )
-                    .child(
-                        v_flex()
+                            .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().child(option.label.clone()))
-                            .when(option.description.trim() != option.label.trim(), |this| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(option.description.clone()),
-                                )
-                            }),
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(active.question.question.clone()),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_option(request.clone(), question.clone(), value.clone(), cx)
-                    }))
-            });
-            let input = self
-                .question_inputs
-                .get(&(request.clone(), question.id.clone()))
-                .map(|input| Input::new(&input.state));
-            let hint = match question.multi_select {
-                Some(true) => (t(cx).choose_any)(&question.header),
-                _ => question.header.clone(),
-            };
-            v_flex()
-                .gap_2()
-                .child(
+            })
+            .child(div().flex_1())
+            .when(active.count > 1, |this| {
+                this.child(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(hint),
+                        .child(format!("{}/{}", active.index + 1, active.count)),
                 )
-                .child(div().text_sm().child(question.question.clone()))
-                .child(v_flex().gap_1().children(options.collect::<Vec<_>>()))
-                .children(input)
-        });
-
-        request_card(cx)
-            .gap_3()
-            .child(request_header(
-                Lucide::MessageCircleQuestionMark,
-                theme.info,
-                t(cx).question_title,
-                cx,
-            ))
-            .children(questions.collect::<Vec<_>>())
-            .child(if pending.can_respond {
-                h_flex()
-                    .justify_end()
-                    .child(
-                        Button::new(("answer", index))
-                            .small()
-                            .primary()
-                            .label(t(cx).submit_answers)
-                            .disabled(!ready || responding)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.answer(request.clone(), cx)),
-                            ),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .text_xs()
-                    .text_color(theme.warning)
-                    .child(t(cx).provider_gone)
-                    .into_any_element()
             })
-    }
-
-    /// Ported from `TimelinePendingApprovalRow` and
-    /// `ComposerPendingApprovalActions` in `upstream/apps/web`.
-    pub(super) fn render_approval(
-        &self,
-        index: usize,
-        approval: PendingApproval<'_>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let (label, detail_label) = approval_labels(approval.kind, t(cx));
-        let responding = self.responding.contains(approval.request_id);
-        let theme = cx.theme();
-        let title = match approval.prompt {
-            Some(_) => detail_label,
-            None => label,
-        };
-        let buttons = approval
+            .child(
+                Icon::new(if folded {
+                    Lucide::ChevronUp
+                } else {
+                    Lucide::ChevronDown
+                })
+                .size_3p5()
+                .text_color(theme.muted_foreground),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.question_folded = if this.question_folded.as_ref() == Some(&key) {
+                    None
+                } else {
+                    Some(key.clone())
+                };
+                cx.notify();
+            }));
+        let options = active
+            .question
             .options
             .iter()
             .enumerate()
-            .map(|(position, option)| {
-                let request = approval.request_id.clone();
-                let decision = option.decision;
-                let button = Button::new(("approval", index * 16 + position))
-                    .small()
-                    .label(option.label.clone())
-                    .disabled(responding || !approval.can_respond)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.respond(request.clone(), decision, cx)
-                    }));
-                match decision {
-                    ApprovalDecision::Accept => button.primary(),
-                    ApprovalDecision::Decline => button.outline(),
-                    _ => button.ghost(),
-                }
-            });
-
-        request_card(cx)
-            .gap_2()
-            .child(request_header(
-                Lucide::TriangleAlert,
-                theme.warning,
-                title,
-                cx,
-            ))
-            .when_some(approval.prompt, |this, prompt| {
-                this.child(
+            .map(|(index, option)| {
+                let value = questions::option_value(option).to_owned();
+                let selected = questions::is_selected(&active.question, draft, &value);
+                let hover = theme.muted.opacity(0.3);
+                let mark = if multi {
                     div()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(look::RADIUS_LG))
+                        .size_4()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(4.))
                         .border_1()
-                        .border_color(look::code_border(cx))
-                        .bg(look::code_surface(cx))
-                        .font_family(theme.mono_font_family.clone())
-                        .text_xs()
-                        .whitespace_normal()
-                        .child(prompt.to_owned()),
-                )
-            })
-            .when_some(approval.reason, |this, reason| {
+                        .border_color(if selected {
+                            theme.primary
+                        } else {
+                            theme.foreground.opacity(0.55)
+                        })
+                        .when(selected, |this| {
+                            this.bg(theme.primary).child(
+                                Icon::new(Lucide::Check)
+                                    .size_3()
+                                    .text_color(theme.primary_foreground),
+                            )
+                        })
+                } else {
+                    div()
+                        .size_4()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if selected {
+                            theme.primary
+                        } else {
+                            theme.foreground.opacity(0.55)
+                        })
+                        .when(selected, |this| {
+                            this.bg(theme.primary).child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(theme.primary_foreground),
+                            )
+                        })
+                };
+                h_flex()
+                    .id(("question-option", index))
+                    .w_full()
+                    .items_start()
+                    .gap(px(10.))
+                    .py_1p5()
+                    .pl_1p5()
+                    // `rounded-md`, the radius less 2px.
+                    .rounded(px(look::RADIUS_LG - 2.))
+                    .text_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.foreground.opacity(0.7)
+                    })
+                    .when(disabled, |this| this.opacity(0.5))
+                    .when(!disabled, |this| {
+                        this.cursor_pointer()
+                            .when(!selected, |this| this.hover(move |style| style.bg(hover)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.question_focus.focus(window, cx);
+                                this.pick_option(value.clone(), window, cx)
+                            }))
+                    })
+                    .child(h_flex().flex_none().h_5().items_center().child(mark))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(div().text_sm().font_medium().child(option.label.clone()))
+                            .when(
+                                !option.description.trim().is_empty()
+                                    && option.description.trim() != option.label.trim(),
+                                |this| {
+                                    this.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(theme.muted_foreground)
+                                            .child(option.description.clone()),
+                                    )
+                                },
+                            ),
+                    )
+                    .when(index < 9, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_none()
+                                .w_6()
+                                .h_5()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .min_w_5()
+                                        .h_5()
+                                        .px_1()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.))
+                                        .bg(theme.foreground.opacity(0.07))
+                                        .text_xs()
+                                        .font_medium()
+                                        .text_color(theme.muted_foreground)
+                                        .child((index + 1).to_string()),
+                                ),
+                        )
+                    })
+            });
+        let body = v_flex()
+            .pl(px(22.))
+            .pr_4()
+            .pb_1()
+            .child(
+                div()
+                    .pt_1()
+                    .text_sm()
+                    .text_color(theme.foreground.opacity(0.85))
+                    .child(active.question.question.clone()),
+            )
+            .child(
+                v_flex()
+                    .ml(px(-6.))
+                    .mt_1p5()
+                    .children(options.collect::<Vec<_>>()),
+            )
+            .when(!active.can_respond, |this| {
                 this.child(
                     div()
+                        .pt_1()
                         .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(reason.to_owned()),
+                        .text_color(theme.warning)
+                        .child(t.provider_gone),
                 )
-            })
-            .child(if approval.can_respond {
-                h_flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap_2()
-                    .children(buttons)
-                    .into_any_element()
-            } else {
-                div()
-                    .text_xs()
-                    .text_color(theme.warning)
-                    .child(t(cx).provider_gone)
-                    .into_any_element()
-            })
+            });
+        Some(
+            v_flex()
+                .id("question-banner")
+                .track_focus(&self.question_focus)
+                .on_key_down(cx.listener(Self::question_key))
+                // Tucked under the composer card, which covers its bottom
+                // edge, as upstream's attached banner.
+                .mx(px(BANNER_INSET))
+                .mb(px(-(BANNER_TUCK)))
+                .px_1()
+                .pt_1()
+                .pb(px(BANNER_TUCK + 4.))
+                .rounded_t(px(look::RADIUS_COMPOSER))
+                .border_1()
+                .border_color(theme.border)
+                // The composer card's own surface.
+                .bg(if theme.is_dark() {
+                    theme.popover
+                } else {
+                    theme.background
+                })
+                .overflow_hidden()
+                .child(header)
+                .when(!folded, |this| this.child(body))
+                .into_any_element(),
+        )
     }
 }
 
-/// The card a pending approval or question shows in, above the composer, as
-/// Orca's cards: `rounded-xl border bg-card px-3.5 py-3 shadow-xs`.
-fn request_card(cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .px_3p5()
-        .py_3()
-        .rounded(px(look::RADIUS_XL))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .shadow_xs()
-        .text_sm()
+/// How far the question banner reaches under the composer card.
+const BANNER_TUCK: f32 = 17.;
+
+/// How far in from the composer card's sides the question banner sits,
+/// upstream's `--chat-composer-drawer-inset`.
+const BANNER_INSET: f32 = 22.;
+
+/// The question shown and where it is among its request's questions.
+pub(super) struct ActiveQuestion {
+    pub request: RuntimeRequestId,
+    pub index: usize,
+    pub count: usize,
+    pub question: UserInputQuestion,
+    pub can_respond: bool,
 }
 
-/// The first line of a request card: what it waits for, after an icon in
-/// the color of its kind.
-fn request_header(
-    icon: Lucide,
-    color: Hsla,
-    title: impl Into<SharedString>,
+/// The icon of an approval's kind, as upstream's `APPROVAL_PRESENTATION`.
+fn approval_icon(kind: RuntimeRequestKind) -> Lucide {
+    match kind {
+        RuntimeRequestKind::Command => Lucide::Terminal,
+        RuntimeRequestKind::FileChange => Lucide::SquarePen,
+        RuntimeRequestKind::FileRead => Lucide::Eye,
+        RuntimeRequestKind::McpElicitation => Lucide::Hammer,
+        _ => Lucide::Wrench,
+    }
+}
+
+/// An approval the provider waits on, as a row of the conversation:
+/// upstream's `TimelinePendingApprovalRow` with the inline actions of
+/// `ComposerPendingApprovalActions`. The step's icon and what it asks, then
+/// under it "승인 대기 중 · 거절 승인 더 보기", Cancel and "always allow this
+/// session" sitting in the More menu.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn approval_row(
+    index: usize,
+    request: &RuntimeRequestId,
+    kind: RuntimeRequestKind,
+    prompt: Option<&SharedString>,
+    reason: Option<&SharedString>,
+    options: &[ApprovalOption],
+    can_respond: bool,
+    view: &WeakEntity<ThreadView>,
     cx: &App,
-) -> impl IntoElement {
-    h_flex()
-        .gap_1p5()
-        .text_xs()
-        .font_medium()
-        .text_color(cx.theme().muted_foreground)
-        .child(Icon::new(icon).size_3p5().text_color(color))
-        .child(title.into())
+) -> AnyElement {
+    let theme = cx.theme();
+    let t = t(cx);
+    let (label, _) = approval_labels(kind, t);
+    let responding = view
+        .upgrade()
+        .is_some_and(|view| view.read(cx).responding.contains(request));
+    let disabled = responding || !can_respond;
+    let respond = |decision: ApprovalDecision| {
+        let (view, request) = (view.clone(), request.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let request = request.clone();
+            // The view outlives its list, so the update only fails while it closes.
+            let _ = view.update(cx, |view, cx| view.respond(request, decision, cx));
+        }
+    };
+    // Decline and Approve read inline; the rest wait in More.
+    let primary = options.iter().filter(|option| {
+        matches!(
+            option.decision,
+            ApprovalDecision::Decline | ApprovalDecision::Accept
+        )
+    });
+    let more: Vec<ApprovalOption> = options
+        .iter()
+        .filter(|option| {
+            !matches!(
+                option.decision,
+                ApprovalDecision::Decline | ApprovalDecision::Accept
+            )
+        })
+        .cloned()
+        .collect();
+    let inline = |id: (&'static str, usize), text: SharedString, strong: bool| {
+        div()
+            .id(id)
+            .font_medium()
+            .text_color(if strong {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            })
+            .when(!disabled, |this| {
+                this.cursor_pointer()
+                    .hover(|style| style.underline().text_color(theme.foreground))
+            })
+            .when(disabled, |this| this.opacity(0.64))
+            .child(text)
+    };
+    let actions = h_flex().flex_wrap().gap_x_2().gap_y_1().map(|this| {
+        if !can_respond {
+            return this.child(div().text_color(theme.warning).child(t.provider_gone));
+        }
+        this.child(
+            h_flex()
+                .gap_1()
+                .text_color(theme.warning)
+                .child(Icon::new(Lucide::Shield).size_3())
+                .child(t.waiting_for_approval),
+        )
+        .child(div().text_color(theme.muted_foreground).child("·"))
+        .children(primary.enumerate().map(|(position, option)| {
+            let button = inline(
+                ("approval-option", index * 16 + position),
+                option.label.clone().into(),
+                option.decision == ApprovalDecision::Accept,
+            );
+            if disabled {
+                button.into_any_element()
+            } else {
+                button.on_click(respond(option.decision)).into_any_element()
+            }
+        }))
+        .when(!more.is_empty(), |this| {
+            let (view, request) = (view.clone(), request.clone());
+            this.child(
+                Button::new(("approval-more", index))
+                    .ghost()
+                    .xsmall()
+                    .label(t.more)
+                    .disabled(disabled)
+                    .dropdown_menu(move |menu, _, _| {
+                        more.iter().fold(menu, |menu, option| {
+                            let (view, request, decision) =
+                                (view.clone(), request.clone(), option.decision);
+                            menu.item(PopupMenuItem::new(option.label.clone()).on_click(
+                                move |_, _, cx| {
+                                    let request = request.clone();
+                                    let _ = view
+                                        .update(cx, |view, cx| view.respond(request, decision, cx));
+                                },
+                            ))
+                        })
+                    }),
+            )
+        })
+    });
+    let text: SharedString = prompt.cloned().unwrap_or_else(|| label.into());
+    v_flex()
+        .id(("approval-row", index))
+        .gap_1()
+        .child(
+            h_flex()
+                .items_start()
+                .gap_1p5()
+                .min_h_6()
+                .px(px(2.))
+                .py_0p5()
+                .text_sm()
+                .line_height(relative(1.625))
+                .child(
+                    div()
+                        .flex_none()
+                        .w_6()
+                        .h_6()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(approval_icon(kind))
+                                .size_4()
+                                .text_color(theme.muted_foreground),
+                        ),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_color(theme.foreground)
+                        .when(prompt.is_some(), |this| {
+                            this.font_family(theme.mono_font_family.clone())
+                                .text_size(rems(0.8125))
+                        })
+                        .child(text),
+                ),
+        )
+        .child(
+            v_flex()
+                .ml(px(30.))
+                .pb_1()
+                .gap_1()
+                .text_xs()
+                .when_some(reason.cloned(), |this, reason| {
+                    this.child(div().text_color(theme.muted_foreground).child(reason))
+                })
+                .child(actions),
+        )
+        .into_any_element()
 }
 
 /// What an approval of each kind is called, and what its prompt names.

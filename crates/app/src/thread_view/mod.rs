@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::component::bubble::{Bubble, BubbleVariant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message::{Message, MessageContent, MessageFooter};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
@@ -23,7 +23,7 @@ use tern_client::terminal::{CommandOutput, Pen};
 use tern_client::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_client::timestamps;
 use tern_client::work_log::{self, Action};
-use tern_client::{Author, Locale, PendingApproval, PendingQuestions, Thread, command};
+use tern_client::{Author, Locale, Thread, command};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 use tern_protocol::mcp::McpSignInStartInput;
@@ -99,6 +99,18 @@ enum Row {
     /// At the top of the turn under way: how long it has worked, from
     /// `since`.
     Working { since: Option<SharedString> },
+    /// An approval the provider waits on, at the end of the conversation,
+    /// as upstream's pending approval row.
+    Approval {
+        id: SharedString,
+        request: RuntimeRequestId,
+        kind: tern_protocol::thread::RuntimeRequestKind,
+        /// What it asks to do, such as the command to run.
+        prompt: Option<SharedString>,
+        reason: Option<SharedString>,
+        options: Vec<tern_protocol::thread::ApprovalOption>,
+        can_respond: bool,
+    },
     /// What a turn changed in the files, after its last row.
     Changes {
         id: SharedString,
@@ -204,6 +216,7 @@ impl Row {
             Self::Message { id, .. }
             | Self::Plan { id, .. }
             | Self::Changes { id, .. }
+            | Self::Approval { id, .. }
             | Self::Turn { id, .. } => id,
             Self::Work(group) => &group.id,
             Self::Working { .. } => &WORKING,
@@ -321,8 +334,16 @@ pub struct ThreadView {
     /// The answers given so far to each pending request's questions, by
     /// question id.
     question_drafts: HashMap<RuntimeRequestId, HashMap<String, Draft>>,
-    /// The text field of each question that takes typed answers.
-    question_inputs: HashMap<(RuntimeRequestId, String), QuestionInput>,
+    /// The question shown of each pending request, by index: they go one at
+    /// a time, as upstream's.
+    question_index: HashMap<RuntimeRequestId, usize>,
+    /// The question whose banner is folded to its header line.
+    question_folded: Option<(RuntimeRequestId, usize)>,
+    /// Moves on after a single choice is picked, as upstream does 200ms on.
+    _question_advance: Option<Task<()>>,
+    /// The question banner's focus, which a click on it takes from the
+    /// composer so the digit keys pick its options.
+    question_focus: FocusHandle,
     _composer_events: Subscription,
     /// Loads older rows when the user scrolls near the top.
     _scrolling: Subscription,
@@ -381,11 +402,6 @@ pub struct ComposerParts {
     pub model: Option<AnyElement>,
     /// Why the provider the composer sends to cannot run, above the card.
     pub notice: Option<AnyElement>,
-}
-
-struct QuestionInput {
-    state: Entity<InputState>,
-    _changes: Subscription,
 }
 
 /// Where a draft belongs: a thread, or the new thread a project is about to
@@ -463,6 +479,8 @@ impl ThreadView {
                     InputEvent::Change => {
                         let text = this.composer.read(cx).value();
                         this.attachments.reconcile(&text);
+                        // While a question waits, what is typed is its answer.
+                        this.type_answer(&text, cx);
                         cx.notify();
                     }
                     _ => {}
@@ -522,7 +540,10 @@ impl ThreadView {
             responding: HashSet::new(),
             stopping: false,
             question_drafts: HashMap::new(),
-            question_inputs: HashMap::new(),
+            question_index: HashMap::new(),
+            question_folded: None,
+            _question_advance: None,
+            question_focus: cx.focus_handle(),
             _composer_events: composer_events,
             _scrolling: scrolling,
             locale,
@@ -548,11 +569,6 @@ impl ThreadView {
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(strings.composer_placeholder, window, cx)
         });
-        for input in self.question_inputs.values() {
-            input.state.update(cx, |state, cx| {
-                state.set_placeholder(strings.own_answer_placeholder, window, cx)
-            });
-        }
         self.set_rows(cx);
         cx.notify();
     }
@@ -623,7 +639,8 @@ impl ThreadView {
         self.responding.clear();
         self.stopping = false;
         self.question_drafts.clear();
-        self.question_inputs.clear();
+        self.question_index.clear();
+        self.question_folded = None;
         self.expanded = Rc::default();
         self.open_turns.clear();
         self.open_groups.clear();
@@ -660,8 +677,8 @@ impl ThreadView {
         self.responding.retain(|request| pending.contains(request));
         self.question_drafts
             .retain(|request, _| pending.contains(request));
-        self.question_inputs
-            .retain(|(request, _), _| pending.contains(request));
+        self.question_index
+            .retain(|request, _| pending.contains(request));
         if snapshot {
             self.set_rows(cx);
             crate::perf::mark_with(|| format!("thread snapshot, {} rows", self.rows.len()));
@@ -704,7 +721,7 @@ impl Render for ThreadView {
         }
         self.sync_menu(window, cx);
         self.sync_placeholder(window, cx);
-        self.prepare_questions(window, cx);
+        self.prepare_questions();
         let t = t(cx);
         let body = if let (None, Some(project)) = (&self.open, &self.draft) {
             self.render_placeholder(Lucide::MessagesSquare, (t.start_thread_in)(project), cx)

@@ -19,6 +19,12 @@ impl ThreadView {
         if self.attachments.preparing() {
             return;
         }
+        // While a question waits, sending moves on to the next one, or
+        // answers them all after the last, as upstream's composer does.
+        if self.active_question().is_some() {
+            self.advance_question(window, cx);
+            return;
+        }
         let typed = self.composer.read(cx).value().to_string();
         if typed.trim().is_empty() && !self.attachments.any_ready() {
             return;
@@ -127,14 +133,28 @@ impl ThreadView {
     /// away never moves anything. The placeholder shows only while the
     /// composer is empty, which is when the suggestion is offered.
     pub(super) fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder: SharedString = self
-            .thread
-            .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
-            .filter(|_| self.attachments.is_empty())
-            .map_or_else(
-                || l10n::strings(self.locale).composer_placeholder.into(),
-                |suggestion| suggestion.text.clone().into(),
-            );
+        let strings = l10n::strings(self.locale);
+        // While a question waits, the composer takes the typed answer.
+        let question = self.active_question().map(|active| {
+            if active.question.allow_custom_answer == Some(false) {
+                strings.choose_option_above
+            } else if active.question.options.is_empty() {
+                strings.type_your_answer
+            } else {
+                strings.own_answer_placeholder
+            }
+        });
+        let placeholder: SharedString = match question {
+            Some(placeholder) => placeholder.into(),
+            None => self
+                .thread
+                .suggested_prompt(self.suggestion.as_ref(), self.dismissed_suggestion.as_ref())
+                .filter(|_| self.attachments.is_empty())
+                .map_or_else(
+                    || strings.composer_placeholder.into(),
+                    |suggestion| suggestion.text.clone().into(),
+                ),
+        };
         if self.placeholder != placeholder {
             self.placeholder = placeholder.clone();
             self.composer.update(cx, |composer, cx| {
@@ -173,6 +193,18 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// The button that stops the run under way.
+    fn render_stop_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("stop")
+            .secondary()
+            .icon(Icon::new(Lucide::Square).size_3p5())
+            .tooltip(t(cx).stop)
+            .disabled(self.stopping)
+            .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+            .size_8()
+            .rounded(ButtonRounded::Size(px(16.)))
+    }
+
     /// Ported in shape from the composer every chat app shares, as
     /// `docs/ui.md` describes it: one card with the text on top and its
     /// controls along the bottom.
@@ -200,16 +232,58 @@ impl ThreadView {
         // While a run goes and there is nothing to send, the button stops
         // it. Anything typed meanwhile is sent, and queues behind the run.
         let stop = self.thread.is_working() && empty;
-        let send = if stop {
-            Button::new("stop")
-                .secondary()
-                .icon(Icon::new(Lucide::Square).size_3p5())
-                .tooltip(t.stop)
-                .disabled(self.stopping)
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
-                .size_8()
-                .rounded(ButtonRounded::Size(px(16.)))
+        let send = if let Some(active) = self.active_question() {
+            // While a question waits, the button moves on to the next one or
+            // sends the answers, with a way back, as upstream's.
+            let responding = self.responding.contains(&active.request);
+            let last = active.index + 1 == active.count;
+            let label = if responding {
+                t.submitting
+            } else if !last {
+                t.next_question
+            } else if active.index > 0 {
+                t.submit_answers
+            } else {
+                t.submit_answer
+            };
+            h_flex()
+                .flex_none()
+                .gap_2()
+                .when(active.index > 0, |this| {
+                    this.child(
+                        Button::new("question-previous")
+                            .outline()
+                            .small()
+                            .label(t.previous_question)
+                            .disabled(responding)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.previous_question(window, cx)
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("question-next")
+                        .primary()
+                        .small()
+                        .h_7()
+                        .px_4()
+                        .rounded(ButtonRounded::Size(px(14.)))
+                        .label(label)
+                        .disabled(
+                            responding
+                                || !active.can_respond
+                                || !self.question_can_advance(&active),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.advance_question(window, cx)),
+                        ),
+                )
+                .when(self.thread.is_working(), |this| {
+                    this.child(self.render_stop_button(cx))
+                })
                 .into_any_element()
+        } else if stop {
+            self.render_stop_button(cx).into_any_element()
         } else if empty || !somewhere || self.attachments.preparing() {
             // Nothing to send: a quiet gray disc, as chat apps show it.
             let theme = cx.theme();
@@ -301,6 +375,10 @@ impl ThreadView {
         let card = attach::drop_highlight(card, cx);
         let menu = self.render_mention_menu(window, cx);
         let card = div().relative().child(card).children(menu);
+        // A question waiting shows in a banner the card sits over.
+        let card = v_flex()
+            .children(self.render_question_banner(cx))
+            .child(card);
         // The composer with what shows above it, such as approvals and
         // notices, which the floating player keeps clear of.
         let bounds = self.composer_bounds.clone();
@@ -321,22 +399,6 @@ impl ThreadView {
             .on_action(cx.listener(Self::escape_stops));
         self.menu_keys(column, cx)
             .children(self.render_queued(cx))
-            .children(
-                self.thread
-                    .pending_approvals(self.locale)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, approval)| self.render_approval(index, approval, cx))
-                    .collect::<Vec<_>>(),
-            )
-            .children(
-                self.thread
-                    .pending_questions()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, pending)| self.render_questions(index, pending, cx))
-                    .collect::<Vec<_>>(),
-            )
             .children(parts.notice)
             .when_some(self.attach_error.clone(), |this, reason| {
                 this.child(

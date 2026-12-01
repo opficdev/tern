@@ -85,6 +85,26 @@ impl ThreadView {
         if let Some(turn) = folded {
             rows.push(changes_row(turn));
         }
+        // The approvals the provider waits on end the conversation, as
+        // upstream's pending approval rows; their steps are left out above.
+        rows.extend(
+            self.thread
+                .pending_approvals(self.locale)
+                .into_iter()
+                .map(|approval| Row::Approval {
+                    id: SharedString::from(format!("approval-{}", approval.request_id.0)),
+                    request: approval.request_id.clone(),
+                    kind: approval.kind,
+                    prompt: approval
+                        .prompt
+                        .map(|prompt| SharedString::from(prompt.to_owned())),
+                    reason: approval
+                        .reason
+                        .map(|reason| SharedString::from(reason.to_owned())),
+                    options: approval.options,
+                    can_respond: approval.can_respond,
+                }),
+        );
         let rows: Rc<[Row]> = rows.into();
 
         let unchanged = self
@@ -399,6 +419,7 @@ fn row_gap(row: &Row, next: Option<&Row>) -> Pixels {
         } => px(16.),
         Row::Message { .. } => px(8.),
         Row::Plan { .. } => px(16.),
+        Row::Approval { .. } => px(8.),
         Row::Changes { .. } => px(12.),
         Row::Turn { .. } | Row::Working { .. } => px(6.),
         Row::Work(_) if matches!(next, Some(Row::Work(_))) => px(0.),
@@ -970,6 +991,25 @@ pub(super) fn render_row(
                 .into_any_element()
         }
         Row::Work(group) => render_group(index, group, expanded, view, cx),
+        Row::Approval {
+            request,
+            kind,
+            prompt,
+            reason,
+            options,
+            can_respond,
+            ..
+        } => requests::approval_row(
+            index,
+            request,
+            *kind,
+            prompt.as_ref(),
+            reason.as_ref(),
+            options,
+            *can_respond,
+            view,
+            cx,
+        ),
         Row::Turn {
             key, label, open, ..
         } => {
