@@ -1,7 +1,8 @@
 //! The Claude accounts, as rows of Claude Code's card in the providers
-//! settings: the account the CLI is signed in to, with a way to keep it,
-//! each account kept with its last known limits, a switch and a menu to
-//! rename or remove it, then whether tern switches on a usage limit.
+//! settings: the account the CLI is signed in to, each account kept with
+//! its last known limits, a switch and a menu to rename or remove it, then
+//! whether tern switches on a usage limit. tern keeps the account the CLI
+//! signs in to on its own, so there is no button to add one.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -97,8 +98,8 @@ impl ClaudeAccountsView {
         cx.notify();
     }
 
-    /// The accounts and the account the CLI is signed in to, with a button
-    /// that keeps it, as one row of the card.
+    /// The accounts and the account the CLI is signed in to, as one row of
+    /// the card.
     fn render_accounts(
         &self,
         shown: &AccountsShown,
@@ -116,17 +117,6 @@ impl ClaudeAccountsView {
             (Some(_), Some(account)) => (at.current_help)(account.name()),
             (Some(_), None) => at.current_not_kept.to_owned(),
         };
-        let button = Button::new("add-current-account")
-            .outline()
-            .small()
-            .icon(Lucide::UserPlus)
-            .label(if kept.is_some() {
-                at.kept
-            } else {
-                at.add_current
-            })
-            .disabled(shown.signed_in.is_none() || kept.is_some() || shown.busy || !shown.loaded)
-            .on_click(|_, _, cx| workspace::add_claude_account(cx));
         let error = shown.error.as_ref().map(|error| {
             div()
                 .text_xs()
@@ -141,18 +131,27 @@ impl ClaudeAccountsView {
                 .child(Icon::new(Lucide::Info).size_3p5().flex_none())
                 .child(at.remote)
         });
-        let list = if accounts.is_empty() {
+        // Signing in with the CLI is how an account is added.
+        let hint = |text: &str| {
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child(look::with_code(at.empty, cx))
+                .child(look::with_code(text, cx))
                 .into_any_element()
+        };
+        let list = if accounts.is_empty() {
+            hint(at.empty)
         } else {
             v_flex()
-                .rounded(px(look::RADIUS_XL))
-                .border_1()
-                .border_color(theme.border)
-                .children(accounts)
+                .gap_2()
+                .child(
+                    v_flex()
+                        .rounded(px(look::RADIUS_XL))
+                        .border_1()
+                        .border_color(theme.border)
+                        .children(accounts),
+                )
+                .child(hint(at.add_hint))
                 .into_any_element()
         };
         let help = v_flex()
@@ -168,7 +167,7 @@ impl ClaudeAccountsView {
             .children(remote)
             .child(list)
             .into_any_element();
-        super::row(at.section, help, button.into_any_element(), Some(under), cx)
+        super::row(at.section, help, div().into_any_element(), Some(under), cx)
     }
 
     /// One account: its name, whether it is in use, who it is and its
@@ -221,6 +220,7 @@ impl ClaudeAccountsView {
         ]
         .into_iter()
         .flatten()
+        .filter(|who| *who != account.name())
         .collect();
         let limits = match &account.limits {
             Some(limits) if !limits.windows.is_empty() => {

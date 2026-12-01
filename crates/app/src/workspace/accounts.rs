@@ -43,7 +43,6 @@ pub struct AccountsShown {
     pub signed_in: Option<String>,
     /// Whether the active server runs on this Mac.
     pub local: bool,
-    pub loaded: bool,
     pub busy: bool,
     pub error: Option<AccountError>,
     /// The active server's Claude runs a usage limit stopped, whose notices
@@ -142,7 +141,6 @@ impl Workspace {
                 .unwrap_or_default(),
             signed_in: claude.signed_in.clone(),
             local,
-            loaded: claude.list.is_some(),
             busy: claude.busy,
             error: claude.error.clone(),
             limited_runs,
@@ -454,13 +452,6 @@ impl Workspace {
 fn workspace(cx: &App) -> Option<Entity<Workspace>> {
     cx.try_global::<Links>()
         .and_then(|Links(workspace)| workspace.upgrade())
-}
-
-/// Keeps the account the Claude Code CLI is signed in to.
-pub fn add_claude_account(cx: &mut App) {
-    if let Some(workspace) = workspace(cx) {
-        workspace.update(cx, |this, cx| this.add_claude_account(cx));
-    }
 }
 
 /// Signs the Claude Code CLI in to account `id`.
