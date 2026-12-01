@@ -593,6 +593,16 @@ impl LimitedRuns {
     pub fn runs(&self) -> impl Iterator<Item = &RunId> {
         self.seen.values()
     }
+
+    /// The runs stopped by a limit now, with their threads.
+    pub fn stopped(&self) -> impl Iterator<Item = (&ThreadId, &RunId)> {
+        self.seen.iter()
+    }
+
+    /// Whether it has looked yet.
+    pub fn primed(&self) -> bool {
+        self.primed
+    }
 }
 
 /// When tern last switched accounts on its own, which keeps it from

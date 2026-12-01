@@ -44,6 +44,33 @@ pub fn day_aware(at: &str, now: Timestamp, zone: &TimeZone, locale: Locale) -> O
     })
 }
 
+/// `at`, a time to come, as a sentence says when something happens then:
+/// "at 4:49 AM" today in `zone`, "tomorrow at 4:49 AM", or "on 12/5 at
+/// 4:49 AM" after that. In Korean, "오전 4:49", "내일 오전 4:49" or
+/// "12월 5일 오전 4:49", which the sentence follows with "에".
+pub fn ahead(at: Timestamp, now: Timestamp, zone: &TimeZone, locale: Locale) -> String {
+    let at = at.to_zoned_datetime(zone.clone());
+    let now = now.to_zoned_datetime(zone.clone());
+    let time = clock(&at, locale);
+    let days = (at.date() - now.date()).get_days();
+    let (month, day, year) = (at.month(), at.day(), at.year());
+    match locale {
+        Locale::English if days <= 0 => format!("at {time}"),
+        Locale::English if days == 1 => format!("tomorrow at {time}"),
+        Locale::English if year == now.year() => format!("on {month}/{day} at {time}"),
+        Locale::English => format!("on {month}/{day}/{year} at {time}"),
+        Locale::Korean if days <= 0 => time,
+        Locale::Korean if days == 1 => format!("내일 {time}"),
+        Locale::Korean if year == now.year() => format!("{month}월 {day}일 {time}"),
+        Locale::Korean => format!("{year}년 {month}월 {day}일 {time}"),
+    }
+}
+
+/// [`ahead`] from now, in the system's time zone.
+pub fn ahead_now(at: Timestamp, locale: Locale) -> String {
+    ahead(at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
 /// [`day_aware`] for now, in the system's time zone.
 pub fn day_aware_now(at: &str, locale: Locale) -> Option<String> {
     day_aware(at, Timestamp::now(), &TimeZone::system(), locale)
@@ -101,6 +128,32 @@ mod tests {
         assert_eq!(
             shown("2025-12-31T05:04:00Z"),
             Some("2025년 12월 31일 오후 2:04".into())
+        );
+    }
+
+    #[test]
+    fn a_time_to_come_says_today_tomorrow_or_the_date() {
+        let zone = TimeZone::get("Asia/Seoul").unwrap();
+        // Noon on 11/30 in Seoul.
+        let now = "2026-11-30T03:00:00Z".parse().unwrap();
+        let said = |at: &str, locale| ahead(at.parse().unwrap(), now, &zone, locale);
+        assert_eq!(said("2026-11-30T05:49:00Z", Locale::Korean), "오후 2:49");
+        assert_eq!(said("2026-11-30T05:49:00Z", Locale::English), "at 2:49 PM");
+        assert_eq!(
+            said("2026-11-30T19:49:00Z", Locale::Korean),
+            "내일 오전 4:49"
+        );
+        assert_eq!(
+            said("2026-11-30T19:49:00Z", Locale::English),
+            "tomorrow at 4:49 AM"
+        );
+        assert_eq!(
+            said("2026-12-04T05:04:00Z", Locale::Korean),
+            "12월 4일 오후 2:04"
+        );
+        assert_eq!(
+            said("2026-12-04T05:04:00Z", Locale::English),
+            "on 12/4 at 2:04 PM"
         );
     }
 
