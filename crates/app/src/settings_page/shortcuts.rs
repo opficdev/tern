@@ -5,12 +5,12 @@
 //! any shortcut runs. Keys another command uses ask first, and replacing
 //! takes them from that command.
 
+use crate::keybindings::{self, Binding, Keys};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use tern_core::keymap::{self, Binding, Keys};
 
 use super::{ROW_HEIGHT, SHORT_ROW_HEIGHT, SettingsPage};
 use crate::keymap::{Group, SHORTCUTS, commands};
@@ -34,7 +34,7 @@ pub fn rows(cx: &App) -> Vec<Row> {
     let overrides = prefs::get(cx).keybindings;
     SHORTCUTS
         .iter()
-        .zip(keymap::resolve(commands(), &overrides))
+        .zip(keybindings::resolve(commands(), &overrides))
         .map(|(shortcut, binding)| Row {
             label: shortcut.label(locale),
             written: binding.keys.as_ref().map(Keys::unparse).unwrap_or_default(),
@@ -211,7 +211,7 @@ impl SettingsPage {
             .copied()
             .filter(|index| {
                 rows.get(*index)
-                    .is_some_and(|row| keymap::matches(&query, &row.label, &row.binding))
+                    .is_some_and(|row| keybindings::matches(&query, &row.label, &row.binding))
             })
             .collect();
         let bindings: Vec<Binding> = rows.iter().map(|row| row.binding.clone()).collect();
@@ -305,7 +305,7 @@ impl SettingsPage {
                 .binding
                 .keys
                 .as_ref()
-                .map(|keys| keymap::conflicts(bindings, id, keys))
+                .map(|keys| keybindings::conflicts(bindings, id, keys))
                 .filter(|taken| !taken.is_empty())
                 .map(|taken| {
                     (

@@ -1,5 +1,6 @@
 mod app_nap;
 mod claude_accounts;
+mod keybindings;
 mod keymap;
 mod perf;
 mod prefs;

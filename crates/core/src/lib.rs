@@ -8,7 +8,6 @@ pub mod cli;
 pub mod command;
 mod connection;
 pub mod file_picker;
-pub mod keymap;
 pub mod menus;
 pub mod outgoing;
 pub mod panel;

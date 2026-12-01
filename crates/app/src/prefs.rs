@@ -7,12 +7,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use crate::keybindings::Overrides;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Global, Window, px};
 use serde_json::json;
 use tern_composer::dispatch::FollowUp;
 use tern_conversation::file_links::OpenWith;
-use tern_core::keymap::Overrides;
 use tern_core::panel::{ToolLayout, ToolTab};
 use tern_providers::claude_switch::Strategy;
 use tern_providers::usage_limits::ProviderChoices;
