@@ -209,6 +209,7 @@ fn darwin_available_memory() -> Option<f64> {
     parse_vm_stat(&output)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_vm_stat(output: &str) -> Option<f64> {
     let page_size: f64 = output
         .split("page size of ")
