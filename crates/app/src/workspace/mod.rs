@@ -14,8 +14,8 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use tern_composer::new_thread;
 use tern_composer::relocate::{self, Move};
-use tern_core::file_links::{self, OpenWith};
-use tern_core::menus::LinkItem;
+use tern_conversation::file_links::LinkItem;
+use tern_conversation::file_links::{self, OpenWith};
 use tern_core::outgoing::Outgoing;
 use tern_core::shell::Shelves;
 use tern_core::{Endpoint, Shell, command, is_settled};
@@ -1316,7 +1316,7 @@ pub fn link_menu(href: &str, cx: &App) -> Vec<LinkItem> {
     cx.try_global::<Links>()
         .and_then(|Links(workspace)| workspace.upgrade())
         .map_or_else(
-            || tern_core::menus::link_items(None, None, false),
+            || tern_conversation::file_links::link_items(None, None, false),
             |workspace| workspace.read(cx).link_menu(href),
         )
 }

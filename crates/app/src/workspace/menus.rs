@@ -2,7 +2,8 @@
 //! thread row copies and reveals, the menu of several picked threads, and
 //! the menu of a project's header.
 
-use tern_core::menus::{self, LinkItem, ReadMark};
+use tern_conversation::file_links::{self as links, LinkItem};
+use tern_core::menus::{self, ReadMark};
 use tern_notifications_view::mutes;
 use tern_sidebar::settings::Grouping;
 
@@ -405,7 +406,7 @@ impl Workspace {
         let here = file
             .as_ref()
             .is_some_and(|file| self.on_this_mac() && std::path::Path::new(&file.path).exists());
-        menus::link_items(file.as_ref(), folder.as_deref(), here)
+        links::link_items(file.as_ref(), folder.as_deref(), here)
     }
 
     pub fn act_on_link(&mut self, href: &str, item: LinkItem, cx: &mut Context<Self>) {

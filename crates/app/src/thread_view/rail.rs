@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 
-use tern_core::message_rail;
+use tern_conversation::message_rail;
 
 use super::*;
 

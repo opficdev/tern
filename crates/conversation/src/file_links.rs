@@ -1,9 +1,12 @@
-//! Links in the conversation that name files, and where they point.
+//! Links in the conversation that name files, where they point, and what a
+//! link's menu offers.
 //!
 //! Ported from `resolveMarkdownFileLink` in
 //! `upstream/packages/shared/src/markdownLinks.ts` and `splitFilePathPosition`
 //! in `upstream/packages/shared/src/fileLinks.ts`, for the POSIX paths a macOS
 //! client meets.
+
+use tern_core::menus::relative_path;
 
 /// A file a link names, with the line it points at, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +156,42 @@ fn decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// An item of the menu of a link in the conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkItem {
+    /// The file in tern's own viewer, read from the server.
+    OpenInTern,
+    OpenInFinder,
+    OpenInBrowser,
+    CopyPath,
+    /// The path from the thread's folder.
+    CopyRelativePath,
+    /// A web page's address.
+    CopyLink,
+}
+
+/// What a link's menu offers. `file` is the file the link names, if it
+/// names one; `on_this_mac` says whether that file is on this Mac, which is
+/// when Finder and the browser can open it.
+pub fn link_items(
+    file: Option<&FileLink>,
+    folder: Option<&str>,
+    on_this_mac: bool,
+) -> Vec<LinkItem> {
+    let Some(file) = file else {
+        return vec![LinkItem::OpenInBrowser, LinkItem::CopyLink];
+    };
+    let mut items = vec![LinkItem::OpenInTern];
+    if on_this_mac {
+        items.extend([LinkItem::OpenInFinder, LinkItem::OpenInBrowser]);
+    }
+    items.push(LinkItem::CopyPath);
+    if folder.is_some_and(|folder| relative_path(&file.path, folder).is_some()) {
+        items.push(LinkItem::CopyRelativePath);
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +247,35 @@ mod tests {
         assert_eq!(
             parse("src/a.rs:3", Some("/w")),
             link("/w/src/a.rs", Some(3))
+        );
+    }
+
+    #[test]
+    fn a_file_on_the_server_s_machine_opens_only_in_tern() {
+        let file = FileLink {
+            path: "/w/p/a.rs".into(),
+            line: None,
+        };
+        assert_eq!(
+            link_items(Some(&file), Some("/w/p"), false),
+            [
+                LinkItem::OpenInTern,
+                LinkItem::CopyPath,
+                LinkItem::CopyRelativePath
+            ]
+        );
+        assert_eq!(
+            link_items(Some(&file), Some("/x"), true),
+            [
+                LinkItem::OpenInTern,
+                LinkItem::OpenInFinder,
+                LinkItem::OpenInBrowser,
+                LinkItem::CopyPath
+            ]
+        );
+        assert_eq!(
+            link_items(None, Some("/w/p"), true),
+            [LinkItem::OpenInBrowser, LinkItem::CopyLink]
         );
     }
 }

@@ -12,7 +12,9 @@
 
 use gpui_kit::component::TITLE_BAR_HEIGHT;
 use gpui_kit::component::tooltip::Tooltip;
-use tern_core::image_viewer::{self as logic, Arrow, EmptyPress, Extent, Gallery, ZoomView};
+use tern_conversation::image_viewer::{
+    self as logic, Arrow, EmptyPress, Extent, Gallery, ZoomView,
+};
 
 use super::images::{self, FrameBounds, Items, Loaded};
 use super::*;

@@ -23,5 +23,8 @@ tern-core.workspace = true
 tern-protocol.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+tern-conversation.workspace = true
+
 [lints]
 workspace = true

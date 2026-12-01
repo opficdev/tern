@@ -1,0 +1,40 @@
+//! What other features use of the conversation: a message waiting for the
+//! run under way, which the composer's queue shows and changes, and the
+//! attachments a message carries.
+
+use tern_protocol::ids::RunId;
+
+/// An attachment a message carries, as the server stored it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SentAttachment<'a> {
+    /// The stored attachment's id, which its asset URL names.
+    pub id: &'a str,
+    pub name: &'a str,
+    /// Whether it is an image, which shows as a thumbnail.
+    pub image: bool,
+}
+
+impl<'a> SentAttachment<'a> {
+    /// The attachment a message carries as `value`, such as
+    /// `{"type": "image", "id": …, "name": …}`.
+    pub fn from_value(value: &'a serde_json::Value) -> Option<Self> {
+        Some(Self {
+            id: value.get("id")?.as_str()?,
+            name: value.get("name")?.as_str()?,
+            image: value.get("type").and_then(serde_json::Value::as_str) == Some("image"),
+        })
+    }
+}
+
+/// A message waiting for the run under way to end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedMessage<'a> {
+    /// The run it starts, which cancelling it drops.
+    pub run: &'a RunId,
+    pub text: &'a str,
+    /// What it carries, such as images, which show as thumbnails.
+    pub attachments: Vec<SentAttachment<'a>>,
+    /// The run under way it can join now instead of waiting, when the
+    /// provider can take it.
+    pub steer_into: Option<&'a RunId>,
+}

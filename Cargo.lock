@@ -7094,6 +7094,7 @@ dependencies = [
  "tern-command-output",
  "tern-composer",
  "tern-composer-view",
+ "tern-conversation",
  "tern-core",
  "tern-devices",
  "tern-devices-view",
@@ -7153,6 +7154,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
+ "tern-conversation-interface",
  "tern-core",
  "tern-protocol",
  "tern-providers-interface",
@@ -7175,13 +7177,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-conversation"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "markdown",
+ "serde_json",
+ "tern-conversation-interface",
+ "tern-core",
+ "tern-protocol",
+ "tern-text",
+ "uuid",
+]
+
+[[package]]
+name = "tern-conversation-interface"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tern-protocol",
+]
+
+[[package]]
 name = "tern-core"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
  "jiff",
- "markdown",
  "serde",
  "serde_json",
  "tern-protocol",
@@ -7269,6 +7292,7 @@ version = "0.0.0"
 dependencies = [
  "jiff",
  "serde_json",
+ "tern-conversation",
  "tern-core",
  "tern-protocol",
  "uuid",

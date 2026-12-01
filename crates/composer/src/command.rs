@@ -5,7 +5,7 @@
 //! Ported from `dispatchThreadMessage` in
 //! `upstream/packages/client-runtime/src/operations/commands.ts`.
 
-use tern_core::QueuedMessage;
+use tern_conversation_interface::QueuedMessage;
 use tern_protocol::command::{Command, CreatedBy, CreationSource, DeliveryIntent, DispatchMode};
 use tern_protocol::ids::{CommandId, MessageId, RunId, ThreadId};
 use tern_protocol::shell::ModelSelection;
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn an_edit_needs_new_text_or_something_attached() {
         let run = RunId("run".into());
-        let image = tern_core::SentAttachment {
+        let image = tern_conversation_interface::SentAttachment {
             id: "a",
             name: "a.png",
             image: true,

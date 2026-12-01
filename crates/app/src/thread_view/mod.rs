@@ -19,14 +19,15 @@ use tern_composer::composer_attachments::Staged;
 use tern_composer::drafts::{self, Drafts};
 use tern_composer::relocate;
 use tern_composer_view::text as composer_text;
-use tern_core::mcp::{NoticeState, Notices};
+use tern_conversation::mcp::{NoticeState, Notices};
+use tern_conversation::questions::{self, Draft};
+use tern_conversation::timeline::{Detail, Tone, Work, WorkStatus};
+use tern_conversation::user_message::{self, Attribution, SteerMark};
+use tern_conversation::work_log::{self, Action};
+use tern_conversation::{Author, Thread};
+use tern_core::command;
 use tern_core::outgoing::Outgoing;
-use tern_core::questions::{self, Draft};
-use tern_core::timeline::{Detail, Tone, Work, WorkStatus};
 use tern_core::timestamps;
-use tern_core::user_message::{self, Attribution, SteerMark};
-use tern_core::work_log::{self, Action};
-use tern_core::{Author, Thread, command};
 use tern_git::changes::{self, TurnChanges};
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
@@ -303,7 +304,7 @@ pub struct ThreadView {
     rows_stale: bool,
     /// How full the model's context is, read from the thread with its rows,
     /// as reading it walks the whole conversation.
-    context: Option<tern_core::context::ContextUsage>,
+    context: Option<tern_conversation::context::ContextUsage>,
     /// The steps opened to show their detail.
     expanded: Rc<HashSet<SharedString>>,
     /// The finished turns opened to show their work, by turn key.

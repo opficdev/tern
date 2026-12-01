@@ -10,8 +10,8 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::input;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::native_menu::NativeMenu;
-use tern_core::markdown;
-use tern_core::menus::LinkItem;
+use tern_conversation::file_links::LinkItem;
+use tern_conversation::markdown;
 
 use super::*;
 

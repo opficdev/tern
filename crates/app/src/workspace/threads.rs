@@ -255,7 +255,7 @@ impl Workspace {
             .iter()
             .find(|row| row.id == thread)
             .map_or("", |row| row.title.as_str());
-        let (target, fork) = command::fork_thread(thread, run, title);
+        let (target, fork) = tern_conversation::command::fork_thread(thread, run, title);
         backend.dispatch(fork);
         self.launched = Some(target);
         self.open_launched(cx);

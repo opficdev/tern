@@ -7,7 +7,7 @@
 //! `upstream/apps/web/src/components/media`.
 
 use crate::file_links;
-use crate::menus::relative_path;
+use tern_core::menus::relative_path;
 
 /// The most an image zooms past its fitted size, upstream's `MAX_ZOOM`.
 pub const MAX_ZOOM: f32 = 8.;

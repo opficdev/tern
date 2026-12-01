@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, markdown_ast};
-use tern_core::image_viewer::{self as logic, Extent, ImageFacts, ImageLocation, ImageMenuItem};
+use tern_conversation::image_viewer::{
+    self as logic, Extent, ImageFacts, ImageLocation, ImageMenuItem,
+};
 use tern_core::menus::relative_path;
 
 use super::*;
@@ -532,7 +534,7 @@ pub(super) fn parse_media(
     let markdown_ast::Node::Paragraph(paragraph) = node else {
         return None;
     };
-    if !tern_core::markdown::only_images(&paragraph.children) {
+    if !tern_conversation::markdown::only_images(&paragraph.children) {
         return None;
     }
     let images: Vec<MarkdownImage> = paragraph
@@ -721,7 +723,7 @@ fn media_viewable(
 /// image `at` of the paragraph at `start`.
 fn media_gallery(context: &MediaContext, start: usize, at: usize) -> Option<(Items, usize)> {
     let folder = context.folder.as_deref();
-    let images = tern_core::markdown::standalone_images(&context.text);
+    let images = tern_conversation::markdown::standalone_images(&context.text);
     // A paragraph of images starts where its first image does.
     let first = images.iter().position(|image| image.offset >= start)?;
     let target = first + at;

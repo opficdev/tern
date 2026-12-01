@@ -1,0 +1,26 @@
+[package]
+name = "tern-conversation"
+description = "The conversation: the thread's state, its timeline and work log, messages, tool output, MCP notices, Markdown, rewinds, questions, the context meter, the message rail, the image viewer, links to files, and the commands it sends"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "conversation"
+part = "logic"
+
+[dependencies]
+jiff.workspace = true
+markdown.workspace = true
+serde_json.workspace = true
+tern-conversation-interface.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+tern-text.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

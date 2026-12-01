@@ -9,7 +9,7 @@ use gpui_kit::component::input::Escape;
 use gpui_kit::component::progress::ProgressCircle;
 use tern_composer::command;
 use tern_composer::dispatch::{self, DispatchMode, FollowUp};
-use tern_core::context::{self, ContextUsage, Part};
+use tern_conversation::context::{self, ContextUsage, Part};
 use tern_protocol::thread::ApprovalDecision;
 
 use crate::{SendAlternate, keymap};

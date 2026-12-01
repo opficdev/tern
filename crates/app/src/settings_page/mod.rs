@@ -17,7 +17,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_composer::dispatch::FollowUp;
-use tern_core::file_links::OpenWith;
+use tern_conversation::file_links::OpenWith;
 use tern_docker::{self as docker, Version};
 use tern_sidebar::row_layout::{Item as RowItem, Line};
 use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};

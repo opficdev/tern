@@ -18,6 +18,8 @@ use tern_protocol::thread::{
 };
 use tern_text::Locale;
 
+pub use tern_conversation_interface::{QueuedMessage, SentAttachment};
+
 mod history;
 mod queue;
 mod requests;
@@ -80,41 +82,6 @@ pub struct Sender<'a> {
     pub title: Option<&'a str>,
     /// Whether it is on a linked server rather than this one.
     pub linked: bool,
-}
-
-/// An attachment a message carries, as the server stored it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SentAttachment<'a> {
-    /// The stored attachment's id, which its asset URL names.
-    pub id: &'a str,
-    pub name: &'a str,
-    /// Whether it is an image, which shows as a thumbnail.
-    pub image: bool,
-}
-
-impl<'a> SentAttachment<'a> {
-    /// The attachment a message carries as `value`, such as
-    /// `{"type": "image", "id": …, "name": …}`.
-    pub fn from_value(value: &'a serde_json::Value) -> Option<Self> {
-        Some(Self {
-            id: value.get("id")?.as_str()?,
-            name: value.get("name")?.as_str()?,
-            image: value.get("type").and_then(serde_json::Value::as_str) == Some("image"),
-        })
-    }
-}
-
-/// A message waiting for the run under way to end.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QueuedMessage<'a> {
-    /// The run it starts, which cancelling it drops.
-    pub run: &'a RunId,
-    pub text: &'a str,
-    /// What it carries, such as images, which show as thumbnails.
-    pub attachments: Vec<SentAttachment<'a>>,
-    /// The run under way it can join now instead of waiting, when the
-    /// provider can take it.
-    pub steer_into: Option<&'a RunId>,
 }
 
 /// An approval the provider waits on.

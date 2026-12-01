@@ -5,7 +5,6 @@ use tern_protocol::command::Command;
 use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{ProjectShell, ShellThreadStatus, ThreadShell};
 
-use crate::file_links::FileLink;
 use crate::{command, has_unseen_completion, is_settled};
 
 /// Which of the two read marks a thread's menu offers.
@@ -88,42 +87,6 @@ pub fn relative_path(path: &str, folder: &str) -> Option<String> {
 /// `path:line`, the form editors and terminals open at a line.
 pub fn path_at_line(path: &str, line: u32) -> String {
     format!("{path}:{line}")
-}
-
-/// An item of the menu of a link in the conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkItem {
-    /// The file in tern's own viewer, read from the server.
-    OpenInTern,
-    OpenInFinder,
-    OpenInBrowser,
-    CopyPath,
-    /// The path from the thread's folder.
-    CopyRelativePath,
-    /// A web page's address.
-    CopyLink,
-}
-
-/// What a link's menu offers. `file` is the file the link names, if it
-/// names one; `on_this_mac` says whether that file is on this Mac, which is
-/// when Finder and the browser can open it.
-pub fn link_items(
-    file: Option<&FileLink>,
-    folder: Option<&str>,
-    on_this_mac: bool,
-) -> Vec<LinkItem> {
-    let Some(file) = file else {
-        return vec![LinkItem::OpenInBrowser, LinkItem::CopyLink];
-    };
-    let mut items = vec![LinkItem::OpenInTern];
-    if on_this_mac {
-        items.extend([LinkItem::OpenInFinder, LinkItem::OpenInBrowser]);
-    }
-    items.push(LinkItem::CopyPath);
-    if folder.is_some_and(|folder| relative_path(&file.path, folder).is_some()) {
-        items.push(LinkItem::CopyRelativePath);
-    }
-    items
 }
 
 #[cfg(test)]
@@ -242,34 +205,5 @@ mod tests {
     #[test]
     fn a_line_follows_the_path_after_a_colon() {
         assert_eq!(path_at_line("/w/a.rs", 12), "/w/a.rs:12");
-    }
-
-    #[test]
-    fn a_file_on_the_server_s_machine_opens_only_in_tern() {
-        let file = FileLink {
-            path: "/w/p/a.rs".into(),
-            line: None,
-        };
-        assert_eq!(
-            link_items(Some(&file), Some("/w/p"), false),
-            [
-                LinkItem::OpenInTern,
-                LinkItem::CopyPath,
-                LinkItem::CopyRelativePath
-            ]
-        );
-        assert_eq!(
-            link_items(Some(&file), Some("/x"), true),
-            [
-                LinkItem::OpenInTern,
-                LinkItem::OpenInFinder,
-                LinkItem::OpenInBrowser,
-                LinkItem::CopyPath
-            ]
-        );
-        assert_eq!(
-            link_items(None, Some("/w/p"), true),
-            [LinkItem::OpenInBrowser, LinkItem::CopyLink]
-        );
     }
 }
