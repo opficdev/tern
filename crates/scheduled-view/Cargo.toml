@@ -22,5 +22,9 @@ tern-protocol.workspace = true
 tern-scheduled.workspace = true
 tern-ui.workspace = true
 
+[dev-dependencies]
+# The example shows the section on a fake server's tasks.
+tern-scheduled = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

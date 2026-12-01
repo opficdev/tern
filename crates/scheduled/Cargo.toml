@@ -12,6 +12,10 @@ layer = "feature"
 feature = "scheduled"
 part = "logic"
 
+[features]
+# Fakes of a server's scheduled tasks, for other crates' tests and examples.
+testing = []
+
 [dependencies]
 jiff.workspace = true
 serde_json.workspace = true
