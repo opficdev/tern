@@ -340,10 +340,12 @@ impl ThreadView {
                     .child(send),
             );
         let menu = self.render_mention_menu(window, cx);
+        let card = div().relative().child(card).children(menu);
+        // The composer with what shows above it, such as approvals and
+        // notices, which the floating player keeps clear of.
         let bounds = self.composer_bounds.clone();
-        let card = div()
+        let column = v_flex()
             .relative()
-            .child(card)
             .child(
                 canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
                     .absolute()
@@ -351,8 +353,6 @@ impl ThreadView {
                     .left_0()
                     .size_full(),
             )
-            .children(menu);
-        let column = v_flex()
             .flex_none()
             .gap_2()
             .px_4()

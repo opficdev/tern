@@ -160,8 +160,8 @@ fn share(old: Option<&SharedString>, text: &str) -> SharedString {
 pub struct ThreadView {
     /// The thread on screen. Stream items of any other thread are stale.
     open: Option<ThreadId>,
-    /// Where the composer was last drawn, in window coordinates, for the
-    /// floating player to keep clear of.
+    /// Where the composer and what shows above it were last drawn, in
+    /// window coordinates, for the floating player to keep clear of.
     composer_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// With no thread open, the project a new thread would start in.
     draft: Option<SharedString>,
