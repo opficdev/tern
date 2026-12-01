@@ -38,7 +38,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 
 ## Text
 
-`tern-text` holds `Locale` (today in `tern-client`) and picking a table by it. `tern-ui` adds the GPUI side, `text::locale(cx)`, which the app keeps in step with the chosen language as it keeps `l10n::ChosenLocale` today (`prefs::install`). A feature's strings are its own table:
+`tern-text` holds `Locale` and `pick(locale, &EN, &KO)`, which chooses a table by it. `tern-ui` adds the GPUI side in its `text` module: `locale(cx)` and `pick(cx, &EN, &KO)`. The app keeps `text::ChosenLocale` in step with the chosen language (`prefs::install`) and sets `text::SystemLocale` at launch. A feature's strings are its own table:
 
 ```rust
 // crates/devices-view/src/text.rs
@@ -75,7 +75,7 @@ Every crate may use `tern-protocol` and `tern-text`; feature crates may use `ter
 
 ## Today, and what has to change
 
-Crates now: `tern-protocol`; `tern-ui` (look, theme, assets, surfaces, the whole `l10n` table); `tern-client` (everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
+Crates now: `tern-protocol`; `tern-text` (`Locale` and `pick`); `tern-ui` (look, theme, assets, surfaces, the `text` module, the whole `l10n` table); `tern-client` (everything below not yet split); `tern-devices`, `tern-terminal`, `tern-git`, `tern-docker` (GPUI-free logic); `tern-backend` (the server runner, device stream and video decoder); `tern` (all views and glue); `tern-server`.
 
 What breaks the rules today, from the module graph:
 
@@ -129,10 +129,11 @@ One PR per stage, each on its own branch from the latest `main`, merged by squas
 - **Done:** CI runs the check and passes; the allow list holds exactly today's violations; the timings and the chosen profile are recorded below.
 - **Chosen:** today's dev profile, unchanged. Linking `tern` takes about 1.0 s of the 3.5 to 4.5 s an edit costs, and no setting tried shortened it (see Timings). `rust-lld`, the only lld on a stock Mac (it ships with the Rust toolchain), cannot read the `.tbd` files of the macOS 27.2 SDK and fails to link. Apple's `ld-prime` (ld-27106) is already the default linker, and `-Wl,-no_deduplicate` left the link at 1.0 s. `debug = "line-tables-only"` left it at 1.0 s too, since on macOS the dev profile's debug info stays in the object files (`split-debuginfo = "unpacked"`) and the linker never reads it; it would only cost the debugger its variables.
 
-### 2. Foundation: `tern-text`
+### 2. Foundation: `tern-text` (done)
 
 - **Scope:** create `tern-text` (GPUI-free) with `Locale` from `crates/client/src/locale.rs` and a `pick(locale, &EN, &KO)` helper. Give `tern-ui` a `text` module with `locale(cx)` and `pick(cx, &EN, &KO)` on top of it, replacing `l10n::locale` and `ChosenLocale`/`SystemLocale` without changing behavior. `tern-client` and the feature crates take `Locale` from `tern-text`.
 - **Done:** `tern-ui`'s text lookup no longer needs `tern-client` for `Locale`; nothing else changes.
+- **Result:** `crates/client/src/locale.rs` moved to `crates/text/src/locale.rs`. `tern_ui::text` holds `SystemLocale`, `ChosenLocale`, `system_locale`, `locale(cx)` and `pick(cx, &EN, &KO)`; `l10n::strings` picks through `tern_text::pick`. No allow-list line goes yet: `tern-ui` still uses `tern-client` for the types its strings name, until each feature takes its strings.
 
 ### 3. Core: `tern-core`
 
@@ -215,6 +216,7 @@ Measured on the `dev` profile on an M1 Mac (8 cores) with a warm target folder. 
 | `look.rs` | 3.3 to 3.6 s | 4.0 to 4.3 s | 3.1 to 3.3 s (`tern`) | 3.5 to 4.0 s (`tern`) | `tern-ui` |
 | `backend.rs` | 3.5 to 4.0 s | 4.2 to 4.6 s | 3.2 to 3.4 s (`tern`) | 1.9 to 2.0 s (`tern-backend`, no tests) | `tern-backend` |
 | an app view (`device_panel.rs`) | | 3.3 s | | 3.3 s (`tern`) | before the view crates |
+| `locale.rs` | 4.9 to 7.9 s | 5.3 to 8.1 s | 4.0 to 5.5 s (`tern-client`) | 0.8 to 0.9 s (`tern-text`) | `tern-text` |
 
 An edit that reaches the app costs about 3.4 s whatever file it is in. Splitting shortens the logic's test loop most.
 

@@ -11,7 +11,8 @@ tern is an unofficial Rust + GPUI desktop client derived from the T3 Code source
 - `crates/terminal` (`tern-terminal`): command output and the thread's terminals. GPUI-free; its views sit behind the `view` feature.
 - `crates/git` (`tern-git`) and `crates/docker` (`tern-docker`): the Git and Docker logic. GPUI-free.
 - `crates/backend` (`tern-backend`): runs the server connection off the UI thread, with the device stream and its video decoder. GPUI-free.
-- `crates/ui` (`tern-ui`): the look shared by every view: theme, controls, icons, surfaces, and the English and Korean text (`l10n.rs`).
+- `crates/text` (`tern-text`): the languages tern speaks (`Locale`) and picking a table of text by them. GPUI-free.
+- `crates/ui` (`tern-ui`): the look shared by every view: theme, controls, icons, surfaces, the language a window shows (`text.rs`), and the English and Korean text (`l10n.rs`).
 - Crates follow four layers (App, Feature, Core, Foundation) as µFeatures. The rules, the target graph and the remaining stages are in `docs/crates.md`.
 - `crates/server`: the Rust port of `upstream/apps/server`. It starts as a proxy in front of the upstream server and takes features over one at a time; the plan is in `docs/server.md`.
 - `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
