@@ -53,6 +53,7 @@ mod thread;
 pub mod timeline;
 pub mod timestamps;
 pub mod title;
+pub mod tone;
 pub mod tool_output;
 pub mod undo;
 pub mod usage_limits;

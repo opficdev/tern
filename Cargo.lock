@@ -7174,7 +7174,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tern-core",
- "tern-git",
  "tern-protocol",
 ]
 

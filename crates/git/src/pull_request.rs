@@ -10,6 +10,7 @@
 //! GitHub, GitLab and Forgejo definitions it reads.
 
 use jiff::Timestamp;
+use tern_core::tone::Tone;
 use tern_protocol::ids::ProjectId;
 use tern_protocol::pull_request::{
     CheckStatus, ChecksState, PullRequestCheck, PullRequestRef, PullRequestState, ReviewDecision,
@@ -76,18 +77,6 @@ pub fn reference(link: &ThreadPullRequestLink, project: ProjectId) -> PullReques
         repository: link.repository.clone(),
         number: link.number,
     }
-}
-
-/// How a state, a check or a review reads at a glance, which the app turns
-/// into a theme color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Success,
-    Warning,
-    Danger,
-    Muted,
-    /// A merged pull request's own color.
-    Merged,
 }
 
 /// A pull request's state as it shows: an open one may be a draft.

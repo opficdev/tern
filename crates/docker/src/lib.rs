@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 
 use tern_core::terminal::{CommandOutput, Line};
-use tern_git::pull_request::Tone;
+use tern_core::tone::Tone;
 
 /// The label compose puts on a container with the project it belongs to.
 pub const PROJECT_LABEL: &str = "com.docker.compose.project";
