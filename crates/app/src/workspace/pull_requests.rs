@@ -11,6 +11,7 @@ use tern_protocol::pull_request::{PreparePullRequestThreadResult, ThreadPullRequ
 use tern_protocol::shell::ProjectShell;
 
 use super::*;
+use tern_git_view::text::t;
 
 impl Workspace {
     /// The pull request the thread on screen is about, with its project.

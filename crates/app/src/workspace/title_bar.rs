@@ -269,7 +269,7 @@ impl Workspace {
                     .size(px(BAR_BUTTON))
                     .icon(Lucide::FileDiff)
                     .selected(self.panel_tabs.is_active(&changes))
-                    .tooltip_with_action(t.changes, &ToggleChanges, None)
+                    .tooltip_with_action(git_text(cx).changes, &ToggleChanges, None)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_changes(cx))),
             )
             .child(

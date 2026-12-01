@@ -12,8 +12,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_git::git_actions::{Label as ActionLabel, MenuItem, Progress, Reason};
 use tern_protocol::git::ActionPhase;
-use tern_ui::l10n::t;
 use tern_ui::look::Lucide;
+
+use crate::text::t;
 
 /// Runs the action a dialog asked about, with the commit message typed and
 /// whether the commit moves to a new branch.

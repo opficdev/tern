@@ -308,17 +308,21 @@ impl Workspace {
     fn render_add_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = t(cx);
         let tools: Vec<(ToolTab, Icon, &'static str)> = [
-            (ToolTab::Changes, IconName::FileText.into(), t.changes),
+            (
+                ToolTab::Changes,
+                IconName::FileText.into(),
+                git_text(cx).changes,
+            ),
             (ToolTab::Search, IconName::Search.into(), t.search),
             (
                 ToolTab::SourceControl,
                 Icon::empty().path("icons/git-branch.svg"),
-                t.source_control,
+                git_text(cx).source_control,
             ),
             (
                 ToolTab::PullRequest,
                 Icon::empty().path("icons/git-pull-request.svg"),
-                t.pull_request,
+                git_text(cx).pull_request,
             ),
             (
                 ToolTab::Docker,
@@ -395,10 +399,12 @@ impl Workspace {
             ),
             #[cfg(not(all(target_os = "macos", debug_assertions)))]
             PanelTab::MacApp => (IconName::Frame.into(), SharedString::default()),
-            PanelTab::Tool(ToolTab::Changes) => (IconName::FileText.into(), t(cx).changes.into()),
+            PanelTab::Tool(ToolTab::Changes) => {
+                (IconName::FileText.into(), git_text(cx).changes.into())
+            }
             PanelTab::Tool(ToolTab::PullRequest) => (
                 Icon::empty().path("icons/git-pull-request.svg"),
-                t(cx).pull_request.into(),
+                git_text(cx).pull_request.into(),
             ),
             PanelTab::Tool(ToolTab::Docker) => (
                 Icon::new(gpui_kit::assets::IconName::Container),
@@ -407,7 +413,7 @@ impl Workspace {
             PanelTab::Tool(ToolTab::Search) => (IconName::Search.into(), t(cx).search.into()),
             PanelTab::Tool(ToolTab::SourceControl) => (
                 Icon::empty().path("icons/git-branch.svg"),
-                t(cx).source_control.into(),
+                git_text(cx).source_control.into(),
             ),
             // Later PRs fill the other tools, with their own icons and names.
             PanelTab::Tool(tool) if *tool != ToolTab::Device => {

@@ -63,6 +63,7 @@ use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_devices_view::SetUpDevices;
 use tern_devices_view::device_panel::{DeviceInput, DevicePanel};
 use tern_git_view::changes_panel::{ChangesEvent, ChangesPanel};
+use tern_git_view::text::t as git_text;
 use tern_ui::l10n::{self, t};
 use tern_ui::look::{self, Lucide, Spinner};
 use tern_ui::text;
@@ -640,7 +641,11 @@ impl Workspace {
                 input.set_placeholder(placeholder, window, cx)
             });
         }
-        self.git.relocalize(strings.search_branches, window, cx);
+        self.git.relocalize(
+            tern_git_view::text::text(locale).search_branches,
+            window,
+            cx,
+        );
         self.model_picker
             .relocalize(strings.search_models, window, cx);
         self.thread_view

@@ -11,6 +11,7 @@ use tern_protocol::git::{ActionProgressEvent, StackedAction};
 use tern_protocol::vcs::VcsStatus;
 
 use super::*;
+use tern_git_view::text::t;
 
 /// How long the line that reports a finished action stays.
 const REPORT_TIME: std::time::Duration = std::time::Duration::from_secs(10);
@@ -293,7 +294,7 @@ impl Workspace {
                 let Some(can_stash) = stashes else {
                     return menu;
                 };
-                let t = l10n::t(cx);
+                let t = tern_git_view::text::t(cx);
                 let (stash, show) = (workspace.clone(), workspace.clone());
                 menu.separator()
                     .item(

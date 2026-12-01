@@ -7,6 +7,7 @@ pub mod checkout;
 pub mod git_actions;
 pub mod pull_request_panel;
 pub mod stash;
+pub mod text;
 
 gpui_kit::actions!(
     tern,

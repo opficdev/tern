@@ -18,11 +18,10 @@ use tern_protocol::pull_request::{
     ChecksState, PullRequestCheck, PullRequestChecks, PullRequestRef, ReviewDecision,
     ThreadPullRequestLink,
 };
-
-use tern_ui::l10n::{Strings, t};
+use tern_ui::look::{self, Spinner};
 
 use crate::changes_panel;
-use tern_ui::look::{self, Spinner};
+use crate::text::{Text, t};
 
 /// What the panel asks of the workspace.
 pub enum PullRequestEvent {
@@ -399,7 +398,7 @@ pub fn state_icon(state: DisplayState) -> &'static str {
     }
 }
 
-pub fn state_label(state: DisplayState, t: &Strings) -> &'static str {
+pub fn state_label(state: DisplayState, t: &Text) -> &'static str {
     match state {
         DisplayState::Open => t.pull_request_open,
         DisplayState::Draft => t.pull_request_draft,
@@ -434,11 +433,7 @@ fn check_icon(group: CheckGroup) -> &'static str {
     }
 }
 
-fn review_line(
-    decision: ReviewDecision,
-    t: &'static Strings,
-    cx: &App,
-) -> impl IntoElement + use<> {
+fn review_line(decision: ReviewDecision, t: &'static Text, cx: &App) -> impl IntoElement + use<> {
     let (icon, label) = match decision {
         ReviewDecision::Approved => ("icons/user-check.svg", t.review_approved),
         ReviewDecision::ChangesRequested => ("icons/user-round-x.svg", t.review_changes_requested),
@@ -457,7 +452,7 @@ fn review_line(
 fn check_row(
     index: usize,
     check: &PullRequestCheck,
-    t: &'static Strings,
+    t: &'static Text,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();

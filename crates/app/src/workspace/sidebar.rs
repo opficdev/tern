@@ -665,7 +665,7 @@ impl Workspace {
                 icon(
                     "sidebar-pull-request",
                     Icon::empty().path("icons/git-pull-request.svg"),
-                    t.pull_request,
+                    git_text(cx).pull_request,
                 )
                 .disabled(!has_pull_request)
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_pull_request(window, cx))),

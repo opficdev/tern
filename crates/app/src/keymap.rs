@@ -299,17 +299,18 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-k"),
         None,
         CopyPullRequestNumber,
-        |t| t.copy_pull_request_number
+        |locale l| tern_git_view::text::text(l).copy_pull_request_number
     ),
-    shortcut!(Threads, "git.stash", None, None, StashChanges, |t| t
-        .stash_changes_ellipsis),
+    shortcut!(Threads, "git.stash", None, None, StashChanges, |locale l| {
+        tern_git_view::text::text(l).stash_changes_ellipsis
+    }),
     shortcut!(
         Threads,
         "pullRequest.checkout",
         None,
         None,
         OpenPullRequestInNewThread,
-        |t| t.checkout_pull_request
+        |locale l| tern_git_view::text::text(l).checkout_pull_request
     ),
     shortcut!(
         Composer,
@@ -333,7 +334,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-x"),
         None,
         ToggleWorkspacePicker,
-        |t| t.choose_workspace
+        |locale l| tern_git_view::text::text(l).choose_workspace
     ),
     shortcut!(
         Composer,
@@ -341,7 +342,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-g"),
         None,
         ToggleBranchPicker,
-        |t| t.choose_branch
+        |locale l| tern_git_view::text::text(l).choose_branch
     ),
     shortcut!(
         Composer,
@@ -349,7 +350,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-shift-l"),
         None,
         UsePreviousWorktree,
-        |t| t.use_previous_worktree
+        |locale l| tern_git_view::text::text(l).use_previous_worktree
     ),
     shortcut!(
         Composer,
@@ -381,7 +382,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         Some("cmd-d"),
         None,
         ToggleChanges,
-        |t| t.toggle_changes
+        |locale l| tern_git_view::text::text(l).toggle_changes
     ),
     shortcut!(
         View,
@@ -397,7 +398,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         None,
         None,
         TogglePullRequest,
-        |t| t.toggle_pull_request
+        |locale l| tern_git_view::text::text(l).toggle_pull_request
     ),
     shortcut!(
         View,
@@ -405,7 +406,7 @@ pub static SHORTCUTS: [Shortcut; 60] = [
         None,
         None,
         ToggleSourceControl,
-        |t| t.toggle_source_control
+        |locale l| tern_git_view::text::text(l).toggle_source_control
     ),
     shortcut!(View, "docker.toggle", None, None, ToggleDocker, |t| t
         .toggle_docker),

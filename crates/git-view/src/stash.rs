@@ -11,7 +11,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use tern_git::stash::{Action, Blocked, Done, Failure, Op, Stash};
-use tern_ui::l10n::t;
+
+use crate::text::t;
 
 /// Runs a stash command a dialog asked for.
 pub type Run = Rc<dyn Fn(Op, &mut App)>;

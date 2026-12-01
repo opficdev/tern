@@ -81,14 +81,18 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(ToggleProjectSearch),
         ),
         command(t.toggle_sidebar, t.menu_view, Box::new(ToggleSidebar)),
-        command(t.toggle_changes, t.menu_view, Box::new(ToggleChanges)),
         command(
-            t.toggle_pull_request,
+            git_text(cx).toggle_changes,
+            t.menu_view,
+            Box::new(ToggleChanges),
+        ),
+        command(
+            git_text(cx).toggle_pull_request,
             t.menu_view,
             Box::new(TogglePullRequest),
         ),
         command(
-            t.toggle_source_control,
+            git_text(cx).toggle_source_control,
             t.menu_view,
             Box::new(ToggleSourceControl),
         ),
@@ -210,7 +214,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         // on this Mac.
         if workspace.offers_stashes() {
             commands.push(command(
-                t.stash_changes_ellipsis,
+                git_text(cx).stash_changes_ellipsis,
                 t.menu_thread,
                 Box::new(StashChanges),
             ));
@@ -229,26 +233,30 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
     if draft {
         commands.extend([
             command(
-                t.choose_workspace,
+                git_text(cx).choose_workspace,
                 t.menu_thread,
                 Box::new(ToggleWorkspacePicker),
             ),
-            command(t.choose_branch, t.menu_thread, Box::new(ToggleBranchPicker)),
             command(
-                t.use_previous_worktree,
+                git_text(cx).choose_branch,
+                t.menu_thread,
+                Box::new(ToggleBranchPicker),
+            ),
+            command(
+                git_text(cx).use_previous_worktree,
                 t.menu_thread,
                 Box::new(UsePreviousWorktree),
             ),
         ]);
     }
     commands.push(command(
-        t.checkout_pull_request,
+        git_text(cx).checkout_pull_request,
         t.menu_thread,
         Box::new(OpenPullRequestInNewThread),
     ));
     if thread {
         commands.push(command(
-            t.copy_pull_request_number,
+            git_text(cx).copy_pull_request_number,
             t.menu_thread,
             Box::new(CopyPullRequestNumber),
         ));

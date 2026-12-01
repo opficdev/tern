@@ -5,6 +5,7 @@ use tern_git::branches::{self, BranchLabel, Choice, Pick, Refs, Workspace as Pla
 use tern_protocol::vcs::{ListRefsResult, VcsRef};
 
 use super::*;
+use tern_git_view::text::t;
 
 /// The new thread's workspace and branch, and the branches to pick from.
 pub(super) struct DraftGit {
@@ -359,7 +360,7 @@ impl Workspace {
                 .tooltip(t.choose_workspace)
                 .track_focus(&self.git.workspace_focus)
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
-                    let t = l10n::t(cx);
+                    let t = tern_git_view::text::t(cx);
                     let item = |label: String, checked: bool, next: Choice| {
                         let workspace = workspace.clone();
                         PopupMenuItem::new(label)

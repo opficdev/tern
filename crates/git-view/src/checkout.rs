@@ -16,8 +16,9 @@ use tern_protocol::pull_request::{
     PrepareMode, PreparePullRequestThreadInput, PreparePullRequestThreadResult,
     PullRequestRefInput, ResolvedPullRequest,
 };
-use tern_ui::l10n::t;
 use tern_ui::look::Spinner;
+
+use crate::text::t;
 
 /// How long typing rests before the dialog looks the reference up, as
 /// upstream waits.

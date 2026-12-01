@@ -18,8 +18,9 @@ use tern_git::diff::{FileDiff, FileStatus, Line, LineKind, Patch};
 use tern_git::stash::Action;
 use tern_protocol::diff::TurnDiff;
 use tern_protocol::ids::ThreadId;
-use tern_ui::l10n::t;
 use tern_ui::look::{self, Lucide};
+
+use crate::text::t;
 
 /// How tall a changed file's row is, and the most rows the list shows
 /// before it scrolls.

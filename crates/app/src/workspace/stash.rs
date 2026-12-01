@@ -15,6 +15,7 @@ use tern_git::stash::{self, Action, Blocked, Done, Failure, Op, Stash};
 use tern_git_view::stash as git_stash;
 
 use super::*;
+use tern_git_view::text::t;
 
 /// The stashes of the thread's folder, and the command running on them.
 #[derive(Default)]
@@ -511,7 +512,7 @@ impl Workspace {
             .child(actions)
             .on_click(cx.listener(move |this, _, _, cx| this.show_stash(&click, cx)))
             .context_menu(move |popup, _, cx| {
-                let t = l10n::t(cx);
+                let t = tern_git_view::text::t(cx);
                 let item = |label: &'static str, run: Option<Action>| {
                     let (workspace, picked) = (workspace.clone(), menu.clone());
                     PopupMenuItem::new(label)

@@ -219,7 +219,7 @@ impl Workspace {
         let has_images = !images.is_empty();
         let Some(workspace) = branches::strategy(&self.git.choice, self.git.refs()) else {
             self.thread_view.update(cx, |view, cx| {
-                view.command_failed(t(cx).no_base_branch.into(), cx)
+                view.command_failed(tern_git_view::text::t(cx).no_base_branch.into(), cx)
             });
             return;
         };

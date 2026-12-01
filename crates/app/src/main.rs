@@ -24,6 +24,7 @@ use gpui_kit::*;
 use tern_core::Endpoint;
 use tern_core::file_links::OpenWith;
 use tern_git_view::CopyPullRequestNumber;
+use tern_git_view::text::t as git_text;
 use tern_ui::l10n;
 use tern_ui::text;
 
@@ -247,9 +248,9 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(t.menu_command_palette, ToggleCommandPalette),
             MenuItem::separator(),
             MenuItem::action(t.toggle_sidebar, ToggleSidebar),
-            MenuItem::action(t.changes, ToggleChanges),
-            MenuItem::action(t.pull_request, TogglePullRequest),
-            MenuItem::action(t.source_control, ToggleSourceControl),
+            MenuItem::action(git_text(cx).changes, ToggleChanges),
+            MenuItem::action(git_text(cx).pull_request, TogglePullRequest),
+            MenuItem::action(git_text(cx).source_control, ToggleSourceControl),
             MenuItem::action(t.docker, ToggleDocker),
             MenuItem::action(tern_devices_view::text::t(cx).devices.menu, ToggleDevices),
             MenuItem::action(t.terminal, ToggleTerminal),
@@ -329,12 +330,15 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(t.choose_model, ToggleModelPicker),
             MenuItem::action(t.choose_permissions, ToggleModePicker),
-            MenuItem::action(t.choose_workspace, ToggleWorkspacePicker),
-            MenuItem::action(t.choose_branch, ToggleBranchPicker),
-            MenuItem::action(t.use_previous_worktree, UsePreviousWorktree),
+            MenuItem::action(git_text(cx).choose_workspace, ToggleWorkspacePicker),
+            MenuItem::action(git_text(cx).choose_branch, ToggleBranchPicker),
+            MenuItem::action(git_text(cx).use_previous_worktree, UsePreviousWorktree),
             MenuItem::separator(),
-            MenuItem::action(t.checkout_pull_request, OpenPullRequestInNewThread),
-            MenuItem::action(t.copy_pull_request_number, CopyPullRequestNumber),
+            MenuItem::action(
+                git_text(cx).checkout_pull_request,
+                OpenPullRequestInNewThread,
+            ),
+            MenuItem::action(git_text(cx).copy_pull_request_number, CopyPullRequestNumber),
             MenuItem::separator(),
             MenuItem::Action {
                 name: t.suggest_next_prompt.into(),
