@@ -216,6 +216,9 @@ pub struct ThreadShell {
     /// The latest run, if the thread has one.
     #[serde(default)]
     pub latest_run_id: Option<RunId>,
+    /// Why the latest run failed, while the thread is failed.
+    #[serde(default)]
+    pub last_error: Option<String>,
     /// What kind of failure stopped the latest run, such as `usage_limit`,
     /// while the thread is failed.
     #[serde(default)]
@@ -236,6 +239,9 @@ pub struct ThreadShell {
     /// one its model selection names after a switch.
     #[serde(default)]
     pub provider_instance_id: Option<String>,
+    /// The provider instances that ran the thread before, oldest first.
+    #[serde(default)]
+    pub provider_instance_history: Vec<String>,
     /// When a user last saw the thread: `None` on a server that does not
     /// track visits, and `Some(None)` for a thread nobody has opened yet.
     #[serde(default, deserialize_with = "present")]
