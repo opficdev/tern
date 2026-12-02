@@ -14,6 +14,7 @@ use serde_json::json;
 use tern_composer::dispatch::FollowUp;
 use tern_conversation::file_links::OpenWith;
 use tern_core::panel::{ToolLayout, ToolTab};
+use tern_notifications::mode::NotificationMode;
 use tern_providers::claude_switch::Strategy;
 use tern_providers::usage_limits::ProviderChoices;
 use tern_sidebar::{SidebarSettings, width};
@@ -28,8 +29,9 @@ pub struct Prefs {
     pub appearance: Appearance,
     /// The language tern's own text is in.
     pub language: Language,
-    /// Whether macOS notifications say when a thread finishes or needs the user.
-    pub notifications: bool,
+    /// How tern says a thread finished or needs the user: a macOS
+    /// notification, a sound, both or neither.
+    pub notification_mode: NotificationMode,
     /// How wide the conversation and the composer grow.
     pub chat_width: ChatWidth,
     /// The size of tern's text, which everything measured in rems follows.
@@ -105,7 +107,7 @@ impl Default for Prefs {
             appearance: Appearance::default(),
             language: Language::default(),
             // macOS still asks the user before the first one shows.
-            notifications: true,
+            notification_mode: NotificationMode::default(),
             chat_width: ChatWidth::default(),
             text_size: TextSize::default(),
             panel_width: PanelWidth::default(),
@@ -345,10 +347,16 @@ fn parse(text: &str) -> Prefs {
         language: key("language")
             .and_then(Language::from_key)
             .unwrap_or_default(),
-        notifications: value
-            .get("notifications")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
+        // Before modes, a switch turned notifications on or off.
+        notification_mode: key("notificationMode")
+            .and_then(NotificationMode::from_key)
+            .or_else(|| {
+                value
+                    .get("notifications")
+                    .and_then(serde_json::Value::as_bool)
+                    .map(NotificationMode::from_switch)
+            })
+            .unwrap_or_default(),
         chat_width: key("chatWidth")
             .and_then(ChatWidth::from_key)
             .unwrap_or_default(),
@@ -481,7 +489,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("openFilesWith", json!(prefs.open_files_with.key())),
         ("appearance", json!(prefs.appearance.key())),
         ("language", json!(prefs.language.key())),
-        ("notifications", json!(prefs.notifications)),
+        ("notificationMode", json!(prefs.notification_mode.key())),
         ("chatWidth", json!(prefs.chat_width.key())),
         ("textSize", json!(prefs.text_size.get())),
         ("panelWidth", json!(prefs.panel_width.0)),
@@ -581,9 +589,9 @@ pub fn set_language(choice: Language, cx: &mut App) {
     update(cx, |prefs| prefs.language = choice);
 }
 
-/// Turns notifications on or off, and keeps it for the next launch.
-pub fn set_notifications(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.notifications = on);
+/// Sets how tern tells the user, and keeps it for the next launch.
+pub fn set_notification_mode(mode: NotificationMode, cx: &mut App) {
+    update(cx, |prefs| prefs.notification_mode = mode);
 }
 
 /// Shows or hides the status bar, and keeps it for the next launch.
@@ -822,7 +830,7 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         save_claude_return_to_higher: set_claude_return_to_higher,
     });
     cx.set_global(tern_notifications_view::prefs::Prefs {
-        notifications: prefs.notifications,
+        mode: prefs.notification_mode,
     });
     cx.set_global(tern_docker_view::prefs::Prefs {
         docker_cli: prefs.docker_cli.clone(),
@@ -917,11 +925,27 @@ mod tests {
     }
 
     #[test]
+    fn the_older_notifications_switch_carries_over() {
+        let mode = |text: &str| parse(text).notification_mode;
+        assert_eq!(
+            mode(r#"{"notifications": true}"#),
+            NotificationMode::Notifications
+        );
+        assert_eq!(mode(r#"{"notifications": false}"#), NotificationMode::Off);
+        assert_eq!(
+            mode(r#"{"notifications": true, "notificationMode": "sound"}"#),
+            NotificationMode::Sound
+        );
+        // A new install starts as upstream does, with notifications off.
+        assert_eq!(mode("{}"), NotificationMode::Off);
+    }
+
+    #[test]
     fn saving_keeps_fields_tern_does_not_know() {
         let prefs = Prefs {
             chat_width: ChatWidth::Full,
             text_size: TextSize::new(18).unwrap(),
-            notifications: false,
+            notification_mode: NotificationMode::Sound,
             panel_width: PanelWidth::clamped(640.),
             panel_tools: ToolLayout::from_keys(["device"], ["explorer"]),
             status_bar: false,

@@ -35,6 +35,14 @@ pub struct Text {
     pub setting_notifications: &'static str,
     pub setting_notifications_help: &'static str,
     pub setting_notifications_keywords: &'static str,
+    /// The notification modes.
+    pub mode_off: &'static str,
+    pub mode_notifications: &'static str,
+    pub mode_sound: &'static str,
+    pub mode_notifications_and_sound: &'static str,
+    /// In place of the setting's help after the user declined
+    /// notifications.
+    pub notifications_declined: &'static str,
 }
 
 static EN: Text = Text {
@@ -50,9 +58,14 @@ static EN: Text = Text {
 
     section_notifications: "Notifications",
     section_notifications_help: "Alerts when a thread finishes or needs you",
-    setting_notifications: "Notifications",
-    setting_notifications_help: "Tell me when a thread finishes or needs me while tern is in the background.",
-    setting_notifications_keywords: "alert banner",
+    setting_notifications: "Thread notifications",
+    setting_notifications_help: "System alerts when a thread finishes, fails, or needs input or approval. Applies to this computer while tern is open.",
+    setting_notifications_keywords: "notification sound alert completion input approval desktop banner",
+    mode_off: "Off",
+    mode_notifications: "Notifications only",
+    mode_sound: "Sound only",
+    mode_notifications_and_sound: "Notifications with sound",
+    notifications_declined: "Allow notifications for tern in System Settings, then choose this option again. Sound only is still available.",
 };
 
 static KO: Text = Text {
@@ -68,7 +81,12 @@ static KO: Text = Text {
 
     section_notifications: "알림",
     section_notifications_help: "스레드가 끝나거나 확인이 필요할 때",
-    setting_notifications: "알림",
-    setting_notifications_help: "다른 앱을 쓰는 동안 스레드가 끝나거나 확인이 필요하면 알림을 보내요.",
-    setting_notifications_keywords: "배너 notification",
+    setting_notifications: "스레드 알림",
+    setting_notifications_help: "스레드가 끝나거나 실패하거나 입력이나 승인이 필요하면 시스템 알림을 보내요. tern이 열려 있는 동안 이 컴퓨터에 적용돼요.",
+    setting_notifications_keywords: "배너 notification sound 소리 알림음 완료 입력 승인",
+    mode_off: "끔",
+    mode_notifications: "알림만",
+    mode_sound: "소리만",
+    mode_notifications_and_sound: "알림과 소리",
+    notifications_declined: "시스템 설정에서 tern의 알림을 허용한 뒤 이 옵션을 다시 고르세요. 소리만은 계속 쓸 수 있어요.",
 };

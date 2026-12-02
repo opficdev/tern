@@ -2,13 +2,13 @@
 //! settings.
 
 use gpui_kit::{App, Global};
+use tern_notifications::mode::NotificationMode;
 
 /// The notification settings as the app last set them.
 #[derive(Clone)]
 pub struct Prefs {
-    /// Whether macOS notifications say when a thread finishes or needs the
-    /// user.
-    pub notifications: bool,
+    /// How tern says a thread finished or needs the user.
+    pub mode: NotificationMode,
 }
 
 impl Global for Prefs {}

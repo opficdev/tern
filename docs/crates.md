@@ -84,8 +84,8 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-search-view` | Feature, view | The command palette and the file picker over the workspace's `palette::Host`, the Search tab, and search's text. Example `search`. |
 | `tern-files` | Feature, logic | The Files tab's tree of a thread's folder: listing it a folder at a time, its order, the folders it opens and remembers, its search, its keys, the crumbs of the file it shows (`location`), and the files' icons (`icons`). A fake project behind `testing`. |
 | `tern-files-view` | Feature, view | The Files tab: its tree, the rows' menu, the crumbs and their folder menus, the files' icons, and the Files text. Example `files`. |
-| `tern-notifications` | Feature, logic | Which thread changes notify, and the muted threads' file. |
-| `tern-notifications-view` | Feature, view | The macOS notifications, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
+| `tern-notifications` | Feature, logic | Which thread changes notify, how (the notification mode), and the muted threads' file. |
+| `tern-notifications-view` | Feature, view | The macOS notifications and their sounds, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
 | `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |
 | `tern-backend` | Core | Runs the connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through, and work on the connection at its start (`on_connect`) or at once (`with_connection`). It dials where its `Route` leads, directly or through a proxy, and moves the connection when the route changes. |
 | `tern-command-output` | Core | Command output, which the conversation and the Docker tab both show: the ANSI parsing and the styled lines, with GPUI highlights behind its `view` feature. |

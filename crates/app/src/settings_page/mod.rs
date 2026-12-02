@@ -19,6 +19,7 @@ use gpui_kit::*;
 use tern_composer::dispatch::FollowUp;
 use tern_conversation::file_links::OpenWith;
 use tern_docker::{self as docker, Version};
+use tern_notifications::mode::NotificationMode;
 use tern_protocol::server::SettingsPatch;
 use tern_sidebar::row_layout::{Item as RowItem, Line};
 use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};
@@ -525,7 +526,7 @@ pub struct SettingsPage {
     scroll: ScrollHandle,
     /// Where the Claude accounts are in the providers section.
     accounts_at: ScrollAnchor,
-    _changes: [Subscription; 9],
+    _changes: [Subscription; 10],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -571,6 +572,8 @@ impl SettingsPage {
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
+        cx.set_global(NotificationsAsk::default());
+        let asking = cx.observe_global::<NotificationsAsk>(|_, cx| cx.notify());
         let xcode = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(devices_text(cx).xcode_automatic)
@@ -665,6 +668,7 @@ impl SettingsPage {
                 t3_typing,
                 shortcut_typing,
                 git_typing,
+                asking,
             ],
         };
         page.check_docker(window, cx);
@@ -1239,13 +1243,34 @@ impl SettingsPage {
                 .on_change(|on, _, cx| prefs::set_auto_float(*on, cx))
                 .into_any_element(),
             Item::Xcode => return self.render_xcode(label, help, cx),
-            Item::Notifications => Switch::new("notifications")
-                .checked(prefs.notifications)
-                .on_change(|on, _, cx| {
-                    prefs::set_notifications(*on, cx);
-                    crate::set_menus(cx);
-                })
-                .into_any_element(),
+            Item::Notifications => {
+                let n = notifications_text(cx);
+                let asking = cx.try_global::<NotificationsAsk>().cloned();
+                let help = if asking.as_ref().is_some_and(|ask| ask.declined) {
+                    n.notifications_declined
+                } else {
+                    help
+                };
+                let control = picker(
+                    "notifications",
+                    NotificationMode::ALL
+                        .map(|mode| {
+                            let label = match mode {
+                                NotificationMode::Off => n.mode_off,
+                                NotificationMode::Notifications => n.mode_notifications,
+                                NotificationMode::Sound => n.mode_sound,
+                                NotificationMode::NotificationsAndSound => {
+                                    n.mode_notifications_and_sound
+                                }
+                            };
+                            (mode, label.into())
+                        })
+                        .to_vec(),
+                    prefs.notification_mode,
+                    choose_notification_mode,
+                );
+                return row(label, Some(help), control, cx);
+            }
             Item::Suggestions => {
                 // Unknown until the server sends its settings.
                 let on = cx
@@ -1732,6 +1757,43 @@ fn line_picker(
 
 /// A dropdown of `options`, showing `current`, that calls `choose` with the
 /// one the user picks.
+/// Asking macOS whether tern may show notifications, for the mode the user
+/// picked, and whether it said no.
+#[derive(Clone, Default)]
+struct NotificationsAsk {
+    declined: bool,
+}
+
+impl Global for NotificationsAsk {}
+
+/// Sets the notification mode the user picked. A mode that shows
+/// notifications first asks whether tern may, as upstream asks the browser,
+/// and stays as it was when the user declined.
+fn choose_notification_mode(mode: NotificationMode, cx: &mut App) {
+    cx.set_global(NotificationsAsk::default());
+    let asked = mode
+        .has_notifications()
+        .then(tern_notifications_view::notify::request_permission)
+        .flatten();
+    let Some(answer) = asked else {
+        prefs::set_notification_mode(mode, cx);
+        crate::set_menus(cx);
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let granted = answer.await.unwrap_or(false);
+        cx.update(|cx| {
+            if granted {
+                prefs::set_notification_mode(mode, cx);
+                crate::set_menus(cx);
+            } else {
+                cx.set_global(NotificationsAsk { declined: true });
+            }
+        });
+    })
+    .detach();
+}
+
 fn picker<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: Vec<(T, SharedString)>,

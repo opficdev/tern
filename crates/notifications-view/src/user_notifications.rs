@@ -22,7 +22,7 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
     UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// Where clicks go, once [`start`] set it.
 static CLICKS: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
@@ -124,29 +124,65 @@ pub fn show(identifier: &str, title: &str, body: &str) {
         Authorization::Unasked => {
             *authorization = Authorization::Asking(vec![pending]);
             drop(authorization);
-            let answered = RcBlock::new(|granted: Bool, _error: *mut NSError| {
-                let mut authorization = AUTHORIZATION
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                let queue = match std::mem::replace(&mut *authorization, Authorization::Answered) {
-                    Authorization::Asking(queue) => queue,
-                    _ => Vec::new(),
-                };
-                drop(authorization);
-                if granted.as_bool()
-                    && let Some(center) = self::center()
-                {
-                    for pending in &queue {
-                        add(&center, pending);
-                    }
-                }
-            });
-            center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert,
-                &answered,
-            );
+            ask(&center, |_| {});
         }
     }
+}
+
+/// Asks whether tern may show notifications, and returns the answer, as
+/// upstream asks when the user picks a mode that shows them. macOS asks the
+/// user only the first time; after that it answers with what the user chose,
+/// then or since in System Settings. `None` outside an app bundle, where
+/// notifications never show.
+pub fn request() -> Option<oneshot::Receiver<bool>> {
+    let center = center()?;
+    let (sender, receiver) = oneshot::channel();
+    {
+        let mut authorization = AUTHORIZATION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if matches!(*authorization, Authorization::Unasked) {
+            *authorization = Authorization::Asking(Vec::new());
+        }
+    }
+    let sender = Mutex::new(Some(sender));
+    ask(&center, move |granted| {
+        let sender = sender
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+        if let Some(sender) = sender {
+            let _ = sender.send(granted);
+        }
+    });
+    Some(receiver)
+}
+
+/// Asks macOS for leave to show alerts, then shows the notifications that
+/// waited for the answer and hands the answer to `answered`.
+///
+/// It asks for alerts alone, as tern's notifications make no sound of their
+/// own: [`crate::sound`] plays tern's. Asking for more later would not ask
+/// the user again, as macOS asks only once.
+fn ask(center: &UNUserNotificationCenter, answered: impl Fn(bool) + 'static) {
+    let block = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+        let granted = granted.as_bool();
+        let mut authorization = AUTHORIZATION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let queue = match std::mem::replace(&mut *authorization, Authorization::Answered) {
+            Authorization::Asking(queue) => queue,
+            _ => Vec::new(),
+        };
+        drop(authorization);
+        if granted && let Some(center) = self::center() {
+            for pending in &queue {
+                add(&center, pending);
+            }
+        }
+        answered(granted);
+    });
+    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &block);
 }
 
 fn add(center: &UNUserNotificationCenter, pending: &Pending) {

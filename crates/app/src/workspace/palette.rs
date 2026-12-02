@@ -191,7 +191,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
         ),
     ]);
     commands.push(PaletteCommand {
-        checked: prefs.notifications,
+        checked: prefs.notification_mode.has_notifications(),
         ..command(
             tern_notifications_view::text::t(cx).notify_menu,
             t.menu_view,

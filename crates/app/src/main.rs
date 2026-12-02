@@ -154,7 +154,7 @@ pub(crate) fn set_menus(cx: &mut App) {
         open_files_with: open_with,
         appearance,
         language,
-        notifications,
+        notification_mode,
         status_bar,
         ..
     } = prefs::get(cx);
@@ -272,7 +272,7 @@ pub(crate) fn set_menus(cx: &mut App) {
                 name: tern_notifications_view::text::t(cx).notify_menu.into(),
                 action: Box::new(ToggleNotifications),
                 os_action: None,
-                checked: notifications,
+                checked: notification_mode.has_notifications(),
                 disabled: false,
             },
         ]),
@@ -422,7 +422,9 @@ fn main() {
             let korean = speak(Language::Korean);
             cx.on_action(move |_: &LanguageKorean, cx| korean(cx));
             cx.on_action(|_: &ToggleNotifications, cx| {
-                prefs::set_notifications(!prefs::get(cx).notifications, cx);
+                let mode = prefs::get(cx).notification_mode;
+                let mode = mode.with_notifications(!mode.has_notifications());
+                prefs::set_notification_mode(mode, cx);
                 set_menus(cx);
             });
             cx.on_action(|_: &ToggleStatusBar, cx| {
