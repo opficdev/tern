@@ -24,7 +24,9 @@ jiff.workspace = true
 notify = "=9.0.0-rc.4"
 rayon = "1"
 regex = "1"
-rustix = { version = "1", features = ["fs"] }
+# The read-only store; bundled SQLite has FTS5, which message search uses.
+rusqlite = { version = "0.41", features = ["bundled"] }
+rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }

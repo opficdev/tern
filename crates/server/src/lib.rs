@@ -12,6 +12,7 @@ pub mod reads;
 pub mod routes;
 mod rpc;
 pub mod scopes;
+pub mod store;
 
 /// Time since `started` in milliseconds, to a tenth, for logs.
 fn millis(started: tokio::time::Instant) -> String {
