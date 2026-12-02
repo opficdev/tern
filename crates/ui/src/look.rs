@@ -2,6 +2,7 @@
 //! sizes the screens agree on. The colors are the theme's, T3 Code's, in
 //! `crates/ui/themes/tern.json`.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -238,31 +239,107 @@ pub fn empty_state(
         })
 }
 
-/// `text` with each part in backticks shown as code, as help text names a
-/// command: monospaced on the muted fill, without the backticks.
+/// `text` as help text draws it: each part in backticks as code, as help
+/// names a command, monospaced on the muted fill without the backticks; and
+/// each name in ‘ ’ as an on-screen option or button, in `foreground` at
+/// medium weight without the quotes.
 pub fn with_code(text: &str, cx: &App) -> StyledText {
     let theme = cx.theme();
-    let mut plain = String::with_capacity(text.len());
-    let mut code = Vec::new();
-    for (index, part) in text.split('`').enumerate() {
-        let start = plain.len();
-        plain.push_str(part);
-        if !index.is_multiple_of(2) && !part.is_empty() {
-            code.push(start..plain.len());
-        }
-    }
-    let style = HighlightStyle {
+    let (plain, marks) = help_marks(text);
+    let code = HighlightStyle {
         color: Some(theme.foreground),
         background_color: Some(theme.muted),
         ..HighlightStyle::default()
     };
-    let fonts: Vec<_> = code
+    let option = HighlightStyle {
+        color: Some(theme.foreground),
+        font_weight: Some(FontWeight::MEDIUM),
+        ..HighlightStyle::default()
+    };
+    let fonts: Vec<_> = marks
         .iter()
-        .map(|range| (range.clone(), theme.mono_font_family.clone()))
+        .filter(|(_, mark)| *mark == Mark::Code)
+        .map(|(range, _)| (range.clone(), theme.mono_font_family.clone()))
         .collect();
     StyledText::new(plain)
-        .with_highlights(code.into_iter().map(|range| (range, style)))
+        .with_highlights(marks.into_iter().map(|(range, mark)| {
+            let style = match mark {
+                Mark::Code => code,
+                Mark::Option => option,
+            };
+            (range, style)
+        }))
         .with_font_family_overrides(fonts)
+}
+
+/// How [`with_code`] marks a part of help text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    /// A command, written in backticks.
+    Code,
+    /// An on-screen option or button, written in ‘ ’.
+    Option,
+}
+
+/// `text` without the backticks and quotes that mark its parts, and where
+/// each marked part lies in what is left. Quotes inside backticks stay as
+/// written, as do a ‘ with no closing ’, a lone ’, and an empty ‘’.
+fn help_marks(text: &str) -> (String, Vec<(Range<usize>, Mark)>) {
+    let mut plain = String::with_capacity(text.len());
+    let mut marks = Vec::new();
+    for (index, part) in text.split('`').enumerate() {
+        if index.is_multiple_of(2) {
+            push_quoted(part, &mut plain, &mut marks);
+        } else {
+            let start = plain.len();
+            plain.push_str(part);
+            if !part.is_empty() {
+                marks.push((start..plain.len(), Mark::Code));
+            }
+        }
+    }
+    (plain, marks)
+}
+
+/// Pushes `part`, text outside backticks, to `plain`, each name in ‘ ’
+/// without its quotes and marked as an option.
+fn push_quoted(part: &str, plain: &mut String, marks: &mut Vec<(Range<usize>, Mark)>) {
+    let mut rest = part;
+    while let Some(open) = rest.find('‘') {
+        plain.push_str(&rest[..open]);
+        let after = &rest[open + '‘'.len_utf8()..];
+        match closing_quote(after) {
+            Some(close) if close > 0 => {
+                let start = plain.len();
+                plain.push_str(&after[..close]);
+                marks.push((start..plain.len(), Mark::Option));
+                rest = &after[close + '’'.len_utf8()..];
+            }
+            _ => {
+                plain.push('‘');
+                rest = after;
+            }
+        }
+    }
+    plain.push_str(rest);
+}
+
+/// Where the ’ that closes a name opened just before `text` lies: the first
+/// one not followed by a letter or digit, which would make it an apostrophe
+/// (Claude’s). None when there is none, or when another ‘ opens first.
+fn closing_quote(text: &str) -> Option<usize> {
+    for (at, c) in text.char_indices() {
+        match c {
+            '‘' => return None,
+            '’' if !text[at + c.len_utf8()..]
+                .starts_with(|next: char| next.is_ascii_alphanumeric()) =>
+            {
+                return Some(at);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The height of [`tab_strip`].
@@ -430,4 +507,111 @@ pub fn choices_enabled<T: Copy + PartialEq + 'static, const N: usize>(
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mark, help_marks};
+
+    /// The marked parts of `text` as (part, mark), with what is left.
+    fn parts(text: &str) -> (String, Vec<(String, Mark)>) {
+        let (plain, marks) = help_marks(text);
+        let parts = marks
+            .into_iter()
+            .map(|(range, mark)| (plain[range].to_owned(), mark))
+            .collect();
+        (plain, parts)
+    }
+
+    #[test]
+    fn backticks_mark_code() {
+        assert_eq!(
+            parts("Run `t3 pair` and paste ``the link."),
+            (
+                "Run t3 pair and paste the link.".to_owned(),
+                vec![("t3 pair".to_owned(), Mark::Code)],
+            ),
+        );
+    }
+
+    #[test]
+    fn curly_quotes_mark_an_option() {
+        assert_eq!(
+            parts("‘Most room’ picks the account."),
+            (
+                "Most room picks the account.".to_owned(),
+                vec![("Most room".to_owned(), Mark::Option)],
+            ),
+        );
+    }
+
+    #[test]
+    fn code_and_options_share_a_sentence() {
+        assert_eq!(
+            parts("‘경고 전에 미리’는 `claude`가 ‘한도에 걸리면’은 바꿔요."),
+            (
+                "경고 전에 미리는 claude가 한도에 걸리면은 바꿔요.".to_owned(),
+                vec![
+                    ("경고 전에 미리".to_owned(), Mark::Option),
+                    ("claude".to_owned(), Mark::Code),
+                    ("한도에 걸리면".to_owned(), Mark::Option),
+                ],
+            ),
+        );
+        assert_eq!(
+            parts("Under ‘Local server’, `t3 serve` runs."),
+            (
+                "Under Local server, t3 serve runs.".to_owned(),
+                vec![
+                    ("Local server".to_owned(), Mark::Option),
+                    ("t3 serve".to_owned(), Mark::Code),
+                ],
+            ),
+        );
+    }
+
+    #[test]
+    fn unpaired_quotes_stay() {
+        assert_eq!(parts("a ‘b c").0, "a ‘b c");
+        assert_eq!(
+            parts("a ‘b ‘c’ d"),
+            ("a ‘b c d".to_owned(), vec![("c".to_owned(), Mark::Option)])
+        );
+        assert_eq!(parts("a b’ c"), ("a b’ c".to_owned(), vec![]));
+        assert_eq!(
+            parts("an empty ‘’ pair"),
+            ("an empty ‘’ pair".to_owned(), vec![])
+        );
+    }
+
+    #[test]
+    fn apostrophes_do_not_close_a_name() {
+        assert_eq!(
+            parts("Claude’s limit"),
+            ("Claude’s limit".to_owned(), vec![])
+        );
+        assert_eq!(
+            parts("‘Claude’s limit’ is near"),
+            (
+                "Claude’s limit is near".to_owned(),
+                vec![("Claude’s limit".to_owned(), Mark::Option)],
+            ),
+        );
+    }
+
+    #[test]
+    fn quotes_inside_backticks_stay() {
+        assert_eq!(
+            parts("Run `echo ‘hi’`."),
+            (
+                "Run echo ‘hi’.".to_owned(),
+                vec![("echo ‘hi’".to_owned(), Mark::Code)]
+            ),
+        );
+    }
+
+    #[test]
+    fn empty_text_has_no_marks() {
+        assert_eq!(parts(""), (String::new(), vec![]));
+    }
 }
