@@ -301,12 +301,12 @@ impl ClaudeAccountsView {
             .signed_in
             .as_deref()
             .and_then(|id| shown.accounts.iter().find(|account| account.id == id));
+        // The account in use already shows in the card above and as the
+        // list's "in use" badge, so only the states those miss get a line.
         let current = match (&shown.signed_in, kept) {
-            (None, _) => div().child(at.signed_out).into_any_element(),
-            (Some(_), Some(account)) => {
-                email::text_with(&(at.current_help)(account.name()), account.email_name())
-            }
-            (Some(_), None) => div().child(at.current_not_kept).into_any_element(),
+            (None, _) => Some(div().child(at.signed_out)),
+            (Some(_), Some(_)) => None,
+            (Some(_), None) => Some(div().child(at.current_not_kept)),
         };
         let error = shown.error.as_ref().map(|error| {
             div()
@@ -369,7 +369,7 @@ impl ClaudeAccountsView {
             .text_xs()
             .text_color(theme.muted_foreground)
             .child(at.section_help)
-            .child(current)
+            .children(current)
             .into_any_element();
         let adding = host::claude_add_shown(cx);
         let connected = cx

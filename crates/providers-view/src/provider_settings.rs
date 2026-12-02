@@ -36,7 +36,6 @@ use tern_providers::provider_settings::{
     InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
 };
 
-use crate::email;
 use crate::host::{self, ProvidersShown, ProvidersState, SetupState};
 use crate::prefs::Prefs;
 use crate::text::{ProviderStrings, t};
@@ -1184,12 +1183,8 @@ impl ProvidersView {
         let busy = busy || (service == Service::Claude && host::claude_add_shown(cx).is_some());
         let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
         let line: AnyElement = match &account.line {
-            // Masked, and whole while the cursor is over it.
-            AccountLine::SignedIn(Some(email)) => div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(email::text_with(&(pt.signed_in_as)(email), Some(email)))
-                .into_any_element(),
+            // Whole: this is where the user looks to see who is signed in.
+            AccountLine::SignedIn(Some(email)) => help_text(&(pt.signed_in_as)(email), cx),
             AccountLine::SignedIn(None) => help_text(pt.signed_in, cx),
             AccountLine::Starting => help_text(pt.starting, cx),
             AccountLine::Verifying => help_text(pt.verifying, cx),

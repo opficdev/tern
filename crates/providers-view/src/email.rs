@@ -1,8 +1,9 @@
 //! Account emails, masked wherever tern shows them (`o•••@example.com`)
-//! and whole only while the cursor is over them. The whole email is laid
-//! out with the masked one, hidden, so the email keeps the same width
-//! either way and nothing moves when it shows; it never wraps or shrinks,
-//! so what is around it gives way instead.
+//! and whole only while the cursor is over them. On its own, the whole
+//! email is laid out with the masked one, hidden, so the email keeps the
+//! same width either way and nothing moves when it shows; it never wraps
+//! or shrinks, so what is around it gives way instead. In a sentence it
+//! keeps no such room, which would leave a gap between the words.
 
 use gpui_kit::*;
 use tern_providers::provider_settings::mask_email;
@@ -35,7 +36,29 @@ pub fn masked(email: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// `text`, with `email` in it [`masked`]. The words around the email wrap
+/// `email` masked in running text, whole while the cursor is over it. Unlike
+/// [`masked`] it keeps no room for the whole email, which would leave a gap
+/// in the sentence; the words after it move over instead.
+fn swapped(email: &str) -> AnyElement {
+    div()
+        .group(GROUP)
+        .flex_none()
+        .whitespace_nowrap()
+        .child(
+            div()
+                .group_hover(GROUP, |style| style.hidden())
+                .child(mask_email(email)),
+        )
+        .child(
+            div()
+                .hidden()
+                .group_hover(GROUP, |style| style.block())
+                .child(email.to_owned()),
+        )
+        .into_any_element()
+}
+
+/// `text`, with `email` in it [`swapped`]. The words around the email wrap
 /// as text does. Plain text when there is no email or it is not in `text`.
 pub fn text_with(text: &str, email: Option<&str>) -> AnyElement {
     let Some((email, before, after)) = email
@@ -54,7 +77,7 @@ pub fn text_with(text: &str, email: Option<&str>) -> AnyElement {
         .flex_row()
         .flex_wrap()
         .children(words(before))
-        .child(masked(email))
+        .child(swapped(email))
         .children(words(after))
         .into_any_element()
 }
