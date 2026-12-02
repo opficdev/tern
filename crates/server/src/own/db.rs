@@ -7,7 +7,11 @@
 //! - One connection writes, behind a lock, so commands commit one at a time.
 //!   Other processes may still write, as the `t3` CLI does next to upstream,
 //!   so the connection waits on their locks as upstream's does.
+//! - Reads that may take a while, such as a thread's snapshot, run on a small
+//!   pool of query-only connections, so they hold no write behind them. Each
+//!   commit is announced (`changes`), which is how streams learn of events.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -59,7 +63,18 @@ impl std::error::Error for OpenError {}
 pub struct Database {
     path: PathBuf,
     connection: Mutex<Connection>,
+    /// Query-only connections a read borrows and gives back.
+    readers: Mutex<Vec<Connection>>,
+    /// Counts this process's commits.
+    changes: tokio::sync::watch::Sender<u64>,
+    /// The payload keys this process's recent events carried as `undefined`, by sequence.
+    undefined: Mutex<BTreeMap<i64, Vec<&'static str>>>,
 }
+
+/// The readers kept open between reads.
+const KEPT_READERS: usize = 4;
+/// Recent events whose `undefined` keys are kept for live subscriptions.
+const KEPT_UNDEFINED: usize = 4096;
 
 impl Database {
     /// Opens `statev2.sqlite` in `state_dir`, creating it from the recorded
@@ -77,7 +92,74 @@ impl Database {
         Ok(Self {
             path,
             connection: Mutex::new(connection),
+            readers: Mutex::new(Vec::new()),
+            changes: tokio::sync::watch::Sender::new(0),
+            undefined: Mutex::new(BTreeMap::new()),
         })
+    }
+
+    /// Wakes when a write commits; the value counts commits.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// Notes the keys an event written in this process carried as `undefined`, which a live
+    /// subscription sends as `null` (`threads::decide::Event::undefined`).
+    pub fn note_undefined(&self, sequence: i64, keys: Vec<&'static str>) {
+        let mut undefined = self
+            .undefined
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        undefined.insert(sequence, keys);
+        while undefined.len() > KEPT_UNDEFINED {
+            undefined.pop_first();
+        }
+    }
+
+    /// The keys [`note_undefined`](Self::note_undefined) noted for an event.
+    pub fn undefined_keys(&self, sequence: i64) -> Option<Vec<&'static str>> {
+        self.undefined
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&sequence)
+            .cloned()
+    }
+
+    /// Runs `read` in one read transaction on a query-only connection of
+    /// its own, so a long read blocks no write. It blocks, so call it off
+    /// the async threads.
+    pub fn snapshot<T, E: From<rusqlite::Error>>(
+        &self,
+        read: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let reader = self
+            .readers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let mut reader = match reader {
+            Some(reader) => reader,
+            None => {
+                let reader = Connection::open(&self.path)?;
+                reader.busy_timeout(BUSY_TIMEOUT)?;
+                reader.pragma_update(None, "query_only", true)?;
+                reader
+            }
+        };
+        let value = {
+            let transaction = reader.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let value = read(&transaction)?;
+            transaction.commit()?;
+            value
+        };
+        let mut readers = self
+            .readers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if readers.len() < KEPT_READERS {
+            readers.push(reader);
+        }
+        Ok(value)
     }
 
     pub fn path(&self) -> &Path {
@@ -98,6 +180,7 @@ impl Database {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = write(&transaction)?;
         transaction.commit()?;
+        self.changes.send_modify(|count| *count += 1);
         Ok(value)
     }
 

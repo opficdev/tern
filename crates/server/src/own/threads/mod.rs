@@ -18,7 +18,7 @@ mod effects;
 mod opens;
 pub mod purge;
 mod records;
-mod thread;
+pub(crate) mod thread;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -284,6 +284,8 @@ pub struct Committed {
     pub sequence: i64,
     /// The receipt existed already: the sequence is the first commit's.
     pub replayed: bool,
+    /// Each event's sequence and the keys its payload carried as `undefined`, when any.
+    pub undefined: Vec<(i64, Vec<&'static str>)>,
 }
 
 /// `EventSink.commitCommand`: the plan's events, their thread rows, its effects and an accepted
@@ -313,9 +315,11 @@ pub fn commit(
         return Ok(Committed {
             sequence: existing.map_or(0, |receipt| receipt.result_sequence),
             replayed: true,
+            undefined: Vec::new(),
         });
     }
     let mut last = None;
+    let mut undefined = Vec::new();
     for event in &plan.events {
         let mut metadata = Map::new();
         if let Some(instance) = &event.provider_instance_id {
@@ -343,6 +347,9 @@ pub fn commit(
                 |row| row.get(0),
             )?;
         thread::write(transaction, &event.thread)?;
+        if !event.undefined.is_empty() {
+            undefined.push((sequence, event.undefined.clone()));
+        }
         last = Some(sequence);
     }
     let sequence = match last {
@@ -377,6 +384,7 @@ pub fn commit(
     Ok(Committed {
         sequence,
         replayed: false,
+        undefined,
     })
 }
 
@@ -571,6 +579,9 @@ impl Threads {
                         command.kind_name(),
                         &plan,
                     )?;
+                    for (sequence, keys) in committed.undefined {
+                        self.db.note_undefined(sequence, keys);
+                    }
                     return Ok(Outcome::Accepted(committed.sequence));
                 }
                 Err(Refusal::NotApplied(what)) => return Ok(Outcome::NotApplied(what)),

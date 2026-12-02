@@ -31,6 +31,10 @@ pub struct Event {
     pub payload: Map<String, Value>,
     /// The thread's projected payload after the event.
     pub thread: Map<String, Value>,
+    /// Payload keys upstream's decider sets to `undefined`, such as `lastSnoozeWakeAt:
+    /// thread.lastSnoozeWakeAt` on a thread without one. Storage drops them, but the event a
+    /// live subscription gets is the decider's object, whose wire encoding writes them as `null`.
+    pub undefined: Vec<&'static str>,
 }
 
 /// A pending effect (`PendingOrchestrationEffectV2`).
@@ -90,6 +94,7 @@ fn thread_event(kind: &'static str, updated: &Thread, now: &str) -> Result<Event
         occurred_at: now.to_owned(),
         thread: payload.clone(),
         payload,
+        undefined: Vec::new(),
     })
 }
 
@@ -256,6 +261,7 @@ fn visit(
             occurred_at: iso(now),
             payload,
             thread: projected,
+            undefined: Vec::new(),
         }],
         ..Plan::default()
     }))
@@ -373,6 +379,13 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
 
     let now_value = Value::String(now_iso.clone());
     let mut updated = thread.clone();
+    let mut undefined = Vec::new();
+    // `key: thread.key` (or `thread.key?.map(…)`) on a thread without the key.
+    let mut keep_undefined = |key: &'static str| {
+        if !thread.0.contains_key(key) {
+            undefined.push(key);
+        }
+    };
     let event_kind = match kind {
         Kind::Archive => {
             updated.set("archivedAt", now_value.clone());
@@ -381,6 +394,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             if let Err(refusal) = end_watches(&mut updated) {
                 return Ok(Err(refusal));
             }
+            keep_undefined("pullRequests");
             updated.set("updatedAt", now_value.clone());
             "thread.archived"
         }
@@ -416,6 +430,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             if let Err(refusal) = end_watches(&mut updated) {
                 return Ok(Err(refusal));
             }
+            keep_undefined("limitRecovery");
+            keep_undefined("pullRequests");
             updated.set("unsettledAt", Value::Null);
             updated.set("pinnedAt", Value::Null);
             updated.set("pinOrderKey", Value::Null);
@@ -472,6 +488,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
                     updated.set("lastSnoozeWakeAt", wake.clone());
                 } else {
                     updated.remove("lastSnoozeWakeAt");
+                    keep_undefined("lastSnoozeWakeAt");
                 }
             } else {
                 updated.set("lastSnoozeWakeAt", now_value.clone());
@@ -500,6 +517,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
                 updated.set("lastSnoozeWakeAt", now_value.clone());
             } else if !thread.0.contains_key("lastSnoozeWakeAt") {
                 updated.remove("lastSnoozeWakeAt");
+                keep_undefined("lastSnoozeWakeAt");
             }
             if !already_pinned || promotes {
                 updated.set("updatedAt", now_value.clone());
@@ -564,10 +582,11 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             unreachable!("decided elsewhere")
         }
     };
-    let event = match thread_event(event_kind, &updated, &now_iso) {
+    let mut event = match thread_event(event_kind, &updated, &now_iso) {
         Ok(event) => event,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    event.undefined = undefined;
     let mut plan = Plan {
         events: vec![event],
         ..Plan::default()
