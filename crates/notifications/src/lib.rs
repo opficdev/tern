@@ -6,8 +6,10 @@
 //! shell tern holds has no guest requests or background wakes, so those
 //! cases are left out.
 
+pub mod badge;
 pub mod mode;
 pub mod mutes;
+pub mod present;
 
 use std::collections::{HashMap, HashSet};
 

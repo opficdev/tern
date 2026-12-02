@@ -1,6 +1,6 @@
 [package]
 name = "tern-notifications"
-description = "Notifications: which thread changes tell the user, and the threads they muted"
+description = "Notifications: which thread changes tell the user and how, the Dock badge's count, and the threads they muted"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
