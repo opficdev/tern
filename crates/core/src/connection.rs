@@ -14,7 +14,7 @@ use tern_protocol::ORCHESTRATION_PROTOCOL_VERSION;
 use tern_protocol::rpc::{Cause, ClientMessage, Exit, RequestId, ServerMessage, decode_frame};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -26,6 +26,45 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 // a server that has sent nothing for 15.
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 const PING_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Whether the server still answers, as upstream's `RpcClient` pinger tells:
+/// any frame shows it is alive, and it is silent only when a ping went
+/// unanswered past the timeout. A tick that comes late, as when the Mac
+/// sleeps or App Nap holds the app's timers, pings before it can call the
+/// server silent, so tern's own pause is not taken for the server's.
+#[derive(Debug)]
+struct Heartbeat {
+    last_heard: Instant,
+    awaiting: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Beat {
+    Ping,
+    Silent,
+}
+
+impl Heartbeat {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_heard: now,
+            awaiting: false,
+        }
+    }
+
+    fn heard(&mut self, now: Instant) {
+        self.last_heard = now;
+        self.awaiting = false;
+    }
+
+    fn tick(&mut self, now: Instant) -> Beat {
+        if self.awaiting && now.duration_since(self.last_heard) > PING_TIMEOUT {
+            return Beat::Silent;
+        }
+        self.awaiting = true;
+        Beat::Ping
+    }
+}
 
 /// Where a server listens and how to authenticate to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,10 +390,17 @@ where
     let (mut sink, mut stream) = socket.split();
     let mut pending = HashMap::new();
     let mut ping = tokio::time::interval(PING_INTERVAL);
-    let mut last_heard = Instant::now();
+    // Each ping waits a whole interval after the last, as upstream's do, so
+    // the ticks missed in a pause do not fire at once and find the first
+    // ping still unanswered.
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut heartbeat = Heartbeat::new(Instant::now());
 
     let reason = loop {
         let outgoing = tokio::select! {
+            // Frames that came while tern was busy are read before a tick
+            // can count them as missing.
+            biased;
             command = commands.recv() => match command {
                 Some(command) => start(command, &mut pending).into_iter().collect(),
                 None => {
@@ -365,7 +411,7 @@ where
             },
             frame = stream.next() => match frame {
                 Some(Ok(Message::Text(text))) => {
-                    last_heard = Instant::now();
+                    heartbeat.heard(Instant::now());
                     match decode_frame(text.as_str()) {
                         Ok(messages) => {
                             messages.into_iter().flat_map(|message| receive(message, &mut pending)).collect()
@@ -376,17 +422,17 @@ where
                 Some(Ok(Message::Close(_))) | None => break "the server closed the socket".to_owned(),
                 // The library answers WebSocket pings itself. Any frame shows the server is alive.
                 Some(Ok(_)) => {
-                    last_heard = Instant::now();
+                    heartbeat.heard(Instant::now());
                     Vec::new()
                 }
                 Some(Err(error)) => break error.to_string(),
             },
-            _ = ping.tick() => {
-                if last_heard.elapsed() > PING_TIMEOUT {
+            _ = ping.tick() => match heartbeat.tick(Instant::now()) {
+                Beat::Ping => vec![ClientMessage::Ping],
+                Beat::Silent => {
                     break format!("the server sent nothing for {} seconds", PING_TIMEOUT.as_secs());
                 }
-                vec![ClientMessage::Ping]
-            }
+            },
         };
 
         if let Err(error) = send_all(&mut sink, outgoing).await {
@@ -549,6 +595,30 @@ fn closed(reason: &str) -> RpcError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_late_tick_pings_before_it_calls_the_server_silent() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(start);
+        // The app slept through every tick: the first one after only pings.
+        let late = start + PING_TIMEOUT * 4;
+        assert_eq!(heartbeat.tick(late), Beat::Ping);
+        heartbeat.heard(late + Duration::from_millis(20));
+        assert_eq!(heartbeat.tick(late + PING_INTERVAL), Beat::Ping);
+    }
+
+    #[test]
+    fn an_unanswered_ping_past_the_timeout_is_silence() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(start);
+        assert_eq!(heartbeat.tick(start + PING_INTERVAL), Beat::Ping);
+        assert_eq!(heartbeat.tick(start + PING_INTERVAL * 2), Beat::Ping);
+        assert_eq!(heartbeat.tick(start + PING_TIMEOUT), Beat::Ping);
+        assert_eq!(
+            heartbeat.tick(start + PING_TIMEOUT + PING_INTERVAL),
+            Beat::Silent
+        );
+    }
 
     #[test]
     fn a_server_error_shows_its_message() {
