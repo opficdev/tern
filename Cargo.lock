@@ -7234,7 +7234,7 @@ dependencies = [
 name = "tern-backend"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "jiff",
  "serde",
@@ -7258,7 +7258,7 @@ dependencies = [
 name = "tern-composer"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "tern-conversation-interface",
  "tern-core",
@@ -7352,7 +7352,7 @@ dependencies = [
 name = "tern-core"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "jiff",
  "serde",
@@ -7527,7 +7527,7 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.2",
  "tern-core",
  "tern-l10n",
  "tern-protocol",
