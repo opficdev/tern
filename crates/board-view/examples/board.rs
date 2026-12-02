@@ -52,6 +52,8 @@ impl Render for Example {
                     selected: self.selected.as_ref(),
                     on_open,
                     on_toggle,
+                    // The board's own card: the example has no sidebar.
+                    thread_card: &|_, _| None,
                 },
                 cx,
             ))

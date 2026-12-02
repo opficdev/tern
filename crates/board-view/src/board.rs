@@ -2,11 +2,12 @@
 //! search, that folds to its heading. It lists where each thread of the
 //! project on screen stands, then the queue of work to come. With nothing
 //! in either it does not show. It is as tall as its rows, and scrolls away
-//! with the list.
+//! with the list. Resting the pointer on a row opens its card beside the
+//! sidebar, with the whole title the row cuts: a thread's card is the
+//! sidebar's, with where it stands on the board added.
 
 use std::rc::Rc;
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use tern_board::queue::{Item, Problem, Queue};
 use tern_board::work::{PullRequestMark, WorkRow, WorkState};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::pull_request::{ChecksState, PullRequestState};
+use tern_ui::hover_card::{HoverCard, hover_card_on, line};
 use tern_ui::look::{self, Spinner};
 
 use crate::text::{Text, t};
@@ -29,6 +31,9 @@ const ICON_GAP: f32 = 8.;
 pub type OnOpen = Rc<dyn Fn(&ThreadId, &mut Window, &mut App)>;
 /// Opens or folds the board.
 pub type OnToggle = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A thread's hover card as the sidebar shows it, or `None` for a thread it
+/// does not know.
+pub type ThreadCard<'a> = &'a dyn Fn(&ThreadId, &App) -> Option<HoverCard>;
 
 /// What the board shows, read when the sidebar draws.
 pub struct Board<'a> {
@@ -40,6 +45,7 @@ pub struct Board<'a> {
     pub selected: Option<&'a ThreadId>,
     pub on_open: OnOpen,
     pub on_toggle: OnToggle,
+    pub thread_card: ThreadCard<'a>,
 }
 
 /// Whether `board` has anything to show.
@@ -96,6 +102,7 @@ pub fn board(board: Board<'_>, cx: &App) -> Option<AnyElement> {
                         row,
                         board.selected == Some(&row.id),
                         board.on_open.clone(),
+                        board.thread_card,
                         text,
                         cx,
                     )
@@ -201,18 +208,21 @@ fn state_color(state: WorkState, cx: &App) -> Hsla {
 }
 
 /// A thread's row: its state's icon and title, then under the title its
-/// state and its pull request with the checks' state. A click opens it.
+/// state and its pull request with the checks' state. A click opens it, and
+/// resting on it opens its card.
 fn thread_row(
     row: &WorkRow,
     selected: bool,
     on_open: OnOpen,
+    thread_card: ThreadCard<'_>,
     text: &'static Text,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let id = row.id.clone();
-    v_flex()
-        .id(SharedString::from(format!("work-board-thread-{}", row.id)))
+    let row_id = SharedString::from(format!("work-board-thread-{}", row.id));
+    let element = v_flex()
+        .id(row_id.clone())
         .w_full()
         .py(px(4.))
         .px(px(INSET - 1.))
@@ -271,22 +281,105 @@ fn thread_row(
                 .children(
                     row.pull_request
                         .as_ref()
-                        .map(|mark| pull_request(&row.id, mark, text, cx)),
+                        .map(|mark| pull_request(mark, text, cx)),
                 ),
         )
-        .on_click(move |_, window, cx| on_open(&id, window, cx))
+        .on_click(move |_, window, cx| on_open(&id, window, cx));
+    hover_card_on(
+        element,
+        row_id,
+        None,
+        |cx| {
+            let card = thread_card(&row.id, cx)
+                .unwrap_or_else(|| HoverCard::new(row.title.clone()))
+                .title_wraps()
+                .section(standing(row, text, cx));
+            Some(card.into_any_element())
+        },
+        cx,
+    )
+    .into_any_element()
+}
+
+/// Where a thread stands on the board, under its card: its state, and its
+/// pull request with the checks' state.
+fn standing(row: &WorkRow, text: &'static Text, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .min_w_0()
+        .gap(px(6.))
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap_2()
+                .text_color(state_color(row.state, cx))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .size_3()
+                        .justify_center()
+                        .child(state_icon(row.state, cx)),
+                )
+                .child(div().min_w_0().truncate().child(text.state(row.state))),
+        )
+        .children(row.pull_request.as_ref().map(|mark| {
+            let (icon, color, words) = checks(mark, text, cx);
+            h_flex()
+                .min_w_0()
+                .gap_2()
+                .child(
+                    Icon::empty()
+                        .path("icons/git-pull-request.svg")
+                        .size_3()
+                        .flex_none()
+                        .text_color(theme.muted_foreground),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(theme.mono_font_family.clone())
+                        .child(format!("#{}", mark.number)),
+                )
+                .child(
+                    Icon::empty()
+                        .path(icon)
+                        .size_3()
+                        .flex_none()
+                        .text_color(color),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.foreground.opacity(0.75))
+                        .child(words),
+                )
+        }))
+}
+
+/// A pull request's number and its checks' state.
+fn pull_request(mark: &PullRequestMark, text: &'static Text, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (icon, color, _) = checks(mark, text, cx);
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .text_color(theme.muted_foreground)
+        .child(Icon::empty().path("icons/git-pull-request.svg").size_3())
+        .child(format!("#{}", mark.number))
+        .child(Icon::empty().path(icon).size_3().text_color(color))
         .into_any_element()
 }
 
-/// A pull request's number and its checks' state, which its tooltip names.
-fn pull_request(
-    thread: &ThreadId,
+/// The icon, color and words of a pull request's checks, or of its state
+/// once it is merged or closed.
+fn checks(
     mark: &PullRequestMark,
     text: &'static Text,
     cx: &App,
-) -> AnyElement {
+) -> (&'static str, Hsla, &'static str) {
     let theme = cx.theme();
-    let (icon, color, words): (&'static str, Hsla, &'static str) = match mark.state {
+    match mark.state {
         PullRequestState::Merged => ("icons/git-merge.svg", theme.muted_foreground, text.merged),
         PullRequestState::Closed => (
             "icons/git-pull-request-closed.svg",
@@ -307,18 +400,7 @@ fn pull_request(
                 text.no_checks,
             ),
         },
-    };
-    let tooltip = SharedString::from(format!("#{} {words}", mark.number));
-    h_flex()
-        .id(SharedString::from(format!("work-board-pr-{thread}")))
-        .flex_none()
-        .gap_1()
-        .text_color(theme.muted_foreground)
-        .child(Icon::empty().path("icons/git-pull-request.svg").size_3())
-        .child(format!("#{}", mark.number))
-        .child(Icon::empty().path(icon).size_3().text_color(color))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .into_any_element()
+    }
 }
 
 /// The queue: its heading, then its items by slot, numbered in the order
@@ -363,13 +445,13 @@ fn queue(queue: &Queue, text: &'static Text, cx: &App) -> Vec<AnyElement> {
             let mut elements = vec![heading(text.queue, Some(items.len()), cx).into_any_element()];
             let mut place = 0;
             for slot in slots {
-                if named {
-                    let name = slot.name.unwrap_or(text.no_slot);
+                let name = named.then(|| slot.name.unwrap_or(text.no_slot));
+                if let Some(name) = name {
                     elements.push(slot_heading(name, cx));
                 }
                 for item in slot.items {
                     place += 1;
-                    elements.push(queue_row(place, item, text, cx));
+                    elements.push(queue_row(place, item, name, text, cx));
                 }
             }
             elements
@@ -392,9 +474,18 @@ fn slot_heading(name: &str, cx: &App) -> AnyElement {
 }
 
 /// A queued item: its place, its title and kind, and its note under them.
-fn queue_row(place: usize, item: &Item, text: &'static Text, cx: &App) -> AnyElement {
+/// Resting on it opens its card, with the whole title and note.
+fn queue_row(
+    place: usize,
+    item: &Item,
+    slot: Option<&str>,
+    text: &'static Text,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
-    v_flex()
+    let id = SharedString::from(format!("work-board-queue-{place}"));
+    let element = v_flex()
+        .id(id.clone())
         .w_full()
         .py(px(3.))
         .px(px(INSET))
@@ -441,6 +532,36 @@ fn queue_row(place: usize, item: &Item, text: &'static Text, cx: &App) -> AnyEle
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(note.to_owned())
-        }))
-        .into_any_element()
+        }));
+    hover_card_on(
+        element,
+        id,
+        None,
+        |cx| Some(queue_card(item, slot, text, cx).into_any_element()),
+        cx,
+    )
+    .into_any_element()
+}
+
+/// A queued item's card: its whole title, its kind and slot, and under a
+/// divider its whole note.
+fn queue_card(item: &Item, slot: Option<&str>, text: &'static Text, cx: &App) -> HoverCard {
+    let theme = cx.theme();
+    let icon = |path: &'static str| Icon::empty().path(path).text_color(theme.muted_foreground);
+    let mut card = HoverCard::new(item.title.clone()).title_wraps();
+    if let Some(kind) = item.kind.as_deref() {
+        card = card.line(line(icon("icons/tag.svg"), text.kind(kind).to_owned(), cx));
+    }
+    if let Some(slot) = slot {
+        card = card.line(line(icon("icons/list.svg"), slot.to_owned(), cx));
+    }
+    if let Some(note) = item.note.as_deref() {
+        card = card.section(
+            div()
+                .min_w_0()
+                .text_color(theme.foreground.opacity(0.75))
+                .child(note.to_owned()),
+        );
+    }
+    card
 }

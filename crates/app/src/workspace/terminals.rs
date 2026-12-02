@@ -23,6 +23,13 @@ pub(super) struct ServerTerminals {
     views: HashMap<(ThreadId, String), (Entity<TerminalView>, Subscription)>,
 }
 
+impl ServerTerminals {
+    /// How many of the thread's terminals run a process.
+    pub(super) fn running(&self, thread: &ThreadId) -> usize {
+        self.sessions.running(thread)
+    }
+}
+
 impl Workspace {
     fn terminals_mut(&mut self) -> Option<&mut ServerTerminals> {
         self.servers

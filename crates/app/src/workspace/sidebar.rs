@@ -12,10 +12,13 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use tern_board::queue::{self, Queue};
 use tern_board::work::{self, WorkRow};
 use tern_board_view::board::{self, Board};
+use tern_sidebar::hover_card as hover_facts;
 use tern_sidebar::{Entry, Group, Heading, SidebarSettings, View, width};
 use tern_sidebar_view::card::{
     self, Card, GROUP_GAP, ROW_INSET, card_height, card_lines, heading_row,
 };
+use tern_sidebar_view::hover_card::{ThreadHover, thread_hover_card};
+use tern_ui::hover_card::{HoverCard, OnRest, hover_card_on};
 
 use super::*;
 
@@ -445,6 +448,7 @@ impl Workspace {
             let open = prefs::get(cx).work_board_open;
             prefs::set_work_board_open(!open, cx);
         });
+        let thread_card = |id: &ThreadId, cx: &App| self.board_thread_card(id, cx);
         board::board(
             Board {
                 rows: &work.rows,
@@ -453,10 +457,96 @@ impl Workspace {
                 selected: self.selected.as_ref(),
                 on_open,
                 on_toggle,
+                thread_card: &thread_card,
             },
             cx,
         )
         .unwrap_or_else(|| div().into_any_element())
+    }
+
+    /// The hover card of a thread on the work board, as its sidebar row
+    /// shows it.
+    fn board_thread_card(&self, id: &ThreadId, cx: &App) -> Option<HoverCard> {
+        let server = self.servers.active_key()?;
+        #[cfg(debug_assertions)]
+        if std::env::var_os("TERN_FAKE_WORK_BOARD").is_some() {
+            let threads = tern_board::testing::threads(Timestamp::now());
+            let thread = threads.iter().find(|thread| &thread.id == id)?;
+            return Some(self.thread_hover_card(server, thread, self.project_here(), cx));
+        }
+        let owner = self.servers.get(server)?;
+        let thread = owner.shell.threads.iter().find(|thread| &thread.id == id)?;
+        let project = owner
+            .shell
+            .projects
+            .iter()
+            .find(|project| project.id == thread.project_id);
+        Some(self.thread_hover_card(server, thread, project, cx))
+    }
+
+    /// A thread's hover card: what `tern_sidebar::hover_card` lists of it,
+    /// with what the workspace knows of its server.
+    fn thread_hover_card(
+        &self,
+        server: &ServerKey,
+        thread: &ThreadShell,
+        project: Option<&tern_protocol::shell::ProjectShell>,
+        cx: &App,
+    ) -> HoverCard {
+        let owner = self.servers.get(server);
+        let providers = owner
+            .and_then(|owner| owner.config.as_ref())
+            .map_or(&[][..], |config| config.providers.as_slice());
+        let instance = hover_facts::instance(thread);
+        let provider = providers
+            .iter()
+            .find(|provider| Some(provider.instance_id.as_str()) == instance);
+        let agent = provider.and_then(|provider| {
+            let driver = provider.driver.as_deref()?;
+            let slug = thread
+                .model_selection
+                .0
+                .get("model")
+                .and_then(|model| model.as_str())
+                .unwrap_or_default();
+            let model = provider
+                .models
+                .iter()
+                .find(|model| model.slug == slug)
+                .map_or_else(
+                    || slug.to_owned(),
+                    |model| {
+                        models::short_name(&model.name, model.short_name.as_deref(), Some(driver))
+                    },
+                );
+            let mark =
+                tern_providers_view::usage::provider_icon(Some(driver), 12., cx).into_any_element();
+            Some((mark, model))
+        });
+        let named_instance = provider
+            .filter(|provider| hover_facts::names_instance(provider, providers))
+            .and_then(|provider| provider.display_name.clone());
+        // Only the active server's folders are read.
+        let checked_out = project
+            .filter(|_| self.servers.is_active(server))
+            .and_then(|project| self.folder_branch(&project.workspace_root));
+        thread_hover_card(
+            ThreadHover {
+                thread,
+                project,
+                machine: self
+                    .server_names()
+                    .into_iter()
+                    .find(|(key, _)| key == server)
+                    .map(|(_, name)| name),
+                checked_out,
+                agent,
+                instance: named_instance,
+                handed_off_from: hover_facts::handed_off_from(thread, providers),
+                terminals: owner.map_or(0, |owner| owner.terminals.running(&thread.id)),
+            },
+            cx,
+        )
     }
 
     /// The footer: news and errors, the servers, and a row of the app's
@@ -968,9 +1058,10 @@ impl Workspace {
             } else {
                 self.picked.contains(&thread.id)
             };
+        let card_id = SharedString::from(format!("card-{}-{}", server.origin(), thread.id));
         let card = card::card(
             Card {
-                id: SharedString::from(format!("card-{}-{}", server.origin(), thread.id)),
+                id: card_id.clone(),
                 thread,
                 project,
                 machine,
@@ -983,6 +1074,27 @@ impl Workspace {
                 working,
                 lines,
                 selected,
+            },
+            cx,
+        );
+        // The pointer resting on a row reads the branch of the folder it
+        // works in, which its card compares with its own.
+        let on_rest: Option<OnRest> = active_server.then(|| {
+            let workspace = cx.weak_entity();
+            let id = thread.id.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = workspace.update(cx, |this, _| this.ask_folder_branch(&id));
+            }) as OnRest
+        });
+        let card = hover_card_on(
+            card,
+            card_id,
+            on_rest,
+            |cx| {
+                Some(
+                    self.thread_hover_card(server, thread, project, cx)
+                        .into_any_element(),
+                )
             },
             cx,
         );

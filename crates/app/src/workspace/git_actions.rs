@@ -28,6 +28,9 @@ pub(super) struct ThreadGit {
     /// What the last action did, in which folder, for a while.
     report: Option<(String, Summary)>,
     _report_expiry: Option<Task<()>>,
+    /// The branch each folder read had checked out, which a thread's hover
+    /// card compares with the thread's.
+    branches: std::collections::HashMap<String, Option<String>>,
 }
 
 struct Running {
@@ -72,6 +75,32 @@ impl Workspace {
         self.thread_git.asked = key;
     }
 
+    /// The branch `folder` had checked out when it was read last.
+    pub(super) fn folder_branch(&self, folder: &str) -> Option<&str> {
+        self.thread_git.branches.get(folder)?.as_deref()
+    }
+
+    /// Reads which branch the project's folder has checked out, for the
+    /// hover card of `thread`, a thread on the active server that works in
+    /// that folder on a branch.
+    pub(super) fn ask_folder_branch(&self, thread: &ThreadId) {
+        let shell = self.shell();
+        let Some(thread) = shell.threads.iter().find(|row| &row.id == thread) else {
+            return;
+        };
+        if thread.worktree_path.is_some() || thread.branch.is_none() {
+            return;
+        }
+        let folder = shell
+            .projects
+            .iter()
+            .find(|project| project.id == thread.project_id)
+            .map(|project| project.workspace_root.clone());
+        if let (Some(folder), Some(backend)) = (folder, self.backend()) {
+            backend.git_status(folder);
+        }
+    }
+
     /// Reads the state of the thread's folder again, as after an action or
     /// work outside tern.
     pub(super) fn refresh_git(&mut self) {
@@ -86,6 +115,11 @@ impl Workspace {
 
     /// Takes in a folder's state, if it is still the thread's.
     pub(super) fn receive_git_status(&mut self, cwd: String, result: Result<VcsStatus, String>) {
+        if let Ok(status) = &result {
+            self.thread_git
+                .branches
+                .insert(cwd.clone(), status.ref_name.clone());
+        }
         if self.thread_git.asked.as_ref().map(|(folder, _)| folder) != Some(&cwd) {
             return;
         }
