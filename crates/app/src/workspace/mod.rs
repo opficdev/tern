@@ -440,6 +440,9 @@ impl Workspace {
                     }
                 }
                 ThreadViewEvent::Fork(thread, run) => this.fork(thread.clone(), run.clone(), cx),
+                ThreadViewEvent::RunInTerminal(command) => {
+                    this.run_in_terminal(command, window, cx)
+                }
                 ThreadViewEvent::LoadOlder(thread, cursor) => {
                     if let Some(backend) = this.backend() {
                         backend.load_older(thread.clone(), cursor.clone());

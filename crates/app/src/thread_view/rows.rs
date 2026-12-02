@@ -1075,6 +1075,7 @@ pub(super) fn render_row(
                                         id.clone(),
                                         text.clone(),
                                         cx.theme().foreground.opacity(0.9),
+                                        *streaming,
                                         view,
                                         cx,
                                     )
@@ -1147,6 +1148,7 @@ pub(super) fn render_row(
                     id.clone(),
                     text.clone(),
                     theme.foreground,
+                    false,
                     view,
                     cx,
                 ))
@@ -1800,12 +1802,24 @@ pub(super) fn markdown(
     id: SharedString,
     text: SharedString,
     foreground: Hsla,
+    streaming: bool,
     view: &WeakEntity<ThreadView>,
     cx: &App,
 ) -> base::text::TextView {
+    let folder = view.upgrade().and_then(|view| view.read(cx).folder.clone());
+    // A shell command runs in a terminal of the thread, as upstream's run
+    // button: once the message has stopped streaming, and only when the
+    // thread has a folder to run it in.
+    let run: Option<code_block::RunCommand> = (!streaming && folder.is_some()).then(|| {
+        let view = view.clone();
+        std::sync::Arc::new(move |command: String, _: &mut Window, cx: &mut App| {
+            // The view outlives its list, so the update only fails while it closes.
+            let _ = view.update(cx, |_, cx| cx.emit(ThreadViewEvent::RunInTerminal(command)));
+        }) as code_block::RunCommand
+    });
     let media = images::MediaContext {
         text: text.clone(),
-        folder: view.upgrade().and_then(|view| view.read(cx).folder.clone()),
+        folder,
         view: view.clone(),
     };
     let theme = cx.theme();
@@ -1867,7 +1881,7 @@ pub(super) fn markdown(
         .list_style(StyleRefinement::default().text_color(foreground))
         .markdown_block_parser(code_block::parse)
         .markdown_block_renderer(code_block::NAME, move |node, window, cx| {
-            code_block::render(&message, node, window, cx)
+            code_block::render(&message, node, run.clone(), window, cx)
         })
         .markdown_block_parser(images::parse_media)
         .markdown_block_renderer(images::MEDIA, move |node, window, cx| {

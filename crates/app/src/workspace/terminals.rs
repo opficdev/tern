@@ -74,6 +74,34 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Runs a code block's shell command in a terminal of the selected
+    /// thread, as upstream's run button: an idle terminal it has, or a new
+    /// one, shown and focused, with the command typed into it.
+    pub(super) fn run_in_terminal(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if self.draft.is_some() || self.thread_folder().is_none() {
+            return;
+        }
+        let Some(terminals) = self.terminals_mut() else {
+            return;
+        };
+        terminals.sessions.open_for_command(&thread);
+        if let Some(view) = self.ensure_terminal_view(cx) {
+            view.update(cx, |view, cx| {
+                view.type_command(command, cx);
+                view.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
     /// Ends the terminal on screen.
     pub(super) fn close_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(thread), Some(key)) = (self.selected.clone(), self.servers.active_key().cloned())

@@ -504,6 +504,9 @@ pub enum ThreadViewEvent {
     FollowOutput(ThreadId, TurnItemId),
     /// A new thread to fork from a thread at the end of a run.
     Fork(ThreadId, RunId),
+    /// A code block's shell command to run in a terminal of the thread on
+    /// screen.
+    RunInTerminal(String),
     /// The page of a thread's conversation before a cursor, to fetch.
     LoadOlder(ThreadId, String),
     /// The changes of a turn, by its turn count, to show beside the
