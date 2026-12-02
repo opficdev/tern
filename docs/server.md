@@ -34,6 +34,20 @@ Every method not in the table is forwarded. A method served in Rust has a row na
 - When the proxy cannot learn the scopes, or the session lacks the method's scope, it forwards the request, and upstream answers or refuses it. That is the case for a socket opened with a `wsTicket` or a DPoP proof, which the proxy does not check itself yet (step 4). Forwarding is always correct while upstream is there, so Rust answers only what it knows it may.
 - A pairing link `t3 pair` prints names the upstream's address. To pair through the proxy, use the proxy's address with the same code.
 
+## How tern runs it
+
+tern starts `tern-server` in front of the server on this Mac and connects through it, so what moved to Rust reaches users. Remote servers are dialed directly.
+
+- **Where it is.** `tern.app` carries `tern-server` beside `tern` in `Contents/MacOS` (`scripts/bundle-macos.sh`). In development it is beside `tern` in cargo's target folder once built (`cargo build -p tern-server`); without it tern connects directly and says so.
+- **Which server.** Only the server on this Mac's T3 home, the one tern pairs with on its own: a saved server whose origin is `ws://` on loopback at the port the T3 home's runtime file names, or, while none runs, the port tern's own server took last, else 3773. A server elsewhere, or on another port of this Mac, goes directly. `TERN_SERVER` and `TERN_TOKEN` still name the one server tern dials, and turn the proxy off.
+- **How it starts.** Off the UI thread: `tern-server --listen 127.0.0.1:0 --upstream http://127.0.0.1:<port> --base-dir <T3 home> --exit-with-stdin`. Port 0 lets the system pick a free loopback port, so nothing races for it; the proxy prints `tern-server listening on http://127.0.0.1:<port>`, and tern dials that. The backend waits for the route at most 5 s, so a slow start never holds the window.
+- **Auth.** The proxy gets addresses only. tern's session token goes as the connection's bearer and passes through to upstream, as above; pairing still talks to upstream's own address. The proxy's output goes to `~/Library/Application Support/tern/tern-server.log` and never holds a token.
+- **How it stops.** tern holds the proxy's standard input and closes it when it quits; when tern crashes, the system closes it. Either way the proxy exits.
+- **Falling back.** When the proxy does not listen within 3 s, or exits on its own, the backend moves to the server's own address at once, and a notice says so once per launch. tern does not restart it until the next launch or until the setting is turned on again.
+- **The setting.** Settings, Local server, "Connect through tern-server", on by default. Turning it off stops the proxies and moves each connection to its server's own address; turning it on starts them again.
+- **What it costs.** Measured on 2026-12-02 with release builds against a scratch upstream server holding 300 threads in 10 projects, seven launches each: launch to the first synchronized thread list took a median of 332 ms through `tern-server` and 330 ms directly, so starting it adds no visible time. `tern-server` held about 9.4 MB of RSS after the list.
+- **The code.** `tern_servers::front` decides and runs the process, GPUI-free and tested. `tern_servers_view::front` gives each followed server's backend its route and says when tern falls back. `tern_backend::Route` dials and moves the connection.
+
 ## Order of the move
 
 Each step moves a group of methods whose state Rust can own without sharing it with upstream. Two servers never write the same state.
