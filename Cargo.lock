@@ -7558,6 +7558,7 @@ dependencies = [
  "notify 9.0.0-rc.4",
  "rayon",
  "regex",
+ "ring",
  "rusqlite",
  "rustix",
  "serde",
@@ -7569,6 +7570,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-properties",
+ "url",
 ]
 
 [[package]]

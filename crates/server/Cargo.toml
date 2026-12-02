@@ -24,6 +24,8 @@ jiff.workspace = true
 notify = "=9.0.0-rc.4"
 rayon = "1"
 regex = "1"
+# HMAC for session tokens and tickets, ECDSA P-256 for DPoP proofs.
+ring = "0.17"
 # The read-only store; bundled SQLite has FTS5, which message search uses.
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "process"] }
@@ -35,6 +37,7 @@ tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-properties.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -5,6 +5,7 @@
 //! Rust one at a time without breaking the client. `docs/server.md` has the
 //! plan.
 
+pub mod auth;
 pub mod envelope;
 pub mod local;
 pub mod proxy;
