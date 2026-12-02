@@ -7,13 +7,15 @@
 //!
 //! The crate also holds what the sidebar does to threads: pins and their
 //! order, snoozes, settles and their undo, the archive, the threads picked
-//! together, title regeneration, which threads the user saw, and the search
-//! of the threads' messages. It knows nothing about the UI.
+//! together, title regeneration, which threads the user saw, what a thread's
+//! hover card lists, and the search of the threads' messages. It knows
+//! nothing about the UI.
 
 pub mod archive;
 pub mod badge;
 pub mod command;
 pub mod groups;
+pub mod hover_card;
 pub mod menus;
 pub mod pin_order;
 pub mod row_layout;
