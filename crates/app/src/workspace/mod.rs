@@ -323,6 +323,11 @@ pub struct Workspace {
     _clock: Task<()>,
     /// Looks for a sign-in or sign-out with the Claude Code CLI.
     _claude_sign_in: Task<()>,
+    /// The queue of work the coordinating thread keeps, which the work
+    /// board lists.
+    work_queue: tern_board::queue::Queue,
+    /// Reads the queue's file again when it changes.
+    _work_queue: Task<()>,
     /// The Claude accounts tern keeps.
     claude: accounts::ClaudeAccounts,
     /// The connect form, shown while no server is connected.
@@ -542,6 +547,8 @@ impl Workspace {
             file_picker: WeakEntity::new_invalid(),
             visit_query: None,
             _claude_sign_in: status_bar::watch_claude_sign_in(cx),
+            work_queue: Default::default(),
+            _work_queue: sidebar::watch_work_queue(cx),
             claude: Default::default(),
             _clock: cx.spawn(async move |this, cx| {
                 let mut ticks = 0u32;

@@ -60,6 +60,9 @@ pub struct Prefs {
     pub collapsed_groups: BTreeSet<String>,
     /// How wide the sidebar is, in whole pixels.
     pub sidebar_width: u16,
+    /// Whether the work board at the top of the sidebar shows its rows, or
+    /// only its heading.
+    pub work_board_open: bool,
     /// Whether the device panel draws the device's frame around its screen.
     pub device_frame: bool,
     /// Whether a device floats over the conversation on its own: when the
@@ -120,6 +123,7 @@ impl Default for Prefs {
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
             sidebar_width: width::DEFAULT as u16,
+            work_board_open: true,
             device_frame: true,
             auto_float: true,
             skills_in_slash_menu: true,
@@ -408,6 +412,10 @@ fn parse(text: &str) -> Prefs {
                 .and_then(serde_json::Value::as_f64)
                 .map(|width| width as f32),
         ) as u16,
+        work_board_open: value
+            .get("workBoardOpen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
         device_frame: value
             .get("deviceFrame")
             .and_then(serde_json::Value::as_bool)
@@ -523,6 +531,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
             "usageProvidersHidden",
             json!(prefs.usage_providers.hidden()),
         ),
+        ("workBoardOpen", json!(prefs.work_board_open)),
         ("deviceFrame", json!(prefs.device_frame)),
         ("autoShowFloatingPreview", json!(prefs.auto_float)),
         ("showSkillsInSlashMenu", json!(prefs.skills_in_slash_menu)),
@@ -597,6 +606,11 @@ pub fn set_notification_mode(mode: NotificationMode, cx: &mut App) {
 /// Shows or hides the status bar, and keeps it for the next launch.
 pub fn set_status_bar(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.status_bar = on);
+}
+
+/// Opens or folds the work board, and keeps it for the next launch.
+pub fn set_work_board_open(open: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.work_board_open = open);
 }
 
 /// Turns switching Claude accounts on a usage limit on or off, and keeps it
@@ -955,6 +969,7 @@ mod tests {
             claude_return_to_higher: true,
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
+            work_board_open: false,
             device_frame: false,
             auto_float: false,
             skills_in_slash_menu: false,
