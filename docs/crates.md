@@ -55,8 +55,8 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | Crate | Layer | Holds |
 | --- | --- | --- |
 | `tern` (`crates/app`) | App | The GPUI app: the window, the workspace, the settings page, prefs, the menus, the key map and its bindings (`keybindings`), and the views that still read the workspace's state (see What stays), with their text (`l10n.rs`). |
-| `tern-devices` | Feature, logic | Device hub state, simulator frames and upstream's device shapes, the controls rail's and the tools' rules, what the tools read from the hub (`hub`), the floating player, Xcode lookup, Mac app mirroring, the device calls, and the device stream with its video decoder. Fakes behind `testing`. |
-| `tern-devices-view` | Feature, view | The device tab, its setup, the device's screen, controls rail and tools, the Xcode setting, the Mac app tab, the pop-out window, and the device text. Example `device_list`. |
+| `tern-devices` | Feature, logic | Device hub state, simulator frames and upstream's device shapes, the controls rail's and the tools' rules, what the tools read from the hub (`hub`), the floating player, Xcode lookup, Mac app mirroring (`mac_app`: the windows offered, the recent apps, keeping an app light, building an Xcode project's Mac app, the permissions, the zoom and the input), the device calls, and the device stream with its video decoder. Fakes behind `testing`. |
+| `tern-devices-view` | Feature, view | The device tab, its setup, the device's screen, controls rail and tools, the Xcode setting, the Mac app tab with its picker, build log and rail, the pop-out window, and the device text. Example `device_list`. |
 | `tern-terminal` | Feature, logic | The thread's terminals, the emulator, and the terminal streams and calls (`server.rs`). Fakes behind `testing`. |
 | `tern-terminal-view` | Feature, view | A terminal's screen, the drawer's height and edge, the terminal commands and key context, and the terminal text. Example `terminal`. |
 | `tern-git` | Feature, logic | The Git logic and the `git` CLI runner the stashes use. A thread's recorded changes behind `testing`. |
