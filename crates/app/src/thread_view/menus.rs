@@ -158,10 +158,9 @@ fn message_menu(
                 LinkItem::CopyLink => t.copy_link,
             };
             let href = href.clone();
-            menu = menu.item(
-                PopupMenuItem::new(label)
-                    .on_click(move |_, _, cx| crate::workspace::act_on_link(&href, item, cx)),
-            );
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                crate::workspace::act_on_link(&href, item, window, cx)
+            }));
         }
         menu = menu.separator();
     }

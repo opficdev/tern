@@ -99,7 +99,6 @@ pub struct Strings {
     pub remove_server: &'static str,
     pub dismiss: &'static str,
     pub could_not_do_that: fn(&str) -> String,
-    pub could_not_open: fn(&str, &str) -> String,
     pub no_model_to_start_with: &'static str,
     pub no_machine_to_reference: &'static str,
 
@@ -341,7 +340,6 @@ pub static EN: Strings = Strings {
     remove_server: "Remove server…",
     dismiss: "Dismiss",
     could_not_do_that: |error| format!("Could not do that: {error}"),
-    could_not_open: |path, error| format!("Could not open {path}: {error}"),
     no_model_to_start_with: "no thread on this server names a model to start with yet",
     no_machine_to_reference: "This server did not say which machine it is, so the thread cannot be referenced from another project.",
 
@@ -595,7 +593,6 @@ pub static KO: Strings = Strings {
     remove_server: "서버 제거…",
     dismiss: "닫기",
     could_not_do_that: |error| format!("실행하지 못했어요: {error}"),
-    could_not_open: |path, error| format!("{path}을(를) 열지 못했어요: {error}"),
     no_model_to_start_with: "이 서버에 모델이 정해진 스레드가 아직 없어서 새 스레드를 시작할 수 없어요",
     no_machine_to_reference: "이 서버가 어떤 컴퓨터인지 알 수 없어서 다른 프로젝트에서 이 스레드를 참조할 수 없어요.",
 

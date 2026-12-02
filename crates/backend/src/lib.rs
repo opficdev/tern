@@ -41,8 +41,8 @@ use tern_protocol::mcp::{
     McpSignInStartInput, McpSignInStartResult,
 };
 use tern_protocol::project::{
-    EntryKind, READ_FILE, ReadFileInput, ReadFileResult, SEARCH_ENTRIES, SearchEntriesInput,
-    SearchEntriesResult,
+    EntryKind, READ_FILE, ReadFileError, ReadFileInput, ReadFileResult, SEARCH_ENTRIES,
+    SearchEntriesInput, SearchEntriesResult,
 };
 use tern_protocol::project::{PROJECTS_MUTATE, ProjectMutation};
 use tern_protocol::project::{SEARCH_CONTENTS, SearchContentsInput, SearchContentsResult};
@@ -95,6 +95,10 @@ const HISTORY_LIMIT: u64 = 32 * 1024 * 1024;
 /// The most bytes of a stored attachment fetched to show it: a little over
 /// the largest image a message takes.
 const ATTACHMENT_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// The largest media file read from the server for the image viewer, so a
+/// huge one cannot fill memory.
+const MEDIA_LIMIT: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionStatus {
@@ -156,7 +160,7 @@ pub enum Event {
     FileRead {
         path: String,
         line: Option<u32>,
-        result: Result<ReadFileResult, String>,
+        result: Result<ReadFileResult, ReadFileError>,
     },
     /// One of a feature's own events, from a stream it follows
     /// ([`Backend::subscribe`]) or work it runs on the backend's thread
@@ -213,6 +217,13 @@ pub enum Event {
     /// The bytes of a stored attachment, such as an image a message carries,
     /// by its id, or why they did not load.
     AttachmentBytes(String, Result<Vec<u8>, String>),
+    /// The bytes of a media file anywhere on the server's machine, by its
+    /// path, or why they did not load.
+    MediaBytes(String, Result<Vec<u8>, String>),
+    /// Where the browser reads a media file anywhere on the server's
+    /// machine, by its path: a signed URL that needs no token, or why the
+    /// server would not sign one.
+    MediaUrl(String, Result<String, String>),
     /// A pull request's checks, `None` when the host reports none, or why
     /// they did not load.
     PullRequestChecks(PullRequestRef, Result<Option<PullRequestChecks>, String>),
@@ -233,6 +244,13 @@ enum Request {
     /// Answers to questions, with the files attached to each by question id.
     Answer(Command, Vec<(String, Vec<Outgoing>)>),
     LoadAttachment(String),
+    /// A media file by its path, as a thread names it: its bytes, or only
+    /// its URL when `bytes` is false.
+    LoadMedia {
+        thread: ThreadId,
+        path: String,
+        bytes: bool,
+    },
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
     GetArchived,
@@ -466,6 +484,28 @@ impl Backend {
     /// carries. They arrive as [`Event::AttachmentBytes`].
     pub fn load_attachment(&self, id: String) {
         let _ = self.requests.send(Request::LoadAttachment(id));
+    }
+
+    /// Fetches the bytes of a media file anywhere on the server's machine,
+    /// such as an image outside the thread's folder, by its absolute path.
+    /// They arrive as [`Event::MediaBytes`].
+    pub fn load_media(&self, thread: ThreadId, path: String) {
+        let _ = self.requests.send(Request::LoadMedia {
+            thread,
+            path,
+            bytes: true,
+        });
+    }
+
+    /// Asks the server for a URL the browser opens a media file at, such as
+    /// a video or a PDF, by its absolute path. It arrives as
+    /// [`Event::MediaUrl`].
+    pub fn media_url(&self, thread: ThreadId, path: String) {
+        let _ = self.requests.send(Request::LoadMedia {
+            thread,
+            path,
+            bytes: false,
+        });
     }
 
     /// Streams a running command's output, as [`Event::CommandOutput`], until
@@ -1060,6 +1100,29 @@ async fn session(
                         let _ = events.send(Event::AttachmentBytes(id, result));
                     });
                 }
+                Request::LoadMedia {
+                    thread,
+                    path,
+                    bytes,
+                } => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    let endpoint = endpoint.clone();
+                    tokio::spawn(async move {
+                        let input = CreateAssetUrlInput::media_file(thread.as_str(), &path);
+                        let url = asset_url(&connection, &endpoint, input).await;
+                        let event = if bytes {
+                            let result = match url {
+                                Ok(url) => asset_bytes(url, &endpoint, MEDIA_LIMIT).await,
+                                Err(error) => Err(error),
+                            };
+                            Event::MediaBytes(path, result)
+                        } else {
+                            Event::MediaUrl(path, url)
+                        };
+                        let _ = events.send(event);
+                    });
+                }
                 Request::LoadOlder(thread, cursor) => {
                     let events = events.clone();
                     let endpoint = endpoint.clone();
@@ -1093,7 +1156,18 @@ async fn session(
                         let result = connection
                             .call::<ReadFileResult>(READ_FILE, input)
                             .await
-                            .map_err(|error| error.to_string());
+                            .map_err(|error| {
+                                let message = error.to_string();
+                                match &error {
+                                    RpcError::Failed(value) => {
+                                        ReadFileError::from_server(value, message)
+                                    }
+                                    _ => ReadFileError {
+                                        failure: None,
+                                        message,
+                                    },
+                                }
+                            });
                         let _ = events.send(Event::FileRead { path, line, result });
                     });
                 }
@@ -1565,11 +1639,29 @@ async fn attachment_bytes(
     endpoint: &Endpoint,
     id: &str,
 ) -> Result<Vec<u8>, String> {
+    let url = asset_url(connection, endpoint, CreateAssetUrlInput::attachment(id)).await?;
+    asset_bytes(url, endpoint, ATTACHMENT_LIMIT).await
+}
+
+/// The full URL the server signs for an asset.
+async fn asset_url(
+    connection: &Connection,
+    endpoint: &Endpoint,
+    input: CreateAssetUrlInput,
+) -> Result<String, String> {
     let url: AssetUrl = connection
-        .call(CREATE_ASSET_URL, CreateAssetUrlInput::attachment(id))
+        .call(CREATE_ASSET_URL, input)
         .await
         .map_err(|error| error.to_string())?;
-    let target = format!("{}{}", http_origin(&endpoint.origin), url.relative_url);
+    Ok(format!(
+        "{}{}",
+        http_origin(&endpoint.origin),
+        url.relative_url
+    ))
+}
+
+/// Fetches the bytes at an asset URL, at most `limit` of them.
+async fn asset_bytes(target: String, endpoint: &Endpoint, limit: u64) -> Result<Vec<u8>, String> {
     let token = endpoint.bearer_token.clone();
     // ureq blocks, so the request runs off the runtime's threads.
     tokio::task::spawn_blocking(move || {
@@ -1588,7 +1680,7 @@ async fn attachment_bytes(
         response
             .body_mut()
             .with_config()
-            .limit(ATTACHMENT_LIMIT)
+            .limit(limit)
             .read_to_vec()
             .map_err(|error| error.to_string())
     })

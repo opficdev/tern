@@ -96,6 +96,7 @@ mod mcp_sign_in;
 mod menus;
 mod mini_player;
 pub mod model_picker;
+mod open_files;
 mod palette;
 mod project_search;
 mod providers;
@@ -205,6 +206,8 @@ pub struct Workspace {
     error: Option<SharedString>,
     /// News of a change that went through, such as a title kept.
     notice: Option<SharedString>,
+    /// A file that could not open, with the timer that puts the notice away.
+    file_notice: Option<(tern_conversation_view::notice::FileNotice, Task<()>)>,
     /// The title generations asked for and not yet ended.
     regenerating: Vec<(ThreadId, CommandId)>,
     /// The thread actions that can still be undone.
@@ -455,6 +458,7 @@ impl Workspace {
             launched: None,
             error: None,
             notice: None,
+            file_notice: None,
             regenerating: Vec::new(),
             undos: Undos::default(),
             _undo_expiry: None,
@@ -1014,7 +1018,7 @@ impl Workspace {
 
     /// Opens a link from the conversation: a web page in the browser, a file
     /// where the user chose to open files.
-    pub fn open_link(&mut self, href: &str, cx: &mut Context<Self>) {
+    pub fn open_link(&mut self, href: &str, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.thread_folder();
         let Some(link) = file_links::parse(href, folder.as_deref()) else {
             cx.open_url(href);
@@ -1022,13 +1026,7 @@ impl Workspace {
         };
         let path = std::path::Path::new(&link.path);
         match prefs::get(cx).open_files_with.for_file(path.exists()) {
-            OpenWith::Tern => {
-                if let Some(backend) = self.backend() {
-                    // A path that is already absolute needs no folder.
-                    let cwd = folder.unwrap_or_else(|| "/".into());
-                    backend.read_file(cwd, link.path, link.line);
-                }
-            }
+            OpenWith::Tern => self.open_in_tern(link, folder, window, cx),
             OpenWith::DefaultApp => cx.open_with_system(path),
             OpenWith::Finder => cx.reveal_path(path),
             OpenWith::Browser => file_panel::open_in_browser(path),
@@ -1315,6 +1313,7 @@ impl Render for Workspace {
             })
             // Under the workspace only: the settings page has none, as in Orca.
             .when(self.settings.is_none(), |this| this.children(status_bar))
+            .children(self.render_file_notice(cx))
             .children(crate::perf::frame_probe())
     }
 }
@@ -1352,22 +1351,24 @@ pub fn link_menu(href: &str, cx: &App) -> Vec<LinkItem> {
 }
 
 /// Does what an item of a link's menu says.
-pub fn act_on_link(href: &str, item: LinkItem, cx: &mut App) {
+pub fn act_on_link(href: &str, item: LinkItem, window: &mut Window, cx: &mut App) {
     let Some(Links(workspace)) = cx.try_global::<Links>() else {
         return;
     };
     let workspace = workspace.clone();
-    let _ = workspace.update(cx, |workspace, cx| workspace.act_on_link(href, item, cx));
+    let _ = workspace.update(cx, |workspace, cx| {
+        workspace.act_on_link(href, item, window, cx)
+    });
 }
 
 /// Opens a link clicked in the conversation.
-pub fn open_link(href: &str, cx: &mut App) {
+pub fn open_link(href: &str, window: &mut Window, cx: &mut App) {
     let Some(Links(workspace)) = cx.try_global::<Links>() else {
         cx.open_url(href);
         return;
     };
     let workspace = workspace.clone();
-    let _ = workspace.update(cx, |workspace, cx| workspace.open_link(href, cx));
+    let _ = workspace.update(cx, |workspace, cx| workspace.open_link(href, window, cx));
 }
 
 /// Sends `command` through the workspace's backend.

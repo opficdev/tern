@@ -410,17 +410,17 @@ impl Workspace {
         links::link_items(file.as_ref(), folder.as_deref(), here)
     }
 
-    pub fn act_on_link(&mut self, href: &str, item: LinkItem, cx: &mut Context<Self>) {
+    pub fn act_on_link(
+        &mut self,
+        href: &str,
+        item: LinkItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let folder = self.thread_folder();
         let file = file_links::parse(href, folder.as_deref());
         match (item, file) {
-            (LinkItem::OpenInTern, Some(file)) => {
-                if let Some(backend) = self.backend() {
-                    // A path that is already absolute needs no folder.
-                    let cwd = folder.unwrap_or_else(|| "/".into());
-                    backend.read_file(cwd, file.path, file.line);
-                }
-            }
+            (LinkItem::OpenInTern, Some(file)) => self.open_in_tern(file, folder, window, cx),
             (LinkItem::OpenInFinder, Some(file)) => {
                 cx.reveal_path(std::path::Path::new(&file.path))
             }

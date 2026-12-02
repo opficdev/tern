@@ -4,7 +4,9 @@
 
 use gpui_kit::component::menu::PopupMenu;
 use tern_conversation::image_viewer::{self as logic, ImageFacts};
-use tern_conversation_view::images::{ImageHost, Items, SentImages, image_menu};
+use tern_conversation_view::images::{
+    ImageHost, Items, SentImage, SentImages, ViewerItem, image_menu, server_file_key,
+};
 
 use super::*;
 
@@ -78,6 +80,28 @@ impl ImageHost for ThreadView {
 }
 
 impl ThreadView {
+    /// Opens the viewer at the image at `path` that only the server has,
+    /// loading until its bytes come ([`Self::server_image_bytes`]).
+    pub fn open_server_image(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Read again each time, as the file may have changed.
+        self.sent_images
+            .borrow_mut()
+            .insert(server_file_key(path), SentImage::Loading);
+        let items: Items = Rc::from([ViewerItem::server_file(path)]);
+        self.open_viewer(items, 0, window, cx);
+    }
+
+    /// Takes the bytes of the image at `path` that only the server has, or
+    /// why they did not load.
+    pub fn server_image_bytes(
+        &mut self,
+        path: &str,
+        result: Result<Vec<u8>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.attachment_bytes(server_file_key(path).to_string(), result, cx);
+    }
+
     /// Puts the viewer away, and the focus back where it was.
     pub(super) fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, _, restore)) = self.viewer.take() {

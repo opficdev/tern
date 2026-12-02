@@ -1137,11 +1137,11 @@ pub(super) fn render_row(
                                         view,
                                         cx,
                                     )
-                                    .on_link_click(|href, event, _, cx| {
+                                    .on_link_click(|href, event, window, cx| {
                                         if menus::is_right_click(event) {
                                             menus::note_link(href, cx)
                                         } else {
-                                            crate::workspace::open_link(href, cx)
+                                            crate::workspace::open_link(href, window, cx)
                                         }
                                     })
                                     .motion(stream_fade(*streaming)),

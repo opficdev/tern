@@ -257,8 +257,13 @@ impl Workspace {
                     let panel = FilePanel::new(path.clone(), line, file.contents, file.truncated);
                     self.open_file(path, panel, cx);
                 }
-                Err(error) => self.error = Some((t(cx).could_not_open)(&path, &error).into()),
+                Err(error) => self.file_read_failed(path, line, error, cx),
             },
+            Event::MediaBytes(path, result) => {
+                self.media_bytes(path, result, cx);
+                return;
+            }
+            Event::MediaUrl(path, result) => self.media_url(path, result, cx),
             Event::SearchResults(query, matches) => {
                 // A slower answer for an older query is out of date.
                 let current = search::server_query(&self.search.read(cx).value());
