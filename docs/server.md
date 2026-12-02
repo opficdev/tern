@@ -40,15 +40,29 @@ Each step moves a group of methods whose state Rust can own without sharing it w
 
 1. **The proxy and `server.probe`.** `server.probe` takes nothing, reads nothing and answers the server time, so it is the smallest RPC Rust can answer exactly. It is the one clients use to check that a socket still works, so the Rust answer waits for upstream to answer a `Ping` first: a stalled upstream still fails the probe and the client still replaces the socket.
 2. **Stateless reads.** Host resources, filesystem browsing, and project file reads and search. They only read the disk, and file search is one of the hottest paths, so it gains the most from Rust. Each takes its folder as `cwd`, so no upstream state is read. File search runs the same fff core upstream does (`fff-search`, the version upstream's `@ff-labs/fff-node` ships), so ranking matches; Rust keeps its own indexes and rescans one after a `projects.writeFile` upstream completes, as upstream does after its writes. `workspace.listFolders` and `workspace.scanFolders` stay upstream: they read its project and task folder stores.
-3. **Terminals.** A terminal is a process with its own output stream and history, and none of it lives in the orchestration database. Every `terminal.*` method moves at once, since one server must own the processes.
-4. **Git and VCS.** Reads first (status, refs, diffs), then actions. They call `git` and touch no shared state, but some actions start threads, so those wait for step 6.
-5. **The device hub.** A separate subsystem with its own sockets (`/api/devices/ws`), so it moves as a whole.
-6. **Auth.** Sessions, pairing, tickets and DPoP move to Rust. The proxy then checks every request itself, scopes included, and opens its upstream sockets with an internal session of its own, so the session lookup above goes away.
-7. **Storage and orchestration.** The event store, projections, commands and subscriptions. Rust owns the database from here. This is the largest step and needs the provider boundary below in place first.
-8. **Providers.** Codex through its app-server JSON-RPC and ACP agents in Rust. Claude through the Node bridge, which is then all that is left of Node.
+3. **Git ref listing.** `vcs.listRefs` reads a folder's branches with `git` each time and shares nothing with upstream, so it moves on its own. The rest of Git moves in step 6.
+4. **Auth.** Sessions, pairing, tickets and DPoP move to Rust. The proxy then checks every request itself, scopes included, and opens its upstream sockets with an internal session of its own, so the session lookup above goes away. Auth has not been checked as closely as the steps below; upstream checks every forwarded method against its own session store, so it may well be tied to upstream the same way.
+5. **Storage and orchestration.** The event store, projections, commands and subscriptions. Rust owns the database from here. This is the largest step and needs the provider boundary below in place first.
+6. **Terminals, the rest of Git, and the device hub.** They move with orchestration or after it, together with the MCP tool server upstream gives agents, because upstream's own services drive the same state these methods serve (see below).
+7. **Providers.** Codex through its app-server JSON-RPC and ACP agents in Rust. Claude through the Node bridge, which is then all that is left of Node.
    Usage limits move with them, and the Rust server keeps them current itself: it reads a provider's limits again when one of its windows resets and when the provider's sign-in changes on disk (Claude Code's `oauthAccount` in `.claude.json`), and it never answers a sign-in check from a cache older than that change. Upstream keeps Claude's capabilities probe, sign-in included, for 5 minutes (`CAPABILITIES_PROBE_TTL` in `ClaudeDriver.ts`) unless a refresh asks for `refreshModels`, and it refreshes nothing at a reset, so tern does both from the client until then.
 
 The order can change when tern needs a feature sooner. The rule that two servers never own the same state does not.
+
+### What waits for orchestration
+
+Moving only a method's RPCs would give its state two owners whenever an upstream service drives the same state. These are the ties found in upstream (paths under `upstream/apps/server/src`):
+
+- **Terminals.** A terminal is a process with its own output stream and history, and every `terminal.*` method moves at once, since one server must own the processes. But:
+  - Worktree setup and settle scripts run in upstream's terminals (`project/ProjectSetupScriptRunner.ts`, `orchestration-v2/ThreadLaunchService.ts`), and clients attach to them like any other.
+  - Storage cleanup keeps a worktree that a running terminal is in (`hasTerminal` in `storageCleanup.ts`), so it would delete one under a terminal it does not know.
+  - Auto-settle waits while a terminal runs a program and closes a thread's terminals when it settles (`orchestration-v2/ThreadSettlementService.ts`); deleting a thread closes them and deletes their history (`orchestration-v2/ResourceCleanupService.ts`).
+  - Port discovery for previews watches terminal processes (`registerTerminalProcesses` in `preview/PortScanner.ts`).
+  - Opening one reads orchestration state: the thread's worktree, which it restores when missing (`makePrepareTerminalLaunch` in `workspace/restoreMissingWorktree.ts`), and a provider instance's environment from the server settings.
+- **Git status.** `subscribeVcsStatus`, `subscribeVcsBranch`, `vcs.refreshStatus` and `vcs.refreshBranch` serve one `VcsStatusBroadcaster` (`vcs/VcsStatusBroadcaster.ts`). Upstream refreshes it itself: after a turn (`orchestration-v2/RunFinalizationService.ts`), when it syncs a worktree's branch (`orchestration-v2/WorktreeBranchSync.ts`), from the agents' worktree tools (`mcp/WorktreeMcpService.ts`), after its own Git actions, and through background fetches and its auto-pull policy. Subscribers in Rust would miss every such refresh.
+- **Review.** `review.getBranchCommits`, `review.getDiffPreview` and `review.getDiffFileContents` admit a folder only inside upstream's working folder or a known workspace (`review/ReviewService.ts`, `workspace/KnownWorkspaces.ts`), which it reads from its database: project roots and tracked folders, and the threads' worktrees.
+- **Git actions.** Some start threads, and the worktree ones run setup scripts in terminals.
+- **The device hub.** The agents' device tools (`mcp/toolkits/device/handlers.ts`) open, list, capture and close devices through the same `DeviceService` (`device/DeviceService.ts`) that `device.*` and `subscribeDeviceState` serve, so clients see sessions agents opened; deleting a thread closes its device sessions (`orchestration-v2/ResourceCleanupService.ts`). The service also reads the server settings and upstream's secrets.
 
 ## What done means for a step
 
