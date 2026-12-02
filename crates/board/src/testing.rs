@@ -42,7 +42,11 @@ pub fn threads(now: Timestamp) -> Vec<ThreadShell> {
             "Show the work board in the sidebar",
             ran(
                 -4,
-                json!({"pullRequests": [pull_request(203, "open", Some("pending"))]}),
+                json!({
+                    "branch": "feat/work-board",
+                    "worktreePath": "/Users/me/.t3/worktrees/tern/feat-work-board",
+                    "pullRequests": [pull_request(203, "open", Some("pending"))],
+                }),
             ),
         ),
         thread(
@@ -60,7 +64,11 @@ pub fn threads(now: Timestamp) -> Vec<ThreadShell> {
             "Record new protocol fixtures",
             ran(
                 -15,
-                json!({"status": "failed", "lastErrorClass": "usage_limit"}),
+                json!({
+                    "status": "failed",
+                    "lastError": "You've hit your usage limit.",
+                    "lastErrorClass": "usage_limit",
+                }),
             ),
         ),
         thread(
