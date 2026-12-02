@@ -7,10 +7,9 @@ use super::{ToolLayout, ToolTab};
 
 /// A surface the launcher opens.
 ///
-/// Upstream also offers Files (F), a terminal as a panel tab (T) and a side
-/// chat (S). Each joins as a variant here, in upstream's place in
-/// [`Surface::ORDER`] with upstream's key, once the panel can show it: Files
-/// when the Explorer tool draws, the others as their own kinds of tab.
+/// Upstream also offers a terminal as a panel tab (T) and a side chat (S).
+/// Each joins as a variant here, in upstream's place in [`Surface::ORDER`]
+/// with upstream's key, once the panel can show it as its own kind of tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
     Tool(ToolTab),
@@ -21,8 +20,9 @@ pub enum Surface {
 impl Surface {
     /// Every surface, in the order the launcher lists them: upstream's
     /// order, with tern's own tools beside their nearest upstream item.
-    pub const ORDER: [Surface; 7] = [
+    pub const ORDER: [Surface; 8] = [
         Surface::Tool(ToolTab::Search),
+        Surface::Tool(ToolTab::Explorer),
         Surface::Tool(ToolTab::Changes),
         Surface::Tool(ToolTab::SourceControl),
         Surface::Tool(ToolTab::PullRequest),
@@ -42,7 +42,6 @@ impl Surface {
             // Upstream's "Device", M for mobile.
             Surface::Tool(ToolTab::Device) => 'M',
             Surface::Tool(ToolTab::Docker) => 'O',
-            // Upstream's Files, for when the Explorer tool draws.
             Surface::Tool(ToolTab::Explorer) => 'F',
             // A for app; M is the device's.
             Surface::MacApp => 'A',
@@ -244,6 +243,7 @@ mod tests {
             reasons(Place::default()),
             [
                 (tool(ToolTab::Search), Some(Unavailable::NoProject)),
+                (tool(ToolTab::Explorer), Some(Unavailable::NoProject)),
                 (tool(ToolTab::Changes), Some(Unavailable::NoThread)),
                 (tool(ToolTab::SourceControl), Some(Unavailable::NoProject)),
                 (tool(ToolTab::PullRequest), Some(Unavailable::NoPullRequest)),
@@ -307,11 +307,10 @@ mod tests {
         let mut letters: Vec<char> = Surface::ORDER
             .iter()
             .map(|surface| surface.shortcut())
-            .chain([tool(ToolTab::Explorer).shortcut()])
             .collect();
         letters.sort_unstable();
         letters.dedup();
-        assert_eq!(letters.len(), Surface::ORDER.len() + 1);
+        assert_eq!(letters.len(), Surface::ORDER.len());
         // Upstream's letters for the items it has.
         assert_eq!(tool(ToolTab::Changes).shortcut(), 'D');
         assert_eq!(tool(ToolTab::PullRequest).shortcut(), 'P');

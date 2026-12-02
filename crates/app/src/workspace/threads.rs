@@ -206,6 +206,7 @@ impl Workspace {
         self.git.reset();
         self.list_draft_refs();
         self.sync_project_search(cx);
+        self.sync_files_tab(cx);
         self.thread_view
             .update(cx, |view, cx| view.start_draft(title.into(), cx));
         cx.notify();

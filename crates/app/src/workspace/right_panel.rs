@@ -24,13 +24,17 @@ impl Workspace {
     pub(super) fn active_file(&self) -> Option<&FilePanel> {
         match self.panel_tabs.active()? {
             PanelTab::File(path) => self.files.get(path),
+            PanelTab::Tool(ToolTab::Explorer) => self.files_preview.as_ref(),
             PanelTab::Tool(_) | PanelTab::MacApp => None,
         }
     }
 
     /// Shows a file the server read in its tab, adding the tab unless the
     /// file is open already. An open file takes what was read now.
-    pub(super) fn open_file(&mut self, path: String, file: FilePanel, cx: &App) {
+    pub(super) fn open_file(&mut self, path: String, file: FilePanel, cx: &mut Context<Self>) {
+        let Some(file) = self.take_files_preview(&path, file, cx) else {
+            return;
+        };
         self.files.insert(path.clone(), file);
         self.panel_tabs
             .open(PanelTab::File(path), &prefs::get(cx).panel_tools);
@@ -39,9 +43,12 @@ impl Workspace {
     /// Switches the SVG in the tab that shows between its picture and its
     /// code.
     pub(super) fn toggle_file_preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(PanelTab::File(path)) = self.panel_tabs.active()
-            && let Some(file) = self.files.get_mut(path)
-        {
+        let file = match self.panel_tabs.active() {
+            Some(PanelTab::File(path)) => self.files.get_mut(path),
+            Some(PanelTab::Tool(ToolTab::Explorer)) => self.files_preview.as_mut(),
+            _ => None,
+        };
+        if let Some(file) = file {
             file.toggle_preview();
             cx.notify();
         }
@@ -97,8 +104,13 @@ impl Workspace {
             // Dropping the tab stops the CLI it runs.
             PanelTab::Tool(ToolTab::Docker) => self.docker = None,
             PanelTab::Tool(ToolTab::Search) => self.drop_project_search(),
-            // Later PRs fill the other tools.
-            PanelTab::Tool(_) => {}
+            PanelTab::Tool(ToolTab::Explorer) => {
+                self.files_tab = None;
+                self.files_preview = None;
+                self.files_pending = None;
+            }
+            // Source Control draws from the workspace's Git state.
+            PanelTab::Tool(ToolTab::SourceControl) => {}
         }
         self.panel_tabs.close(tab);
         cx.notify();
@@ -298,8 +310,9 @@ impl Workspace {
                 self.project_search.as_ref()?.0.clone().into_any_element()
             }
             PanelTab::Tool(ToolTab::SourceControl) => self.render_source_control(cx),
-            // Later PRs fill the other tools.
-            _ => return None,
+            PanelTab::Tool(ToolTab::Explorer) => self.render_files_tab(window, cx)?,
+            #[cfg(not(target_os = "macos"))]
+            PanelTab::MacApp => return None,
         };
         Some(self.panel_column(content, cx))
     }
@@ -469,8 +482,7 @@ impl Workspace {
             ToolTab::PullRequest => self.open_pull_request(window, cx),
             ToolTab::Device => self.open_devices(window, cx),
             ToolTab::Docker => self.toggle_docker(cx),
-            // The launcher offers it once the Explorer draws.
-            ToolTab::Explorer => {}
+            ToolTab::Explorer => self.open_files_tab(window, cx),
         }
         cx.notify();
     }
@@ -521,11 +533,11 @@ impl Workspace {
                 Icon::empty().path("icons/git-branch.svg"),
                 git_text(cx).source_control.into(),
             ),
-            // Later PRs fill the other tools, with their own icons and names.
-            PanelTab::Tool(tool) if *tool != ToolTab::Device => {
-                (IconName::LayoutDashboard.into(), SharedString::default())
-            }
-            PanelTab::Tool(_) => (
+            PanelTab::Tool(ToolTab::Explorer) => (
+                Icon::new(tern_ui::look::Lucide::Files),
+                tern_files_view::text::t(cx).files.into(),
+            ),
+            PanelTab::Tool(ToolTab::Device) => (
                 gpui_kit::assets::IconName::Smartphone.into(),
                 self.device.as_ref().map_or_else(
                     || tern_devices_view::text::t(cx).devices.menu.into(),

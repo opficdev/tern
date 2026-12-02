@@ -157,6 +157,21 @@ impl ThreadView {
         self.attach(file_sources(paths), window, cx);
     }
 
+    /// Puts a mention of the file at `path`, from the thread's folder, at the
+    /// end of the composer, as upstream's "Add to chat" in its file tree
+    /// does, and puts the caret after it.
+    pub fn add_file_mention(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let link = tern_composer::composer_menu::file_link(path);
+        let token = InlineToken::new(path.to_owned(), link)
+            .with_label(tern_composer::composer_menu::file_name(path).to_owned());
+        self.composer.update(cx, |composer, cx| {
+            let end = composer.value().len();
+            composer.set_selected_range(end..end, cx);
+        });
+        self.insert_chips(vec![token], window, cx);
+        self.focus_composer(window, cx);
+    }
+
     /// Puts `chips` at the caret, each spaced from the words around it.
     fn insert_chips(
         &mut self,

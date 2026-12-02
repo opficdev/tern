@@ -89,6 +89,7 @@ mod devices;
 mod dialogs;
 mod docker;
 mod events;
+mod files;
 mod git;
 mod git_actions;
 mod launcher;
@@ -269,6 +270,15 @@ pub struct Workspace {
     docker: Option<Entity<tern_docker_view::docker_panel::DockerPanel>>,
     /// The search of the thread's files, while its tab is open.
     project_search: Option<(Entity<SearchPanel>, Subscription)>,
+    /// The tree of the thread's files, while its tab is open.
+    files_tab: Option<(Entity<tern_files_view::panel::FilesPanel>, Subscription)>,
+    /// The file the Files tab shows beside its tree.
+    files_preview: Option<FilePanel>,
+    /// The file the Files tab asked to open, by its path on the server and
+    /// from the folder, until it is read.
+    files_pending: Option<(String, String)>,
+    /// Whether the edge of the Files tab's tree is being dragged.
+    files_pane_dragged: bool,
     /// The panel's width while its edge is dragged, until the drag ends.
     dragged_panel_width: Option<prefs::PanelWidth>,
     /// The provider instances that cannot rewind a conversation.
@@ -434,7 +444,10 @@ impl Workspace {
                 }
             },
         );
-        let thread_view_changes = cx.observe(&thread_view, |this, _, cx| this.sync_changes(cx));
+        let thread_view_changes = cx.observe(&thread_view, |this, _, cx| {
+            this.sync_changes(cx);
+            this.sync_files_changes(cx);
+        });
         let window_activation = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
             // A drag whose release went to another window ends here.
@@ -505,6 +518,10 @@ impl Workspace {
             mac_app: None,
             docker: None,
             project_search: None,
+            files_tab: None,
+            files_preview: None,
+            files_pending: None,
+            files_pane_dragged: false,
             dragged_panel_width: None,
             no_rewind: Default::default(),
             device: None,
@@ -766,6 +783,7 @@ impl Workspace {
         self.show_scheduled(cx);
         self.sync_docker(cx);
         self.sync_project_search(cx);
+        self.sync_files_tab(cx);
         self.sync_stashes(cx);
         self.search_messages(cx);
         cx.notify();
@@ -877,6 +895,7 @@ impl Workspace {
         self.sync_pull_request(cx);
         self.sync_docker(cx);
         self.sync_project_search(cx);
+        self.sync_files_tab(cx);
         self.sync_stashes(cx);
         self.sync_git();
         cx.notify();
@@ -1288,6 +1307,15 @@ impl Render for Workspace {
                                 this.end_panel_drag(window, cx)
                             }),
                         )
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<files::FilesPaneResize>, window, cx| {
+                                this.drag_files_pane(event.event.position.x, window, cx)
+                            },
+                        ))
+                        .on_drop(cx.listener(|this, _: &files::FilesPaneResize, _, cx| {
+                            this.files_pane_dragged = false;
+                            cx.notify();
+                        }))
                         .on_drag_move(cx.listener(
                             |this, event: &DragMoveEvent<TerminalResize>, window, cx| {
                                 this.drag_terminal_edge(event.event.position.y, window, cx)

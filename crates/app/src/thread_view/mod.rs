@@ -669,6 +669,12 @@ impl ThreadView {
             .unwrap_or_default()
     }
 
+    /// A key that changes each time the agent may have changed the open
+    /// thread's files.
+    pub fn folder_change_key(&self) -> Option<String> {
+        tern_conversation::folder_changes::key(self.thread.projection.as_ref()?)
+    }
+
     /// The provider's own id of the open thread's conversation, once known.
     pub fn provider_session_id(&self) -> Option<String> {
         self.thread.provider_session_id().map(str::to_owned)
