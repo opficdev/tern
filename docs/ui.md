@@ -209,7 +209,8 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 ### Right panel
 
 - **Tabs:** in the top bar over the panel (see Top bar), `look::pill_tab`s as upstream's `RightPanelTabs`: 24px pills 4px apart with 6px corners (`RADIUS_MD`), 6px in on the left and 8px on the right, the icon and name in `text_xs`. The shown tab is `accent` with `foreground` text; the others are `muted_foreground` with `accent` at 60% on hover. While the pointer is on a tab, its 16px close button takes the icon's place.
-- **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
+- **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
+- **Device:** no header. Its controls are upstream's `DeviceControlsRail`, a vertical pill with the same buttons, order, tooltips and disabled states. The user asked for the pill against the right edge of the device's frame, 8px from it and centered on it, so it moves with the device as the panel resizes or the device turns; upstream pins it to the panel's right edge. Its ⋯ menu also opens the separate window and the device list. Without Xcode's frame for a device, the frame is upstream's shape for a device it has no model of, seen from the front.
 - **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
 
 ### Terminal
