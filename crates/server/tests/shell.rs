@@ -437,7 +437,11 @@ impl Upstream {
         self.writer.last_insert_rowid()
     }
 
+    /// Renames a thread as upstream does: its row and its event in one commit. Committed apart,
+    /// a stream could read the earlier event with the later row and then skip the later event as
+    /// unchanged.
     fn rename(&self, id: &str, title: &str) -> i64 {
+        self.writer.execute_batch("BEGIN IMMEDIATE").unwrap();
         self.edit_thread(id, |thread| {
             thread.insert("title".to_owned(), Value::String(title.to_owned()));
         });
@@ -447,12 +451,14 @@ impl Upstream {
                 (title, id),
             )
             .unwrap();
-        self.event(
+        let sequence = self.event(
             "thread",
             id,
             "thread.metadata-updated",
             serde_json::json!({}),
-        )
+        );
+        self.writer.execute_batch("COMMIT").unwrap();
+        sequence
     }
 }
 
@@ -780,18 +786,26 @@ async fn a_waiting_client_gets_the_latest_shell_and_upstream_takes_what_rust_can
         panic!("an update");
     };
     assert_eq!(update[0]["sequence"], first);
-    // Unacknowledged, later changes of the same thread replace each other.
+    // Unacknowledged, later changes of the same thread replace each other (the buffer's own
+    // test checks that). Whether the stream read "Three" before the ack depends on how busy the
+    // machine is, so the client may get "Two" first; either way each chunk holds the thread
+    // once, and the last one holds "Three".
     upstream.rename("t-active", "Two");
     let last = upstream.rename("t-active", "Three");
     tokio::time::sleep(Duration::from_millis(200)).await;
     acks.send(()).unwrap();
-    let Sent::Chunk(latest) = sent(&mut received).await else {
-        panic!("the latest update");
-    };
-    assert_eq!(latest.len(), 1);
-    assert_eq!(latest[0]["sequence"], last);
-    assert_eq!(latest[0]["thread"]["title"], "Three");
-    acks.send(()).unwrap();
+    loop {
+        let Sent::Chunk(latest) = sent(&mut received).await else {
+            panic!("the latest update");
+        };
+        assert_eq!(latest.len(), 1, "{latest:?}");
+        acks.send(()).unwrap();
+        if latest[0]["sequence"] == last {
+            assert_eq!(latest[0]["thread"]["title"], "Three");
+            break;
+        }
+        assert_eq!(latest[0]["thread"]["title"], "Two", "{latest:?}");
+    }
 
     // A thread that now waits on the user needs upstream: the call resumes there from the last
     // event the client has.
