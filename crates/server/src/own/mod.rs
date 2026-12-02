@@ -50,6 +50,8 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::bridge;
 use crate::proxy::Body;
+use crate::shadow::enrich::{self, Enrichment};
+use crate::shadow::identity;
 pub use settings::Settings;
 
 /// What own mode serves from one base folder.
@@ -95,6 +97,17 @@ impl Own {
         cwd: impl Into<PathBuf>,
         token: String,
     ) -> Result<Arc<Self>, OpenError> {
+        Self::open_with(base_dir, cwd, token, identity::Tools::system())
+    }
+
+    /// [`open`](Self::open), with the Git and ssh that look up repository identities, so tests
+    /// can give them a scratch home.
+    pub fn open_with(
+        base_dir: impl Into<PathBuf>,
+        cwd: impl Into<PathBuf>,
+        token: String,
+        tools: identity::Tools,
+    ) -> Result<Arc<Self>, OpenError> {
         let base_dir = base_dir.into();
         let state = state_dir(&base_dir);
         let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
@@ -102,7 +115,13 @@ impl Own {
         let settings = Settings::open(state.join("settings.json"));
         let legacy = legacy::Legacy::new(db.clone());
         let threads = threads::Threads::new(db.clone(), legacy.clone(), state.clone());
-        let projects = projects::Projects::new(db.clone(), settings.clone(), threads.clone());
+        let enrichment = Enrichment::new(enrich::Settled(tools));
+        let projects = projects::Projects::new(
+            db.clone(),
+            settings.clone(),
+            threads.clone(),
+            enrichment,
+        );
         let reads = reads::Reads::new(db.clone(), legacy.clone());
         Ok(Arc::new(Self {
             base_dir,

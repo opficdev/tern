@@ -27,6 +27,7 @@ use super::db::Database;
 use super::folders::{self, Folder};
 use super::settings::Settings;
 use super::threads::{self, Threads};
+use crate::shadow::enrich::{Available, Enrichment};
 
 /// How often reading a project brings its found repositories back in step
 /// with the disk (`FOLDER_SYNC_INTERVAL_MS`).
@@ -67,6 +68,8 @@ pub struct Projects {
     db: Arc<Database>,
     settings: Arc<Settings>,
     threads: Arc<Threads>,
+    /// The repository identities the answer carries, which a create or delete invalidates.
+    enrichment: Enrichment,
     /// When each project's folders may next be synced, in milliseconds.
     folder_sync_due: Mutex<HashMap<String, i64>>,
 }
@@ -207,10 +210,10 @@ impl Row {
         folders::from_json_text(&self.tracked_folders_json)
     }
 
-    /// The `Project` upstream answers with. Its repository identity and the
-    /// favicon it finds on disk come from upstream's enrichment cache, which
-    /// moves with the shell (PR 7b); until then they are `null`.
-    fn to_project(&self) -> Value {
+    /// The `Project` upstream answers with, with the repository identity
+    /// the enrichment has for it. The favicon upstream finds on disk is not
+    /// ported, so only a stored one is sent.
+    fn to_project(&self, identity: Value) -> Value {
         let parsed = |text: &Option<String>| {
             text.as_deref()
                 .and_then(|text| serde_json::from_str(text).ok())
@@ -220,7 +223,7 @@ impl Row {
             "id": self.project_id,
             "title": self.title,
             "workspaceRoot": self.workspace_root,
-            "repositoryIdentity": null,
+            "repositoryIdentity": identity,
             "faviconPath": self.favicon_path,
             "projectIcon": parsed(&self.project_icon_json),
             "defaultModelSelection": parsed(&self.default_model_selection_json),
@@ -725,11 +728,17 @@ enum Committed {
 }
 
 impl Projects {
-    pub fn new(db: Arc<Database>, settings: Arc<Settings>, threads: Arc<Threads>) -> Arc<Self> {
+    pub fn new(
+        db: Arc<Database>,
+        settings: Arc<Settings>,
+        threads: Arc<Threads>,
+        enrichment: Enrichment,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             settings,
             threads,
+            enrichment,
             folder_sync_due: Mutex::default(),
         })
     }
@@ -784,11 +793,12 @@ impl Projects {
                         command_id: command_id.clone(),
                         project_id: project_id.clone(),
                         title: title.clone(),
-                        workspace_root: root,
+                        workspace_root: root.clone(),
                         tracked_folders,
                     },
                     None,
                 )?;
+                self.enrichment.invalidate([root.as_str()]);
                 project_id
             }
             Mutation::Update {
@@ -829,6 +839,8 @@ impl Projects {
                     },
                     None,
                 )?;
+                self.enrichment
+                    .invalidate([existing.workspace_root.as_str()]);
                 project_id
             }
         };
@@ -839,7 +851,17 @@ impl Projects {
             )
         })?;
         self.sync_folders_later(&row);
-        Ok((row.to_project(), first_delete))
+        // `hydrate`: a project not deleted asks for a lookup as it is read.
+        let available = if row.deleted_at.is_none() {
+            self.enrichment.get_available(&row.workspace_root)
+        } else {
+            self.enrichment.peek(&row.workspace_root)
+        };
+        let identity = match available {
+            Available::Known { identity, .. } => identity,
+            Available::Unsure => Value::Null,
+        };
+        Ok((row.to_project(identity), first_delete))
     }
 
     fn read(&self, project_id: &str, include_deleted: bool) -> Result<Option<Row>, Failure> {
@@ -1209,7 +1231,10 @@ mod tests {
         std::fs::create_dir(dir.path().join("work")).unwrap();
         let legacy = crate::own::legacy::Legacy::new(db.clone());
         let threads = Threads::new(db.clone(), legacy, dir.path().join("userdata"));
-        (dir, Projects::new(db, settings, threads))
+        let enrichment = Enrichment::new(crate::shadow::enrich::Settled(
+            crate::shadow::identity::Tools::system(),
+        ));
+        (dir, Projects::new(db, settings, threads, enrichment))
     }
 
     fn create(dir: &tempfile::TempDir) -> Value {

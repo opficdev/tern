@@ -70,6 +70,20 @@ impl Resolve for Tools {
     }
 }
 
+/// Own mode's lookups: Git as upstream runs it, with no upstream to forward an identity it
+/// could refine to (`identity::settled`), so a read never gets [`Available::Unsure`].
+pub struct Settled(pub Tools);
+
+impl Resolve for Settled {
+    fn root(&self, cwd: &str) -> Option<Root> {
+        identity::root(&self.0, cwd)
+    }
+
+    fn identity(&self, root: &Root) -> Identity {
+        identity::settled(&self.0, root)
+    }
+}
+
 /// The caches, with the time passed in so tests can move it.
 #[derive(Default)]
 struct Caches {
@@ -80,21 +94,27 @@ struct Caches {
     last: VecDeque<(String, Value)>,
     /// Roots asked for and not finished, queued or running.
     pending: HashSet<String>,
+    /// Running lookups invalidated since they started, whose results are published but not kept
+    /// (`lookupsInFlight`).
+    stale: HashSet<String>,
     queue: VecDeque<String>,
     roots: HashMap<String, (Option<Root>, Instant)>,
     identities: HashMap<Root, (Identity, Instant)>,
 }
 
 impl Caches {
-    /// `peek`, then `request`.
-    fn get_available(&mut self, workspace_root: &str, now: Instant) -> Available {
-        let fresh = self
-            .fresh
+    fn fresh(&self, workspace_root: &str, now: Instant) -> Option<&Identity> {
+        self.fresh
             .get(workspace_root)
-            .filter(|(_, expires)| now < *expires);
-        let available = match fresh {
-            Some((Identity::Unsure, _)) => Available::Unsure,
-            Some((identity, _)) => Available::Known {
+            .filter(|(_, expires)| now < *expires)
+            .map(|(identity, _)| identity)
+    }
+
+    /// `peek`: what a read sends now.
+    fn peek(&self, workspace_root: &str, now: Instant) -> Available {
+        match self.fresh(workspace_root, now) {
+            Some(Identity::Unsure) => Available::Unsure,
+            Some(identity) => Available::Known {
                 identity: identity_value(identity),
                 resolved: true,
             },
@@ -106,15 +126,37 @@ impl Caches {
                     .map_or(Value::Null, |(_, identity)| identity.clone()),
                 resolved: false,
             },
-        };
-        if fresh.is_none()
+        }
+    }
+
+    /// `request`: queues a lookup unless one is fresh or already asked for.
+    fn request(&mut self, workspace_root: &str, now: Instant) {
+        if self.fresh(workspace_root, now).is_none()
             && !self.pending.contains(workspace_root)
             && self.pending.len() < CAPACITY
         {
             self.pending.insert(workspace_root.to_owned());
             self.queue.push_back(workspace_root.to_owned());
         }
+    }
+
+    /// `peek`, then `request`.
+    fn get_available(&mut self, workspace_root: &str, now: Instant) -> Available {
+        let available = self.peek(workspace_root, now);
+        self.request(workspace_root, now);
         available
+    }
+
+    /// `invalidate`: forgets the root's lookup and its last identity, and keeps a lookup running
+    /// now from bringing them back. The resolver's own caches stay, as upstream's do.
+    fn invalidate(&mut self, workspace_root: &str) {
+        self.fresh.remove(workspace_root);
+        self.last.retain(|(root, _)| root != workspace_root);
+        if self.pending.contains(workspace_root)
+            && !self.queue.iter().any(|root| root == workspace_root)
+        {
+            self.stale.insert(workspace_root.to_owned());
+        }
     }
 
     /// The resolver's cached root for a folder, or `None` when it must be looked up.
@@ -155,6 +197,19 @@ impl Caches {
     /// A lookup finished: fresh for a minute, remembered as the last identity, and published.
     fn finish(&mut self, workspace_root: &str, identity: Identity, now: Instant) -> Change {
         self.pending.remove(workspace_root);
+        let available = match &identity {
+            Identity::Unsure => Available::Unsure,
+            identity => Available::Known {
+                identity: identity_value(identity),
+                resolved: true,
+            },
+        };
+        if self.stale.remove(workspace_root) {
+            return Change {
+                workspace_root: workspace_root.to_owned(),
+                identity: available,
+            };
+        }
         self.last.retain(|(root, _)| root != workspace_root);
         if let Identity::Found(found) = &identity {
             if self.last.len() >= CAPACITY {
@@ -164,13 +219,6 @@ impl Caches {
                 .push_back((workspace_root.to_owned(), Value::Object(found.clone())));
         }
         bound(&mut self.fresh, now);
-        let available = match &identity {
-            Identity::Unsure => Available::Unsure,
-            identity => Available::Known {
-                identity: identity_value(identity),
-                resolved: true,
-            },
-        };
         self.fresh
             .insert(workspace_root.to_owned(), (identity, now + FRESH));
         Change {
@@ -318,6 +366,19 @@ impl Enrichment {
         available
     }
 
+    /// `peek`: what a read sends for `workspace_root` now, without asking for a lookup.
+    pub fn peek(&self, workspace_root: &str) -> Available {
+        self.0.0.lock().peek(workspace_root, Instant::now())
+    }
+
+    /// `invalidate`: the roots read as `null` until a lookup asked for after this finishes.
+    pub fn invalidate<'a>(&self, workspace_roots: impl IntoIterator<Item = &'a str>) {
+        let mut caches = self.0.0.lock();
+        for root in workspace_roots {
+            caches.invalidate(root);
+        }
+    }
+
     /// Finished lookups from now on (`subscribeChanges`).
     pub fn changes(&self) -> broadcast::Receiver<Change> {
         self.0.0.changes.subscribe()
@@ -398,6 +459,47 @@ mod tests {
             Available::Known {
                 identity: Value::Null,
                 resolved: false
+            }
+        );
+    }
+
+    #[test]
+    fn an_invalidated_root_reads_as_null_and_a_lookup_under_way_does_not_bring_it_back() {
+        let mut caches = Caches::default();
+        let now = Instant::now();
+        caches.get_available("/a", now);
+        caches.queue.clear();
+        caches.finish("/a", found("old"), now);
+        let unresolved = Available::Known {
+            identity: Value::Null,
+            resolved: false,
+        };
+        caches.invalidate("/a");
+        assert_eq!(caches.peek("/a", now), unresolved);
+        // A lookup starts, and the root is invalidated again while it runs.
+        caches.get_available("/a", now);
+        caches.queue.clear();
+        caches.invalidate("/a");
+        let change = caches.finish("/a", found("late"), now);
+        assert_eq!(
+            change.identity,
+            Available::Known {
+                identity: json!({ "canonicalKey": "late" }),
+                resolved: true
+            },
+            "it is still published"
+        );
+        assert_eq!(caches.peek("/a", now), unresolved);
+        // A lookup queued when the root was invalidated runs after it, so it is kept.
+        caches.get_available("/a", now);
+        caches.invalidate("/a");
+        caches.queue.clear();
+        caches.finish("/a", found("new"), now);
+        assert_eq!(
+            caches.peek("/a", now),
+            Available::Known {
+                identity: json!({ "canonicalKey": "new" }),
+                resolved: true
             }
         );
     }

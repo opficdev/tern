@@ -207,6 +207,26 @@ pub fn identity(tools: &Tools, root: &Root) -> Identity {
     finish(resolve(tools, root).and_then(|found| found.map(refine).transpose()))
 }
 
+/// The identity own mode sends, which has no upstream to ask
+/// (`docs/server-orchestration.md`, "The shell in own mode"). Where only a
+/// provider's refine could change it, the identity before the refine, which
+/// is what upstream sends when no source control CLI claims the host; where
+/// Rust cannot read the remotes exactly, `None`, which is what upstream sends
+/// for a lookup that failed.
+pub fn settled(tools: &Tools, root: &Root) -> Identity {
+    let identity = match resolve(tools, root) {
+        Err(Unsure) | Ok(None) => return Identity::None,
+        Ok(Some(found)) => match refine(found.clone()) {
+            Ok(refined) => finish(Ok(Some(refined))),
+            Err(Unsure) => finish(Ok(Some(found))),
+        },
+    };
+    match identity {
+        Identity::Unsure => Identity::None,
+        identity => identity,
+    }
+}
+
 /// `resolveRepositoryIdentityFromCacheKey` alone, with upstream's default
 /// `refine`, which keeps the identity. Unsure only where the resolution
 /// itself is. For tests that compare it with upstream's resolver run alone.
