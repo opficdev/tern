@@ -27,6 +27,8 @@ pub struct Command {
     pub args: Vec<OsString>,
     /// Added to the environment `tern-server` runs in.
     pub env: Vec<(OsString, OsString)>,
+    /// Starts from an empty environment instead of `tern-server`'s.
+    pub clear_env: bool,
     pub current_dir: Option<PathBuf>,
 }
 
@@ -36,6 +38,7 @@ impl Command {
             program: program.into(),
             args: Vec::new(),
             env: Vec::new(),
+            clear_env: false,
             current_dir: None,
         }
     }
@@ -287,6 +290,9 @@ impl Bridge {
             + 1;
         let command = &self.options.command;
         let mut process = tokio::process::Command::new(&command.program);
+        if command.clear_env {
+            process.env_clear();
+        }
         process
             .args(&command.args)
             .envs(command.env.iter().map(|(key, value)| (key, value)))
