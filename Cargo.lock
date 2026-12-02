@@ -7155,6 +7155,8 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "serde_json",
  "tern-backend",
+ "tern-board",
+ "tern-board-view",
  "tern-command-output",
  "tern-composer",
  "tern-composer-view",
@@ -7205,6 +7207,29 @@ dependencies = [
  "tern-protocol",
  "tokio",
  "ureq",
+]
+
+[[package]]
+name = "tern-board"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-board-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "jiff",
+ "tern-board",
+ "tern-protocol",
+ "tern-text",
+ "tern-ui",
 ]
 
 [[package]]
