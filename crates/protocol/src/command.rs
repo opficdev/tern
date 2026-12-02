@@ -401,15 +401,37 @@ pub struct InitialMessage {
 /// The records a message's context links name.
 ///
 /// Ported from `OrchestrationMessageContext` in
-/// `upstream/packages/contracts/src/composerContext.ts`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// `upstream/packages/contracts/src/composerContext.ts`. Read back, a record
+/// of a kind tern does not know, or one it cannot read, is left out, as
+/// upstream drops what it cannot decode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageContext {
     /// Always 1.
     pub version: u8,
+    #[serde(deserialize_with = "known_records")]
     pub records: Vec<ContextRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The records of `deserializer` tern can read, in order.
+fn known_records<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ContextRecord>, D::Error> {
+    Ok(Vec::<Value>::deserialize(deserializer)?
+        .into_iter()
+        .filter_map(|record| serde_json::from_value(record).ok())
+        .collect())
+}
+
+/// A message's context, when it has one tern can read. A context it cannot
+/// read leaves the message without one, not unread.
+pub(crate) fn readable_context<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<MessageContext>, D::Error> {
+    Ok(Option::<Value>::deserialize(deserializer)?
+        .and_then(|context| serde_json::from_value(context).ok()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ContextRecord {
     /// A thread the agent reads as reference material.

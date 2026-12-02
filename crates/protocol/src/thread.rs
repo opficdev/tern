@@ -845,6 +845,9 @@ pub enum TurnItemContent {
         /// What the server stored for it, such as images.
         #[serde(default)]
         attachments: Vec<Value>,
+        /// What the text's context links, such as an image's chip, refer to.
+        #[serde(default, deserialize_with = "crate::command::readable_context")]
+        context: Option<crate::command::MessageContext>,
         /// The scheduled task that sent it, for a run a schedule started.
         #[serde(default)]
         scheduled_task_id: Option<ScheduledTaskId>,
