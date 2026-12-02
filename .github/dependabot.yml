@@ -11,6 +11,11 @@ updates:
       # against notify 9.0.0-rc.4, which crates/server pins. Drop this once
       # fff builds against a release.
       - dependency-name: notify
+      # The file panel reads an SVG's size with usvg and GPUI draws it with
+      # its own, through resvg; from 0.50 usvg sizes an SVG with only a
+      # width or a height differently, which would stretch its preview.
+      # Move it with gpui-kit instead.
+      - dependency-name: usvg
     groups:
       # GPUI releases can change its API, so they land apart from routine bumps.
       gpui:
