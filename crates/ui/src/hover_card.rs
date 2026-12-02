@@ -200,10 +200,11 @@ pub fn hover_card_on(
 }
 
 /// A card's content: its title, its lines, and the sections under them.
+/// The title wraps onto as many lines as it needs, so the card shows what
+/// its row cuts short; upstream's cuts it.
 #[derive(IntoElement)]
 pub struct HoverCard {
     title: SharedString,
-    title_wraps: bool,
     lines: Vec<AnyElement>,
     sections: Vec<AnyElement>,
 }
@@ -212,7 +213,6 @@ impl HoverCard {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
-            title_wraps: false,
             lines: Vec::new(),
             sections: Vec::new(),
         }
@@ -221,13 +221,6 @@ impl HoverCard {
     /// Adds a line under the title.
     pub fn line(mut self, line: impl IntoElement) -> Self {
         self.lines.push(line.into_any_element());
-        self
-    }
-
-    /// Wraps the title onto more lines instead of cutting it short, for a
-    /// card whose row cuts it.
-    pub fn title_wraps(mut self) -> Self {
-        self.title_wraps = true;
         self
     }
 
@@ -265,7 +258,6 @@ impl RenderOnce for HoverCard {
             .child(
                 div()
                     .min_w_0()
-                    .when(!self.title_wraps, |this| this.truncate())
                     .line_height(relative(1.25))
                     .font_semibold()
                     .text_color(theme.foreground)

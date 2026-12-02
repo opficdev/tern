@@ -292,7 +292,6 @@ fn thread_row(
         |cx| {
             let card = thread_card(&row.id, cx)
                 .unwrap_or_else(|| HoverCard::new(row.title.clone()))
-                .title_wraps()
                 .section(standing(row, text, cx));
             Some(card.into_any_element())
         },
@@ -548,7 +547,7 @@ fn queue_row(
 fn queue_card(item: &Item, slot: Option<&str>, text: &'static Text, cx: &App) -> HoverCard {
     let theme = cx.theme();
     let icon = |path: &'static str| Icon::empty().path(path).text_color(theme.muted_foreground);
-    let mut card = HoverCard::new(item.title.clone()).title_wraps();
+    let mut card = HoverCard::new(item.title.clone());
     if let Some(kind) = item.kind.as_deref() {
         card = card.line(line(icon("icons/tag.svg"), text.kind(kind).to_owned(), cx));
     }
