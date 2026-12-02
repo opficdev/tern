@@ -18,6 +18,7 @@
 pub mod enrich;
 pub mod identity;
 pub mod schema;
+pub mod search;
 pub mod shell;
 pub mod turn_item;
 

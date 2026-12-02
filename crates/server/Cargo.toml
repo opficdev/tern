@@ -41,6 +41,8 @@ tokio = { workspace = true, features = ["io-std", "io-util", "process", "rt-mult
 tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# `String.prototype.normalize`, which thread search folds queries and text with.
+unicode-normalization = "0.1"
 unicode-properties.workspace = true
 url.workspace = true
 uuid.workspace = true
