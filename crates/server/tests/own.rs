@@ -206,13 +206,13 @@ async fn interrupts_unknown_methods_and_pings_read_as_upstreams() {
 
     send(
         &mut socket,
-        request(2, "orchestration.subscribeShell", json!({})),
+        request(2, "orchestration.getTurnDiff", json!({})),
     )
     .await;
     let exit = receive(&mut socket).await;
     assert_eq!(
         exit["exit"]["cause"][0],
-        json!({ "_tag": "Die", "defect": "Unknown request tag: orchestration.subscribeShell" })
+        json!({ "_tag": "Die", "defect": "Unknown request tag: orchestration.getTurnDiff" })
     );
 
     send(&mut socket, json!({ "_tag": "Ping" })).await;

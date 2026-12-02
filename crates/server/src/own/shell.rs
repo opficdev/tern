@@ -1,7 +1,7 @@
 //! The shell's reads in own mode (`docs/server-orchestration.md`, "The shell in own mode"):
-//! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot` and
-//! `orchestration.searchThreads`, answered by the shadow reads (`crate::shadow`) over the owned
-//! database, with project enrichment kept by own mode.
+//! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
+//! `orchestration.searchThreads` and `orchestration.subscribeShell`, answered by the shadow reads
+//! (`crate::shadow`) over the owned database, with project enrichment kept by own mode.
 //!
 //! The shadow reads hand upstream what they cannot answer exactly. Own mode has no upstream, so
 //! it answers those itself:
@@ -12,6 +12,9 @@
 //!   and a cause that names it, as own mode's other refusals do.
 //! - A repository identity a source control provider could refine is sent as it was before the
 //!   refine (`identity::settled`).
+//! - A shell stream fails with upstream's `OrchestrationV2GetShellSnapshotError` where the proxy
+//!   would hand it upstream: a client further behind than the live budget with upstream's
+//!   `LiveStreamBufferError`, a row it does not port with a cause that names it.
 //! - A payload the schema refuses ends with a defect, as upstream's RPC layer ends it.
 
 use std::sync::Arc;
@@ -23,6 +26,7 @@ use super::legacy::Legacy;
 use super::threads::Answer;
 use crate::shadow::enrich::{Available, Enrichment};
 use crate::shadow::search;
+use crate::shadow::shell::stream::{self, Handoff};
 use crate::shadow::shell::{self, project::Project, thread::Unported};
 use crate::shadow::turn_item;
 use crate::store::{ReadError, Source};
@@ -204,5 +208,103 @@ impl Shell {
                 })
             }),
         )
+    }
+}
+
+/// Why own mode does not stream the shell for a payload, or `None` when it does.
+pub fn refused_stream(payload: Option<&Value>) -> Option<Answer> {
+    let payload = payload?;
+    if stream::Input::read(payload).is_some() {
+        return None;
+    }
+    // A valid subscription that leaves idle subagents or older settled threads out, which tern
+    // does not ask for.
+    let mut without = payload.clone();
+    if let Some(object) = without.as_object_mut() {
+        object.remove("omitIdleSubagents");
+        object.remove("omitOlderSettled");
+    }
+    if stream::Input::read(&without).is_some() {
+        return Some(Answer::Exit(Err(shell_stream_error(
+            false,
+            Value::String(
+                "tern-server does not leave idle subagents or older settled threads out of the \
+                 shell in own mode yet."
+                    .to_owned(),
+            ),
+        ))));
+    }
+    Some(defect("orchestration.subscribeShell"))
+}
+
+/// `OrchestrationV2GetShellSnapshotError` as the shell stream fails with it, before its first item
+/// or after.
+fn shell_stream_error(streaming: bool, cause: Value) -> Value {
+    let message = if streaming {
+        "Failed while streaming the application shell"
+    } else {
+        "Failed to prepare the application shell stream"
+    };
+    tagged(
+        "OrchestrationV2GetShellSnapshotError",
+        &[("message", message.into()), ("cause", cause)],
+    )
+}
+
+/// How own mode ends a shell stream where the proxy hands it upstream, once it has sent items
+/// (`streaming`) or before.
+pub fn stream_end(why: Handoff, streaming: bool) -> Answer {
+    let cause = match why {
+        Handoff::Input => return defect("orchestration.subscribeShell"),
+        Handoff::Row(why) => not_read(&unported(why)),
+        Handoff::Overflow => json!({
+            "_tag": "LiveStreamBufferError",
+            "message": "The live event buffer is full. Resume from the last received sequence.",
+        }),
+        Handoff::Store => Value::String("The database could not be read.".to_owned()),
+        // Own mode's lookups settle every identity (`enrich::Settled`).
+        Handoff::Enrichment => not_read("a repository identity a provider could refine"),
+    };
+    Answer::Exit(Err(shell_stream_error(streaming, cause)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(answer: Option<Answer>) -> Value {
+        match answer {
+            Some(Answer::Exit(Err(error))) => error,
+            _ => panic!("a failure"),
+        }
+    }
+
+    #[test]
+    fn a_shell_stream_own_mode_cannot_serve_is_refused_and_a_bad_payload_is_a_defect() {
+        assert!(refused_stream(Some(&json!({ "requestCompletionMarker": true }))).is_none());
+        let refused = failure(refused_stream(Some(&json!({ "omitIdleSubagents": true }))));
+        assert_eq!(refused["_tag"], "OrchestrationV2GetShellSnapshotError");
+        assert_eq!(
+            refused["message"],
+            "Failed to prepare the application shell stream"
+        );
+        for payload in [json!({ "afterSequence": -1 }), json!([])] {
+            assert!(matches!(
+                refused_stream(Some(&payload)),
+                Some(Answer::Defect(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_client_too_far_behind_gets_upstreams_buffer_error() {
+        let Answer::Exit(Err(error)) = stream_end(Handoff::Overflow, true) else {
+            panic!("a failure");
+        };
+        assert_eq!(
+            error["message"],
+            "Failed while streaming the application shell"
+        );
+        assert_eq!(error["cause"]["_tag"], "LiveStreamBufferError");
     }
 }

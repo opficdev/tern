@@ -13,8 +13,9 @@
 //! of `orchestration.dispatchCommand` (`threads`), and
 //! `orchestration.subscribeThread` with the thread history route (`reads`,
 //! `http`), each importing a pending V1 transcript first (`legacy`), and
-//! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot` and
-//! `orchestration.searchThreads` with project enrichment (`shell`). Every other method
+//! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
+//! `orchestration.searchThreads` and `orchestration.subscribeShell` with project enrichment
+//! (`shell`). Every other method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.

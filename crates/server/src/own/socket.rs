@@ -20,8 +20,9 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Outcome, Own, config, reads, threads};
+use super::{Outcome, Own, config, reads, shell, threads};
 use crate::envelope::{self, RequestKey};
+use crate::shadow::shell::stream;
 
 const QUEUE: usize = 64;
 const DRAIN: Duration = Duration::from_secs(5);
@@ -204,6 +205,40 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "orchestration.subscribeShell" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            match shell::refused_stream(input.as_ref()) {
+                Some(threads::Answer::Exit(outcome)) => {
+                    let exit = match &outcome {
+                        Ok(value) => envelope::success_exit(id, value),
+                        Err(error) => envelope::failure_exit(id, error),
+                    };
+                    socket.send(exit).await;
+                    return;
+                }
+                Some(threads::Answer::Defect(defect)) => {
+                    socket.send(envelope::defect_exit(id, &defect)).await;
+                    return;
+                }
+                None => {}
+            }
+            let input = input.expect("a stream the payload allows has a payload");
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    let db = socket.own.db.clone();
+                    let enrichment = socket.own.shell.enrichment.clone();
+                    let link = ShellLink { socket, id };
+                    let acks = acks.expect("a stream has acks");
+                    stream::run(link, acks, db, enrichment, input).await;
+                },
+            )
+            .await;
+        }
         "orchestration.subscribeThread" => {
             let input = payload
                 .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
@@ -245,6 +280,35 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
 }
 
 type Acks = (mpsc::UnboundedSender<()>, mpsc::UnboundedReceiver<()>);
+
+/// A shell stream's way to the client. With no upstream to hand it to, own mode ends the call
+/// with upstream's error for the reason (`shell::stream_end`).
+struct ShellLink {
+    socket: Arc<Socket>,
+    id: RequestKey,
+}
+
+impl stream::Link for ShellLink {
+    async fn chunk(&self, values: Vec<Value>) {
+        self.socket.send(envelope::chunk(&self.id, &values)).await;
+    }
+
+    async fn finish(&self) {
+        self.socket.finish(&self.id, Ok(Value::Null)).await;
+    }
+
+    async fn hand_off(&self, why: stream::Handoff, payload: Option<Value>) {
+        tracing::debug!(?why, id = %self.id, "shell stream ended");
+        match shell::stream_end(why, payload.is_some()) {
+            threads::Answer::Exit(outcome) => self.socket.finish(&self.id, outcome).await,
+            threads::Answer::Defect(defect) => self.socket.finish_defect(&self.id, &defect).await,
+        }
+    }
+
+    fn hands_off_missed_lookups(&self) -> bool {
+        false
+    }
+}
 
 async fn start<F, Fut>(socket: &Arc<Socket>, id: &RequestKey, acks: Option<Acks>, run: F)
 where

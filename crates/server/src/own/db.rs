@@ -14,11 +14,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+use crate::shadow::shell::stream::{Commits, Feed};
 use crate::store::baseline::{self, Mismatch};
 use crate::store::{ReadError, Snapshot, Source};
 
@@ -208,6 +209,20 @@ impl Source for Database {
         read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<T>,
     ) -> Result<T, ReadError> {
         self.snapshot(|transaction| Ok(read(&Snapshot::owned(transaction))?))
+    }
+}
+
+impl Feed for Arc<Database> {
+    type Commits = tokio::sync::watch::Receiver<u64>;
+
+    fn commits(&self) -> Self::Commits {
+        self.changes()
+    }
+}
+
+impl Commits for tokio::sync::watch::Receiver<u64> {
+    async fn next(&mut self) -> bool {
+        self.changed().await.is_ok()
     }
 }
 
