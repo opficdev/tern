@@ -16,4 +16,6 @@ pub mod timestamps;
 pub mod tone;
 
 pub use connection::{ConnectError, Connection, Endpoint, RpcError, Subscription};
-pub use shell::{Shell, ThreadActivity, has_unseen_completion, is_settled, matches_query};
+pub use shell::{
+    Shell, ThreadActivity, has_unseen_completion, is_settled, is_usage_limited, matches_query,
+};

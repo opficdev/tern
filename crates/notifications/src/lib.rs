@@ -3,8 +3,8 @@
 //! Ported from `createThreadNotificationGate` in
 //! `upstream/apps/web/src/components/ThreadNotificationCoordinator.logic.ts`
 //! and from how `ThreadNotificationCoordinator.tsx` reads each thread. The
-//! shell tern holds has no run ids, usage-limit errors, guest requests or
-//! background wakes, so those cases are left out.
+//! shell tern holds has no guest requests or background wakes, so those
+//! cases are left out.
 
 pub mod mutes;
 
@@ -15,6 +15,7 @@ use tern_protocol::ids::ThreadId;
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
 use tern_core::Shell;
+use tern_core::is_usage_limited;
 use tern_core::shell::is_snoozed;
 
 /// What a notification says happened, which picks its title.
@@ -26,6 +27,8 @@ pub enum AlertKind {
     Approval,
     /// The agent asked the user a question.
     Input,
+    /// A usage limit stopped the latest run.
+    Limited,
     /// The latest run failed.
     Failed,
 }
@@ -69,7 +72,11 @@ impl Observation {
         match thread.status {
             ShellThreadStatus::Failed => Self {
                 attention: Some((
-                    AlertKind::Failed,
+                    if is_usage_limited(thread) {
+                        AlertKind::Limited
+                    } else {
+                        AlertKind::Failed
+                    },
                     format!(
                         "failed:{}",
                         thread
@@ -353,6 +360,19 @@ mod tests {
 
         shell.threads[0].latest_run_completed_at = Some("2026-11-30T06:05:00Z".into());
         assert_eq!(kinds(notifier.observe(&shell, now())), [AlertKind::Failed]);
+    }
+
+    #[test]
+    fn a_usage_limit_announces_as_a_limit_not_a_failure() {
+        let mut shell = shell();
+        let mut notifier = Notifier::default();
+        notifier.observe(&shell, now());
+
+        shell.threads[0].status = ShellThreadStatus::Failed;
+        shell.threads[0].last_error_class = Some("usage_limit".into());
+        shell.threads[0].latest_run_completed_at = Some("2026-11-30T05:59:00Z".into());
+        assert_eq!(kinds(notifier.observe(&shell, now())), [AlertKind::Limited]);
+        assert!(notifier.observe(&shell, now()).is_empty());
     }
 
     #[test]

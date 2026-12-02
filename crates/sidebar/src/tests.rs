@@ -466,6 +466,15 @@ fn a_status_shows_in_place_of_the_time() {
     assert_eq!(status(json!({"status": "queued"})), Some(Status::SettingUp));
     assert_eq!(status(json!({"status": "waiting"})), Some(Status::Waiting));
     assert_eq!(status(json!({"status": "failed"})), Some(Status::Failed));
+    // A usage limit is not a failure: the thread waits for the reset.
+    assert_eq!(
+        status(json!({"status": "failed", "lastErrorClass": "usage_limit"})),
+        Some(Status::Limited)
+    );
+    assert_eq!(
+        status(json!({"status": "failed", "lastErrorClass": "provider_error"})),
+        Some(Status::Failed)
+    );
     assert_eq!(
         status(json!({"status": "running", "latestRunStartedAt": at(2)})),
         Some(Status::Working(Some(at(2).parse().unwrap())))

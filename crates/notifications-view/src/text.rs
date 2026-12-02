@@ -26,6 +26,7 @@ pub struct Text {
     pub thread_completed: &'static str,
     pub approval_needed: &'static str,
     pub input_needed: &'static str,
+    pub usage_limit_reached: &'static str,
     pub thread_failed: &'static str,
 
     // The settings page's Notifications section.
@@ -44,6 +45,7 @@ static EN: Text = Text {
     thread_completed: "Thread completed",
     approval_needed: "Approval needed",
     input_needed: "Input needed",
+    usage_limit_reached: "Usage limit reached",
     thread_failed: "Thread failed",
 
     section_notifications: "Notifications",
@@ -61,6 +63,7 @@ static KO: Text = Text {
     thread_completed: "스레드 완료",
     approval_needed: "승인 필요",
     input_needed: "입력 필요",
+    usage_limit_reached: "사용량 한도 도달",
     thread_failed: "스레드 실패",
 
     section_notifications: "알림",

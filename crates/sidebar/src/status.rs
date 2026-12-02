@@ -10,7 +10,7 @@
 use jiff::Timestamp;
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
-use tern_core::has_unseen_completion;
+use tern_core::{has_unseen_completion, is_usage_limited};
 
 /// A thread's status, where a row shows one in place of its time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub enum Status {
     Working(Option<Timestamp>),
     /// The run waits on something other than the user.
     Waiting,
+    /// A usage limit stopped the latest run.
+    Limited,
     Failed,
     /// A run finished since the user last saw the thread.
     Done,
@@ -46,6 +48,7 @@ impl Status {
             | ShellThreadStatus::Starting => Self::SettingUp,
             ShellThreadStatus::Running => Self::Working(working_since(thread)),
             ShellThreadStatus::Waiting => Self::Waiting,
+            ShellThreadStatus::Failed if is_usage_limited(thread) => Self::Limited,
             ShellThreadStatus::Failed => Self::Failed,
             _ if has_unseen_completion(thread) => Self::Done,
             _ => return None,

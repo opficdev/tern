@@ -16,6 +16,7 @@ fn title(kind: AlertKind, t: &Text) -> &'static str {
         AlertKind::Completed => t.thread_completed,
         AlertKind::Approval => t.approval_needed,
         AlertKind::Input => t.input_needed,
+        AlertKind::Limited => t.usage_limit_reached,
         AlertKind::Failed => t.thread_failed,
     }
 }

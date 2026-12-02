@@ -367,6 +367,12 @@ fn time_chip(thread: &ThreadShell, now: Timestamp, locale: Locale, cx: &App) -> 
             t.status_input.into(),
             theme.info,
         ),
+        // Upstream's `text-warning-foreground`, as the approval chip.
+        Some(Status::Limited) => chip(
+            Some(dot(theme.warning).into_any_element()),
+            t.status_limited.into(),
+            theme.warning,
+        ),
         Some(Status::Failed) => chip(
             Some(dot(theme.danger).into_any_element()),
             t.status_failed.into(),

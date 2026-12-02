@@ -49,6 +49,7 @@ pub struct Text {
     pub status_waiting: &'static str,
     pub status_approval: &'static str,
     pub status_input: &'static str,
+    pub status_limited: &'static str,
     pub status_failed: &'static str,
     pub status_done: &'static str,
     /// How long work has gone on, beside the working status.
@@ -153,6 +154,7 @@ static EN: Text = Text {
     status_waiting: "Waiting",
     status_approval: "Approval",
     status_input: "Input",
+    status_limited: "Limited",
     status_failed: "Failed",
     status_done: "Done",
     elapsed: |elapsed| match elapsed {
@@ -271,6 +273,7 @@ static KO: Text = Text {
     status_waiting: "대기 중",
     status_approval: "승인 대기",
     status_input: "입력 대기",
+    status_limited: "한도 도달",
     status_failed: "실패",
     status_done: "완료",
     elapsed: |elapsed| match elapsed {

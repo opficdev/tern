@@ -251,6 +251,16 @@ pub fn matches_query(title: &str, query: &str) -> bool {
         .all(|word| title.contains(&word.to_lowercase()))
 }
 
+/// Whether a usage limit stopped the thread's latest run, which reads apart
+/// from a failure: the thread waits for the limit to reset.
+///
+/// Ported from `resolveThreadStatus` in
+/// `upstream/apps/web/src/components/Sidebar.logic.ts`.
+pub fn is_usage_limited(thread: &ThreadShell) -> bool {
+    thread.status == ShellThreadStatus::Failed
+        && thread.last_error_class.as_deref() == Some("usage_limit")
+}
+
 /// What a thread row shows about its thread at a glance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadActivity {
