@@ -15,6 +15,7 @@ pub mod reads;
 pub mod routes;
 mod rpc;
 pub mod scopes;
+pub mod shadow;
 pub mod store;
 
 /// Time since `started` in milliseconds, to a tenth, for logs.
