@@ -60,6 +60,12 @@ pub fn device_glass() -> Hsla {
     rgb(0x141820).into()
 }
 
+/// The shadow under a hover card, upstream's `shadow-black/25`, in either
+/// theme.
+pub fn hover_card_shadow() -> Hsla {
+    black().opacity(0.25)
+}
+
 /// The image viewer's colors. Upstream draws an image larger on black,
 /// with white controls, in either theme, so none of them is a theme color.
 pub struct Media {
