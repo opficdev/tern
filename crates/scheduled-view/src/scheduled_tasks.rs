@@ -165,24 +165,7 @@ impl ScheduledTasksView {
         let theme = cx.theme();
         let busy = self.busy.contains(&task.id);
         let words = schedules::describe(&task.schedule, zone, &local, now, locale);
-        let state = if let Some(reason) = &task.blocked_by_policy {
-            reason.clone()
-        } else if !task.enabled {
-            st.paused.to_owned()
-        } else if task.schedule == Schedule::Webhook {
-            st.listening.to_owned()
-        } else {
-            match task
-                .next_run_at
-                .as_deref()
-                .and_then(|at| at.parse::<Timestamp>().ok())
-            {
-                Some(at) => (st.next_run)(
-                    &schedules::time_until(at, now, locale).unwrap_or_else(|| st.due.to_owned()),
-                ),
-                None => st.not_scheduled.to_owned(),
-            }
-        };
+        let state = task_state(task, now, cx);
         let (status, color) = match task.last_run_status {
             RunStatus::Succeeded => (Some(st.succeeded), theme.success),
             RunStatus::Failed => (Some(st.failed), theme.danger),
@@ -1331,5 +1314,30 @@ pub fn task_title(task: &ScheduledTaskId, cx: &App) -> Option<String> {
             .find(|candidate| &candidate.id == task)
             .map(|task| task.title.clone()),
         _ => None,
+    }
+}
+
+/// Where a task stands, as its row says: why a policy blocks it, paused,
+/// waiting for its webhook, or when it runs next.
+pub fn task_state(task: &ScheduledTask, now: Timestamp, cx: &App) -> String {
+    let st = t(cx);
+    let locale = text::locale(cx);
+    if let Some(reason) = &task.blocked_by_policy {
+        reason.clone()
+    } else if !task.enabled {
+        st.paused.to_owned()
+    } else if task.schedule == Schedule::Webhook {
+        st.listening.to_owned()
+    } else {
+        match task
+            .next_run_at
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok())
+        {
+            Some(at) => (st.next_run)(
+                &schedules::time_until(at, now, locale).unwrap_or_else(|| st.due.to_owned()),
+            ),
+            None => st.not_scheduled.to_owned(),
+        }
     }
 }
