@@ -1,0 +1,462 @@
+//! Own mode's turns against upstream's: `thread.create`, then users' messages that run turns of
+//! the dev Replay agent through the provider bridge, compared table by table, answer by answer
+//! and item by item of `orchestration.subscribeThread`.
+//!
+//! `differential` starts a scratch upstream server whose only provider is the Replay agent, with
+//! `responseStreamingMode: "turn"`, so what a turn stores does not depend on timing. It copies
+//! the database once the project exists, runs the same script through both, own mode with its
+//! provider bridge, and compares:
+//!
+//! ```sh
+//! TERN_UPSTREAM_DIR=<installed checkout> TERN_NODE=<node 26.13.1> \
+//! TERN_HARNESS_DIR=<scratch dir> [TERN_UPSTREAM_PORT=<port>] \
+//! T3CODE_PROVIDER_COMMIT_BATCHING=false \
+//!   cargo test -p tern-server --test own_turns -- --ignored differential --nocapture
+//! ```
+//!
+//! `T3CODE_PROVIDER_COMMIT_BATCHING=false` turns commit batching off in both, upstream through
+//! its environment: a batch drops a snapshot a later one of its entity replaces, and which
+//! snapshots share a batch depends on timing, in upstream as in own mode.
+//!
+//! `measure` times the same turns through both in release builds: how long from sending a
+//! message to its first stored item and to the end of its turn, and how several concurrent
+//! turns' snapshots are committed.
+//!
+//! There is no recorded replay: a turn needs the Replay agent, which needs Node and upstream.
+
+mod harness;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
+use regex::Regex;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tern_server::bridge;
+use tern_server::own::{self, Own};
+
+use harness::replay::*;
+use harness::*;
+
+const DISPATCH: &str = "orchestration.dispatchCommand";
+const SUBSCRIBE: &str = "orchestration.subscribeThread";
+
+/// The threads the script runs: the Replay scenario and how many messages each gets.
+const THREADS: &[(&str, &str, usize)] = &[
+    ("t-show", "showcase", 2),
+    ("t-todo", "todo-list", 1),
+    ("t-command", "command-output", 1),
+    ("t-multi", "multi-turn", 2),
+];
+
+/// Values that differ between two runs of one turn: how long a plan step took.
+static DURATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(\\?"durationMs\\?":)\d+"#).unwrap());
+
+fn comparable(text: &str) -> String {
+    DURATION.replace_all(text, "${1}<ms>").into_owned()
+}
+
+fn turn_settings(node: &Path, checkout: &Path) -> Value {
+    let mut settings = settings(node, checkout);
+    // `TERN_STREAMING=paragraph` runs the default mode, whose stored snapshots depend on timing.
+    let mode = std::env::var("TERN_STREAMING").unwrap_or_else(|_| "turn".to_owned());
+    settings["responseStreamingMode"] = json!(mode);
+    settings
+}
+
+/// The bridge own mode runs: from source, with the scratch home and only Node and the system
+/// tools on its path, as the scratch upstream runs its providers.
+fn bridge_command(node: &Path, checkout: &Path, scratch: &Path) -> bridge::Command {
+    let home = scratch.join("bridge-home");
+    let tmp = scratch.join("bridge-tmp");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let path = format!("{}:/usr/bin:/bin", node.parent().unwrap().display());
+    let mut command = own::source_bridge(node, checkout)
+        .env("HOME", &home)
+        .env("PATH", path)
+        .env("TMPDIR", &tmp);
+    command.clear_env = true;
+    command
+}
+
+/// Waits until the thread's runs settled and its effects ran.
+async fn quiet(db: &Path, thread: &str, runs: usize) {
+    settle(db, thread, runs).await;
+    let started = Instant::now();
+    loop {
+        let busy: i64 = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|connection| {
+                connection.query_row(
+                    "SELECT COUNT(*) FROM orchestration_v2_effect_outbox \
+                     WHERE thread_id = ?1 AND status IN ('pending', 'running')",
+                    [thread],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap_or(1);
+        if busy == 0 {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "{thread}'s effects did not run"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Reads the thread's `subscribeThread` stream until the flag is set.
+async fn watch(
+    address: &str,
+    thread: &str,
+) -> (
+    Arc<std::sync::atomic::AtomicBool>,
+    tokio::task::JoinHandle<Streamed>,
+) {
+    let mut socket = open(address).await;
+    let payload = json!({
+        "threadId": thread,
+        "requestCompletionMarker": true,
+        "acceptBoundedSnapshot": false,
+    });
+    start_stream(&mut socket, 1, SUBSCRIBE, &payload).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = stop.clone();
+    let task = tokio::spawn(async move {
+        let mut streamed = Streamed::default();
+        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && streamed.exit.is_none() {
+            collect(
+                &mut socket,
+                1,
+                &mut streamed,
+                |_| false,
+                Duration::from_millis(200),
+            )
+            .await;
+        }
+        streamed
+    });
+    (stop, task)
+}
+
+/// One step's answer.
+type Reply = Value;
+
+/// Runs the script: each thread created, then its messages, each after the last turn settled.
+/// Each thread's `subscribeThread` stream is read from its creation on.
+async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<Value>>) {
+    let mut socket = open(address).await;
+    let mut replies = Vec::new();
+    let mut streams = BTreeMap::new();
+    let mut id = 100;
+    for (thread, scenario, messages) in THREADS {
+        id += 1;
+        let exit = call(&mut socket, id, DISPATCH, &create_thread(thread, scenario)).await;
+        replies.push(json!({ "step": format!("create {thread}"), "exit": exit }));
+        let watcher = watch(address, thread).await;
+        for index in 0..*messages {
+            id += 1;
+            let exit = call(&mut socket, id, DISPATCH, &message(thread, index)).await;
+            replies.push(json!({ "step": format!("message {index} to {thread}"), "exit": exit }));
+            quiet(db, thread, index + 1).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        watcher.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        let streamed = watcher.1.await.unwrap();
+        streams.insert((*thread).to_owned(), streamed.items);
+    }
+    (replies, streams)
+}
+
+/// A stream's items as comparable text: the opening snapshot's events and each live event.
+fn stream_lines(items: &[Value], root: &Path) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| comparable(&normalize(&item.to_string(), root)))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn differential() {
+    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
+    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
+    let scratch = scratch_dir();
+    let root = scratch.join("workspace");
+    std::fs::create_dir_all(root.join("main")).unwrap();
+    let userdata = scratch.join("upstream/userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(
+        userdata.join("settings.json"),
+        turn_settings(&node, &checkout).to_string(),
+    )
+    .unwrap();
+    let upstream = start_upstream(&checkout, &node, &scratch);
+    let upstream_db = upstream.base_dir.join("userdata/statev2.sqlite");
+    let upstream_address = format!(
+        "ws://127.0.0.1:{}/ws?orchestrationProtocol=2#{}",
+        upstream.port, upstream.token
+    );
+    let mut socket = open(&upstream_address).await;
+    let project = json!({ "type": "project.create", "commandId": "s-p-main", "projectId": "p-main", "title": "Main", "workspaceRoot": root.join("main") });
+    let exit = call(&mut socket, 1, "projects.mutate", &project).await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    drop(socket);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let own_base = scratch.join("own");
+    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    std::fs::write(
+        own_base.join("userdata/settings.json"),
+        settings_text(&upstream.base_dir).unwrap(),
+    )
+    .unwrap();
+    let (own, own_address): (Arc<Own>, String) = start_own(&own_base).await;
+    own.attach_bridge(bridge_command(&node, &checkout, &scratch));
+
+    let started = Instant::now();
+    let (upstream_replies, upstream_streams) = script(&upstream_address, &upstream_db).await;
+    eprintln!(
+        "upstream ran the script in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    let started = Instant::now();
+    let (own_replies, own_streams) = script(&own_address, own.db.path()).await;
+    eprintln!(
+        "own mode ran the script in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+
+    let comparable_dump = |db: &Path| -> BTreeMap<String, Vec<String>> {
+        dump(db, &root, None)
+            .into_iter()
+            .map(|(table, rows)| {
+                // Upstream's event log maintenance marks where its next prune starts, on a timer
+                // of its own; own mode has no maintenance yet.
+                let mut rows: Vec<String> = rows
+                    .iter()
+                    .filter(|row| !row.contains(r#""projection_name":"event-log-prune-mark""#))
+                    .map(|row| comparable(row))
+                    .collect();
+                rows.sort();
+                (table, rows)
+            })
+            .collect()
+    };
+    let upstream_tables = comparable_dump(&upstream_db);
+    let own_tables = comparable_dump(own.db.path());
+    let mut differences = table_differences(&upstream_tables, &own_tables);
+    let normalized = |replies: &[Value]| -> Vec<Value> {
+        replies
+            .iter()
+            .map(|reply| normalize_value(reply, &root))
+            .collect()
+    };
+    differences.extend(reply_differences(
+        &normalized(&upstream_replies),
+        &normalized(&own_replies),
+    ));
+    for (thread, items) in &upstream_streams {
+        let upstream_lines = stream_lines(items, &root);
+        let own_lines = stream_lines(&own_streams[thread], &root);
+        std::fs::write(
+            scratch.join(format!("{thread}.upstream.jsonl")),
+            upstream_lines.join("\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            scratch.join(format!("{thread}.own.jsonl")),
+            own_lines.join("\n"),
+        )
+        .unwrap();
+        if upstream_lines != own_lines {
+            let at = upstream_lines
+                .iter()
+                .zip(&own_lines)
+                .position(|(left, right)| left != right)
+                .unwrap_or(upstream_lines.len().min(own_lines.len()));
+            differences.push(format!(
+                "{thread}'s stream differs at item {at} of {} and {}",
+                upstream_lines.len(),
+                own_lines.len()
+            ));
+        }
+    }
+    eprintln!("{} differences", differences.len());
+    for difference in &differences {
+        eprintln!("  {difference}");
+    }
+    drop(upstream);
+    assert!(differences.is_empty(), "{} differences", differences.len());
+}
+
+// ---- Measuring ----
+
+fn millis(at: &str) -> f64 {
+    at.parse::<jiff::Timestamp>().unwrap().as_millisecond() as f64
+}
+
+/// Each finished run of `threads`: milliseconds from its request to its first stored item from
+/// the provider and to its end.
+fn latencies(db: &Path, threads: &[String]) -> Vec<(f64, f64)> {
+    let connection =
+        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut out = Vec::new();
+    for thread in threads {
+        let runs: Vec<(String, String, String)> = connection
+            .prepare(
+                "SELECT run_id, json_extract(payload_json, '$.requestedAt'), \
+                 json_extract(payload_json, '$.completedAt') \
+                 FROM orchestration_v2_projection_runs WHERE thread_id = ?1",
+            )
+            .unwrap()
+            .query_map([thread], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for (run, requested, completed) in runs {
+            let first: String = connection
+                .query_row(
+                    "SELECT MIN(occurred_at) FROM orchestration_events WHERE stream_id = ?1 \
+                     AND json_extract(metadata_json, '$.runId') = ?2 AND command_id IS NULL \
+                     AND event_type IN ('turn-item.updated', 'message.updated')",
+                    [thread, &run],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let requested = millis(&requested);
+            out.push((millis(&first) - requested, millis(&completed) - requested));
+        }
+    }
+    out
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+/// One server's numbers: sequential turns, then several at once.
+async fn measure_server(label: &str, address: &str, db: &Path) {
+    let mut socket = open(address).await;
+    let mut id = 5000;
+    // A first turn warms the provider up; it is not counted.
+    for (thread, scenario) in [("m-warm", "multi-turn")] {
+        id += 1;
+        call(&mut socket, id, DISPATCH, &create_thread(thread, scenario)).await;
+        id += 1;
+        call(&mut socket, id, DISPATCH, &message(thread, 0)).await;
+        quiet(db, thread, 1).await;
+    }
+    let sequential: Vec<String> = (0..5).map(|round| format!("m-seq-{round}")).collect();
+    for thread in &sequential {
+        id += 1;
+        call(
+            &mut socket,
+            id,
+            DISPATCH,
+            &create_thread(thread, "showcase"),
+        )
+        .await;
+        id += 1;
+        call(&mut socket, id, DISPATCH, &message(thread, 0)).await;
+        quiet(db, thread, 1).await;
+    }
+    let numbers = latencies(db, &sequential);
+    eprintln!(
+        "{label}: one turn at a time: first item {:.0} ms, turn end {:.0} ms (medians of {})",
+        median(numbers.iter().map(|(first, _)| *first).collect()),
+        median(numbers.iter().map(|(_, end)| *end).collect()),
+        numbers.len()
+    );
+    let concurrent: Vec<String> = (0..4).map(|index| format!("m-heavy-{index}")).collect();
+    for thread in &concurrent {
+        id += 1;
+        call(
+            &mut socket,
+            id,
+            DISPATCH,
+            &create_thread(thread, "bench-heavy"),
+        )
+        .await;
+    }
+    let started = Instant::now();
+    let sends = concurrent.iter().map(|thread| {
+        let address = address.to_owned();
+        let thread = thread.clone();
+        tokio::spawn(async move {
+            let mut socket = open(&address).await;
+            call(&mut socket, 1, DISPATCH, &message(&thread, 0)).await
+        })
+    });
+    for send in sends.collect::<Vec<_>>() {
+        send.await.unwrap();
+    }
+    for thread in &concurrent {
+        quiet(db, thread, 1).await;
+    }
+    let wall = started.elapsed().as_secs_f64() * 1000.0;
+    let numbers = latencies(db, &concurrent);
+    let events: i64 = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM orchestration_events WHERE stream_id LIKE 'm-heavy-%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    eprintln!(
+        "{label}: 4 heavy turns at once: all done in {wall:.0} ms, first item {:.0} ms, turn end {:.0} ms (medians), {events} events stored",
+        median(numbers.iter().map(|(first, _)| *first).collect()),
+        median(numbers.iter().map(|(_, end)| *end).collect()),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn measure() {
+    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
+    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
+    let scratch = scratch_dir();
+    let root = scratch.join("workspace");
+    std::fs::create_dir_all(root.join("main")).unwrap();
+    let userdata = scratch.join("upstream/userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(
+        userdata.join("settings.json"),
+        turn_settings(&node, &checkout).to_string(),
+    )
+    .unwrap();
+    let upstream = start_upstream(&checkout, &node, &scratch);
+    let upstream_db = upstream.base_dir.join("userdata/statev2.sqlite");
+    let upstream_address = format!(
+        "ws://127.0.0.1:{}/ws?orchestrationProtocol=2#{}",
+        upstream.port, upstream.token
+    );
+    let mut socket = open(&upstream_address).await;
+    let project = json!({ "type": "project.create", "commandId": "s-p-main", "projectId": "p-main", "title": "Main", "workspaceRoot": root.join("main") });
+    assert_eq!(
+        call(&mut socket, 1, "projects.mutate", &project).await["_tag"],
+        "Success"
+    );
+    drop(socket);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let own_base = scratch.join("own");
+    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    std::fs::write(
+        own_base.join("userdata/settings.json"),
+        settings_text(&upstream.base_dir).unwrap(),
+    )
+    .unwrap();
+    let (own, own_address): (Arc<Own>, String) = start_own(&own_base).await;
+    own.attach_bridge(bridge_command(&node, &checkout, &scratch));
+
+    measure_server("upstream", &upstream_address, &upstream_db).await;
+    measure_server("own mode", &own_address, own.db.path()).await;
+    eprintln!("resident memory: upstream {} KB", rss_kb(upstream.pid()));
+    drop(upstream);
+}
