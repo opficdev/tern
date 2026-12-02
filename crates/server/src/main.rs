@@ -127,6 +127,9 @@ fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
+        // Once the app that read standard error is gone, writing to it fails;
+        // reporting that would panic the logging thread.
+        .log_internal_errors(false)
         .with_env_filter(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| EnvFilter::new("tern_server=info")),
