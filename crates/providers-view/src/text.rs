@@ -577,7 +577,7 @@ pub struct AccountStrings {
     pub return_to_higher_help: &'static str,
     pub order_keywords: &'static str,
     pub drag_to_reorder: &'static str,
-    pub waiting_for_turns: &'static str,
+    pub waiting_to_go_back: fn(&str, &str) -> String,
     pub current: &'static str,
     pub current_not_kept: &'static str,
     pub signed_out: &'static str,
@@ -627,16 +627,20 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
     section_help: "Keep several Claude accounts and switch the Claude Code CLI on this Mac between them. Its sessions carry on as they are.",
     keywords: "claude account accounts switch sign in login limit usage",
     auto_switch: "Switch accounts on a limit",
-    auto_switch_help: "When Claude hits a usage limit, switch to another account and resume the stopped turn. tern waits for Claude turns that are running to end first.",
+    auto_switch_help: "When Claude hits a usage limit, switch to another account at once and resume the stopped turns.",
     strategy: "Account to switch to",
     strategy_help: "Most room picks the account with the most room left. In order picks the first account in the list that has room. A change applies from the next switch.",
     strategy_most_room: "Most room",
     strategy_in_order: "In order",
     return_to_higher: "Go back to a higher account when its limit resets",
-    return_to_higher_help: "When an account above the one in use has room again, switch to the highest of them once no Claude turn is running.",
+    return_to_higher_help: "When an account above the one in use has room again, switch to the highest of them. tern waits up to 10 minutes for the Claude turns running to end.",
     order_keywords: "claude account order priority first higher strategy most room reset drag",
     drag_to_reorder: "Drag to reorder",
-    waiting_for_turns: "Claude hit its limit. tern switches accounts once the Claude turns running now end.",
+    waiting_to_go_back: |name, when| {
+        format!(
+            "{name}'s limit reset. tern switches back to it once the Claude turns running now end, or {when} at the latest."
+        )
+    },
     current: "Signed in now",
     current_not_kept: "The Claude Code CLI uses an account that is not in the list. Signing in to it again adds it.",
     signed_out: "The Claude Code CLI is not signed in.",
@@ -701,16 +705,20 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
     section_help: "여러 Claude 계정을 저장하고 이 Mac의 Claude Code CLI 계정을 바꿔요. 세션은 그대로 이어져요.",
     keywords: "계정 전환 로그인 한도 사용량 claude account switch",
     auto_switch: "한도에 도달하면 계정 전환",
-    auto_switch_help: "Claude가 사용량 한도에 도달하면 다른 계정으로 바꾸고 멈춘 실행을 이어서 해요. 실행 중인 Claude가 있으면 끝날 때까지 기다려요.",
+    auto_switch_help: "Claude가 사용량 한도에 도달하면 바로 다른 계정으로 바꾸고 멈춘 실행을 이어서 해요.",
     strategy: "전환할 계정",
     strategy_help: "여유 많은 순은 한도가 가장 많이 남은 계정을 골라요. 순서대로는 목록에서 한도가 남은 첫 계정을 골라요. 바꾸면 다음 전환부터 적용돼요.",
     strategy_most_room: "여유 많은 순",
     strategy_in_order: "순서대로",
     return_to_higher: "더 높은 순위 계정의 한도가 풀리면 돌아가기",
-    return_to_higher_help: "지금 쓰는 계정보다 위에 있는 계정에 한도가 다시 생기면, 실행 중인 Claude가 끝난 뒤 그중 가장 위 계정으로 돌아가요.",
+    return_to_higher_help: "지금 쓰는 계정보다 위에 있는 계정에 한도가 다시 생기면 그중 가장 위 계정으로 돌아가요. 실행 중인 Claude가 끝나기를 최대 10분 기다려요.",
     order_keywords: "계정 순서 우선순위 1순위 상위 전환 여유 한도 드래그 claude account order priority",
     drag_to_reorder: "끌어서 순서 바꾸기",
-    waiting_for_turns: "Claude가 한도에 도달했어요. 실행 중인 Claude가 끝나면 계정을 바꿔요.",
+    waiting_to_go_back: |name, when| {
+        format!(
+            "{name} 계정의 한도가 풀렸어요. 실행 중인 Claude가 끝나면 이 계정으로 돌아가요. 늦어도 {when}에는 바꿔요."
+        )
+    },
     current: "현재 계정",
     current_not_kept: "Claude Code CLI가 목록에 없는 계정을 쓰고 있어요. 이 계정으로 다시 로그인하면 추가돼요.",
     signed_out: "Claude Code CLI에 로그인되어 있지 않아요.",

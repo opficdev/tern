@@ -81,8 +81,9 @@ pub struct AccountsShown {
     /// The active server's Claude runs a usage limit stopped, whose notices
     /// offer a switch.
     pub limited_runs: std::collections::HashSet<RunId>,
-    /// Whether a switch away from a limit waits for Claude turns to end.
-    pub waiting: bool,
+    /// Going back up the order waiting for Claude turns to end: the account
+    /// it goes back to, and when it switches anyway.
+    pub waiting: Option<(ShownName, Timestamp)>,
     /// Every account is at its limit, with when tern carries on if an
     /// account says when it resets.
     pub all_limited: Option<Option<Timestamp>>,
