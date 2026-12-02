@@ -2,7 +2,7 @@
 //! thread with and the model picker's lists, the AI services settings, the
 //! usage limits, the Claude Code CLI's sign-in and the Claude accounts tern
 //! keeps, adding an account to an agent, and which Claude account tern
-//! switches to.
+//! switches to and when.
 
 pub mod account_setup;
 pub mod accounts;
@@ -10,6 +10,7 @@ pub mod claude_accounts;
 pub mod claude_add;
 pub mod claude_sign_in;
 pub mod claude_switch;
+pub mod claude_warning;
 pub mod model_picker;
 pub mod models;
 pub mod provider_settings;

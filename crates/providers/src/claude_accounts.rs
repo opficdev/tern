@@ -245,14 +245,14 @@ impl KnownWindow {
     }
 
     /// How much of it is used at `now`: nothing once it has reset.
-    fn used_at(&self, now: Timestamp) -> f64 {
+    pub(crate) fn used_at(&self, now: Timestamp) -> f64 {
         match self.resets_at() {
             Some(at) if at <= now => 0.,
             _ => self.used_percent,
         }
     }
 
-    fn resets_at(&self) -> Option<Timestamp> {
+    pub(crate) fn resets_at(&self) -> Option<Timestamp> {
         self.resets_at.as_deref()?.parse().ok()
     }
 }

@@ -3,21 +3,24 @@
 //! with the most room, or the first in their order that has room. tern can
 //! also go back up the order: once an account above the one in use, which
 //! tern saw at its limit, has room again, it switches to the highest such
-//! account.
+//! account. And before the warning, tern moves on from the account in use
+//! once it reaches a threshold a little below where the CLI warns about its
+//! limit ([`ahead`], with the thresholds in `crate::claude_warning`).
 //!
 //! A switch away from a limit happens at once, since the turns running on
-//! that account fail anyway. Going back up the order waits until no Claude
-//! turn runs on a server on this Mac, so a turn does not change accounts
-//! between its requests, but only for [`WAIT_FOR_TURNS`]: agents that keep
-//! turns running all the time would hold it back for good. A turn running
-//! through a switch carries on, on the new account from its next request.
-//! A switch the user makes happens at once. Changing the order or the
-//! strategy never switches by itself.
+//! that account fail anyway. Going back up the order, and moving on ahead
+//! of the warning, wait until no Claude turn runs on a server on this Mac,
+//! so a turn does not change accounts between its requests, but only for
+//! [`WAIT_FOR_TURNS`]: agents that keep turns running all the time would
+//! hold it back for good. A turn running through a switch carries on, on
+//! the new account from its next request. A switch the user makes happens
+//! at once. Changing the order or the strategy never switches by itself.
 //!
 //! Codex and Google accounts are provider instances of their own, which the
 //! model picker chooses between, so none of this applies to them.
 
 use crate::claude_accounts::{self as accounts, Account, COOLDOWN, Pick, RESUME_AFTER};
+use crate::claude_warning::{self as warning, Past};
 use jiff::{SignedDuration, Timestamp};
 use tern_protocol::shell::ThreadShell;
 
@@ -45,6 +48,118 @@ impl Strategy {
 
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+}
+
+/// When tern switches on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum When {
+    /// Only once the account in use is at its limit.
+    AtLimit,
+    /// Once the account in use reaches a threshold a little below where the
+    /// CLI warns about its limit, and at the limit as well.
+    #[default]
+    BeforeWarning,
+}
+
+impl When {
+    pub const ALL: [When; 2] = [When::AtLimit, When::BeforeWarning];
+
+    /// The value tern's settings store.
+    pub fn key(self) -> &'static str {
+        match self {
+            When::AtLimit => "atLimit",
+            When::BeforeWarning => "beforeWarning",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+}
+
+/// Why tern switches on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// The account in use is at its limit.
+    Limit,
+    /// A higher account's limit reset.
+    Back,
+    /// The account in use reached its threshold before the warning.
+    Ahead,
+}
+
+/// How long after the user picks an account tern leaves it be before the
+/// warning. A limit still switches.
+pub const HAND_PICKED: SignedDuration = SignedDuration::from_hours(1);
+
+/// Whether the account the user picked at `picked` is still theirs at `now`,
+/// so tern does not move on from it before the warning.
+pub fn hand_picked(picked: Option<Timestamp>, now: Timestamp) -> bool {
+    picked.is_some_and(|picked| now.duration_since(picked) < HAND_PICKED)
+}
+
+/// Where the account in use stands before the warning.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ahead<'a> {
+    /// It is below its thresholds, or tern does not know it.
+    Below,
+    /// It reached a threshold as `past` says: move on to `to`.
+    To { to: &'a Account, past: Past },
+    /// It reached a threshold, and every other account is past one too or
+    /// at its limit, so tern stays and leaves it to the limit.
+    Stuck(Past),
+}
+
+/// Where `active` stands at `now` before the warning, and the account to
+/// move on to among `accounts`, in the user's order: of the others with
+/// room that are below their thresholds, one whose weekly use runs well
+/// ahead of its week goes last, one whose 5-hour window resets soon goes
+/// first, so its room is not lost, and then `strategy` chooses, with ties
+/// to the first in the user's order.
+pub fn ahead<'a>(
+    accounts: &'a [Account],
+    active: Option<&str>,
+    now: Timestamp,
+    strategy: Strategy,
+) -> Ahead<'a> {
+    let Some(past) = active
+        .and_then(|id| accounts.iter().find(|account| account.id == id))
+        .and_then(|account| warning::past(account, now))
+    else {
+        return Ahead::Below;
+    };
+    let rank = |account: &Account| {
+        let room = match strategy {
+            Strategy::MostRoom => match account.used(now) {
+                Some(used) => (false, used),
+                None => (true, 0.),
+            },
+            Strategy::InOrder => (false, 0.),
+        };
+        (
+            warning::ahead_of_pace(account, now),
+            !warning::resets_soon(account, now),
+            room,
+        )
+    };
+    let best = accounts
+        .iter()
+        .filter(|account| {
+            Some(account.id.as_str()) != active
+                && account.has_room(now)
+                && warning::past(account, now).is_none()
+        })
+        // The first of equals wins, so ties go to the user's order.
+        .min_by(|a, b| {
+            let (a, b) = (rank(a), rank(b));
+            (a.0, a.1, a.2.0)
+                .cmp(&(b.0, b.1, b.2.0))
+                .then(a.2.1.total_cmp(&b.2.1))
+        });
+    match best {
+        Some(to) => Ahead::To { to, past },
+        None => Ahead::Stuck(past),
     }
 }
 
@@ -166,12 +281,16 @@ impl ReturnToHigher {
 
     /// Takes in the accounts with `active` signed in at `now`, and returns
     /// the account to go back to: the highest above `active` that tern saw
-    /// at its limit and that has room again.
+    /// at its limit, that has room again and that is `eligible`. Before the
+    /// warning only an account below its thresholds is, so tern does not go
+    /// back to one only to move on from it at once; it stays one to go back
+    /// to until it is.
     pub fn observe<'a>(
         &mut self,
         accounts: &'a [Account],
         active: Option<&str>,
         now: Timestamp,
+        eligible: impl Fn(&Account) -> bool,
     ) -> Option<&'a Account> {
         for account in accounts.iter().filter(|account| !account.has_room(now)) {
             self.arm(&account.id);
@@ -193,7 +312,28 @@ impl ReturnToHigher {
         }
         accounts[..place.unwrap_or(accounts.len())]
             .iter()
-            .find(|account| account.has_room(now) && self.armed.contains(&account.id))
+            .find(|account| {
+                account.has_room(now) && self.armed.contains(&account.id) && eligible(account)
+            })
+    }
+
+    /// The highest account above `active` that tern would go back to but
+    /// for `eligible`, as the switch log says it.
+    pub fn held_back<'a>(
+        &self,
+        accounts: &'a [Account],
+        active: Option<&str>,
+        now: Timestamp,
+        eligible: impl Fn(&Account) -> bool,
+    ) -> Option<&'a Account> {
+        let place = accounts
+            .iter()
+            .position(|account| Some(account.id.as_str()) == active);
+        accounts[..place.unwrap_or(accounts.len())]
+            .iter()
+            .find(|account| {
+                account.has_room(now) && self.armed.contains(&account.id) && !eligible(account)
+            })
     }
 
     /// The highest account above `active` with room that tern does not go
@@ -286,8 +426,11 @@ pub struct Situation<'a> {
     /// The higher account to go back to, when the setting is on and
     /// [`ReturnToHigher::observe`] names it.
     pub back_to: Option<&'a Account>,
+    /// The account to move on to before the warning, when the setting says
+    /// to and [`ahead`] names it.
+    pub ahead: Option<&'a Account>,
     /// Whether a Claude turn runs on a server on this Mac ([`turn_running`]),
-    /// which holds going back up the order.
+    /// which holds going back up the order and moving on before the warning.
     pub turn_running: bool,
 }
 
@@ -295,18 +438,18 @@ pub struct Situation<'a> {
 #[derive(Debug, PartialEq)]
 pub enum Next<'a, R> {
     Nothing,
-    /// Going back to `to` waits for the turns under way to end, or for
-    /// `until`, when it switches anyway.
+    /// Going back, or moving on, to `to` waits for the turns under way to
+    /// end, or for `until`, when it switches anyway.
     Wait {
         to: &'a Account,
         until: Timestamp,
+        reason: Reason,
     },
     /// Switch to `to`, then resume `resume`.
     Switch {
         to: &'a Account,
         resume: Vec<R>,
-        /// Whether it goes back up the order rather than away from a limit.
-        back: bool,
+        reason: Reason,
         /// Whether it gave up waiting for the turns under way.
         gave_up: bool,
     },
@@ -328,7 +471,8 @@ pub struct Pending<R> {
     resume: Vec<R>,
     /// Every account was at its limit.
     waiting: Option<Waiting>,
-    /// Since when going back up the order waits for the turns under way.
+    /// Since when going back up the order, or moving on before the
+    /// warning, waits for the turns under way.
     held: Option<Timestamp>,
 }
 
@@ -402,8 +546,10 @@ impl<R: PartialEq> Pending<R> {
     }
 
     /// What to do in `now`: switch away from a limit at once, or else go
-    /// back to a higher account once no Claude turn runs, or after
-    /// [`WAIT_FOR_TURNS`]. When every account is at its limit, it waits for
+    /// back to a higher account, or move on before the warning, once no
+    /// Claude turn runs, or after [`WAIT_FOR_TURNS`]. Going back wins over
+    /// moving on, since the account it goes back to is below its thresholds
+    /// too. When every account is at its limit, it waits for
     /// the first to reset, by the strategy when several do at once, and
     /// resumes the stopped runs on it: after a switch, or at once when it
     /// is the account in use.
@@ -413,19 +559,21 @@ impl<R: PartialEq> Pending<R> {
             (true, _) => now.now,
             (false, Some(waiting)) => waiting.since,
             (false, None) => {
-                let Some(higher) = now.back_to else {
+                let target = (now.back_to.map(|to| (to, Reason::Back)))
+                    .or(now.ahead.map(|to| (to, Reason::Ahead)));
+                let Some((to, reason)) = target else {
                     self.held = None;
                     return Next::Nothing;
                 };
                 let until = *self.held.get_or_insert(now.now) + WAIT_FOR_TURNS;
                 if now.turn_running && now.now < until {
-                    return Next::Wait { to: higher, until };
+                    return Next::Wait { to, until, reason };
                 }
                 self.held = None;
                 return Next::Switch {
-                    to: higher,
+                    to,
                     resume: Vec::new(),
-                    back: true,
+                    reason,
                     gave_up: now.turn_running,
                 };
             }
@@ -461,7 +609,7 @@ impl<R: PartialEq> Pending<R> {
                     Next::Switch {
                         to,
                         resume,
-                        back: false,
+                        reason: Reason::Limit,
                         gave_up: false,
                     }
                 }
@@ -652,23 +800,26 @@ mod tests {
         let full = [account("a", &[(100., Some(LATER))]), account("b", &[])];
         let mut back = ReturnToHigher::default();
         // Full: tern stays on the other account.
-        assert_eq!(back.observe(&full, Some("b"), at(NOW)), None);
+        assert_eq!(back.observe(&full, Some("b"), at(NOW), |_| true), None);
         // Reset: back to it.
-        let back_to = back.observe(&full, Some("b"), at("2026-12-01T13:00:01Z"));
+        let back_to = back.observe(&full, Some("b"), at("2026-12-01T13:00:01Z"), |_| true);
         assert_eq!(back_to.map(|a| a.id.as_str()), Some("a"));
         // Signed out: nothing to go back from.
-        assert_eq!(back.observe(&full, None, at("2026-12-01T13:00:01Z")), None);
+        assert_eq!(
+            back.observe(&full, None, at("2026-12-01T13:00:01Z"), |_| true),
+            None
+        );
         // Once on it again, tern no longer goes back to it.
         let fresh = [account("a", &[(5., None)]), account("b", &[])];
-        assert_eq!(back.observe(&fresh, Some("a"), at(LATER)), None);
-        assert_eq!(back.observe(&fresh, Some("b"), at(LATER)), None);
+        assert_eq!(back.observe(&fresh, Some("a"), at(LATER), |_| true), None);
+        assert_eq!(back.observe(&fresh, Some("b"), at(LATER), |_| true), None);
     }
 
     #[test]
     fn leaving_an_account_with_room_is_not_undone() {
         let accounts = [account("a", &[(40., None)]), account("b", &[])];
         let mut back = ReturnToHigher::loaded(&accounts);
-        assert_eq!(back.observe(&accounts, Some("b"), at(NOW)), None);
+        assert_eq!(back.observe(&accounts, Some("b"), at(NOW), |_| true), None);
         assert_eq!(back, ReturnToHigher::default());
         let passed = back.passed_over(&accounts, Some("b"), at(NOW));
         assert_eq!(passed.map(|a| a.id.as_str()), Some("a"));
@@ -680,7 +831,7 @@ mod tests {
         // It reset while tern was closed.
         let accounts = [account("a", &[(100., Some(BEFORE))]), account("b", &[])];
         let mut back = ReturnToHigher::loaded(&accounts);
-        let back_to = back.observe(&accounts, Some("b"), at(NOW));
+        let back_to = back.observe(&accounts, Some("b"), at(NOW), |_| true);
         assert_eq!(back_to.map(|a| a.id.as_str()), Some("a"));
     }
 
@@ -688,17 +839,17 @@ mod tests {
     fn changing_the_order_never_switches() {
         let mut accounts = [account("a", &[]), account("b", &[(100., Some(BEFORE))])];
         let mut back = ReturnToHigher::loaded(&accounts);
-        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW), |_| true), None);
         // b was full and has reset: moving it to the top does not go to it.
         move_account(&mut accounts, "b", 0);
         back.reordered(&accounts, at(NOW));
-        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW), |_| true), None);
         // A first account still full is gone back to once it resets.
         let mut accounts = [account("a", &[]), account("b", &[(100., Some(LATER))])];
         move_account(&mut accounts, "b", 0);
         back.reordered(&accounts, at(NOW));
-        assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
-        let back_to = back.observe(&accounts, Some("a"), at("2026-12-01T13:00:01Z"));
+        assert_eq!(back.observe(&accounts, Some("a"), at(NOW), |_| true), None);
+        let back_to = back.observe(&accounts, Some("a"), at("2026-12-01T13:00:01Z"), |_| true);
         assert_eq!(back_to.map(|a| a.id.as_str()), Some("b"));
     }
 
@@ -708,7 +859,7 @@ mod tests {
         active: &str,
         now: &str,
     ) -> Option<&'a str> {
-        back.observe(accounts, Some(active), at(now))
+        back.observe(accounts, Some(active), at(now), |_| true)
             .map(|account| account.id.as_str())
     }
 
@@ -818,13 +969,14 @@ mod tests {
             now: at(NOW),
             strategy: Strategy::InOrder,
             back_to,
+            ahead: None,
             turn_running,
         }
     }
 
     fn switched_to<'a, R>(next: &Next<'a, R>) -> Option<(&'a str, bool)> {
         match next {
-            Next::Switch { to, back, .. } => Some((to.id.as_str(), *back)),
+            Next::Switch { to, reason, .. } => Some((to.id.as_str(), *reason == Reason::Back)),
             _ => None,
         }
     }
@@ -1117,7 +1269,11 @@ mod tests {
         let until = at(NOW) + WAIT_FOR_TURNS;
         assert_eq!(
             pending.next(situation(&accounts, Some(first), true)),
-            Next::Wait { to: first, until }
+            Next::Wait {
+                to: first,
+                until,
+                reason: Reason::Back
+            }
         );
         let next = pending.next(situation(&accounts, Some(first), false));
         assert_eq!(switched_to(&next), Some(("b", true)));
@@ -1125,9 +1281,23 @@ mod tests {
 
         // A wait that runs past the cap switches anyway.
         let mut busy = situation(&accounts, Some(first), true);
-        assert_eq!(pending.next(busy), Next::Wait { to: first, until });
+        assert_eq!(
+            pending.next(busy),
+            Next::Wait {
+                to: first,
+                until,
+                reason: Reason::Back
+            }
+        );
         busy.now = at("2026-12-01T12:09:59Z");
-        assert_eq!(pending.next(busy), Next::Wait { to: first, until });
+        assert_eq!(
+            pending.next(busy),
+            Next::Wait {
+                to: first,
+                until,
+                reason: Reason::Back
+            }
+        );
         busy.now = until;
         let next = pending.next(busy);
         assert_eq!(switched_to(&next), Some(("b", true)));
@@ -1144,7 +1314,8 @@ mod tests {
             pending.next(busy),
             Next::Wait {
                 to: first,
-                until: at(LATER) + WAIT_FOR_TURNS
+                until: at(LATER) + WAIT_FOR_TURNS,
+                reason: Reason::Back,
             }
         );
 
@@ -1160,5 +1331,265 @@ mod tests {
             pending.next(situation(&accounts, None, false)),
             Next::Nothing
         );
+    }
+
+    /// An account with a 5-hour window `(used, minutes left)` and a weekly
+    /// one `(used, hours left)` at [`NOW`].
+    fn timed(id: &str, session: (f64, i64), weekly: (f64, i64)) -> Account {
+        let now = at(NOW);
+        let window = |kind: &str, used: f64, left: SignedDuration| KnownWindow {
+            id: kind.to_owned(),
+            kind: kind.to_owned(),
+            label: kind.to_owned(),
+            used_percent: used,
+            resets_at: Some((now + left).to_string()),
+        };
+        Account {
+            limits: Some(KnownLimits {
+                checked_at: NOW.to_owned(),
+                windows: vec![
+                    window("session", session.0, SignedDuration::from_mins(session.1)),
+                    window("weekly", weekly.0, SignedDuration::from_hours(weekly.1)),
+                ],
+            }),
+            ..account(id, &[])
+        }
+    }
+
+    fn moved_to<'a>(ahead: &Ahead<'a>) -> Option<&'a str> {
+        match ahead {
+            Ahead::To { to, .. } => Some(to.id.as_str()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn before_the_warning_tern_moves_on_at_the_threshold() {
+        let now = at(NOW);
+        let below = [
+            timed("a", (79., 120), (20., 100)),
+            timed("b", (0., 240), (0., 100)),
+        ];
+        assert_eq!(
+            ahead(&below, Some("a"), now, Strategy::MostRoom),
+            Ahead::Below
+        );
+        let at_it = [
+            timed("a", (80., 120), (20., 100)),
+            timed("b", (0., 240), (0., 100)),
+        ];
+        assert_eq!(
+            moved_to(&ahead(&at_it, Some("a"), now, Strategy::MostRoom)),
+            Some("b")
+        );
+        // An account tern does not keep, or no account, is left alone.
+        assert_eq!(
+            ahead(&at_it, Some("x"), now, Strategy::MostRoom),
+            Ahead::Below
+        );
+        assert_eq!(ahead(&at_it, None, now, Strategy::MostRoom), Ahead::Below);
+    }
+
+    #[test]
+    fn moving_on_takes_a_soon_reset_first_and_a_fast_week_last() {
+        let now = at(NOW);
+        // About a fifth of the week gone (134 of 168 hours left).
+        let a = timed("a", (85., 120), (10., 134));
+        let b = timed("b", (38., 240), (30., 134));
+        // Its 5-hour window resets within the hour.
+        let c = timed("c", (50., 60), (25., 134));
+        // Its week runs about 15 points ahead, though it has the most room.
+        let d = timed("d", (5., 240), (35., 134));
+        let accounts = [a.clone(), b.clone(), c.clone(), d.clone()];
+        for strategy in Strategy::ALL {
+            assert_eq!(
+                moved_to(&ahead(&accounts, Some("a"), now, strategy)),
+                Some("c"),
+                "{strategy:?}"
+            );
+        }
+        // With no soon reset, the strategy chooses, and the fast week goes
+        // last even when it is the first in the user's order.
+        let c = timed("c", (50., 240), (25., 134));
+        let accounts = [a, d, b, c];
+        for strategy in Strategy::ALL {
+            assert_eq!(
+                moved_to(&ahead(&accounts, Some("a"), now, strategy)),
+                Some("b"),
+                "{strategy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn late_in_the_week_past_the_ceiling_only_the_limit_switches() {
+        let now = at(NOW);
+        // A day left: every account is past the weekly ceiling of 55%.
+        let accounts = [
+            timed("a", (10., 240), (60., 24)),
+            timed("b", (10., 240), (58., 24)),
+            timed("c", (10., 240), (70., 24)),
+        ];
+        let Ahead::Stuck(past) = ahead(&accounts, Some("a"), now, Strategy::MostRoom) else {
+            panic!("every other account is past its threshold");
+        };
+        assert_eq!((past.kind, past.threshold), ("weekly", 55.));
+        // So nothing is owed until the limit, which switches as ever.
+        let mut pending: Pending<&str> = Pending::default();
+        let mut situation = Situation {
+            strategy: Strategy::MostRoom,
+            ..situation(&accounts, None, false)
+        };
+        assert_eq!(pending.next(situation), Next::Nothing);
+        let limited = [
+            timed("a", (100., 240), (60., 24)),
+            accounts[1].clone(),
+            accounts[2].clone(),
+        ];
+        situation.accounts = &limited;
+        pending.limit_hit(["run-1"]);
+        let next = pending.next(situation);
+        assert!(matches!(
+            next,
+            Next::Switch { to, reason: Reason::Limit, .. } if to.id == "b"
+        ));
+    }
+
+    #[test]
+    fn moving_on_waits_for_turns_and_going_back_wins() {
+        let accounts = [account("a", &[]), account("b", &[]), account("c", &[])];
+        let (b, c) = (&accounts[1], &accounts[2]);
+        let mut pending: Pending<&str> = Pending::default();
+        let mut busy = Situation {
+            ahead: Some(c),
+            ..situation(&accounts, None, true)
+        };
+        let until = at(NOW) + WAIT_FOR_TURNS;
+        assert_eq!(
+            pending.next(busy),
+            Next::Wait {
+                to: c,
+                until,
+                reason: Reason::Ahead
+            }
+        );
+        busy.now = until;
+        assert!(matches!(
+            pending.next(busy),
+            Next::Switch { to, reason: Reason::Ahead, gave_up: true, .. } if to.id == "c"
+        ));
+        busy.back_to = Some(b);
+        busy.turn_running = false;
+        assert!(matches!(
+            pending.next(busy),
+            Next::Switch { to, reason: Reason::Back, .. } if to.id == "b"
+        ));
+    }
+
+    #[test]
+    fn a_hand_picked_account_is_left_be_for_an_hour() {
+        let picked = at(NOW);
+        assert!(hand_picked(Some(picked), at("2026-12-01T12:59:59Z")));
+        assert!(!hand_picked(Some(picked), at("2026-12-01T13:00:00Z")));
+        assert!(!hand_picked(None, picked));
+    }
+
+    /// One look with going back on, before the warning: the account tern
+    /// switches to, if any, as the app decides it.
+    fn look(
+        back: &mut ReturnToHigher,
+        pending: &mut Pending<&'static str>,
+        accounts: &[Account],
+        active: &str,
+        now: Timestamp,
+    ) -> Option<String> {
+        let below = |account: &Account| warning::past(account, now).is_none();
+        let back_to = back.observe(accounts, Some(active), now, below);
+        let ahead = match ahead(accounts, Some(active), now, Strategy::MostRoom) {
+            Ahead::To { to, .. } => Some(to),
+            _ => None,
+        };
+        match pending.next(Situation {
+            accounts,
+            active: Some(active),
+            now,
+            strategy: Strategy::MostRoom,
+            back_to,
+            ahead,
+            turn_running: false,
+        }) {
+            Next::Switch { to, .. } => Some(to.id.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn moving_on_and_going_back_do_not_ping_pong() {
+        let now = at(NOW);
+        let (mut back, mut pending) = (ReturnToHigher::default(), Pending::default());
+        // a, the first, reaches its threshold: tern moves on to b.
+        let accounts = [
+            timed("a", (85., 120), (20., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        assert_eq!(
+            look(&mut back, &mut pending, &accounts, "a", now).as_deref(),
+            Some("b")
+        );
+        // On b, a was never at its limit, so tern stays, even once a's
+        // window resets.
+        assert_eq!(look(&mut back, &mut pending, &accounts, "b", now), None);
+        let reset = [
+            timed("a", (0., 300), (20., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        assert_eq!(look(&mut back, &mut pending, &reset, "b", now), None);
+
+        // a hits its limit, and tern goes to b at the limit.
+        let (mut back, mut pending) = (ReturnToHigher::default(), Pending::default());
+        let full = [
+            timed("a", (100., 120), (60., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        pending.limit_hit(["run-1"]);
+        assert_eq!(
+            look(&mut back, &mut pending, &full, "a", now).as_deref(),
+            Some("b")
+        );
+        // Its 5-hour window resets, but its week is past the threshold:
+        // going back would only move on again, so tern stays.
+        let past_week = [
+            timed("a", (0., 300), (60., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        assert_eq!(look(&mut back, &mut pending, &past_week, "b", now), None);
+        let below = |account: &Account| warning::past(account, now).is_none();
+        assert_eq!(
+            back.held_back(&past_week, Some("b"), now, below)
+                .map(|a| a.id.as_str()),
+            Some("a")
+        );
+        // Once a is below its thresholds again, tern goes back, and stays.
+        let room = [
+            timed("a", (0., 300), (30., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        assert_eq!(
+            look(&mut back, &mut pending, &room, "b", now).as_deref(),
+            Some("a")
+        );
+        assert_eq!(look(&mut back, &mut pending, &room, "a", now), None);
+        // a reaching its threshold moves on to b, and nothing brings tern
+        // back to a.
+        let warm = [
+            timed("a", (82., 120), (30., 100)),
+            timed("b", (10., 240), (10., 100)),
+        ];
+        assert_eq!(
+            look(&mut back, &mut pending, &warm, "a", now).as_deref(),
+            Some("b")
+        );
+        assert_eq!(look(&mut back, &mut pending, &warm, "b", now), None);
+        assert_eq!(look(&mut back, &mut pending, &room, "b", now), None);
     }
 }
