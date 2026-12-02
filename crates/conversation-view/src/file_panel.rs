@@ -125,6 +125,43 @@ impl FilePanel {
             (None, true) => t.cut_short.into(),
             (None, false) => String::new(),
         };
+        let muted = cx.theme().muted_foreground;
+        let path = if detail.is_empty() {
+            self.path.to_string()
+        } else {
+            format!("{}, {detail}", self.path)
+        };
+        let parts = self.render_parts(file_menu, window, cx);
+        let header = tern_ui::look::panel_header(cx)
+            .child(
+                // The tab names the file. Its whole path and line show here.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(path),
+            )
+            .children(parts.actions);
+        v_flex()
+            .size_full()
+            .child(header)
+            .children(parts.notice)
+            .child(div().flex_1().min_h_0().child(parts.body))
+            .into_any_element()
+    }
+
+    /// The file's pieces, for a surface that lays them out itself: what
+    /// goes at the end of its header, the line on why a picture cannot
+    /// show, and the file.
+    pub fn render_parts(
+        &mut self,
+        file_menu: FileMenu,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> FileParts {
+        let t = crate::text::t(cx);
         // The picture as drawn, `None` while it is drawn, or why it cannot be.
         let drawn = match &self.picture {
             Some(source) if self.showing_picture => window
@@ -147,31 +184,22 @@ impl FilePanel {
             };
             tern_ui::look::icon_button("file-preview-toggle", Icon::empty().path(icon), tooltip)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleFilePreview), cx))
+                .into_any_element()
         });
         let size = match &drawn {
             Some(Ok(drawn)) if picture => {
                 let (width, height) = drawn.natural;
-                Some(format!("{} × {}", width.round(), height.round()))
+                Some(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format!("{} × {}", width.round(), height.round()))
+                        .into_any_element(),
+                )
             }
             _ => None,
         };
-        let header = tern_ui::look::panel_header(cx)
-            .child(
-                // The tab names the file. Its whole path and line show here.
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(if detail.is_empty() {
-                        self.path.to_string()
-                    } else {
-                        format!("{}, {detail}", self.path)
-                    }),
-            )
-            .children(size.map(|size| div().flex_none().text_xs().text_color(muted).child(size)))
-            .children(toggle);
         let notice = unavailable.map(|why| {
             div()
                 .flex_none()
@@ -186,6 +214,7 @@ impl FilePanel {
                     Unavailable::TooLarge => t.picture_too_large,
                     Unavailable::Broken => t.picture_broken,
                 })
+                .into_any_element()
         });
         let body = if picture {
             match drawn {
@@ -205,13 +234,20 @@ impl FilePanel {
                 })
                 .into_any_element()
         };
-        v_flex()
-            .size_full()
-            .child(header)
-            .children(notice)
-            .child(div().flex_1().min_h_0().child(body))
-            .into_any_element()
+        FileParts {
+            actions: size.into_iter().chain(toggle).collect(),
+            notice,
+            body,
+        }
     }
+}
+
+/// A file panel's pieces: see [`FilePanel::render_parts`].
+pub struct FileParts {
+    /// The picture's size and the switch between it and its code.
+    pub actions: Vec<AnyElement>,
+    pub notice: Option<AnyElement>,
+    pub body: AnyElement,
 }
 
 /// The picture centered in the panel, shrunk to fit and never grown, as

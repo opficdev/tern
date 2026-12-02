@@ -1,7 +1,8 @@
 //! The conversation: the open thread's state as its stream builds it, its
 //! timeline and work log, messages, tool output, MCP notices, Markdown,
 //! rewinds, questions, the messages on their way to the server, the context meter, the message rail, the image
-//! viewer, links to files and where they open, which files show as a picture, and the commands
+//! viewer, links to files and where they open, which files show as a picture, when the agent may
+//! have changed the thread's files, and the commands
 //! the conversation sends.
 //!
 //! It knows nothing about the UI, so its tests run without GPUI.
@@ -11,6 +12,7 @@ pub mod context;
 pub mod file_links;
 pub mod file_open;
 pub mod file_preview;
+pub mod folder_changes;
 pub mod image_viewer;
 pub mod markdown;
 pub mod mcp;
