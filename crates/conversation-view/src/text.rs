@@ -1,8 +1,9 @@
 //! The conversation's text, in English and Korean: the rows and their
 //! actions, the menus of its messages, links, commands and images, the image
 //! viewer, code blocks, MCP sign-ins, rewinds, the context meter, a sent
-//! message's sender and steer mark, approvals and questions, and the file
-//! panel. `docs/l10n.md` governs how it reads.
+//! message's sender and steer mark, approvals and questions, the file
+//! panel, and the notice that a file could not open. `docs/l10n.md`
+//! governs how it reads.
 
 use gpui_kit::App;
 use tern_text::Locale;
@@ -50,6 +51,14 @@ pub struct Text {
     pub picture_cut_short: &'static str,
     pub picture_too_large: &'static str,
     pub picture_broken: &'static str,
+
+    // The notice that a file could not open.
+    pub could_not_open_file: fn(&str) -> String,
+    pub dismiss_notice: &'static str,
+    pub outside_on_remote: &'static str,
+    pub not_a_file: &'static str,
+    pub not_text: &'static str,
+    pub unreadable: &'static str,
 
     // The conversation.
     pub start_thread_in: fn(&str) -> String,
@@ -197,6 +206,13 @@ pub static EN: Text = Text {
     picture_too_large: "This SVG is too large to preview. Its code shows instead.",
     picture_broken: "This SVG can't be drawn. Its code shows instead.",
 
+    could_not_open_file: |name| format!("Couldn't open {name}"),
+    dismiss_notice: "Dismiss",
+    outside_on_remote: "Files outside the thread's folder can't be opened from a remote server.",
+    not_a_file: "It's a folder or a special file, not a regular file.",
+    not_text: "This file isn't text.",
+    unreadable: "The file is missing or can't be read.",
+
     start_thread_in: |project| format!("Send a message to start a thread in {project}."),
     thread_not_loaded: "This thread could not be loaded.",
     no_messages_yet: "No messages yet.",
@@ -323,6 +339,13 @@ pub static KO: Text = Text {
     picture_cut_short: "서버에서 잘린 SVG라 코드로 보여요.",
     picture_too_large: "SVG가 너무 커서 코드로 보여요.",
     picture_broken: "그릴 수 없는 SVG라 코드로 보여요.",
+
+    could_not_open_file: |name| format!("{name} 파일을 열지 못했어요"),
+    dismiss_notice: "닫기",
+    outside_on_remote: "작업 폴더 밖 파일은 원격 서버에서 열 수 없어요.",
+    not_a_file: "폴더나 특수 파일이라 열 수 없어요.",
+    not_text: "텍스트 파일이 아니에요.",
+    unreadable: "파일이 없거나 읽을 수 없어요.",
 
     start_thread_in: |project| format!("메시지를 보내면 {project}에서 새 스레드가 시작돼요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",

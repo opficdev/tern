@@ -30,7 +30,8 @@ const WEB_LIMIT: u64 = 64 * 1024 * 1024;
 pub enum Source {
     /// Bytes in hand, as an attachment in the composer.
     Image(Arc<Image>),
-    /// A sent image, by its attachment id, as the conversation fetched it.
+    /// A sent image, by its attachment id, or a file only the server has,
+    /// by [`server_file_key`], as the conversation fetched it.
     Sent(SharedString),
     /// A file on this Mac.
     File(PathBuf),
@@ -90,6 +91,16 @@ impl ViewerItem {
         }
     }
 
+    /// A file only the server has, such as an image outside the thread's
+    /// folder on a remote server, as the conversation fetches it.
+    pub fn server_file(path: &str) -> Self {
+        Self {
+            name: logic::file_name(path, "image").into(),
+            source: Source::Sent(server_file_key(path)),
+            location: Some(ImageLocation::File(path.to_owned())),
+        }
+    }
+
     /// The file on this Mac the image is, if it is one.
     pub fn local_file(&self) -> Option<&Path> {
         match &self.source {
@@ -97,6 +108,12 @@ impl ViewerItem {
             _ => None,
         }
     }
+}
+
+/// The key a file only the server has is kept under among the images sent
+/// messages carry, apart from any attachment id.
+pub fn server_file_key(path: &str) -> SharedString {
+    format!("media-file:{path}").into()
 }
 
 /// The images a click steps through, in order.
