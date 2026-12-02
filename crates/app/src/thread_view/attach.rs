@@ -55,6 +55,17 @@ impl ThreadView {
         if sources.is_empty() || !self.can_attach() {
             return;
         }
+        // A question that takes only its options, or that no longer takes an
+        // answer, takes no files, as upstream's.
+        if let Some(active) = self.active_question()
+            && (active.question.allow_custom_answer == Some(false)
+                || !active.can_respond
+                || self.responding.contains(&active.request))
+        {
+            self.attach_error = Some(t(cx).question_takes_no_files.into());
+            cx.notify();
+            return;
+        }
         let text = self.composer.read(cx).value().to_string();
         let mut chips = Vec::new();
         let mut jobs = Vec::new();

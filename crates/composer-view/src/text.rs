@@ -50,6 +50,9 @@ pub struct Text {
     pub stopping: &'static str,
     pub could_not_send: fn(&str) -> String,
     pub attach_error: fn(&AttachError) -> String,
+    /// Why a file was turned away while a question that takes only its
+    /// options waits, as upstream says it.
+    pub question_takes_no_files: &'static str,
     /// The send button's tooltip during a run, by what a click does, with
     /// the alternate shortcut when it has one.
     pub click_to_steer: fn(Option<&str>) -> String,
@@ -118,6 +121,7 @@ static EN: Text = Text {
     stopping: "Stopping…",
     could_not_send: |reason| format!("Could not send: {reason}"),
     attach_error: AttachError::to_string,
+    question_takes_no_files: "This question cannot accept attachments.",
     click_to_steer: |shortcut| match shortcut {
         Some(shortcut) => format!("Click to steer, ⌘-click or {shortcut} to queue"),
         None => "Click to steer, ⌘-click to queue".into(),
@@ -182,6 +186,7 @@ static KO: Text = Text {
     stop: "중지",
     stopping: "중지하는 중…",
     could_not_send: |reason| format!("보내지 못했어요: {reason}"),
+    question_takes_no_files: "이 질문에는 파일을 첨부할 수 없어요.",
     attach_error: |error| match error {
         AttachError::TooLarge(name) => {
             format!("{name}: 이미지는 10 MiB까지 첨부할 수 있어요")
