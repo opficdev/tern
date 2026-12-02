@@ -1,7 +1,8 @@
 //! Changes to the projects a server keeps.
 //!
 //! Ported from `ProjectMutation`, `ProjectReadFile*`, `ProjectFileFailure`,
-//! `ProjectSearchEntries*` and `ProjectSearchContents*` in `upstream/packages/contracts/src/project.ts`.
+//! `ProjectSearchEntries*`, `ProjectListEntries*` and `ProjectSearchContents*` in
+//! `upstream/packages/contracts/src/project.ts`.
 //! Only the mutations and fields tern sends are here.
 
 use serde::{Deserialize, Serialize};
@@ -98,11 +99,36 @@ pub struct SearchEntriesResult {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ProjectEntry {
     /// Relative to the project's folder, with `/` between parts.
     pub path: String,
     pub kind: EntryKind,
+    /// Whether Git ignores it. Only a folder's listing says so.
+    #[serde(default)]
+    pub ignored: bool,
+}
+
+/// Takes a [`ListEntriesInput`] and returns a [`ListEntriesResult`].
+pub const LIST_ENTRIES: &str = "projects.listEntries";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListEntriesInput {
+    /// The project's folder.
+    pub cwd: String,
+    /// The folder to list, relative to `cwd`, with `""` for `cwd` itself.
+    /// The server lists only that folder's children, with `.git` left out
+    /// and the entries Git ignores marked.
+    pub directory_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListEntriesResult {
+    /// In the order the file system gave them.
+    pub entries: Vec<ProjectEntry>,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

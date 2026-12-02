@@ -145,6 +145,7 @@ mod tests {
         ProjectEntry {
             path: path.into(),
             kind: EntryKind::File,
+            ignored: false,
         }
     }
 
@@ -183,6 +184,7 @@ mod tests {
             ProjectEntry {
                 path: "src".into(),
                 kind: EntryKind::Directory,
+                ignored: false,
             },
             file("README.md"),
         ];
