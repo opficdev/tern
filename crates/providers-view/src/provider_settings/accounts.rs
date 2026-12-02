@@ -20,7 +20,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use tern_providers::claude_accounts::{Account, AccountError};
 use tern_providers::claude_add::{Choice, Phase};
-use tern_providers::claude_switch::Strategy;
+use tern_providers::claude_switch::{Reason, Strategy, When};
 use tern_providers::provider_settings::{mask_email, mask_email_in};
 use tern_providers::usage_limits;
 
@@ -332,10 +332,14 @@ impl ClaudeAccountsView {
                 let when = wake.map(|at| tern_core::timestamps::ahead_now(at, locale));
                 Some(info((at.all_limited)(when.as_deref())))
             }
-            (None, Some((name, until))) => {
+            (None, Some((name, until, reason))) => {
                 let when = tern_core::timestamps::ahead_now(*until, locale);
+                let waiting = match reason {
+                    Reason::Ahead => at.waiting_to_move_on,
+                    _ => at.waiting_to_go_back,
+                };
                 Some(info_with(email::text_with(
-                    &(at.waiting_to_go_back)(&name.text, &when),
+                    &waiting(&name.text, &when),
                     name.email(),
                 )))
             }
@@ -763,6 +767,27 @@ impl Render for ClaudeAccountsView {
             None,
             cx,
         );
+        // Only tern's own switches wait for a threshold.
+        let switch_when = super::row(
+            at.switch_when,
+            super::help_text(at.switch_when_help, cx),
+            look::choices_enabled(
+                "claude-switch-when",
+                When::ALL.map(|when| {
+                    let label = match when {
+                        When::AtLimit => at.switch_when_at_limit,
+                        When::BeforeWarning => at.switch_when_before_warning,
+                    };
+                    (when, label)
+                }),
+                prefs.claude_switch_when,
+                prefs::set_claude_switch_when,
+                prefs.auto_switch_claude,
+                cx,
+            ),
+            None,
+            cx,
+        );
         let return_to_higher = super::row(
             at.return_to_higher,
             super::help_text(at.return_to_higher_help, cx),
@@ -780,6 +805,7 @@ impl Render for ClaudeAccountsView {
             .anchor_scroll(Some(self.anchor.clone()))
             .child(self.render_accounts(&shown, accounts, cx))
             .child(auto_switch)
+            .child(switch_when)
             .child(strategy)
             .child(return_to_higher)
     }

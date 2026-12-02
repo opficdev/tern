@@ -10,7 +10,10 @@ use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
 use tern_providers::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, ShownName};
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
-use tern_providers::claude_switch::{self as switching, Next, Pending, ReturnToHigher, Situation};
+use tern_providers::claude_switch::{
+    self as switching, Ahead, Next, Pending, Reason, ReturnToHigher, Situation, When,
+};
+use tern_providers::claude_warning as warning;
 use tern_providers::provider_settings::{self, Service};
 
 use super::*;
@@ -47,9 +50,13 @@ pub(super) struct ClaudeAccounts {
     auto: AutoSwitch,
     /// An automatic switch owed, with the runs to resume after it.
     pending: Pending<(ServerKey, ThreadId, RunId)>,
-    /// Going back up the order waiting for the Claude turns running: the
-    /// account it goes back to, and when it switches anyway.
-    going_back: Option<(String, Timestamp)>,
+    /// Going back up the order, or moving on before the warning, waiting
+    /// for the Claude turns running: the account it switches to, when it
+    /// switches anyway, and which of the two it is.
+    going_back: Option<(String, Timestamp, Reason)>,
+    /// When the user last picked an account, by hand here or with the CLI,
+    /// which tern does not move on from before the warning for an hour.
+    hand_picked: Option<Timestamp>,
     /// The sidebar notice that says so, to take away when the wait ends.
     going_back_notice: Option<SharedString>,
     /// When tern last switched away from a limit on its own, whose turns
@@ -100,15 +107,16 @@ struct AddTerminal {
 
 /// What [`Workspace::run_auto_switch`] decided.
 enum Decided {
-    /// Switch to the account, resume the runs, whether it goes back up the
-    /// order, and whether it gave up waiting for the turns running.
-    Switch(String, Vec<(ServerKey, ThreadId, RunId)>, bool, bool),
+    /// Switch to the account, resume the runs, why, and whether it gave up
+    /// waiting for the turns running.
+    Switch(String, Vec<(ServerKey, ThreadId, RunId)>, Reason, bool),
     /// Resume the runs on the account in use.
     Resume(Vec<(ServerKey, ThreadId, RunId)>),
     /// Every account is at its limit, with when tern looks again.
     Wait(Option<Timestamp>),
-    /// Going back to the account waits for the turns running, until then.
-    Hold(String, Timestamp),
+    /// Going back, or moving on, to the account waits for the turns
+    /// running, until then.
+    Hold(String, Timestamp, Reason),
 }
 
 /// Why tern switches accounts, which says what the notice tells.
@@ -120,6 +128,27 @@ enum Why {
     Limit,
     /// A higher account's limit reset.
     Back,
+    /// The account in use reached its threshold before the warning.
+    Ahead,
+}
+
+impl From<Reason> for Why {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::Limit => Why::Limit,
+            Reason::Back => Why::Back,
+            Reason::Ahead => Why::Ahead,
+        }
+    }
+}
+
+/// Which window of the account in use reached which threshold, as the
+/// switch log says a state that lasts.
+fn reached(past: &warning::Past) -> String {
+    format!(
+        "its {} window reached the threshold of {:.0}%",
+        past.kind, past.threshold
+    )
 }
 
 /// Whether `thread` runs on a Claude provider of `config`.
@@ -216,7 +245,7 @@ impl Workspace {
             waiting: claude
                 .going_back
                 .as_ref()
-                .and_then(|(id, until)| Some((name(id)?, *until))),
+                .and_then(|(id, until, reason)| Some((name(id)?, *until, *reason))),
             all_limited: claude.pending.all_limited(),
             running_notice: claude.running_notice.clone(),
         });
@@ -243,6 +272,7 @@ impl Workspace {
                     None => "the CLI signed out outside tern".to_owned(),
                 });
                 claude.auto.switched(Timestamp::now());
+                claude.hand_picked = Some(Timestamp::now());
                 claude.told_all_limited = None;
                 // A limit owed was the account left's.
                 claude.pending.clear();
@@ -586,6 +616,7 @@ impl Workspace {
                 let now = Timestamp::now();
                 this.claude.auto.switched(now);
                 this.claude.left_limit = (why == Why::Limit).then_some(now);
+                this.claude.hand_picked = (why == Why::Hand).then_some(now);
                 switch_log::write(&format!("switched to {} ({why:?})", this.claude_name(&id)));
                 this.claude.told_all_limited = None;
                 this.claude.pending.clear();
@@ -609,6 +640,7 @@ impl Workspace {
                     match why {
                         Why::Limit => Some((at.switched)(&name.text)),
                         Why::Back => Some((at.went_back)(&name.text)),
+                        Why::Ahead => Some((at.switched_ahead)(&name.text)),
                         // A turn under way keeps the credential it read
                         // for up to 30 seconds.
                         Why::Hand if this.claude_turn_running() => {
@@ -926,14 +958,16 @@ impl Workspace {
 
     /// Makes the automatic switch tern owes: away from a limit at once, by
     /// the user's strategy, or back up to a higher account once its limit
-    /// resets, after the Claude turns running on a server on this Mac end
-    /// or [`switching::WAIT_FOR_TURNS`] passes. When no account has room,
-    /// the stopped runs wait for the soonest account to reset, and it says
-    /// when they carry on. Each decision goes to the switch log.
+    /// resets, or on from the account in use once it reaches its threshold
+    /// before the warning, after the Claude turns running on a server on
+    /// this Mac end or [`switching::WAIT_FOR_TURNS`] passes. When no account
+    /// has room, the stopped runs wait for the soonest account to reset, and
+    /// it says when they carry on. Each decision goes to the switch log.
     fn run_auto_switch(&mut self, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let (on, strategy) = (prefs.auto_switch_claude, prefs.claude_strategy);
         let return_to_higher = on && prefs.claude_return_to_higher;
+        let before_warning = on && prefs.claude_switch_when == When::BeforeWarning;
         let holding = self.claude_turns_holding();
         let running = holding.is_some();
         let shown = (
@@ -951,12 +985,22 @@ impl Workspace {
         let now = Timestamp::now();
         let claude = &mut self.claude;
         let mut passed = None;
+        // Where the account in use stands before the warning, for the log:
+        // a state written once, without the use that keeps changing, and
+        // the window past its threshold as a switch says it.
+        let mut ahead_state = None;
+        let mut past = None;
+        let mut window = None;
         let decided = match claude.list.as_ref() {
             Some(list) => {
                 let active = claude.signed_in.as_deref();
+                // Before the warning, going back to an account past its
+                // threshold would only move on from it again.
+                let eligible =
+                    |account: &Account| !before_warning || warning::past(account, now).is_none();
                 // Followed whether or not the setting is on, so turning it
                 // on knows which account to go back to.
-                let higher = claude.back.observe(&list.accounts, active, now);
+                let higher = claude.back.observe(&list.accounts, active, now, eligible);
                 let due = claude.auto.due(now);
                 let back_to = higher.filter(|_| return_to_higher && due);
                 passed = match higher {
@@ -972,14 +1016,59 @@ impl Workspace {
                     Some(_) => None,
                     None if return_to_higher => claude
                         .back
-                        .passed_over(&list.accounts, active, now)
+                        .held_back(&list.accounts, active, now, eligible)
                         .map(|above| {
                             format!(
-                                "not going back to {}: tern did not see it at its limit",
+                                "not going back to {}: it is past its threshold before the warning",
                                 above.name()
                             )
+                        })
+                        .or_else(|| {
+                            claude
+                                .back
+                                .passed_over(&list.accounts, active, now)
+                                .map(|above| {
+                                    format!(
+                                        "not going back to {}: tern did not see it at its limit",
+                                        above.name()
+                                    )
+                                })
                         }),
                     None => None,
+                };
+                let from = active.map_or("no account", |id| list.get(id).map_or(id, Account::name));
+                let moving_on = if before_warning {
+                    switching::ahead(&list.accounts, active, now, strategy)
+                } else {
+                    Ahead::Below
+                };
+                let ahead = match moving_on {
+                    Ahead::To { to, past: over } => {
+                        past = Some(over.to_string());
+                        let reached = reached(&over);
+                        window = Some(reached.clone());
+                        let held = if switching::hand_picked(claude.hand_picked, now) {
+                            Some("the user picked it under an hour ago")
+                        } else if !due {
+                            Some("tern switched under a minute ago")
+                        } else {
+                            None
+                        };
+                        ahead_state = held.map(|why| {
+                            format!(
+                                "not moving on from {from} before the warning ({reached}): {why}"
+                            )
+                        });
+                        held.is_none().then_some(to)
+                    }
+                    Ahead::Stuck(over) => {
+                        ahead_state = Some(format!(
+                            "not moving on from {from} before the warning ({}): every other account is past its threshold or at its limit, so only the limit switches",
+                            reached(&over)
+                        ));
+                        None
+                    }
+                    Ahead::Below => None,
                 };
                 // Until the sign-in watch looks, the account in use is
                 // unknown and could be picked as another.
@@ -992,6 +1081,7 @@ impl Workspace {
                         now,
                         strategy,
                         back_to,
+                        ahead,
                         turn_running: running,
                     });
                     if !matches!(next, Next::Wait { .. }) {
@@ -1001,12 +1091,14 @@ impl Workspace {
                         Next::Switch {
                             to,
                             resume,
-                            back,
+                            reason,
                             gave_up,
-                        } => Some(Decided::Switch(to.id.clone(), resume, back, gave_up)),
+                        } => Some(Decided::Switch(to.id.clone(), resume, reason, gave_up)),
                         Next::Resume(resume) => Some(Decided::Resume(resume)),
                         Next::AllLimited(wake) => Some(Decided::Wait(wake)),
-                        Next::Wait { to, until } => Some(Decided::Hold(to.id.clone(), until)),
+                        Next::Wait { to, until, reason } => {
+                            Some(Decided::Hold(to.id.clone(), until, reason))
+                        }
                         Next::Nothing => None,
                     }
                 }
@@ -1021,24 +1113,37 @@ impl Workspace {
         let mut waiting = None;
         let mut all_limited = None;
         match decided {
-            Some(Decided::Switch(id, resume, back, gave_up)) => {
+            Some(Decided::Switch(id, resume, reason, gave_up)) => {
                 let to = self.claude_name(&id);
-                switch_log::write(&match (back, gave_up) {
-                    (false, _) => format!(
+                let past = past.as_deref().unwrap_or("it reached its threshold");
+                let gave_up_after = || {
+                    format!(
+                        "gave up waiting after {} minutes with {}",
+                        switching::WAIT_FOR_TURNS.as_mins(),
+                        holding.as_deref().unwrap_or("turns running")
+                    )
+                };
+                switch_log::write(&match (reason, gave_up) {
+                    (Reason::Limit, _) => format!(
                         "switching from {from} to {to}: {from} is at its limit; resuming {} runs",
                         resume.len()
                     ),
-                    (true, false) => format!(
+                    (Reason::Back, false) => format!(
                         "switching from {from} back to {to}: its limit reset and no Claude turn is running"
                     ),
-                    (true, true) => format!(
-                        "switching from {from} back to {to}: its limit reset; gave up waiting after {} minutes with {}",
-                        switching::WAIT_FOR_TURNS.as_mins(),
-                        holding.as_deref().unwrap_or("turns running")
+                    (Reason::Back, true) => format!(
+                        "switching from {from} back to {to}: its limit reset; {}",
+                        gave_up_after()
+                    ),
+                    (Reason::Ahead, false) => format!(
+                        "switching from {from} to {to} before the warning ({past}): no Claude turn is running"
+                    ),
+                    (Reason::Ahead, true) => format!(
+                        "switching from {from} to {to} before the warning ({past}): {}",
+                        gave_up_after()
                     ),
                 });
-                let why = if back { Why::Back } else { Why::Limit };
-                self.switch_claude_account(id, resume, why, cx);
+                self.switch_claude_account(id, resume, reason.into(), cx);
             }
             // The account in use reset first: its credential stays, so the
             // runs carry on at once.
@@ -1075,18 +1180,25 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Some(Decided::Hold(id, until)) => {
-                waiting = Some(format!(
-                    "waiting to go back from {from} to {}, until {until}: {}",
-                    self.claude_name(&id),
-                    holding.as_deref().unwrap_or("turns running")
-                ));
-                self.claude.going_back = Some((id, until));
+            Some(Decided::Hold(id, until, reason)) => {
+                let to = self.claude_name(&id);
+                let holding = holding.as_deref().unwrap_or("turns running");
+                waiting = Some(match reason {
+                    Reason::Ahead => format!(
+                        "waiting to move on from {from} to {to} before the warning ({}), until {until}: {holding}",
+                        window.as_deref().unwrap_or("it reached its threshold")
+                    ),
+                    _ => {
+                        format!("waiting to go back from {from} to {to}, until {until}: {holding}")
+                    }
+                });
+                self.claude.going_back = Some((id, until, reason));
             }
             None => {}
         }
         self.log_state("back", waiting.or(passed));
         self.log_state("all-limited", all_limited);
+        self.log_state("ahead", ahead_state);
         self.tell_going_back(cx);
         self.wake_claude_on_reset(cx);
         let now_shown = (
@@ -1100,11 +1212,11 @@ impl Workspace {
         }
     }
 
-    /// Says in the sidebar that going back up the order waits for the
-    /// Claude turns running, once for each wait, and takes it away when the
+    /// Says in the sidebar that going back up the order, or moving on
+    /// before the warning, waits for the Claude turns running, once for each wait, and takes it away when the
     /// wait ends, unless another notice took its place.
     fn tell_going_back(&mut self, cx: &mut Context<Self>) {
-        let Some((id, until)) = self.claude.going_back.clone() else {
+        let Some((id, until, reason)) = self.claude.going_back.clone() else {
             if let Some(told) = self.claude.going_back_notice.take()
                 && self.notice.as_ref() == Some(&told)
             {
@@ -1125,9 +1237,12 @@ impl Workspace {
                 email: false,
             });
         let when = tern_core::timestamps::ahead_now(until, text::locale(cx));
-        let notice: SharedString =
-            (tern_providers_view::text::t(cx).accounts.waiting_to_go_back)(&name.text, &when)
-                .into();
+        let at = &tern_providers_view::text::t(cx).accounts;
+        let waiting = match reason {
+            Reason::Ahead => at.waiting_to_move_on,
+            _ => at.waiting_to_go_back,
+        };
+        let notice: SharedString = waiting(&name.text, &when).into();
         if self.claude.going_back_notice.as_ref() == Some(&notice) {
             return;
         }

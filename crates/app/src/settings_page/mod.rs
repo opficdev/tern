@@ -99,6 +99,7 @@ enum Item {
     Providers,
     /// Claude Code's card draws these too.
     AutoSwitchClaude,
+    ClaudeSwitchWhen,
     ClaudeStrategy,
     ClaudeReturnToHigher,
     ClaudeAccounts,
@@ -213,6 +214,7 @@ impl Section {
                 Item::Providers,
                 Item::ClaudeAccounts,
                 Item::AutoSwitchClaude,
+                Item::ClaudeSwitchWhen,
                 Item::ClaudeStrategy,
                 Item::ClaudeReturnToHigher,
             ],
@@ -412,6 +414,11 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             providers_text(cx).accounts.auto_switch,
             providers_text(cx).accounts.auto_switch_help,
             providers_text(cx).accounts.keywords,
+        ],
+        Item::ClaudeSwitchWhen => [
+            providers_text(cx).accounts.switch_when,
+            providers_text(cx).accounts.switch_when_help,
+            providers_text(cx).accounts.switch_when_keywords,
         ],
         Item::ClaudeStrategy => [
             providers_text(cx).accounts.strategy,
@@ -1381,6 +1388,7 @@ impl SettingsPage {
             | Item::ScheduledTasks
             | Item::Providers
             | Item::AutoSwitchClaude
+            | Item::ClaudeSwitchWhen
             | Item::ClaudeStrategy
             | Item::ClaudeReturnToHigher
             | Item::ClaudeAccounts => {

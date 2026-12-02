@@ -16,7 +16,7 @@ use tern_conversation::file_links::OpenWith;
 use tern_core::panel::{ToolLayout, ToolTab};
 use tern_l10n::Locale;
 use tern_notifications::mode::NotificationMode;
-use tern_providers::claude_switch::Strategy;
+use tern_providers::claude_switch::{Strategy, When};
 use tern_providers::usage_limits::ProviderChoices;
 use tern_sidebar::{SidebarSettings, width};
 use tern_ui::text;
@@ -51,6 +51,8 @@ pub struct Prefs {
     pub auto_switch_claude: bool,
     /// How tern chooses the Claude account to switch to.
     pub claude_strategy: Strategy,
+    /// When tern switches Claude accounts on its own.
+    pub claude_switch_when: When,
     /// Whether tern goes back to the first Claude account in the user's
     /// order once its limit resets.
     pub claude_return_to_higher: bool,
@@ -119,6 +121,7 @@ impl Default for Prefs {
             usage_providers: ProviderChoices::default(),
             auto_switch_claude: false,
             claude_strategy: Strategy::default(),
+            claude_switch_when: When::default(),
             claude_return_to_higher: false,
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
@@ -389,6 +392,9 @@ fn parse(text: &str) -> Prefs {
         claude_strategy: key("claudeSwitchStrategy")
             .and_then(Strategy::from_key)
             .unwrap_or_default(),
+        claude_switch_when: key("claudeSwitchWhen")
+            .and_then(When::from_key)
+            .unwrap_or_default(),
         // Named when tern went back only to the first account; kept so the
         // setting carries over.
         claude_return_to_higher: value
@@ -525,6 +531,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("statusBar", json!(prefs.status_bar)),
         ("autoSwitchClaudeAccount", json!(prefs.auto_switch_claude)),
         ("claudeSwitchStrategy", json!(prefs.claude_strategy.key())),
+        ("claudeSwitchWhen", json!(prefs.claude_switch_when.key())),
         ("claudeReturnToFirst", json!(prefs.claude_return_to_higher)),
         ("usageProvidersShown", json!(prefs.usage_providers.shown())),
         (
@@ -623,6 +630,12 @@ pub fn set_auto_switch_claude(on: bool, cx: &mut App) {
 /// the next launch. It applies from the next switch.
 pub fn set_claude_strategy(strategy: Strategy, cx: &mut App) {
     update(cx, |prefs| prefs.claude_strategy = strategy);
+}
+
+/// Sets when tern switches Claude accounts on its own, and keeps it for the
+/// next launch.
+pub fn set_claude_switch_when(when: When, cx: &mut App) {
+    update(cx, |prefs| prefs.claude_switch_when = when);
 }
 
 /// Turns going back to the first Claude account on or off, and keeps it
@@ -838,9 +851,11 @@ pub fn install(prefs: Prefs, cx: &mut App) {
     cx.set_global(tern_providers_view::prefs::Prefs {
         auto_switch_claude: prefs.auto_switch_claude,
         claude_strategy: prefs.claude_strategy,
+        claude_switch_when: prefs.claude_switch_when,
         claude_return_to_higher: prefs.claude_return_to_higher,
         save_auto_switch_claude: set_auto_switch_claude,
         save_claude_strategy: set_claude_strategy,
+        save_claude_switch_when: set_claude_switch_when,
         save_claude_return_to_higher: set_claude_return_to_higher,
     });
     cx.set_global(tern_notifications_view::prefs::Prefs {
@@ -966,6 +981,7 @@ mod tests {
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             auto_switch_claude: true,
             claude_strategy: Strategy::InOrder,
+            claude_switch_when: When::AtLimit,
             claude_return_to_higher: true,
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
