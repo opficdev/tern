@@ -15,6 +15,9 @@ pub struct Draft {
     pub selected: Vec<String>,
     /// What the user typed, if anything.
     pub custom: Option<String>,
+    /// Whether the user attached files to the answer, which answer it on
+    /// their own, as upstream sends an empty answer with them.
+    pub attached: bool,
 }
 
 /// What an option sends. Without a value, its label.
@@ -68,6 +71,14 @@ fn allows_custom(question: &UserInputQuestion) -> bool {
 
 /// The answer to send for one question, or `None` while it has none.
 pub fn answer(question: &UserInputQuestion, draft: Option<&Draft>) -> Option<UserInputAnswer> {
+    given(question, draft).or_else(|| {
+        (allows_custom(question) && draft.is_some_and(|draft| draft.attached))
+            .then(|| UserInputAnswer::One(String::new()))
+    })
+}
+
+/// The answer the user chose or typed, if any.
+fn given(question: &UserInputQuestion, draft: Option<&Draft>) -> Option<UserInputAnswer> {
     let custom = if !allows_custom(question) {
         None
     } else if question.initial_answer.is_some() {
@@ -135,6 +146,7 @@ pub fn toggle(question: &UserInputQuestion, draft: Option<&Draft>, value: &str) 
     Draft {
         selected,
         custom: Some(String::new()),
+        attached: draft.is_some_and(|draft| draft.attached),
     }
 }
 
@@ -151,6 +163,7 @@ pub fn set_custom(question: &UserInputQuestion, draft: Option<&Draft>, custom: &
             Vec::new()
         },
         custom: Some(custom.to_owned()),
+        attached: draft.is_some_and(|draft| draft.attached),
     }
 }
 
@@ -166,6 +179,7 @@ pub fn initial_draft(question: &UserInputQuestion) -> Draft {
             .initial_answer
             .clone()
             .filter(|_| allows_custom(question)),
+        attached: false,
     }
 }
 
@@ -279,6 +293,23 @@ mod tests {
         Some(UserInputAnswer::Many(
             values.iter().map(|value| (*value).to_owned()).collect(),
         ))
+    }
+
+    #[test]
+    fn attached_files_answer_a_question_on_their_own() {
+        let mut question = question(vec![option("A", None)]);
+        let mut draft = set_custom(&question, None, "  ");
+        assert_eq!(answer(&question, Some(&draft)), None);
+        draft.attached = true;
+        // Typing or choosing keeps them.
+        let draft = set_custom(&question, Some(&draft), "");
+        assert_eq!(answer(&question, Some(&draft)), one(""));
+        let chosen = toggle(&question, Some(&draft), "A");
+        assert!(chosen.attached);
+        assert_eq!(answer(&question, Some(&chosen)), one("A"));
+        // A question that takes only its options takes no files.
+        question.allow_custom_answer = Some(false);
+        assert_eq!(answer(&question, Some(&draft)), None);
     }
 
     #[test]

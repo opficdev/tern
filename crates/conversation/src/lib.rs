@@ -1,6 +1,6 @@
 //! The conversation: the open thread's state as its stream builds it, its
 //! timeline and work log, messages, tool output, MCP notices, Markdown,
-//! rewinds, questions, the context meter, the message rail, the image
+//! rewinds, questions, the messages on their way to the server, the context meter, the message rail, the image
 //! viewer, links to files, which files show as a picture, and the commands
 //! the conversation sends.
 //!
@@ -14,6 +14,7 @@ pub mod image_viewer;
 pub mod markdown;
 pub mod mcp;
 pub mod message_rail;
+pub mod outbox;
 pub mod questions;
 pub mod rewind;
 mod thread;
