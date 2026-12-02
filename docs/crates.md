@@ -86,8 +86,8 @@ A crate's name says what it does without its layer's context: on 2026-12-02 `ter
 | `tern-search-view` | Feature, view | The command palette and the file picker over the workspace's `palette::Host`, the Search tab, and search's text. Example `search`. |
 | `tern-explorer` | Feature, logic | The Files tab's tree of a thread's folder: listing it a folder at a time, its order, the folders it opens and remembers, its search, its keys, the crumbs of the file it shows (`location`), and the files' icons (`icons`). A fake project behind `testing`. |
 | `tern-explorer-view` | Feature, view | The Files tab: its tree, the rows' menu, the crumbs and their folder menus, the files' icons, and the Files text. Example `files`. |
-| `tern-notifications` | Feature, logic | Which thread changes notify, how (the notification mode), and the muted threads' file. |
-| `tern-notifications-view` | Feature, view | The macOS notifications and their sounds, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
+| `tern-notifications` | Feature, logic | Which thread changes notify, how (the notification mode and where the user is), the Dock badge's count, and the muted threads' file. |
+| `tern-notifications-view` | Feature, view | The macOS notifications, their sounds and permission, the Dock badge, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
 | `tern-work-board` | Feature, logic | The work board: where each thread of a project stands (`work`), and the coordinator's queue file, read and watched (`queue`). Fake threads and a queue behind `testing`, and in a debug build. |
 | `tern-work-board-view` | Feature, view | The work board at the top of the sidebar, its rows' hover cards, and its text. A thread's card comes from the app (`ThreadCard`), so the board needs no other feature. Example `board`. |
 | `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |

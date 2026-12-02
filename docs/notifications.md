@@ -1,0 +1,43 @@
+# Notifications
+
+How tern tells the user that a thread finished or needs them: a sound, a macOS notification and the count on its Dock icon. Upstream's rules are the baseline; where tern differs, this page says so and why. The code is in `crates/notifications` (what to tell and how) and `crates/notifications-view` (the sounds, the notifications, the Dock badge and their text).
+
+## When a thread tells the user
+
+Ported from `createThreadNotificationGate` in `upstream/apps/web/src/components/ThreadNotificationCoordinator.logic.ts` and `ThreadNotificationCoordinator.tsx`:
+
+- A thread tells the user when its run completes, fails or stops on a usage limit, and when it starts waiting for an approval or a question. Each request tells once, even as runs queue behind it.
+- What tern sees when it connects is not news. Subagents and side chats tell their parent's view, not the user. A snoozed thread keeps its completions quiet but still says when it needs the user.
+- A thread the user muted from its menu says nothing.
+
+## Sound and banner
+
+The notification mode in Settings, Notifications picks a sound, a macOS notification (a banner), both or neither, as upstream's `notificationMode`. Where the user is decides the rest (`tern_notifications::present`):
+
+| Where the user is | Sound | Banner |
+| --- | --- | --- |
+| Another app is in front | as the mode says | as the mode says |
+| tern is in front, showing another thread or page | as the mode says | none |
+| tern is in front, showing that thread | none | none |
+
+- Upstream plays the sound wherever the user is and shows a desktop notification only while none of its windows has focus. The last row is tern's own: the user watches that thread finish or ask, so a sound or banner about it only repeats what is on screen. "Showing that thread" means the thread is open on the active server, with no settings page, archive or new thread's draft in front of it.
+- Every other thread still sounds while tern is in front. Upstream shows an in-app toast there; tern has no toasts yet, so it shows nothing but the sound, as before.
+- The sound comes from tern (`NSSound`), not from the notification, so it plays even where macOS does not allow notifications.
+
+## Permission
+
+- tern asks macOS for leave to show notifications and badge its Dock icon the first time it needs to: when the user picks a mode that shows notifications, or when the first notification is due. macOS asks the user only once; after that it answers with what the user chose then or since in System Settings.
+- A mode that shows notifications applies only once macOS allows them, as upstream's settings ask the browser first.
+- tern reads whether macOS allows its notifications at launch, when Settings opens and whenever its window comes back to the front, since the user can change it in System Settings at any time.
+- While macOS does not allow them, the Notifications setting says so in place of its help and shows **Open System Settings**, which opens tern's page in System Settings, Notifications. Sound only still works.
+- Notifications need an app bundle with a bundle identifier (`scripts/bundle-macos.sh`). A bare `cargo run` binary shows none and asks nothing; the sounds and the Dock badge still work there, though nothing counts on the badge without a notification.
+
+## Dock badge
+
+The Dock icon shows how many threads have a notification the user has not seen. This is what upstream counts: `ThreadNotificationCoordinator.tsx` keeps each desktop notification it shows in `pending`, keyed by its thread's tag, and hands `pending.size` to `setNotificationBadge`, which the desktop app puts on the Dock with `app.setBadgeCount` (`apps/desktop/src/ipc/methods/notificationBadge.ts`). So (`tern_notifications::badge`):
+
+- A thread counts when tern shows a notification for it, whatever it announced: a completion, a failure, a usage limit, an approval or a question. It counts once however many notifications it sent.
+- A thread that only played a sound does not count, nor does one whose notification macOS refused.
+- The count clears when tern's window comes to the front, as upstream clears it on window focus, and when the notification mode changes, as upstream's `applyMode` clears its pending notifications. Coming back also takes tern's notifications out of Notification Center.
+- A thread leaves the count when the user mutes it or removes its server, as upstream drops the notifications of hidden threads and removed environments.
+- Since banners show only while tern is not in front, the badge only grows while the user is away.
