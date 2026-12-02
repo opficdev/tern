@@ -12,6 +12,7 @@
 //! Ported from `upstream/apps/web/src/components/device/DevicePanel.tsx` and
 //! `DeviceSetup.tsx`.
 
+pub mod controls;
 pub mod device;
 pub mod device_frame;
 #[cfg(target_os = "macos")]

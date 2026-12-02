@@ -22,6 +22,7 @@
 
 use serde::Deserialize;
 use serde_json::json;
+use tern_protocol::device::DevicePlatform;
 
 /// One frame of the hub's AVCC stream: a length, a tag byte, and a payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,6 +575,57 @@ pub fn home_message() -> Vec<u8> {
     tagged(0x04, json!({ "button": "home" }))
 }
 
+/// The helper message that presses Home twice, which opens the app
+/// switcher.
+pub fn app_switcher_message() -> Vec<u8> {
+    tagged(0x04, json!({ "button": "app_switcher" }))
+}
+
+/// Where the hub at `base_path` on the server at `origin` takes a picture
+/// of `device`'s screen, with a POST.
+pub fn screenshot_url(
+    origin: &str,
+    base_path: &str,
+    device: &str,
+    platform: DevicePlatform,
+) -> String {
+    let http = origin
+        .replacen("ws://", "http://", 1)
+        .replacen("wss://", "https://", 1);
+    let vendor = match platform {
+        DevicePlatform::Ios => "serve-sim",
+        DevicePlatform::Android => "serve-emu",
+    };
+    format!(
+        "{}{}/vendor/{vendor}/api/screenshot?device={}",
+        http.trim_end_matches('/'),
+        base_path.trim_end_matches('/'),
+        encode(device)
+    )
+}
+
+/// The first whole PNG in `bytes`. An emulator's screenshot can come with
+/// warnings printed around it, such as a foldable's for its screens.
+pub fn extract_png(bytes: &[u8]) -> Option<&[u8]> {
+    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    let start = bytes
+        .windows(SIGNATURE.len())
+        .position(|window| window == SIGNATURE)?;
+    let mut chunk = start + SIGNATURE.len();
+    while chunk + 12 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[chunk..chunk + 4].try_into().ok()?) as usize;
+        let end = chunk.checked_add(12)?.checked_add(length)?;
+        if end > bytes.len() {
+            return None;
+        }
+        if &bytes[chunk + 4..chunk + 8] == b"IEND" {
+            return Some(&bytes[start..end]);
+        }
+        chunk = end;
+    }
+    None
+}
+
 /// The hub's addresses for an iOS device: its video and its helper socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubUrls {
@@ -812,6 +864,29 @@ mod tests {
         bytes.push(tag);
         bytes.extend_from_slice(payload);
         bytes
+    }
+
+    #[test]
+    fn a_screenshot_keeps_its_png_without_the_warnings_around_it() {
+        let png: Vec<u8> = [
+            &[137, 80, 78, 71, 13, 10, 26, 10][..],
+            &[0, 0, 0, 1],
+            b"IHDR",
+            &[7],
+            &[1, 2, 3, 4],
+            &[0, 0, 0, 0],
+            b"IEND",
+            &[5, 6, 7, 8],
+        ]
+        .concat();
+        let printed = [
+            b"Warning: multiple displays\n".as_slice(),
+            &png,
+            b"\ntrailing",
+        ]
+        .concat();
+        assert_eq!(extract_png(&printed), Some(png.as_slice()));
+        assert_eq!(extract_png(&png[..png.len() - 2]), None);
     }
 
     #[test]

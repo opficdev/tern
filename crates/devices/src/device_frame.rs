@@ -9,6 +9,7 @@
 //! screen's size.
 
 use serde_json::Value;
+use tern_protocol::device::DevicePlatform;
 
 /// A rectangle, from its top left.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -263,6 +264,46 @@ impl FrameLayout {
             .iter()
             .map(|(button, width, height)| button_rect(body, button, *width, *height))
             .collect();
+        Self::enclosing(body, screen, buttons)
+    }
+
+    /// A `width` by `height` screen in the body `profile` draws around it,
+    /// with its buttons. The unit is the screen's.
+    pub fn profile(profile: &ShapeProfile, width: f32, height: f32) -> Self {
+        let unit = ShapeProfile::unit(width, height);
+        let edge = (profile.bezel + PROFILE_BEVEL) * unit;
+        let body = Rect::new(0., 0., width + 2. * edge, height + 2. * edge);
+        let screen = Rect::new(edge, edge, width, height);
+        let (center_x, center_y) = (body.width / 2., body.height / 2.);
+        let (thickness, reach) = (PROFILE_BUTTON * unit, PROFILE_BUTTON_REACH * unit);
+        let buttons = profile
+            .buttons
+            .iter()
+            .map(|button| {
+                let (offset, length) = (button.offset * unit, button.length * unit);
+                Some(match button.edge {
+                    ProfileEdge::Top => {
+                        Rect::new(center_x + offset - length / 2., -reach, length, thickness)
+                    }
+                    // The profile's y runs up.
+                    ProfileEdge::Left => {
+                        Rect::new(-reach, center_y - offset - length / 2., thickness, length)
+                    }
+                    ProfileEdge::Right => Rect::new(
+                        body.right() + reach - thickness,
+                        center_y - offset - length / 2.,
+                        thickness,
+                        length,
+                    ),
+                })
+            })
+            .collect();
+        Self::enclosing(body, screen, buttons)
+    }
+
+    /// The layout of `body`, `screen` and `buttons`, moved so everything
+    /// starts at the origin.
+    fn enclosing(body: Rect, screen: Rect, buttons: Vec<Option<Rect>>) -> Self {
         let bounds = buttons
             .iter()
             .flatten()
@@ -324,6 +365,130 @@ impl FrameLayout {
     pub fn touch(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let (x, y) = self.screen_point(x, y);
         ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
+    }
+}
+
+/// The screen's height in a [`ShapeProfile`]'s unit, upstream's
+/// `SCREEN_HEIGHT`.
+const PROFILE_SCREEN_HEIGHT: f32 = 2.2;
+/// How far the body's rounded edge reaches past its face.
+const PROFILE_BEVEL: f32 = 0.012;
+/// How thick a button is, and how far it stands out past the body's
+/// bevel.
+const PROFILE_BUTTON: f32 = 0.026;
+const PROFILE_BUTTON_REACH: f32 = 0.016;
+/// How far the glass face stops short of the body's edge, its bevel
+/// included.
+pub const PROFILE_FACE_INSET: f32 = 0.019;
+
+/// The edge a profile's button is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileEdge {
+    Left,
+    Right,
+    Top,
+}
+
+/// A button of a [`ShapeProfile`]: its middle `offset` from the middle of
+/// its edge, up or right, and its `length`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProfileButton {
+    pub edge: ProfileEdge,
+    pub offset: f32,
+    pub length: f32,
+}
+
+/// The body upstream draws around a screen whose device it has no model
+/// of, seen from the front. Its sizes are in a unit where the screen's long
+/// side is 2.2.
+///
+/// Ported from `upstream/packages/client-runtime/src/device/shapeProfile.ts`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeProfile {
+    pub bezel: f32,
+    pub body_radius: f32,
+    pub screen_radius: f32,
+    pub buttons: &'static [ProfileButton],
+}
+
+impl ShapeProfile {
+    /// The radius of the body's outer corners, its bevel included.
+    pub fn outer_radius(&self) -> f32 {
+        self.body_radius + PROFILE_BEVEL
+    }
+
+    /// The radius of the glass face's corners.
+    pub fn face_radius(&self) -> f32 {
+        self.body_radius - 0.01
+    }
+
+    /// How many of the screen's units one of the profile's is, for a screen
+    /// `width` by `height`: the profile measures against its long side.
+    pub fn unit(width: f32, height: f32) -> f32 {
+        width.max(height) / PROFILE_SCREEN_HEIGHT
+    }
+}
+
+const fn profile_button(edge: ProfileEdge, offset: f32, length: f32) -> ProfileButton {
+    ProfileButton {
+        edge,
+        offset,
+        length,
+    }
+}
+
+pub const IOS_PHONE_SHAPE: ShapeProfile = ShapeProfile {
+    bezel: 0.055,
+    body_radius: 0.15,
+    screen_radius: 0.105,
+    buttons: &[
+        profile_button(ProfileEdge::Right, 0.35, 0.3),
+        profile_button(ProfileEdge::Left, 0.48, 0.18),
+        profile_button(ProfileEdge::Left, 0.22, 0.18),
+    ],
+};
+
+pub const IOS_TABLET_SHAPE: ShapeProfile = ShapeProfile {
+    bezel: 0.065,
+    body_radius: 0.105,
+    screen_radius: 0.045,
+    buttons: &[
+        profile_button(ProfileEdge::Top, 0.5, 0.15),
+        profile_button(ProfileEdge::Right, 0.78, 0.13),
+        profile_button(ProfileEdge::Right, 0.58, 0.13),
+    ],
+};
+
+pub const ANDROID_PHONE_SHAPE: ShapeProfile = ShapeProfile {
+    bezel: 0.035,
+    body_radius: 0.115,
+    screen_radius: 0.08,
+    buttons: &[
+        profile_button(ProfileEdge::Right, 0.2, 0.24),
+        profile_button(ProfileEdge::Right, 0.65, 0.32),
+    ],
+};
+
+/// The profile of a device by its platform, its name and its screen's
+/// width over height upright: a tablet by name, or by a screen at least
+/// 0.6 as wide as tall when its name does not say.
+pub fn shape_profile(
+    platform: DevicePlatform,
+    name: &str,
+    portrait_aspect: f32,
+) -> &'static ShapeProfile {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let named = |wanted: &[&str]| words.iter().any(|word| wanted.contains(&word.as_str()));
+    let tablet =
+        named(&["ipad", "tablet"]) || (!named(&["iphone", "phone"]) && portrait_aspect >= 0.6);
+    match (platform, tablet) {
+        (DevicePlatform::Ios, false) => &IOS_PHONE_SHAPE,
+        // Upstream's Android tablet differs from the iPad's only in color.
+        (_, true) => &IOS_TABLET_SHAPE,
+        (DevicePlatform::Android, false) => &ANDROID_PHONE_SHAPE,
     }
 }
 

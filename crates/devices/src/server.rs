@@ -5,8 +5,9 @@
 use tern_backend::{Backend, Events};
 use tern_core::{Endpoint, RpcError};
 use tern_protocol::device::{
-    DEVICE_CLOSE, DEVICE_CONFIGURE, DEVICE_LIST, DEVICE_OPEN, DEVICE_SHUTDOWN, DeviceCloseInput,
-    DeviceConfigureInput, DeviceError, DeviceListInput, DeviceOpenInput, DevicePlatform,
+    DEVICE_ACTION, DEVICE_CLOSE, DEVICE_CONFIGURE, DEVICE_DETAIL, DEVICE_LIST, DEVICE_OPEN,
+    DEVICE_SHUTDOWN, DeviceActionInput, DeviceCloseInput, DeviceConfigureInput, DeviceDetail,
+    DeviceDetailInput, DeviceError, DeviceListInput, DeviceOpenInput, DevicePlatform,
     DeviceServiceState, DeviceShutdownInput, SUBSCRIBE_DEVICE_STATE,
 };
 
@@ -103,6 +104,102 @@ pub fn call(
     }
 }
 
+/// Reads the settings of a device on the machine it runs on.
+pub fn detail(
+    backend: &Backend,
+    input: DeviceDetailInput,
+) -> impl Future<Output = Result<DeviceDetail, DeviceCallError>> + use<> {
+    detail_call(backend.call(DEVICE_DETAIL, input))
+}
+
+/// Changes a setting of a device, and answers its settings after.
+pub fn act(
+    backend: &Backend,
+    input: DeviceActionInput,
+) -> impl Future<Output = Result<DeviceDetail, DeviceCallError>> + use<> {
+    detail_call(backend.call(DEVICE_ACTION, input))
+}
+
+async fn detail_call<E>(
+    answer: impl Future<Output = Result<Result<DeviceDetail, RpcError>, E>>,
+) -> Result<DeviceDetail, DeviceCallError> {
+    match answer.await {
+        Ok(result) => result.map_err(DeviceCallError::from),
+        Err(_) => Err(DeviceCallError::Other("the connection closed".into())),
+    }
+}
+
+/// Why a screenshot did not come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenshotError {
+    /// The hub answered with this HTTP status.
+    Status(u16),
+    /// The answer held no whole PNG.
+    Incomplete,
+    /// The hub could not be reached.
+    Failed,
+}
+
+/// Takes a picture of `device`'s screen through the hub, as a PNG.
+pub fn screenshot(
+    backend: &Backend,
+    device: String,
+    platform: DevicePlatform,
+) -> impl Future<Output = Result<Vec<u8>, ScreenshotError>> + use<> {
+    #[cfg(target_os = "macos")]
+    {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        backend.with(move |watched: &mut Watched, endpoint, _| {
+            let url = crate::device::screenshot_url(
+                &endpoint.origin,
+                &watched.hub_base_path,
+                &device,
+                platform,
+            );
+            let token = endpoint.bearer_token.clone();
+            // ureq blocks; the backend's thread must not wait on it.
+            std::thread::spawn(move || {
+                let _ = reply.send(post_screenshot(&url, &token));
+            });
+        });
+        async move { answer.await.unwrap_or(Err(ScreenshotError::Failed)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (backend, device, platform);
+        async { Err(ScreenshotError::Failed) }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn post_screenshot(url: &str, token: &str) -> Result<Vec<u8>, ScreenshotError> {
+    use std::io::Read as _;
+    use std::time::Duration;
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into();
+    let response = agent
+        .post(url)
+        .header("authorization", &format!("Bearer {token}"))
+        .send_empty()
+        .map_err(|_| ScreenshotError::Failed)?;
+    if !response.status().is_success() {
+        return Err(ScreenshotError::Status(response.status().as_u16()));
+    }
+    let mut bytes = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|_| ScreenshotError::Failed)?;
+    crate::device::extract_png(&bytes)
+        .map(<[u8]>::to_vec)
+        .ok_or(ScreenshotError::Incomplete)
+}
+
 /// Follows `device` through the hub, in place of any other, or stops
 /// following. Its pictures arrive as [`DeviceEvent::Frame`] and its screen
 /// changes as [`DeviceEvent::Screen`].
@@ -120,7 +217,7 @@ pub fn send_input(backend: &Backend, message: Vec<u8>) {
 /// The device being followed, kept on the backend's thread across
 /// connections like the open thread.
 struct Watched {
-    // Only the macOS device stream reads it.
+    // Only the macOS device stream and screenshots read it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     hub_base_path: String,
     id: Option<Watch>,
