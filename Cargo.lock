@@ -7101,6 +7101,8 @@ dependencies = [
  "tern-devices-view",
  "tern-docker",
  "tern-docker-view",
+ "tern-files",
+ "tern-files-view",
  "tern-git",
  "tern-git-view",
  "tern-notifications",
@@ -7299,6 +7301,24 @@ dependencies = [
  "tern-command-output",
  "tern-core",
  "tern-docker",
+ "tern-text",
+ "tern-ui",
+]
+
+[[package]]
+name = "tern-files"
+version = "0.0.0"
+dependencies = [
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-files-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "tern-files",
+ "tern-protocol",
  "tern-text",
  "tern-ui",
 ]

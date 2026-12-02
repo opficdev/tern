@@ -36,6 +36,8 @@ tern-devices = { path = "crates/devices" }
 tern-devices-view = { path = "crates/devices-view" }
 tern-docker = { path = "crates/docker" }
 tern-docker-view = { path = "crates/docker-view" }
+tern-files = { path = "crates/files" }
+tern-files-view = { path = "crates/files-view" }
 tern-git = { path = "crates/git" }
 tern-git-view = { path = "crates/git-view" }
 tern-notifications = { path = "crates/notifications" }

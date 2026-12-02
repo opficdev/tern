@@ -1,0 +1,23 @@
+[package]
+name = "tern-files"
+description = "Files: the tree of a thread's folder, its order, search, expansion and keys, and the file icons it draws"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "files"
+part = "logic"
+
+[features]
+# A fake project's folders, listed and searched, for the views' example.
+testing = []
+
+[dependencies]
+tern-protocol.workspace = true
+
+[lints]
+workspace = true
