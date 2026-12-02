@@ -211,6 +211,7 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **Tabs:** in the top bar over the panel (see Top bar), `look::pill_tab`s as upstream's `RightPanelTabs`: 24px pills 4px apart with 6px corners (`RADIUS_MD`), 6px in on the left and 8px on the right, the icon and name in `text_xs`. The shown tab is `accent` with `foreground` text; the others are `muted_foreground` with `accent` at 60% on hover. While the pointer is on a tab, its 16px close button takes the icon's place.
 - **Header:** a tool's first row is `look::panel_header`, 40px with a `border` under it. It holds what the tab does not say, such as a device's turn or a file's path, and the tool's controls as icon buttons on the right. It never repeats the tab's name.
 - **Empty or loading:** `look::empty_state` and `look::loading_state`, centered in the tab.
+- **SVG file:** a file tab shows an `.svg` as the picture it draws, as upstream's file preview shows images: centered on the panel's background with 16px around it, shrunk to fit and never grown. The header adds its size and a toggle to its code ("코드 보기", then "미리 보기"), as upstream's rendered toggle. A link to a line opens on the code. A file the server cut short, one over 1 MB, or one that cannot be drawn shows as code, with a line under the header saying why. tern gets files as text, so other image types still show as text.
 
 ### Terminal
 
