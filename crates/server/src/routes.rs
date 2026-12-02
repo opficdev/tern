@@ -73,6 +73,11 @@ pub const METHODS: &[Method] = &[
         route: Route::Rust(Handler::Read(Read::SearchContents)),
         scope: FILESYSTEM_READ,
     },
+    Method {
+        tag: "vcs.listRefs",
+        route: Route::Rust(Handler::Read(Read::ListRefs)),
+        scope: ORCHESTRATION_READ,
+    },
 ];
 
 /// The method and its handler when Rust answers `tag`.
@@ -95,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_probe_and_the_stateless_reads_are_answered_in_rust() {
+    fn the_probe_the_stateless_reads_and_ref_listing_are_answered_in_rust() {
         for (tag, expected, scope) in [
             ("server.probe", Handler::ServerProbe, ORCHESTRATION_READ),
             (
@@ -138,6 +143,11 @@ mod tests {
                 Handler::Read(Read::SearchContents),
                 FILESYSTEM_READ,
             ),
+            (
+                "vcs.listRefs",
+                Handler::Read(Read::ListRefs),
+                ORCHESTRATION_READ,
+            ),
         ] {
             let (method, handler) = rust_method(tag).unwrap();
             assert_eq!(handler, expected, "{tag}");
@@ -148,6 +158,11 @@ mod tests {
             "orchestration.subscribeShell",
             "orchestration.dispatchCommand",
             "terminal.attach",
+            "terminal.open",
+            "subscribeVcsStatus",
+            "vcs.refreshStatus",
+            "review.getDiffPreview",
+            "device.list",
             "projects.writeFile",
             "workspace.listFolders",
             "server.getProcessResourceHistory",

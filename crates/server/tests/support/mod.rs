@@ -148,3 +148,95 @@ fn git(cwd: &Path, args: &[&str]) {
         .unwrap();
     assert!(status.success(), "git {args:?} failed");
 }
+
+/// Builds the repositories the recorded `vcs.listRefs` fixture was taken
+/// from, under `root`:
+///
+/// - `app/` has local branches of several ages and names, `main` tracking
+///   `origin/main`, two remotes (`origin` with its `HEAD`, and `fork`), a
+///   linked worktree `app-wt/` on `fix-typo` and a pruned one on `Zeta`;
+/// - `solo/` has no `origin`, only an `upstream` remote whose `HEAD` names
+///   the default branch;
+/// - `empty/` is a repository with no commit yet, `plain/` is no repository.
+pub fn seed_refs(root: &Path) {
+    let origin = root.join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+
+    let app = root.join("app");
+    write(root, "app/src/lib.rs", b"pub fn one() {}\n");
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["add", "-A"]);
+    commit_at(&app, "2026-11-01T00:00:00Z", "one");
+    for branch in ["alpha", "Zeta", "beta_2", "Beta-1"] {
+        git(&app, &["branch", branch]);
+    }
+    git(&app, &["checkout", "-q", "-b", "feature/login"]);
+    commit_at(&app, "2026-11-05T00:00:00Z", "login");
+    git(&app, &["checkout", "-q", "-b", "fix-typo", "main"]);
+    commit_at(&app, "2026-11-10T00:00:00Z", "typo");
+    git(&app, &["checkout", "-q", "-b", "remote-only", "main"]);
+    commit_at(&app, "2026-11-15T00:00:00Z", "remote");
+    git(&app, &["checkout", "-q", "main"]);
+    commit_at(&app, "2026-11-20T00:00:00Z", "two");
+
+    let origin_url = origin.to_str().unwrap();
+    git(&app, &["remote", "add", "origin", origin_url]);
+    git(
+        &app,
+        &[
+            "push",
+            "-q",
+            "origin",
+            "main",
+            "feature/login",
+            "remote-only",
+        ],
+    );
+    git(&app, &["branch", "-q", "-D", "remote-only"]);
+    git(&app, &["remote", "add", "fork", origin_url]);
+    git(&app, &["fetch", "-q", "origin"]);
+    git(&app, &["fetch", "-q", "fork"]);
+    git(&app, &["remote", "set-head", "origin", "main"]);
+    git(&app, &["branch", "-q", "-u", "origin/main", "main"]);
+    git(&app, &["worktree", "add", "-q", "../app-wt", "fix-typo"]);
+    git(&app, &["worktree", "add", "-q", "../gone", "Zeta"]);
+    fs::remove_dir_all(root.join("gone")).unwrap();
+
+    let solo = root.join("solo");
+    write(root, "solo/README.md", b"solo\n");
+    git(&solo, &["init", "-q", "-b", "trunk"]);
+    git(&solo, &["add", "-A"]);
+    commit_at(&solo, "2026-11-02T00:00:00Z", "solo");
+    git(&solo, &["remote", "add", "upstream", origin_url]);
+    git(&solo, &["fetch", "-q", "upstream"]);
+    git(&solo, &["remote", "set-head", "upstream", "main"]);
+
+    let empty = root.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    git(&empty, &["init", "-q", "-b", "trunk"]);
+    write(root, "plain/notes.txt", b"not a repository\n");
+}
+
+fn commit_at(cwd: &Path, date: &str, message: &str) {
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "user.name=tern",
+            "-c",
+            "user.email=tern@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            message,
+        ])
+        .current_dir(cwd)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .status()
+        .unwrap();
+    assert!(status.success(), "commit {message} failed");
+}

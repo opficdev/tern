@@ -1,5 +1,5 @@
-//! The stateless reads: host resources, filesystem browsing, and project
-//! file reads and search. They only read the disk, so Rust answers them in
+//! The stateless reads: host resources, filesystem browsing, project file
+//! reads and search, and a folder's Git branches. They only read the disk, so Rust answers them in
 //! place of upstream, word for word.
 //!
 //! Each method takes its project folder as `cwd` in the payload, as
@@ -18,6 +18,7 @@ pub mod listing;
 pub mod metadata;
 pub mod node;
 pub mod read_file;
+pub mod refs;
 pub mod wire;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,7 @@ pub enum Read {
     ListIgnoredFiles,
     SearchEntries,
     SearchContents,
+    ListRefs,
 }
 
 /// What the reads share across sockets.
@@ -196,6 +198,7 @@ pub async fn answer(
         Read::ListIgnoredFiles => listing::list_ignored_files(&reads, &payload),
         Read::SearchEntries => index::search_entries(&reads, &payload),
         Read::SearchContents => index::search_contents(&reads, &payload),
+        Read::ListRefs => refs::answer(&reads, &payload),
     })
     .await
     .unwrap_or(Outcome::Forward)

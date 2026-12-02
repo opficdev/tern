@@ -78,6 +78,14 @@ impl<'a> Fields<'a> {
             .then_some(number as i64)
     }
 
+    /// `Schema.Int` between `min` and `max`, or absent.
+    pub fn optional_int(&self, name: &str, min: i64, max: i64) -> Option<Option<i64>> {
+        match self.optional(name).ok()? {
+            None => Some(None),
+            Some(_) => self.int(name, min, max).map(Some),
+        }
+    }
+
     /// One of `choices`, or absent.
     pub fn optional_literal(
         &self,
