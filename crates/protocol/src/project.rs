@@ -1,7 +1,7 @@
 //! Changes to the projects a server keeps.
 //!
-//! Ported from `ProjectMutation`, `ProjectSearchEntries*` and
-//! `ProjectSearchContents*` in `upstream/packages/contracts/src/project.ts`.
+//! Ported from `ProjectMutation`, `ProjectReadFile*`, `ProjectFileFailure`,
+//! `ProjectSearchEntries*` and `ProjectSearchContents*` in `upstream/packages/contracts/src/project.ts`.
 //! Only the mutations and fields tern sends are here.
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,42 @@ pub struct ReadFileResult {
     pub contents: String,
     /// Whether the server cut the contents short.
     pub truncated: bool,
+}
+
+/// Why the server could not read a file, from `ProjectFileFailure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadFileFailure {
+    /// The path is outside the folder it was read from, or one the server
+    /// keeps to itself.
+    WorkspacePathOutsideRoot,
+    /// The path leads, through a link, outside that folder.
+    ResolvedPathOutsideRoot,
+    /// It is a folder or a special file.
+    PathNotFile,
+    /// It holds binary data, not text.
+    BinaryFile,
+    /// The server could not reach or read it: it is missing or not allowed.
+    OperationFailed,
+}
+
+/// A `projects.readFile` failure, from `ProjectReadFileError`: why, when
+/// the server said so in a way tern knows, and its message. Upstream's
+/// message is the same for every reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadFileError {
+    pub failure: Option<ReadFileFailure>,
+    pub message: String,
+}
+
+impl ReadFileError {
+    /// The failure in `error`, as the server encoded it, with `message`.
+    pub fn from_server(error: &serde_json::Value, message: String) -> Self {
+        let failure = error
+            .get("failure")
+            .and_then(|failure| ReadFileFailure::deserialize(failure).ok());
+        Self { failure, message }
+    }
 }
 
 /// Takes a [`SearchEntriesInput`] and returns a [`SearchEntriesResult`].

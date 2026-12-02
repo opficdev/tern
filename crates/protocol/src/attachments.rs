@@ -2,10 +2,10 @@
 //!
 //! Ported from `UploadChatImageAttachment` and `ChatFileAttachment` in
 //! `upstream/packages/contracts/src/chatAttachment.ts`, and
-//! `AttachmentCreateUploadUrl*` and `AssetCreateUrl*` in `assets.ts`.
-//! Images and files alike are uploaded to a URL the server hands out, as
-//! upstream does when the server takes uploads, so a large one never rides
-//! the connection in one frame.
+//! `AttachmentCreateUploadUrl*`, `AssetCreateUrl*` and `AssetResource` in
+//! `assets.ts`. Images and files alike are uploaded to a URL the server
+//! hands out, as upstream does when the server takes uploads, so a large one
+//! never rides the connection in one frame.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -134,6 +134,18 @@ impl CreateAssetUrlInput {
             },
         }
     }
+
+    /// A media file anywhere on the server's machine, such as an image or a
+    /// video, by its absolute path, as the thread `thread_id` names it. The
+    /// server serves only media this way, not text.
+    pub fn media_file(thread_id: &str, path: &str) -> Self {
+        Self {
+            resource: AssetResource::MediaFile {
+                thread_id: thread_id.to_owned(),
+                path: path.to_owned(),
+            },
+        }
+    }
 }
 
 /// What an asset URL is for. Only the kinds tern asks for are here.
@@ -146,6 +158,8 @@ pub enum AssetResource {
         /// `inline` or `attachment`, a download.
         disposition: &'static str,
     },
+    #[serde(rename = "media-file", rename_all = "camelCase")]
+    MediaFile { thread_id: String, path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
