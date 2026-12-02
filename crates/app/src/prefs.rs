@@ -51,7 +51,7 @@ pub struct Prefs {
     pub claude_strategy: Strategy,
     /// Whether tern goes back to the first Claude account in the user's
     /// order once its limit resets.
-    pub claude_return_to_first: bool,
+    pub claude_return_to_higher: bool,
     /// What the sidebar shows and in what order.
     pub sidebar: SidebarSettings,
     /// The keys of the sidebar's project groups the user folded.
@@ -111,7 +111,7 @@ impl Default for Prefs {
             usage_providers: ProviderChoices::default(),
             auto_switch_claude: false,
             claude_strategy: Strategy::default(),
-            claude_return_to_first: false,
+            claude_return_to_higher: false,
             sidebar: SidebarSettings::default(),
             collapsed_groups: BTreeSet::new(),
             sidebar_width: width::DEFAULT as u16,
@@ -373,7 +373,9 @@ fn parse(text: &str) -> Prefs {
         claude_strategy: key("claudeSwitchStrategy")
             .and_then(Strategy::from_key)
             .unwrap_or_default(),
-        claude_return_to_first: value
+        // Named when tern went back only to the first account; kept so the
+        // setting carries over.
+        claude_return_to_higher: value
             .get("claudeReturnToFirst")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
@@ -499,7 +501,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("statusBar", json!(prefs.status_bar)),
         ("autoSwitchClaudeAccount", json!(prefs.auto_switch_claude)),
         ("claudeSwitchStrategy", json!(prefs.claude_strategy.key())),
-        ("claudeReturnToFirst", json!(prefs.claude_return_to_first)),
+        ("claudeReturnToFirst", json!(prefs.claude_return_to_higher)),
         ("usageProvidersShown", json!(prefs.usage_providers.shown())),
         (
             "usageProvidersHidden",
@@ -594,8 +596,8 @@ pub fn set_claude_strategy(strategy: Strategy, cx: &mut App) {
 
 /// Turns going back to the first Claude account on or off, and keeps it
 /// for the next launch.
-pub fn set_claude_return_to_first(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.claude_return_to_first = on);
+pub fn set_claude_return_to_higher(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.claude_return_to_higher = on);
 }
 
 /// Shows or hides the device's frame in the device panel, and keeps it for
@@ -801,10 +803,10 @@ pub fn install(prefs: Prefs, cx: &mut App) {
     cx.set_global(tern_providers_view::prefs::Prefs {
         auto_switch_claude: prefs.auto_switch_claude,
         claude_strategy: prefs.claude_strategy,
-        claude_return_to_first: prefs.claude_return_to_first,
+        claude_return_to_higher: prefs.claude_return_to_higher,
         save_auto_switch_claude: set_auto_switch_claude,
         save_claude_strategy: set_claude_strategy,
-        save_claude_return_to_first: set_claude_return_to_first,
+        save_claude_return_to_higher: set_claude_return_to_higher,
     });
     cx.set_global(tern_notifications_view::prefs::Prefs {
         notifications: prefs.notifications,
@@ -912,7 +914,7 @@ mod tests {
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             auto_switch_claude: true,
             claude_strategy: Strategy::InOrder,
-            claude_return_to_first: true,
+            claude_return_to_higher: true,
             collapsed_groups: ["folder:/work/tern".to_owned()].into(),
             sidebar_width: 320,
             device_frame: false,

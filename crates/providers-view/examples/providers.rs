@@ -44,10 +44,10 @@ fn main() {
             cx.set_global(Prefs {
                 auto_switch_claude: true,
                 claude_strategy: Strategy::default(),
-                claude_return_to_first: false,
+                claude_return_to_higher: false,
                 save_auto_switch_claude: |_, _| {},
                 save_claude_strategy: |_, _| {},
-                save_claude_return_to_first: |_, _| {},
+                save_claude_return_to_higher: |_, _| {},
             });
             cx.set_global(ProvidersShown(Some(ProvidersState {
                 connected: true,

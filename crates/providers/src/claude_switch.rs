@@ -1,7 +1,9 @@
 //! Which Claude account tern switches to, and when. The user keeps the
 //! accounts in an order and picks how tern chooses among them: the one
 //! with the most room, or the first in their order that has room. tern can
-//! also go back to the first account once its limit resets.
+//! also go back up the order: once an account above the one in use, which
+//! tern saw at its limit, has room again, it switches to the highest such
+//! account.
 //!
 //! An automatic switch, going back included, waits until no Claude turn
 //! runs on a server on this Mac, so a turn never changes accounts between
@@ -118,59 +120,76 @@ fn was_full(account: &Account) -> bool {
         .is_some_and(|limits| limits.windows.iter().any(|w| w.used_percent >= 100.))
 }
 
-/// Going back to the first account in the user's order once its limit
-/// resets. tern goes back only to a first account it saw at its limit, so
-/// leaving it by hand while it has room, or moving another account to the
-/// top, does not bring tern back to it.
+/// Going back up the user's order once a higher account's limit resets.
+/// tern goes back only to an account it saw at its limit, so leaving an
+/// account by hand while it has room, or moving an account up, does not
+/// bring tern to it. An account below the one in use never pulls tern down.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReturnToFirst {
-    /// The first account, once tern saw it at its limit.
-    armed: Option<String>,
+pub struct ReturnToHigher {
+    /// The accounts tern saw at their limit, until it is on them again with
+    /// room or on a higher account.
+    armed: Vec<String>,
 }
 
-impl ReturnToFirst {
-    /// Starts from the accounts as tern saved them: a first account saved
-    /// at its limit is one to go back to, even if it reset while tern was
-    /// closed.
+impl ReturnToHigher {
+    /// Starts from the accounts as tern saved them: an account saved at its
+    /// limit is one to go back to, even if it reset while tern was closed.
     pub fn loaded(accounts: &[Account]) -> Self {
         Self {
             armed: accounts
-                .first()
-                .filter(|first| was_full(first))
-                .map(|first| first.id.clone()),
+                .iter()
+                .filter(|account| was_full(account))
+                .map(|account| account.id.clone())
+                .collect(),
         }
     }
 
-    /// Takes in a new order. The new first account is one to go back to
-    /// only once tern sees it at its limit, so the change itself never
-    /// switches.
+    /// Takes in a new order. Only the accounts still at their limit stay
+    /// ones to go back to, so the change itself never switches.
     pub fn reordered(&mut self, accounts: &[Account], now: Timestamp) {
         self.armed = accounts
-            .first()
-            .filter(|first| !first.has_room(now))
-            .map(|first| first.id.clone());
+            .iter()
+            .filter(|account| !account.has_room(now))
+            .map(|account| account.id.clone())
+            .collect();
+    }
+
+    fn arm(&mut self, id: &str) {
+        if !self.armed.iter().any(|armed| armed == id) {
+            self.armed.push(id.to_owned());
+        }
     }
 
     /// Takes in the accounts with `active` signed in at `now`, and returns
-    /// the first account when tern should go back to it: tern saw it at its
-    /// limit, it has room again, and another account is signed in.
+    /// the account to go back to: the highest above `active` that tern saw
+    /// at its limit and that has room again.
     pub fn observe<'a>(
         &mut self,
         accounts: &'a [Account],
         active: Option<&str>,
         now: Timestamp,
     ) -> Option<&'a Account> {
-        let first = accounts.first()?;
-        if !first.has_room(now) {
-            self.armed = Some(first.id.clone());
-            return None;
+        for account in accounts.iter().filter(|account| !account.has_room(now)) {
+            self.arm(&account.id);
         }
-        if active == Some(first.id.as_str()) {
-            // Back on it with room: leaving it again is the user's choice.
-            self.armed = None;
-            return None;
+        let active = active?;
+        // An account tern does not keep has every kept one above it.
+        let place = accounts.iter().position(|account| account.id == active);
+        if let Some(place) = place
+            && accounts[place].has_room(now)
+        {
+            // On it with room: leaving it, or one below it, again is the
+            // user's choice. Those still full stay armed.
+            self.armed.retain(|id| {
+                accounts
+                    .iter()
+                    .position(|account| account.id == *id)
+                    .is_none_or(|at| at < place || !accounts[at].has_room(now))
+            });
         }
-        (active.is_some() && self.armed.as_deref() == Some(first.id.as_str())).then_some(first)
+        accounts[..place.unwrap_or(accounts.len())]
+            .iter()
+            .find(|account| account.has_room(now) && self.armed.contains(&account.id))
     }
 }
 
@@ -221,8 +240,8 @@ pub struct Situation<'a> {
     pub active: Option<&'a str>,
     pub now: Timestamp,
     pub strategy: Strategy,
-    /// The first account to go back to, when the setting is on and
-    /// [`ReturnToFirst::observe`] names it.
+    /// The higher account to go back to, when the setting is on and
+    /// [`ReturnToHigher::observe`] names it.
     pub back_to: Option<&'a Account>,
     /// Whether a Claude turn runs on a server on this Mac ([`turn_running`]).
     pub turn_running: bool,
@@ -238,8 +257,7 @@ pub enum Next<'a, R> {
     Switch {
         to: &'a Account,
         resume: Vec<R>,
-        /// Whether it goes back to the first account rather than away from
-        /// a limit.
+        /// Whether it goes back up the order rather than away from a limit.
         back: bool,
     },
     /// The account in use has room again before any other: resume `resume`
@@ -330,7 +348,7 @@ impl<R: PartialEq> Pending<R> {
     }
 
     /// What to do in `now`: nothing while a Claude turn runs, then switch
-    /// away from a limit, or else go back to the first account. When every
+    /// away from a limit, or else go back to a higher account. When every
     /// account is at its limit, it waits for the first to reset, by the
     /// strategy when several do at once, and resumes the stopped runs on
     /// it: after a switch, or at once when it is the account in use.
@@ -348,8 +366,8 @@ impl<R: PartialEq> Pending<R> {
             (false, Some(waiting)) => waiting.since,
             (false, None) => {
                 return match now.back_to {
-                    Some(first) => Next::Switch {
-                        to: first,
+                    Some(higher) => Next::Switch {
+                        to: higher,
                         resume: Vec::new(),
                         back: true,
                     },
@@ -574,7 +592,7 @@ mod tests {
     #[test]
     fn tern_goes_back_to_the_first_account_once_its_limit_resets() {
         let full = [account("a", &[(100., Some(LATER))]), account("b", &[])];
-        let mut back = ReturnToFirst::default();
+        let mut back = ReturnToHigher::default();
         // Full: tern stays on the other account.
         assert_eq!(back.observe(&full, Some("b"), at(NOW)), None);
         // Reset: back to it.
@@ -589,18 +607,18 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_first_account_with_room_is_not_undone() {
+    fn leaving_an_account_with_room_is_not_undone() {
         let accounts = [account("a", &[(40., None)]), account("b", &[])];
-        let mut back = ReturnToFirst::loaded(&accounts);
+        let mut back = ReturnToHigher::loaded(&accounts);
         assert_eq!(back.observe(&accounts, Some("b"), at(NOW)), None);
-        assert_eq!(back, ReturnToFirst::default());
+        assert_eq!(back, ReturnToHigher::default());
     }
 
     #[test]
-    fn a_first_account_saved_full_is_gone_back_to_after_a_restart() {
+    fn an_account_saved_full_is_gone_back_to_after_a_restart() {
         // It reset while tern was closed.
         let accounts = [account("a", &[(100., Some(BEFORE))]), account("b", &[])];
-        let mut back = ReturnToFirst::loaded(&accounts);
+        let mut back = ReturnToHigher::loaded(&accounts);
         let back_to = back.observe(&accounts, Some("b"), at(NOW));
         assert_eq!(back_to.map(|a| a.id.as_str()), Some("a"));
     }
@@ -608,7 +626,7 @@ mod tests {
     #[test]
     fn changing_the_order_never_switches() {
         let mut accounts = [account("a", &[]), account("b", &[(100., Some(BEFORE))])];
-        let mut back = ReturnToFirst::loaded(&accounts);
+        let mut back = ReturnToHigher::loaded(&accounts);
         assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
         // b was full and has reset: moving it to the top does not go to it.
         move_account(&mut accounts, "b", 0);
@@ -621,6 +639,74 @@ mod tests {
         assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
         let back_to = back.observe(&accounts, Some("a"), at("2026-12-01T13:00:01Z"));
         assert_eq!(back_to.map(|a| a.id.as_str()), Some("b"));
+    }
+
+    fn back_to<'a>(
+        back: &mut ReturnToHigher,
+        accounts: &'a [Account],
+        active: &str,
+        now: &str,
+    ) -> Option<&'a str> {
+        back.observe(accounts, Some(active), at(now))
+            .map(|account| account.id.as_str())
+    }
+
+    #[test]
+    fn tern_goes_back_to_the_highest_account_that_reset() {
+        let (soon, later) = ("2026-12-01T12:30:00Z", "2026-12-01T14:00:00Z");
+        let accounts = [
+            account("a", &[(100., Some(later))]),
+            account("b", &[(100., Some(soon))]),
+            account("c", &[(100., Some(soon))]),
+            account("d", &[(20., None)]),
+        ];
+        let mut back = ReturnToHigher::default();
+        assert_eq!(back_to(&mut back, &accounts, "d", NOW), None);
+        // b and c reset: the higher of them.
+        assert_eq!(
+            back_to(&mut back, &accounts, "d", "2026-12-01T12:31:00Z"),
+            Some("b")
+        );
+        // On b, c below it no longer pulls, and a is still full.
+        assert_eq!(
+            back_to(&mut back, &accounts, "b", "2026-12-01T12:31:00Z"),
+            None
+        );
+        // a resets: up to it.
+        assert_eq!(
+            back_to(&mut back, &accounts, "b", "2026-12-01T14:01:00Z"),
+            Some("a")
+        );
+        assert_eq!(
+            back_to(&mut back, &accounts, "a", "2026-12-01T14:01:00Z"),
+            None
+        );
+        // Left by hand while every account has room: nothing to go back to.
+        assert_eq!(
+            back_to(&mut back, &accounts, "d", "2026-12-01T14:01:00Z"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_account_below_the_one_in_use_never_pulls_tern_down() {
+        let accounts = [
+            account("a", &[(30., None)]),
+            account("b", &[(100., Some(LATER))]),
+            account("c", &[]),
+        ];
+        let mut back = ReturnToHigher::default();
+        assert_eq!(back_to(&mut back, &accounts, "a", NOW), None);
+        // b reset while tern was on a, above it.
+        assert_eq!(
+            back_to(&mut back, &accounts, "a", "2026-12-01T13:00:01Z"),
+            None
+        );
+        // Switching down to c by hand does not bring tern back to b.
+        assert_eq!(
+            back_to(&mut back, &accounts, "c", "2026-12-01T13:00:01Z"),
+            None
+        );
     }
 
     fn thread(status: &str, instance: &str) -> ThreadShell {

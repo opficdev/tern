@@ -3,7 +3,7 @@
 //! user's order with its last known limits, a handle to drag it to another
 //! place, a switch and a menu to rename or remove it, then whether tern
 //! switches on a usage limit, how it picks the account and whether it goes
-//! back to the first. "Add Account" signs the CLI in to another account in a
+//! back up the order. "Add Account" signs the CLI in to another account in a
 //! terminal on the server, then asks whether to keep using it
 //! ([`tern_providers::claude_add`]).
 
@@ -735,13 +735,13 @@ impl Render for ClaudeAccountsView {
             None,
             cx,
         );
-        let return_to_first = super::row(
-            at.return_to_first,
-            super::help_text(at.return_to_first_help, cx),
-            Switch::new("claude-return-to-first")
-                .checked(prefs.claude_return_to_first)
+        let return_to_higher = super::row(
+            at.return_to_higher,
+            super::help_text(at.return_to_higher_help, cx),
+            Switch::new("claude-return-to-higher")
+                .checked(prefs.claude_return_to_higher)
                 .disabled(!prefs.auto_switch_claude)
-                .on_change(|on, _, cx| prefs::set_claude_return_to_first(*on, cx))
+                .on_change(|on, _, cx| prefs::set_claude_return_to_higher(*on, cx))
                 .into_any_element(),
             None,
             cx,
@@ -753,6 +753,6 @@ impl Render for ClaudeAccountsView {
             .child(self.render_accounts(&shown, accounts, cx))
             .child(auto_switch)
             .child(strategy)
-            .child(return_to_first)
+            .child(return_to_higher)
     }
 }

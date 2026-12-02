@@ -94,7 +94,7 @@ enum Item {
     /// Claude Code's card draws these too.
     AutoSwitchClaude,
     ClaudeStrategy,
-    ClaudeReturnToFirst,
+    ClaudeReturnToHigher,
     ClaudeAccounts,
     /// The command at this index of [`crate::keymap::SHORTCUTS`].
     Shortcut(usize),
@@ -203,7 +203,7 @@ impl Section {
                 Item::ClaudeAccounts,
                 Item::AutoSwitchClaude,
                 Item::ClaudeStrategy,
-                Item::ClaudeReturnToFirst,
+                Item::ClaudeReturnToHigher,
             ],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu, Item::FollowUp],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
@@ -390,9 +390,9 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             providers_text(cx).accounts.strategy_help,
             providers_text(cx).accounts.order_keywords,
         ],
-        Item::ClaudeReturnToFirst => [
-            providers_text(cx).accounts.return_to_first,
-            providers_text(cx).accounts.return_to_first_help,
+        Item::ClaudeReturnToHigher => [
+            providers_text(cx).accounts.return_to_higher,
+            providers_text(cx).accounts.return_to_higher_help,
             providers_text(cx).accounts.order_keywords,
         ],
         Item::ClaudeAccounts => [
@@ -1282,7 +1282,7 @@ impl SettingsPage {
             | Item::Providers
             | Item::AutoSwitchClaude
             | Item::ClaudeStrategy
-            | Item::ClaudeReturnToFirst
+            | Item::ClaudeReturnToHigher
             | Item::ClaudeAccounts => {
                 return div().into_any_element();
             }

@@ -15,13 +15,13 @@ pub struct Prefs {
     pub claude_strategy: Strategy,
     /// Whether tern goes back to the first Claude account in the user's
     /// order once its limit resets.
-    pub claude_return_to_first: bool,
+    pub claude_return_to_higher: bool,
     /// Saves a change to `auto_switch_claude`.
     pub save_auto_switch_claude: fn(bool, &mut App),
     /// Saves a change to `claude_strategy`.
     pub save_claude_strategy: fn(Strategy, &mut App),
-    /// Saves a change to `claude_return_to_first`.
-    pub save_claude_return_to_first: fn(bool, &mut App),
+    /// Saves a change to `claude_return_to_higher`.
+    pub save_claude_return_to_higher: fn(bool, &mut App),
 }
 
 impl Global for Prefs {}
@@ -40,7 +40,7 @@ pub fn set_claude_strategy(strategy: Strategy, cx: &mut App) {
     save(strategy, cx);
 }
 
-pub fn set_claude_return_to_first(on: bool, cx: &mut App) {
-    let save = cx.global::<Prefs>().save_claude_return_to_first;
+pub fn set_claude_return_to_higher(on: bool, cx: &mut App) {
+    let save = cx.global::<Prefs>().save_claude_return_to_higher;
     save(on, cx);
 }
