@@ -1,0 +1,1289 @@
+//! `projects.mutate` in own mode: the project commands tern sends, written
+//! as upstream writes them.
+//!
+//! Ported from `project/ProjectService.ts` (`create`, `update`, `delete`,
+//! `commit`), `orchestration-v2/ProjectCommands.ts` (`planProjectCommand`),
+//! `orchestration-v2/EventSink.ts` (`commitProjectCommand`,
+//! `commitRejectedProjectCommand`) and `orchestration-v2/ProjectStore.ts`
+//! (`apply`). A command's event, its projection row and its receipt commit
+//! in one transaction, and a refused command leaves a rejected receipt, so a
+//! retry with the same command id gets the first outcome.
+//!
+//! Only the fields tern sends are applied: a create's title and folder, a
+//! rename, and a delete. Any other field upstream takes is refused with a
+//! `ProjectMutationError` and nothing is written. Deleting a project that
+//! still has threads waits for thread deletion (PR 7b) and is refused too.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::{Map, Value, json};
+
+use super::db::Database;
+use super::folders::{self, Folder};
+use super::settings::Settings;
+
+/// How often reading a project brings its found repositories back in step
+/// with the disk (`FOLDER_SYNC_INTERVAL_MS`).
+const FOLDER_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Fields of upstream's `ProjectMutation` tern does not send, by type.
+const NOT_APPLIED: &[(&str, &[&str])] = &[
+    (
+        "project.create",
+        &[
+            "createWorkspaceRootIfMissing",
+            "defaultModelSelection",
+            "scripts",
+            "trackedFolders",
+        ],
+    ),
+    (
+        "project.update",
+        &[
+            "workspaceRoot",
+            "defaultModelSelection",
+            "autoPull",
+            "projectIcon",
+            "faviconPath",
+            "defaultThreadEnvMode",
+            "scripts",
+            "trackedFolders",
+            "trackFolders",
+            "untrackFolders",
+            "pinned",
+            "archived",
+        ],
+    ),
+    ("project.delete", &[]),
+];
+
+pub struct Projects {
+    db: Arc<Database>,
+    settings: Arc<Settings>,
+    /// When each project's folders may next be synced, in milliseconds.
+    folder_sync_due: Mutex<HashMap<String, i64>>,
+}
+
+/// A decoded `projects.mutate` input.
+#[derive(Debug, Clone)]
+pub enum Mutation {
+    Create {
+        command_id: String,
+        project_id: String,
+        title: String,
+        workspace_root: String,
+    },
+    Update {
+        command_id: String,
+        project_id: String,
+        title: Option<String>,
+    },
+    Delete {
+        command_id: String,
+        project_id: String,
+        force: bool,
+    },
+}
+
+impl Mutation {
+    fn command_id(&self) -> &str {
+        match self {
+            Self::Create { command_id, .. }
+            | Self::Update { command_id, .. }
+            | Self::Delete { command_id, .. } => command_id,
+        }
+    }
+}
+
+/// A project command as upstream plans it (`ProjectCommand`).
+#[derive(Debug, Clone)]
+enum Command {
+    Create {
+        command_id: String,
+        project_id: String,
+        title: String,
+        workspace_root: String,
+        tracked_folders: Vec<Folder>,
+    },
+    MetaUpdate {
+        command_id: String,
+        project_id: String,
+        title: Option<String>,
+        tracked_folders: Option<Vec<Folder>>,
+    },
+    Delete {
+        command_id: String,
+        project_id: String,
+    },
+}
+
+impl Command {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "project.create",
+            Self::MetaUpdate { .. } => "project.meta.update",
+            Self::Delete { .. } => "project.delete",
+        }
+    }
+
+    fn command_id(&self) -> &str {
+        match self {
+            Self::Create { command_id, .. }
+            | Self::MetaUpdate { command_id, .. }
+            | Self::Delete { command_id, .. } => command_id,
+        }
+    }
+
+    fn project_id(&self) -> &str {
+        match self {
+            Self::Create { project_id, .. }
+            | Self::MetaUpdate { project_id, .. }
+            | Self::Delete { project_id, .. } => project_id,
+        }
+    }
+
+    /// The folder whose owner the plan checks.
+    fn workspace_root(&self) -> Option<&str> {
+        match self {
+            Self::Create { workspace_root, .. } => Some(workspace_root),
+            Self::MetaUpdate { .. } | Self::Delete { .. } => None,
+        }
+    }
+}
+
+/// A `projection_projects` row, with its JSON columns as stored.
+#[derive(Debug, Clone)]
+struct Row {
+    project_id: String,
+    title: String,
+    workspace_root: String,
+    default_model_selection_json: Option<String>,
+    default_thread_env_mode: Option<String>,
+    auto_pull: bool,
+    favicon_path: Option<String>,
+    project_icon_json: Option<String>,
+    scripts_json: String,
+    tracked_folders_json: String,
+    pinned_at: Option<String>,
+    archived_at: Option<String>,
+    created_at: String,
+    updated_at: String,
+    deleted_at: Option<String>,
+}
+
+const ROW_COLUMNS: &str = "project_id, title, workspace_root, default_model_selection_json, \
+     default_thread_env_mode, auto_pull, favicon_path, project_icon_json, scripts_json, \
+     tracked_folders_json, pinned_at, archived_at, created_at, updated_at, deleted_at";
+
+impl Row {
+    fn from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            project_id: row.get(0)?,
+            title: row.get(1)?,
+            workspace_root: row.get(2)?,
+            default_model_selection_json: row.get(3)?,
+            default_thread_env_mode: row.get(4)?,
+            auto_pull: row.get::<_, i64>(5)? != 0,
+            favicon_path: row.get(6)?,
+            project_icon_json: row.get(7)?,
+            scripts_json: row.get(8)?,
+            tracked_folders_json: row.get(9)?,
+            pinned_at: row.get(10)?,
+            archived_at: row.get(11)?,
+            created_at: row.get(12)?,
+            updated_at: row.get(13)?,
+            deleted_at: row.get(14)?,
+        })
+    }
+
+    fn tracked_folders(&self) -> Vec<Folder> {
+        folders::from_json_text(&self.tracked_folders_json)
+    }
+
+    /// The `Project` upstream answers with. Its repository identity and the
+    /// favicon it finds on disk come from upstream's enrichment cache, which
+    /// moves with the shell (PR 7b); until then they are `null`.
+    fn to_project(&self) -> Value {
+        let parsed = |text: &Option<String>| {
+            text.as_deref()
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or(Value::Null)
+        };
+        json!({
+            "id": self.project_id,
+            "title": self.title,
+            "workspaceRoot": self.workspace_root,
+            "repositoryIdentity": null,
+            "faviconPath": self.favicon_path,
+            "defaultModelSelection": parsed(&self.default_model_selection_json),
+            "defaultThreadEnvMode": self.default_thread_env_mode,
+            "autoPull": self.auto_pull,
+            "projectIcon": parsed(&self.project_icon_json),
+            "scripts": serde_json::from_str::<Value>(&self.scripts_json).unwrap_or(json!([])),
+            "trackedFolders": serde_json::from_str::<Value>(&self.tracked_folders_json)
+                .unwrap_or(json!([])),
+            "pinnedAt": self.pinned_at,
+            "archivedAt": self.archived_at,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+            "deletedAt": self.deleted_at,
+        })
+    }
+}
+
+/// Why a project command failed (`ProjectServiceError`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    NotFound,
+    Conflict {
+        workspace_root: String,
+        conflicting_project_id: String,
+    },
+    NotEmpty,
+    Invalid(String),
+    /// `ProjectOperationError`: something failed, not the caller's input.
+    /// `cause` is encoded as upstream's RPC encodes an error: its name and
+    /// message, or a string.
+    Operation {
+        operation: &'static str,
+        cause: Value,
+    },
+    /// A field upstream takes that own mode does not apply yet.
+    NotApplied(String),
+}
+
+impl Failure {
+    fn operation(operation: &'static str, cause: impl ToString) -> Self {
+        Self::Operation {
+            operation,
+            cause: Value::String(cause.to_string()),
+        }
+    }
+
+    /// The message `projects.mutate` answers with. Upstream names only a
+    /// refusal the caller can act on, and words everything else the same.
+    fn message(&self, project_id: &str) -> String {
+        match self {
+            Self::NotEmpty => format!("Project {project_id} is not empty."),
+            Self::Invalid(detail) => detail.clone(),
+            Self::NotApplied(field) => {
+                format!("tern-server does not apply `{field}` in own mode yet.")
+            }
+            _ => "Failed to mutate project.".to_owned(),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Failure {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::operation("dispatch-project-command", error)
+    }
+}
+
+/// Why `plan` refused a command (`ProjectCommandRejection`), as stored in
+/// its receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Rejection {
+    Invariant {
+        command_type: &'static str,
+        detail: String,
+    },
+    MissingProject {
+        command_type: &'static str,
+        project_id: String,
+    },
+    WorkspaceConflict {
+        workspace_root: String,
+        conflicting_project_id: String,
+    },
+}
+
+impl Rejection {
+    fn encode(&self) -> String {
+        match self {
+            Self::Invariant {
+                command_type,
+                detail,
+            } => json!({
+                "_tag": "ProjectCommandInvariantError",
+                "commandType": command_type,
+                "detail": detail,
+            }),
+            Self::MissingProject {
+                command_type,
+                project_id,
+            } => json!({
+                "_tag": "ProjectCommandMissingProjectError",
+                "commandType": command_type,
+                "projectId": project_id,
+            }),
+            Self::WorkspaceConflict {
+                workspace_root,
+                conflicting_project_id,
+            } => json!({
+                "_tag": "ProjectWorkspaceConflictError",
+                "workspaceRoot": workspace_root,
+                "conflictingProjectId": conflicting_project_id,
+            }),
+        }
+        .to_string()
+    }
+
+    /// The failure a stored rejection answers with.
+    fn failure(error: Option<&str>) -> Failure {
+        let decoded: Option<Value> = error.and_then(|error| serde_json::from_str(error).ok());
+        let field = |key: &str| {
+            decoded
+                .as_ref()
+                .and_then(|decoded| decoded.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        match decoded
+            .as_ref()
+            .and_then(|decoded| decoded.get("_tag"))
+            .and_then(Value::as_str)
+        {
+            Some("ProjectWorkspaceConflictError") => Failure::Conflict {
+                workspace_root: field("workspaceRoot").unwrap_or_default(),
+                conflicting_project_id: field("conflictingProjectId").unwrap_or_default(),
+            },
+            Some("ProjectCommandMissingProjectError") => Failure::NotFound,
+            Some("ProjectCommandInvariantError") => {
+                Failure::Invalid(field("detail").unwrap_or_default())
+            }
+            _ => Failure::operation(
+                "dispatch-project-command",
+                error.unwrap_or("The command was previously rejected."),
+            ),
+        }
+    }
+}
+
+/// An event `plan` accepted, before the store gives it a sequence.
+#[derive(Debug, Clone)]
+struct Event {
+    event_id: String,
+    kind: &'static str,
+    project_id: String,
+    occurred_at: String,
+    command_id: String,
+    payload: Value,
+}
+
+/// A stored receipt (`ProjectCommandReceiptV2`).
+#[derive(Debug, Clone)]
+struct Receipt {
+    aggregate_kind: String,
+    project_id: String,
+    command_type: String,
+    status: String,
+    error: Option<String>,
+}
+
+/// Upstream's `DateTime.formatIso`: UTC with milliseconds.
+pub fn format_iso(time: Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// `encodeURIComponent`, which upstream's id allocator applies to each part.
+fn encode_uri_component(part: &str) -> String {
+    let mut encoded = String::with_capacity(part.len());
+    for byte in part.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+/// `IdAllocatorV2.allocate.event({ commandId })`.
+fn new_event_id(command_id: &str) -> String {
+    format!(
+        "event:command:{}:{}",
+        encode_uri_component(command_id),
+        uuid::Uuid::new_v4()
+    )
+}
+
+/// `planProjectCommand`: the event a command makes from the state as it is,
+/// or why it is refused.
+fn plan(
+    command: &Command,
+    project: Option<&Row>,
+    workspace_owner: Option<&Row>,
+    event_id: String,
+    now: &str,
+) -> Result<Event, Rejection> {
+    let active = project.filter(|project| project.deleted_at.is_none());
+    let event = |kind, payload| Event {
+        event_id: event_id.clone(),
+        kind,
+        project_id: command.project_id().to_owned(),
+        occurred_at: now.to_owned(),
+        command_id: command.command_id().to_owned(),
+        payload,
+    };
+    let missing = || Rejection::MissingProject {
+        command_type: command.kind(),
+        project_id: command.project_id().to_owned(),
+    };
+    match command {
+        Command::Create {
+            project_id,
+            title,
+            workspace_root,
+            tracked_folders,
+            ..
+        } => {
+            if project.is_some() {
+                return Err(Rejection::Invariant {
+                    command_type: command.kind(),
+                    detail: format!(
+                        "Project '{project_id}' already exists and cannot be created twice."
+                    ),
+                });
+            }
+            if let Some(owner) = workspace_owner.filter(|owner| owner.project_id != *project_id) {
+                return Err(Rejection::WorkspaceConflict {
+                    workspace_root: workspace_root.clone(),
+                    conflicting_project_id: owner.project_id.clone(),
+                });
+            }
+            let mut payload = json!({
+                "projectId": project_id,
+                "title": title,
+                "workspaceRoot": workspace_root,
+                "defaultModelSelection": null,
+                "faviconPath": null,
+                "projectIcon": null,
+                "scripts": [],
+            });
+            if !tracked_folders.is_empty() {
+                payload["trackedFolders"] =
+                    Value::Array(tracked_folders.iter().map(Folder::to_json).collect());
+            }
+            payload["createdAt"] = json!(now);
+            payload["updatedAt"] = json!(now);
+            Ok(event("project.created", payload))
+        }
+        Command::MetaUpdate {
+            project_id,
+            title,
+            tracked_folders,
+            ..
+        } => {
+            if active.is_none() {
+                return Err(missing());
+            }
+            let mut payload = json!({ "projectId": project_id });
+            if let Some(title) = title {
+                payload["title"] = json!(title);
+            }
+            if let Some(folders) = tracked_folders {
+                payload["trackedFolders"] =
+                    Value::Array(folders.iter().map(Folder::to_json).collect());
+            }
+            payload["updatedAt"] = json!(now);
+            Ok(event("project.meta-updated", payload))
+        }
+        Command::Delete { project_id, .. } => {
+            if active.is_none() {
+                return Err(missing());
+            }
+            Ok(event(
+                "project.deleted",
+                json!({ "projectId": project_id, "deletedAt": now }),
+            ))
+        }
+    }
+}
+
+fn read_row(
+    transaction: &Transaction<'_>,
+    project_id: &str,
+    include_deleted: bool,
+) -> rusqlite::Result<Option<Row>> {
+    let filter = if include_deleted {
+        ""
+    } else {
+        " AND deleted_at IS NULL"
+    };
+    transaction
+        .query_row(
+            &format!("SELECT {ROW_COLUMNS} FROM projection_projects WHERE project_id = ?1{filter}"),
+            [project_id],
+            Row::from_sql,
+        )
+        .optional()
+}
+
+/// `findActiveByWorkspaceRoot`: roots match by exact string.
+fn active_owner(
+    transaction: &Transaction<'_>,
+    workspace_root: &str,
+) -> rusqlite::Result<Option<Row>> {
+    transaction
+        .query_row(
+            &format!(
+                "SELECT {ROW_COLUMNS} FROM projection_projects \
+                 WHERE deleted_at IS NULL AND workspace_root = ?1 \
+                 ORDER BY created_at ASC, project_id ASC LIMIT 1"
+            ),
+            [workspace_root],
+            Row::from_sql,
+        )
+        .optional()
+}
+
+fn read_receipt(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+) -> rusqlite::Result<Option<Receipt>> {
+    transaction
+        .query_row(
+            "SELECT aggregate_kind, aggregate_id, command_type, status, error \
+             FROM orchestration_command_receipts WHERE command_id = ?1",
+            [command_id],
+            |row| {
+                Ok(Receipt {
+                    aggregate_kind: row.get(0)?,
+                    project_id: row.get(1)?,
+                    command_type: row.get(2)?,
+                    status: row.get(3)?,
+                    error: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// `insertIfAbsent`: whether this command's receipt is the first.
+fn insert_receipt(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    accepted_at: &str,
+    result_sequence: i64,
+    error: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let status = if error.is_none() {
+        "accepted"
+    } else {
+        "rejected"
+    };
+    let inserted = transaction.execute(
+        "INSERT INTO orchestration_command_receipts \
+         (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error) \
+         VALUES (?1, 'project', ?2, ?3, ?4, ?5, ?6, ?7) \
+         ON CONFLICT(command_id) DO NOTHING",
+        params![
+            command.command_id(),
+            command.project_id(),
+            command.kind(),
+            accepted_at,
+            result_sequence,
+            status,
+            error
+        ],
+    )?;
+    Ok(inserted == 1)
+}
+
+/// The receipt an earlier command with this id left, which must be a
+/// project command's.
+fn existing_receipt(transaction: &Transaction<'_>, command_id: &str) -> Result<Receipt, Failure> {
+    read_receipt(transaction, command_id)?
+        .filter(|receipt| receipt.aggregate_kind == "project")
+        .ok_or_else(|| {
+            Failure::operation(
+                "dispatch-project-command",
+                format!("Command {command_id} was already used by a thread command."),
+            )
+        })
+}
+
+/// `inferActorKind` for a project event, which carries no provider metadata.
+fn actor_kind(command_id: &str) -> &'static str {
+    if command_id.starts_with("provider:") {
+        "provider"
+    } else if command_id.starts_with("server:") {
+        "server"
+    } else {
+        "client"
+    }
+}
+
+/// `appendProjectEvent`: the event's sequence.
+fn append(transaction: &Transaction<'_>, event: &Event) -> rusqlite::Result<i64> {
+    transaction.query_row(
+        "INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, \
+         event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, \
+         payload_json, metadata_json, application_event_version) \
+         VALUES (?1, 'project', ?2, COALESCE((SELECT stream_version + 1 FROM orchestration_events \
+         WHERE aggregate_kind = 'project' AND stream_id = ?2 ORDER BY stream_version DESC LIMIT 1), 0), \
+         ?3, ?4, ?5, NULL, ?5, ?6, ?7, '{}', 2) RETURNING sequence",
+        params![
+            event.event_id,
+            event.project_id,
+            event.kind,
+            event.occurred_at,
+            event.command_id,
+            actor_kind(&event.command_id),
+            event.payload.to_string(),
+        ],
+        |row| row.get(0),
+    )
+}
+
+/// `ProjectStoreV2.apply`: the event's change to `projection_projects`.
+fn apply(transaction: &Transaction<'_>, event: &Event) -> rusqlite::Result<()> {
+    let payload = &event.payload;
+    let text = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
+    if event.kind == "project.created" {
+        let folders = payload
+            .get("trackedFolders")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        transaction.execute(
+            "INSERT INTO projection_projects (project_id, title, has_custom_title, workspace_root, \
+             default_model_selection_json, default_thread_env_mode, auto_pull, favicon_path, \
+             project_icon_json, scripts_json, tracked_folders_json, pinned_at, archived_at, \
+             created_at, updated_at, deleted_at) \
+             VALUES (?1, ?2, 0, ?3, NULL, NULL, 0, NULL, NULL, ?4, ?5, NULL, NULL, ?6, ?7, NULL)",
+            params![
+                event.project_id,
+                text("title"),
+                text("workspaceRoot"),
+                payload["scripts"].to_string(),
+                folders.to_string(),
+                text("createdAt"),
+                text("updatedAt"),
+            ],
+        )?;
+        return Ok(());
+    }
+    if read_row(transaction, &event.project_id, true)?.is_none() {
+        return Ok(());
+    }
+    if event.kind == "project.deleted" {
+        transaction.execute(
+            "UPDATE projection_projects SET deleted_at = ?2, updated_at = ?2 WHERE project_id = ?1",
+            params![event.project_id, text("deletedAt")],
+        )?;
+        return Ok(());
+    }
+    if let Some(title) = text("title") {
+        transaction.execute(
+            "UPDATE projection_projects SET title = ?2, has_custom_title = 1 WHERE project_id = ?1",
+            params![event.project_id, title],
+        )?;
+    }
+    if let Some(folders) = payload.get("trackedFolders") {
+        transaction.execute(
+            "UPDATE projection_projects SET tracked_folders_json = ?2 WHERE project_id = ?1",
+            params![event.project_id, folders.to_string()],
+        )?;
+    }
+    transaction.execute(
+        "UPDATE projection_projects SET updated_at = ?2 WHERE project_id = ?1",
+        params![event.project_id, text("updatedAt")],
+    )?;
+    Ok(())
+}
+
+/// `latestApplicationSequence`.
+fn latest_application_sequence(transaction: &Transaction<'_>) -> rusqlite::Result<i64> {
+    transaction.query_row(
+        "SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events \
+         INDEXED BY idx_orchestration_events_application_high_water \
+         WHERE aggregate_kind = 'project' \
+           OR (application_event_version = 2 AND aggregate_kind = 'thread')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Decides a command from the row as it is in the transaction; `None`
+/// commits nothing.
+type Refine = dyn Fn(Option<&Row>) -> Option<Command>;
+
+/// What `commit` did.
+#[derive(Debug, PartialEq, Eq)]
+enum Committed {
+    /// The command's receipt says it was accepted, now or earlier.
+    Accepted,
+    /// `refine` chose to commit nothing.
+    Nothing,
+}
+
+impl Projects {
+    pub fn new(db: Arc<Database>, settings: Arc<Settings>) -> Arc<Self> {
+        Arc::new(Self {
+            db,
+            settings,
+            folder_sync_due: Mutex::default(),
+        })
+    }
+
+    /// `projects.mutate`: the project as it is after the command, or a
+    /// `ProjectMutationError`.
+    pub async fn mutate(self: &Arc<Self>, input: &Value) -> Result<Value, Value> {
+        let mutation = decode(input)?;
+        let this = self.clone();
+        let blocking = mutation.clone();
+        let outcome = tokio::task::spawn_blocking(move || this.run(&blocking))
+            .await
+            .unwrap_or_else(|error| Err(Failure::operation("dispatch-project-command", error)));
+        let (project_id, clear_overrides) = match &mutation {
+            Mutation::Delete { project_id, .. } => (project_id, true),
+            Mutation::Create { project_id, .. } | Mutation::Update { project_id, .. } => {
+                (project_id, false)
+            }
+        };
+        match outcome {
+            Ok((project, first_delete)) => {
+                if clear_overrides && first_delete {
+                    self.settings.clear_project_overrides(project_id).await;
+                }
+                Ok(project)
+            }
+            Err(failure) => Err(error(mutation.command_id(), project_id, &failure)),
+        }
+    }
+
+    /// The command's work, off the async threads: the project after it, and
+    /// whether it was the project's first delete.
+    fn run(self: &Arc<Self>, mutation: &Mutation) -> Result<(Value, bool), Failure> {
+        let mut first_delete = false;
+        let project_id = match mutation {
+            Mutation::Create {
+                command_id,
+                project_id,
+                title,
+                workspace_root,
+            } => {
+                let root = normalize_workspace_root(workspace_root)?;
+                if folders::is_worktree_container(Path::new(&root)) {
+                    return Err(Failure::Invalid(format!(
+                        "{root} holds a repository's worktrees but is not a checkout itself. \
+                         Add one of its worktrees as the project instead."
+                    )));
+                }
+                let tracked_folders = folders::merge(&folders::discover(&root), &[]);
+                self.commit(
+                    Command::Create {
+                        command_id: command_id.clone(),
+                        project_id: project_id.clone(),
+                        title: title.clone(),
+                        workspace_root: root,
+                        tracked_folders,
+                    },
+                    None,
+                )?;
+                project_id
+            }
+            Mutation::Update {
+                command_id,
+                project_id,
+                title,
+            } => {
+                if self.read(project_id, false)?.is_none() {
+                    return Err(Failure::NotFound);
+                }
+                self.commit(
+                    Command::MetaUpdate {
+                        command_id: command_id.clone(),
+                        project_id: project_id.clone(),
+                        title: title.clone(),
+                        tracked_folders: None,
+                    },
+                    None,
+                )?;
+                project_id
+            }
+            Mutation::Delete {
+                command_id,
+                project_id,
+                force,
+            } => {
+                let Some(existing) = self.read(project_id, true)? else {
+                    return Err(Failure::NotFound);
+                };
+                first_delete = existing.deleted_at.is_none();
+                if first_delete {
+                    self.refuse_threads(project_id, *force)?;
+                }
+                self.commit(
+                    Command::Delete {
+                        command_id: command_id.clone(),
+                        project_id: project_id.clone(),
+                    },
+                    None,
+                )?;
+                project_id
+            }
+        };
+        let row = self.read(project_id, true)?.ok_or_else(|| {
+            Failure::operation(
+                "read-project",
+                "The accepted project command did not produce a project row.",
+            )
+        })?;
+        self.sync_folders_later(&row);
+        Ok((row.to_project(), first_delete))
+    }
+
+    fn read(&self, project_id: &str, include_deleted: bool) -> Result<Option<Row>, Failure> {
+        self.db
+            .read(|transaction| read_row(transaction, project_id, include_deleted))
+            .map_err(|error| Failure::operation("read-project", error))
+    }
+
+    /// A project's threads are deleted before it. Own mode does not delete
+    /// threads until PR 7b, so a project that has any is refused.
+    fn refuse_threads(&self, project_id: &str, force: bool) -> Result<(), Failure> {
+        let threads: i64 = self
+            .db
+            .read(|transaction| {
+                transaction.query_row(
+                    "SELECT COUNT(*) FROM orchestration_v2_projection_threads \
+                     WHERE project_id = ?1 AND deleted_at IS NULL",
+                    [project_id],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(|error| Failure::operation("list-threads", error))?;
+        match (threads, force) {
+            (0, _) => Ok(()),
+            (_, false) => Err(Failure::NotEmpty),
+            (_, true) => Err(Failure::operation(
+                "delete-thread",
+                "tern-server does not delete threads in own mode yet.",
+            )),
+        }
+    }
+
+    /// `ProjectService.commit`: plans the command against the row as it is
+    /// and commits its event, projection and receipt, or a rejected receipt,
+    /// in one transaction. A command id used before answers with the first
+    /// outcome.
+    fn commit(&self, initial: Command, refine: Option<&Refine>) -> Result<Committed, Failure> {
+        let project_id = initial.project_id().to_owned();
+        let receipt = self.db.write(|transaction| {
+            let project = read_row(transaction, &project_id, true)?;
+            let command = match refine {
+                None => initial.clone(),
+                Some(refine) => match refine(project.as_ref()) {
+                    Some(command) => command,
+                    None => return Ok(None),
+                },
+            };
+            let owner = match command.workspace_root() {
+                Some(root) => active_owner(transaction, root)?,
+                None => None,
+            };
+            let now = format_iso(Timestamp::now());
+            let event_id = new_event_id(command.command_id());
+            match plan(&command, project.as_ref(), owner.as_ref(), event_id, &now) {
+                Ok(event) => {
+                    if !insert_receipt(transaction, &command, &now, 0, None)? {
+                        return existing_receipt(transaction, command.command_id()).map(Some);
+                    }
+                    let sequence = append(transaction, &event)?;
+                    apply(transaction, &event)?;
+                    transaction.execute(
+                        "UPDATE orchestration_command_receipts SET result_sequence = ?2 \
+                         WHERE command_id = ?1",
+                        params![command.command_id(), sequence],
+                    )?;
+                }
+                Err(rejection) => {
+                    let sequence = latest_application_sequence(transaction)?;
+                    let error = rejection.encode();
+                    if !insert_receipt(transaction, &command, &now, sequence, Some(&error))? {
+                        return existing_receipt(transaction, command.command_id()).map(Some);
+                    }
+                }
+            }
+            Ok(read_receipt(transaction, command.command_id())?)
+        })?;
+        let Some(receipt) = receipt else {
+            return Ok(Committed::Nothing);
+        };
+        if receipt.project_id != project_id || receipt.command_type != initial.kind() {
+            return Err(Failure::operation(
+                "dispatch-project-command",
+                format!(
+                    "Command {} was already used by {} for {}.",
+                    initial.command_id(),
+                    receipt.command_type,
+                    receipt.project_id
+                ),
+            ));
+        }
+        if receipt.status == "accepted" {
+            return Ok(Committed::Accepted);
+        }
+        Err(Rejection::failure(receipt.error.as_deref()))
+    }
+
+    /// `syncFolders`: when the found repositories differ from the stored
+    /// list, a `project.meta.update` brings it back in step, at most every
+    /// 30 s per project. Upstream starts it whenever it reads a project.
+    fn sync_folders_later(self: &Arc<Self>, row: &Row) {
+        if row.deleted_at.is_some() {
+            return;
+        }
+        let now = Timestamp::now().as_millisecond();
+        {
+            let mut due = self
+                .folder_sync_due
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if due.get(&row.project_id).is_some_and(|due| *due > now) {
+                return;
+            }
+            due.insert(
+                row.project_id.clone(),
+                now + FOLDER_SYNC_INTERVAL.as_millis() as i64,
+            );
+        }
+        let this = self.clone();
+        let row = row.clone();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn_blocking(move || {
+            if let Err(failure) = this.sync_folders(&row, now) {
+                tracing::warn!(project = row.project_id, ?failure, "folder sync failed");
+            }
+        });
+    }
+
+    fn sync_folders(&self, row: &Row, now: i64) -> Result<(), Failure> {
+        let discovered = folders::discover(&row.workspace_root);
+        let stored = row.tracked_folders();
+        if folders::same(&folders::merge(&discovered, &stored), &stored) {
+            return Ok(());
+        }
+        let command_id = format!("project-folders:{}:{now}", row.project_id);
+        let project_id = row.project_id.clone();
+        let workspace_root = row.workspace_root.clone();
+        let initial = Command::MetaUpdate {
+            command_id: command_id.clone(),
+            project_id: project_id.clone(),
+            title: None,
+            tracked_folders: None,
+        };
+        // `row` was read before the scan: an update since may have changed
+        // what the project tracks.
+        let refine = move |current: Option<&Row>| {
+            let current = current?;
+            if current.deleted_at.is_some() || current.workspace_root != workspace_root {
+                return None;
+            }
+            let stored = current.tracked_folders();
+            let tracked = folders::merge(&discovered, &stored);
+            (!folders::same(&tracked, &stored)).then(|| Command::MetaUpdate {
+                command_id: command_id.clone(),
+                project_id: project_id.clone(),
+                title: None,
+                tracked_folders: Some(tracked),
+            })
+        };
+        self.commit(initial, Some(&refine)).map(|_| ())
+    }
+}
+
+/// `WorkspacePaths.normalizeWorkspaceRoot`: the folder as an absolute path,
+/// which must exist and be a folder.
+fn normalize_workspace_root(workspace_root: &str) -> Result<String, Failure> {
+    let normalized = folders::resolve(&folders::expand_home(
+        workspace_root.trim(),
+        &folders::home(),
+    ));
+    let path = normalized.display();
+    let (name, message) = match std::fs::metadata(&normalized) {
+        Ok(metadata) if metadata.is_dir() => return Ok(normalized.to_string_lossy().into_owned()),
+        Ok(_) => (
+            "WorkspaceRootNotDirectoryError",
+            format!("Workspace root is not a directory: {path}"),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+            "WorkspaceRootNotExistsError",
+            format!("Workspace root does not exist: {path}"),
+        ),
+        Err(error) => (
+            "WorkspaceRootStatFailedError",
+            format!("Could not read workspace root {path}: {error}"),
+        ),
+    };
+    Err(Failure::Operation {
+        operation: "normalize-workspace",
+        cause: json!({ "name": name, "message": message }),
+    })
+}
+
+/// Decodes the input as upstream's schema does (strings trimmed, ids and
+/// titles not blank), refusing the fields own mode does not apply. A
+/// malformed input fails the call with a `ProjectMutationError` too.
+fn decode(input: &Value) -> Result<Mutation, Value> {
+    let Some(object) = input.as_object() else {
+        return Err(decode_error("", "The input is not an object."));
+    };
+    let command_id = trimmed(object, "commandId").unwrap_or_default();
+    let fail = |message: &str| Err(decode_error(&command_id, message));
+    let Some(kind) = object.get("type").and_then(Value::as_str) else {
+        return fail("The input has no type.");
+    };
+    let Some((_, not_applied)) = NOT_APPLIED.iter().find(|(name, _)| *name == kind) else {
+        return fail(&format!("Unknown project mutation type {kind}."));
+    };
+    if let Some(field) = not_applied
+        .iter()
+        .find(|field| object.contains_key(**field))
+    {
+        let failure = Failure::NotApplied((*field).to_owned());
+        let project_id = trimmed(object, "projectId").unwrap_or_default();
+        return Err(error(&command_id, &project_id, &failure));
+    }
+    let (Some(_), Some(project_id)) = (
+        Some(&command_id).filter(|id| !id.is_empty()),
+        trimmed(object, "projectId").filter(|id| !id.is_empty()),
+    ) else {
+        return fail("A project mutation needs a commandId and a projectId.");
+    };
+    let required = |key: &str| trimmed(object, key).filter(|value| !value.is_empty());
+    Ok(match kind {
+        "project.create" => {
+            let (Some(title), Some(workspace_root)) =
+                (required("title"), required("workspaceRoot"))
+            else {
+                return fail("A project needs a title and a workspaceRoot.");
+            };
+            Mutation::Create {
+                command_id,
+                project_id,
+                title,
+                workspace_root,
+            }
+        }
+        "project.update" => {
+            let title = match object.get("title") {
+                None => None,
+                Some(_) => match required("title") {
+                    Some(title) => Some(title),
+                    None => return fail("A project title cannot be blank."),
+                },
+            };
+            Mutation::Update {
+                command_id,
+                project_id,
+                title,
+            }
+        }
+        _ => {
+            let force = match object.get("force") {
+                None => false,
+                Some(Value::Bool(force)) => *force,
+                Some(_) => return fail("force is not a boolean."),
+            };
+            Mutation::Delete {
+                command_id,
+                project_id,
+                force,
+            }
+        }
+    })
+}
+
+fn trimmed(object: &Map<String, Value>, key: &str) -> Option<String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_owned())
+}
+
+fn decode_error(command_id: &str, message: &str) -> Value {
+    json!({
+        "_tag": "ProjectMutationError",
+        "commandId": command_id,
+        "message": message,
+    })
+}
+
+/// A `ProjectMutationError` as `projects.mutate` answers it, with the
+/// service error as its `cause` the way upstream's RPC encodes an error.
+fn error(command_id: &str, project_id: &str, failure: &Failure) -> Value {
+    let cause = match failure {
+        Failure::NotFound => json!({
+            "name": "ProjectNotFoundError",
+            "message": format!("Project {project_id} was not found."),
+        }),
+        Failure::Conflict {
+            workspace_root,
+            conflicting_project_id,
+        } => json!({
+            "name": "ProjectConflictError",
+            "message": format!(
+                "Workspace {workspace_root} already belongs to project {conflicting_project_id}."
+            ),
+        }),
+        Failure::NotEmpty => json!({
+            "name": "ProjectNotEmptyError",
+            "message": failure.message(project_id),
+        }),
+        Failure::Invalid(detail) => json!({ "name": "ProjectInvalidError", "message": detail }),
+        Failure::Operation { operation, cause } => json!({
+            "name": "ProjectOperationError",
+            "message": format!("Project operation '{operation}' failed for {project_id}."),
+            "cause": cause,
+        }),
+        Failure::NotApplied(_) => Value::Null,
+    };
+    let mut error = json!({
+        "_tag": "ProjectMutationError",
+        "commandId": command_id,
+        "message": failure.message(project_id),
+    });
+    if !cause.is_null() {
+        error["cause"] = cause;
+    }
+    error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_ids_encode_the_command_id_as_upstream_does() {
+        let id = new_event_id("a b/c:d");
+        assert!(id.starts_with("event:command:a%20b%2Fc%3Ad:"), "{id}");
+    }
+
+    #[test]
+    fn times_are_utc_with_milliseconds() {
+        let time: Timestamp = "2026-12-02T01:02:03.4567Z".parse().unwrap();
+        assert_eq!(format_iso(time), "2026-12-02T01:02:03.456Z");
+    }
+
+    #[test]
+    fn fields_tern_does_not_send_are_refused() {
+        let refused = decode(&json!({
+            "type": "project.update",
+            "commandId": "c",
+            "projectId": "p",
+            "pinned": true,
+        }))
+        .unwrap_err();
+        assert_eq!(refused["_tag"], "ProjectMutationError");
+        assert_eq!(refused["commandId"], "c");
+    }
+
+    fn projects() -> (tempfile::TempDir, Arc<Projects>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(&dir.path().join("userdata")).unwrap());
+        let settings = Settings::open(dir.path().join("userdata/settings.json"));
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        (dir, Projects::new(db, settings))
+    }
+
+    fn create(dir: &tempfile::TempDir) -> Value {
+        json!({
+            "type": "project.create",
+            "commandId": "c-create",
+            "projectId": "p",
+            "title": "Work",
+            "workspaceRoot": dir.path().join("work"),
+        })
+    }
+
+    fn count(projects: &Projects, table: &str) -> i64 {
+        projects
+            .db
+            .read(|tx| {
+                tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_event_projection_and_receipt_commit_together() {
+        let (dir, projects) = projects();
+        projects
+            .db
+            .write(|tx| {
+                tx.execute_batch(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON projection_projects \
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+                )
+            })
+            .unwrap();
+        let failed = projects.mutate(&create(&dir)).await.unwrap_err();
+        assert_eq!(failed["message"], "Failed to mutate project.");
+        for table in [
+            "orchestration_events",
+            "orchestration_command_receipts",
+            "projection_projects",
+        ] {
+            assert_eq!(count(&projects, table), 0, "{table}");
+        }
+        projects
+            .db
+            .write(|tx| tx.execute_batch("DROP TRIGGER refuse;"))
+            .unwrap();
+        // Nothing of the failed attempt stands in the way of a retry.
+        let created = projects.mutate(&create(&dir)).await.unwrap();
+        assert_eq!(created["title"], "Work");
+        assert_eq!(count(&projects, "orchestration_events"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_project_with_threads_is_not_deleted_until_threads_can_be() {
+        let (dir, projects) = projects();
+        projects.mutate(&create(&dir)).await.unwrap();
+        projects
+            .db
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, \
+                     default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json) \
+                     VALUES ('t', 'p', 'Thread', 'codex', 'full-access', 'default', 'x', 'x', '{}')",
+                    [],
+                )
+            })
+            .unwrap();
+        let delete = |force| json!({ "type": "project.delete", "commandId": "c-delete", "projectId": "p", "force": force });
+        let refused = projects.mutate(&delete(true)).await.unwrap_err();
+        assert_eq!(refused["message"], "Failed to mutate project.");
+        let not_empty = projects.mutate(&delete(false)).await.unwrap_err();
+        assert_eq!(not_empty["message"], "Project p is not empty.");
+        // Neither left a receipt, so the same command id works later.
+        assert_eq!(count(&projects, "orchestration_command_receipts"), 1);
+        assert_eq!(count(&projects, "orchestration_events"), 1);
+    }
+
+    #[test]
+    fn inputs_are_trimmed_as_upstream_decodes_them() {
+        let Ok(Mutation::Create { title, .. }) = decode(&json!({
+            "type": "project.create",
+            "commandId": "c",
+            "projectId": "p",
+            "title": "  Demo ",
+            "workspaceRoot": "/tmp",
+        })) else {
+            panic!("a create decodes");
+        };
+        assert_eq!(title, "Demo");
+    }
+}

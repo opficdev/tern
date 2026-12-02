@@ -21,6 +21,16 @@ const DEFAULTS: &str = include_str!("baseline/settings-defaults.json");
 /// refused, so no change is half applied.
 const APPLIED: &[&str] = &["promptSuggestionsEnabled", "setModelFavorites"];
 
+/// The maps that hold a project's overrides: the entry itself, and the
+/// per-setting maps upstream still writes beside it
+/// (`deriveLegacyProjectOverrides`).
+const PROJECT_OVERRIDE_MAPS: &[&str] = &[
+    "projectSettingsOverrides",
+    "projectScriptOverrides",
+    "projectAutoPullOverrides",
+    "projectAgentBrowserAccessOverrides",
+];
+
 /// How long the file must stay quiet before a change on disk is read, since
 /// one save can arrive as several events, as upstream waits too.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -195,6 +205,61 @@ impl Settings {
         let settings = self.current();
         self.publish(settings.clone());
         Ok(settings)
+    }
+
+    /// Drops a deleted project's overrides, as upstream's project delete
+    /// does (`deletedProjectOverridePatch`): the entry goes, with the
+    /// per-setting maps upstream derives from it, unless it keeps a worktree
+    /// cleanup rule for the project's deleted threads, which then stays with
+    /// no provider instances. Best effort, as upstream: a failure is logged
+    /// and the delete stands.
+    pub async fn clear_project_overrides(&self, project_id: &str) {
+        let _writing = self.writing.lock().await;
+        let mut file = match read(&self.path) {
+            Ok(file) => file,
+            Err(cause) => {
+                tracing::warn!(
+                    project_id,
+                    cause,
+                    "cannot clear a deleted project's overrides"
+                );
+                return;
+            }
+        };
+        let keeps_cleanup = file
+            .get("projectSettingsOverrides")
+            .and_then(|overrides| overrides.get(project_id))
+            .is_some_and(|entry| entry.get("worktreeCleanup").is_some());
+        let mut changed = false;
+        if keeps_cleanup {
+            let entry = &mut file["projectSettingsOverrides"][project_id];
+            if entry.get("providerInstances") != Some(&json!({})) {
+                entry["providerInstances"] = json!({});
+                changed = true;
+            }
+        } else {
+            for key in PROJECT_OVERRIDE_MAPS {
+                let Some(Value::Object(map)) = file.get_mut(*key) else {
+                    continue;
+                };
+                if map.remove(project_id).is_none() {
+                    continue;
+                }
+                changed = true;
+                if map.is_empty() {
+                    file.remove(*key);
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        if let Err(cause) = write(&self.path, &file) {
+            tracing::warn!(project_id, %cause, "cannot clear a deleted project's overrides");
+            return;
+        }
+        *self.file.lock().expect("file lock") = Ok(file);
+        self.publish(self.current());
     }
 
     /// Reads the file again after a change on disk, and tells subscribers

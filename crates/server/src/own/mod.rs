@@ -8,15 +8,18 @@
 //! upstream's schema (`db`).
 //!
 //! What it serves so far: `server.probe`, the settings file with
-//! `server.updateSettings` and `subscribeServerConfig`, and the provider
-//! bridge's settings. Every other method is answered as upstream answers a
-//! method it does not have. Sessions are not issued yet (PR 14): own mode
-//! prints a token at start and accepts only sockets that present it.
+//! `server.updateSettings` and `subscribeServerConfig`, the provider
+//! bridge's settings, and `projects.mutate` (`projects`). Every other method
+//! is answered as upstream answers a method it does not have. Sessions are
+//! not issued yet (PR 14): own mode prints a token at start and accepts only
+//! sockets that present it.
 
 mod config;
 pub mod copy;
 pub mod db;
+pub mod folders;
 pub mod lock;
+pub mod projects;
 pub mod settings;
 mod socket;
 
@@ -50,6 +53,7 @@ pub struct Own {
     token: String,
     pub settings: Arc<Settings>,
     pub db: Arc<db::Database>,
+    pub projects: Arc<projects::Projects>,
     _lock: lock::OwnerLock,
 }
 
@@ -86,12 +90,14 @@ impl Own {
         let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
         let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
         let settings = Settings::open(state.join("settings.json"));
+        let projects = projects::Projects::new(db.clone(), settings.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
             token,
             settings,
             db,
+            projects,
             _lock: lock,
         }))
     }
