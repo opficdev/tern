@@ -18,7 +18,7 @@
 //! answers a refused upgrade with (401 `auth_invalid`).
 
 pub mod dpop;
-mod encoding;
+pub(crate) mod encoding;
 
 use std::sync::Arc;
 

@@ -3,9 +3,12 @@
 //! (`orchestration-v2/ProjectStore.ts`) read them, for `orchestration.getArchivedShellSnapshot`
 //! and the shell stream.
 
+pub mod events;
+pub mod items;
 pub mod project;
 pub mod rows;
 pub mod schemas;
+pub mod stream;
 pub mod thread;
 
 use std::collections::{HashMap, HashSet};
