@@ -7,9 +7,9 @@ pub mod device_art;
 pub mod device_list;
 pub mod device_panel;
 pub mod device_setup;
-#[cfg(all(target_os = "macos", debug_assertions))]
+#[cfg(target_os = "macos")]
 pub mod mac_app;
-#[cfg(all(target_os = "macos", debug_assertions))]
+#[cfg(target_os = "macos")]
 pub mod mac_app_panel;
 pub mod place;
 #[cfg(target_os = "macos")]

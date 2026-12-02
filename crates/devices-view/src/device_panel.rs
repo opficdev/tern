@@ -44,12 +44,12 @@ const PICTURE_WIDTH: f32 = 320.;
 /// alone fills the height, as upstream's flat view.
 const PICTURE_MARGIN: f32 = 16.;
 /// A rail button, upstream's `icon-sm`.
-const RAIL_BUTTON: f32 = 28.;
+pub(crate) const RAIL_BUTTON: f32 = 28.;
 /// The rail's pill: a button in `p-2` and a border.
-const RAIL_PILL: f32 = RAIL_BUTTON + 2. * 8. + 2.;
+pub(crate) const RAIL_PILL: f32 = RAIL_BUTTON + 2. * 8. + 2.;
 /// The space between the device and the rail, and the rail and the
 /// panel's edge.
-const RAIL_GAP: f32 = 8.;
+pub(crate) const RAIL_GAP: f32 = 8.;
 /// A fold button, upstream's `icon`.
 const FOLD_BUTTON: f32 = 32.;
 /// How long the note of a saved screenshot stays.
@@ -1047,7 +1047,12 @@ impl DevicePanel {
 
 /// A rail button: ghost, 28px, pressed while `selected`, as upstream's
 /// `RailButton`.
-fn rail_button(id: &'static str, icon: Lucide, tooltip: &'static str, control: Control) -> Button {
+pub(crate) fn rail_button(
+    id: &'static str,
+    icon: Lucide,
+    tooltip: &'static str,
+    control: Control,
+) -> Button {
     Button::new(id)
         .ghost()
         .small()
@@ -1058,7 +1063,7 @@ fn rail_button(id: &'static str, icon: Lucide, tooltip: &'static str, control: C
 }
 
 /// The thin line between the rail's groups.
-fn rail_divider(cx: &App) -> Div {
+pub(crate) fn rail_divider(cx: &App) -> Div {
     div()
         .my_1()
         .h(px(1.))
@@ -1069,7 +1074,7 @@ fn rail_divider(cx: &App) -> Div {
 
 /// The rounded pill the rail's buttons sit on. Upstream's is the page at
 /// 80% over the page; GPUI draws a shadow under a fill, so it is opaque.
-fn rail_pill(cx: &App) -> Div {
+pub(crate) fn rail_pill(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
         .flex_none()

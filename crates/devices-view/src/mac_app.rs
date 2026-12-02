@@ -1,5 +1,6 @@
 //! Mirrors one window of another Mac app and drives it without the user's
-//! pointer or keyboard, for the debug "Mac app" tab.
+//! pointer or keyboard, for the Mac app tab: the window server's list of
+//! windows, the capture, the input, and the apps themselves.
 //!
 //! ScreenCaptureKit captures the window into IOSurface-backed CoreVideo
 //! buffers GPUI draws as they are. Input goes to the app's process alone with
@@ -13,6 +14,7 @@
 //! Every block states what it relies on.
 #![allow(unsafe_code)]
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
@@ -20,60 +22,34 @@ use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
+    NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration,
+};
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
+    CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGPreflightPostEventAccess,
+    CGPreflightScreenCaptureAccess, CGRequestPostEventAccess, CGRequestScreenCaptureAccess,
+    CGScrollEventUnit, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::{CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange};
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
+use tern_devices::mac_app::permissions::{Permission, Permissions};
+use tern_devices::mac_app::windows::{AppWindow, Frame};
+
 use objc2_screen_capture_kit::{
     SCContentFilter, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
-/// A window of another app, as the window server lists it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AppWindow {
-    pub id: u32,
-    pub pid: i32,
-    pub app: String,
-    pub title: String,
-    /// Its frame in global points, from the top left of the main display.
-    pub frame: Frame,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Frame {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl AppWindow {
-    /// The app's name and the window's title, as the picker lists it.
-    pub fn label(&self) -> String {
-        if self.title.is_empty() {
-            self.app.clone()
-        } else {
-            format!("{} — {}", self.app, self.title)
-        }
-    }
-}
-
-/// The windows of other apps on screen, front to back, leaving out tern's
-/// own and those too small to use.
+/// The windows of every app, front to back, as the window server lists
+/// them: on the user's Space and off it. Which of them the picker offers is
+/// [`tern_devices::mac_app::windows::group`]'s to say.
 pub fn windows() -> Vec<AppWindow> {
-    let own = std::process::id() as i32;
-    window_list(
-        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
-        kCGNullWindowID,
-    )
-    .into_iter()
-    .filter(|window| window.pid != own && window.frame.width > 40. && window.frame.height > 40.)
-    .collect()
+    window_list(CGWindowListOption::ExcludeDesktopElements, kCGNullWindowID)
 }
 
 /// The window numbered `id` as it is now, wherever it is.
@@ -93,10 +69,6 @@ fn window_list(option: CGWindowListOption, relative_to: u32) -> Vec<AppWindow> {
         unsafe { &*(CFRetained::as_ptr(&list).as_ptr() as *const _) };
     list.iter()
         .filter_map(|info| {
-            // Layer 0 holds app windows; menus and the like sit above it.
-            if number(&info, "kCGWindowLayer")? != 0. {
-                return None;
-            }
             let bounds = info.objectForKey(&NSString::from_str("kCGWindowBounds"))?;
             let bounds = bounds.downcast::<NSDictionary>().ok()?;
             // SAFETY: the window server keys bounds by strings.
@@ -107,6 +79,8 @@ fn window_list(option: CGWindowListOption, relative_to: u32) -> Vec<AppWindow> {
                 pid: number(&info, "kCGWindowOwnerPID")? as i32,
                 app: string(&info, "kCGWindowOwnerName").unwrap_or_default(),
                 title: string(&info, "kCGWindowName").unwrap_or_default(),
+                layer: number(&info, "kCGWindowLayer")? as i32,
+                on_screen: number(&info, "kCGWindowIsOnscreen").is_some_and(|on| on != 0.),
                 frame: Frame {
                     x: number(bounds, "X")?,
                     y: number(bounds, "Y")?,
@@ -502,4 +476,175 @@ pub fn key(target: &Target, code: u16, text: Option<&str>, modifiers: Modifiers)
         }
         post(target, &event, None);
     }
+}
+
+// MARK: Apps
+
+/// An app that runs, as AppKit knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningApp {
+    pub pid: i32,
+    pub name: String,
+    /// Its bundle, to launch it again.
+    pub bundle: Option<PathBuf>,
+    pub bundle_id: Option<String>,
+}
+
+fn running(pid: i32) -> Option<Retained<NSRunningApplication>> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .filter(|app| !app.isTerminated())
+}
+
+/// The app with `pid`, while it runs.
+pub fn running_app(pid: i32) -> Option<RunningApp> {
+    let app = running(pid)?;
+    Some(RunningApp {
+        pid,
+        name: app
+            .localizedName()
+            .map(|name| name.to_string())
+            .unwrap_or_default(),
+        bundle: app
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|path| PathBuf::from(path.to_string())),
+        bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
+    })
+}
+
+/// Whether the app with `pid` still runs.
+pub fn is_running(pid: i32) -> bool {
+    running(pid).is_some()
+}
+
+/// Brings the app's windows in front of the others and makes it the
+/// active app, as clicking its Dock icon does. The user asked to leave tern.
+pub fn bring_to_front(pid: i32) -> bool {
+    running(pid).is_some_and(|app| {
+        app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
+    })
+}
+
+/// Asks the app to quit, as its Quit menu item does. It may ask to save.
+pub fn quit(pid: i32) -> bool {
+    running(pid).is_some_and(|app| app.terminate())
+}
+
+/// The app's icon as a PNG `side` points a side, at 2x.
+pub fn app_icon(pid: i32, side: f64) -> Option<Vec<u8>> {
+    let icon = running(pid)?.icon()?;
+    png(&icon, side)
+}
+
+/// The icon Finder shows for the app at `path`, as a PNG `side` points a
+/// side, at 2x.
+pub fn file_icon(path: &Path, side: f64) -> Option<Vec<u8>> {
+    let path = NSString::from_str(&path.to_string_lossy());
+    png(&NSWorkspace::sharedWorkspace().iconForFile(&path), side)
+}
+
+fn png(image: &NSImage, side: f64) -> Option<Vec<u8>> {
+    image.setSize(NSSize::new(side, side));
+    let mut rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(2. * side, 2. * side));
+    // SAFETY: the rect lives across the call; no context or hints are
+    // needed to draw the image into a bitmap of that size.
+    let image = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+    let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+    // SAFETY: PNG takes no properties.
+    let data = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    Some(data.to_vec())
+}
+
+/// Launches the app at `app` without taking focus from tern, a new copy of
+/// it when `new_copy`, and calls `done` with its process, or why it did not
+/// start, on a thread of AppKit's.
+pub fn launch(app: &Path, new_copy: bool, done: impl FnOnce(Result<i32, String>) + Send + 'static) {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&app.to_string_lossy()));
+    let configuration = NSWorkspaceOpenConfiguration::configuration();
+    configuration.setActivates(false);
+    configuration.setCreatesNewApplicationInstance(new_copy);
+    let done = Mutex::new(Some(done));
+    let finished = RcBlock::new(move |app: *mut NSRunningApplication, error: *mut NSError| {
+        let Some(done) = done.lock().ok().and_then(|mut done| done.take()) else {
+            return;
+        };
+        // SAFETY: AppKit passes the launched app or an error, each alive
+        // for the call.
+        let (app, error) = unsafe { (app.as_ref(), error.as_ref()) };
+        done(match (app, error) {
+            (Some(app), _) => Ok(app.processIdentifier()),
+            (None, Some(error)) => Err(error.localizedDescription().to_string()),
+            (None, None) => Err(String::new()),
+        });
+    });
+    NSWorkspace::sharedWorkspace().openApplicationAtURL_configuration_completionHandler(
+        &url,
+        &configuration,
+        Some(&finished),
+    );
+}
+
+/// Shows `path` selected in a Finder window.
+pub fn reveal_in_finder(path: &Path) {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_slice(&[&*url]));
+}
+
+/// Takes a picture of window `id` as it is now, at its full size, without
+/// its shadow, as a PNG. It runs `screencapture`, so it blocks.
+pub fn screenshot(id: u32, to: &Path) -> Result<Vec<u8>, String> {
+    let status = std::process::Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-o", &format!("-l{id}")])
+        .arg(to)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(status.to_string());
+    }
+    std::fs::read(to).map_err(|error| error.to_string())
+}
+
+// MARK: Permissions
+
+/// What macOS allows tern now.
+pub fn permissions() -> Permissions {
+    Permissions {
+        screen_recording: CGPreflightScreenCaptureAccess(),
+        accessibility: CGPreflightPostEventAccess(),
+    }
+}
+
+/// Asks macOS for `permission`, which adds tern to its list in System
+/// Settings and, the first time, asks the user, then opens that list.
+pub fn ask_for(permission: Permission) {
+    match permission {
+        Permission::ScreenRecording => {
+            CGRequestScreenCaptureAccess();
+        }
+        Permission::Accessibility => {
+            CGRequestPostEventAccess();
+        }
+    }
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(permission.settings_url())) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+/// The processes of the app at `bundle` that run now, as an earlier build
+/// of it.
+pub fn running_from(bundle: &Path) -> Vec<i32> {
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|app| {
+            !app.isTerminated()
+                && app
+                    .bundleURL()
+                    .and_then(|url| url.path())
+                    .is_some_and(|path| Path::new(&path.to_string()) == bundle)
+        })
+        .map(|app| app.processIdentifier())
+        .collect()
 }

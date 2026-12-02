@@ -28,20 +28,22 @@ tokio.workspace = true
 # The example shows the device list on a fake server's devices.
 tern-devices = { workspace = true, features = ["testing"] }
 
-# The device panel draws the device's frame with CoreGraphics. The debug
-# "Mac app" tab captures another app's window with ScreenCaptureKit and posts
-# input to that app alone through CoreGraphics. A screen's separate window
+# The device panel draws the device's frame with CoreGraphics. The Mac app
+# tab captures another app's window with ScreenCaptureKit, posts input to
+# that app alone through CoreGraphics, and launches, shows and quits apps
+# through AppKit. A screen's separate window
 # stays shown while tern is in the background, which GPUI's floating panel
 # does not allow on its own.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-core-graphics", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSRunningApplication", "NSWorkspace"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGEvent", "CGEventTypes", "CGImage", "CGPDFDocument", "CGPDFPage", "CGRemoteOperation", "CGWindow", "libc", "objc2"] }
 objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync", "objc2-core-video"] }
 objc2-core-video = "0.3"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSURL", "NSValue"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 raw-window-handle = "0.6"
 
