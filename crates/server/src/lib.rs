@@ -9,6 +9,7 @@ pub mod auth;
 pub mod bridge;
 pub mod envelope;
 pub mod local;
+pub mod own;
 pub mod proxy;
 pub mod reads;
 pub mod routes;

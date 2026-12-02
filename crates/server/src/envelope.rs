@@ -189,6 +189,54 @@ pub fn interrupt_exit(id: &RequestKey) -> String {
     )
 }
 
+/// The `Exit` that ends a request with a defect, as upstream's RPC server
+/// ends a request for a method it does not have (`Unknown request tag: …`).
+pub fn defect_exit(id: &RequestKey, defect: &str) -> String {
+    #[derive(Serialize)]
+    struct Die<'a> {
+        #[serde(rename = "_tag")]
+        kind: &'static str,
+        defect: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Failure<'a> {
+        #[serde(rename = "_tag")]
+        kind: &'static str,
+        cause: [Die<'a>; 1],
+    }
+    exit(
+        id,
+        &Failure {
+            kind: "Failure",
+            cause: [Die {
+                kind: "Die",
+                defect,
+            }],
+        },
+    )
+}
+
+/// A `Chunk` of a stream's values.
+pub fn chunk(id: &RequestKey, values: &[serde_json::Value]) -> String {
+    #[derive(Serialize)]
+    struct Chunk<'a> {
+        #[serde(rename = "_tag")]
+        kind: &'static str,
+        #[serde(rename = "requestId")]
+        request_id: &'a RawValue,
+        values: &'a [serde_json::Value],
+    }
+    serde_json::to_string(&Chunk {
+        kind: "Chunk",
+        request_id: id.as_json(),
+        values,
+    })
+    .expect("a chunk always encodes")
+}
+
+/// The answer to a `Ping`.
+pub const PONG: &str = r#"{"_tag":"Pong"}"#;
+
 fn exit(id: &RequestKey, exit: &impl Serialize) -> String {
     #[derive(Serialize)]
     struct Envelope<'a, E> {

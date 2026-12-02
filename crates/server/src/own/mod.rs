@@ -1,0 +1,226 @@
+//! Own mode: `tern-server --own <base dir>` serves a base folder itself, with
+//! no upstream server behind it. It is the development target of the write
+//! path (`docs/server-orchestration.md`, "Phase 2: own mode") and runs on
+//! scratch folders only; users stay on the proxy.
+//!
+//! What it serves so far: `server.probe`, the settings file with
+//! `server.updateSettings` and `subscribeServerConfig`, and the provider
+//! bridge's settings. Every other method is answered as upstream answers a
+//! method it does not have. Sessions are not issued yet (PR 14): own mode
+//! prints a token at start and accepts only sockets that present it.
+
+mod config;
+pub mod settings;
+mod socket;
+
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty, Full};
+use hyper::body::Incoming;
+use hyper::header::{self, HeaderValue};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+
+use crate::bridge;
+use crate::proxy::Body;
+pub use settings::Settings;
+
+/// What own mode serves from one base folder.
+pub struct Own {
+    base_dir: PathBuf,
+    /// Where the server started, as upstream's `cwd`.
+    cwd: PathBuf,
+    token: String,
+    pub settings: Arc<Settings>,
+}
+
+impl Own {
+    /// Own mode on `base_dir`, which it lays out as upstream does
+    /// (`userdata/settings.json`, and so on). `token` is what sockets must
+    /// present.
+    pub fn new(base_dir: impl Into<PathBuf>, cwd: impl Into<PathBuf>, token: String) -> Arc<Self> {
+        let base_dir = base_dir.into();
+        let settings = Settings::open(state_dir(&base_dir).join("settings.json"));
+        Arc::new(Self {
+            base_dir,
+            cwd: cwd.into(),
+            token,
+            settings,
+        })
+    }
+
+    pub fn base_dir(&self) -> &Path {
+        &self.base_dir
+    }
+
+    fn state_dir(&self) -> PathBuf {
+        state_dir(&self.base_dir)
+    }
+
+    /// What the provider bridge starts with: the folders and the settings as
+    /// they are at that moment, so a restarted bridge gets the current ones.
+    pub fn bridge_options(
+        self: &Arc<Self>,
+        command: bridge::Command,
+        handler: Arc<dyn bridge::Handler>,
+    ) -> bridge::Options {
+        let mut options = bridge::Options::new(command, handler);
+        let own = self.clone();
+        options.initialize = Box::new(move || {
+            json!({
+                "paths": { "cwd": own.cwd, "baseDir": own.base_dir },
+                "settings": own.settings.current(),
+            })
+        });
+        options
+    }
+
+    /// Sends each settings change to the bridge while it runs. A bridge that
+    /// is not running gets the settings when it starts.
+    pub fn follow_settings(self: &Arc<Self>, bridge: Arc<bridge::Bridge>) {
+        let mut changes = self.settings.subscribe();
+        let own = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+                let Some(own) = own.upgrade() else { return };
+                // The settings as they are now: a change queued from before
+                // the bridge started must not send it older ones.
+                let settings = own.settings.current();
+                if let Some(client) = bridge.running().await {
+                    let _ = client.notify("settings.changed", json!({ "settings": settings }));
+                }
+            }
+        });
+    }
+}
+
+/// Upstream's state folder for a base folder given on the command line.
+fn state_dir(base_dir: &Path) -> PathBuf {
+    base_dir.join("userdata")
+}
+
+/// A random token for sockets to present, as hex.
+pub fn new_token() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = [0_u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Accepts connections until the listener fails.
+pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> {
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let own = own.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |request| {
+                let own = own.clone();
+                async move { Ok::<_, Infallible>(answer(request, own)) }
+            });
+            if let Err(error) = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .with_upgrades()
+                .await
+                && !error.is_incomplete_message()
+            {
+                tracing::debug!(%peer, %error, "connection ended with an error");
+            }
+        });
+    }
+}
+
+fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body> {
+    if request.uri().path() != "/ws" {
+        return plain(StatusCode::NOT_FOUND, "Not found");
+    }
+    if !presents(&request, &own.token) {
+        return plain(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    let Some(key) = request
+        .headers()
+        .get(header::SEC_WEBSOCKET_KEY)
+        .filter(|_| is_websocket_upgrade(&request))
+        .map(|key| derive_accept_key(key.as_bytes()))
+    else {
+        return plain(StatusCode::UPGRADE_REQUIRED, "Upgrade required");
+    };
+    let upgrade = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        let Ok(upgraded) = upgrade.await else { return };
+        let config = WebSocketConfig::default()
+            .max_message_size(None)
+            .max_frame_size(None);
+        let socket =
+            WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config))
+                .await;
+        socket::serve(socket, own).await;
+    });
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::CONNECTION, "upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header(header::SEC_WEBSOCKET_ACCEPT, key)
+        .body(Empty::new().map_err(|never| match never {}).boxed())
+        .expect("an upgrade response builds")
+}
+
+/// Whether the request carries the token as a bearer credential.
+fn presents(request: &Request<Incoming>, token: &str) -> bool {
+    let expected = format!("Bearer {token}");
+    request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.len() == expected.len()
+                && value
+                    .bytes()
+                    .zip(expected.bytes())
+                    .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+                    == 0
+        })
+}
+
+fn is_websocket_upgrade(request: &Request<Incoming>) -> bool {
+    let has = |name: header::HeaderName, token: &str| {
+        request.headers().get_all(name).iter().any(|value| {
+            value.to_str().is_ok_and(|value| {
+                value
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case(token))
+            })
+        })
+    };
+    has(header::CONNECTION, "upgrade") && has(header::UPGRADE, "websocket")
+}
+
+fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
+    let mut response = Response::new(
+        Full::new(Bytes::from_static(text.as_bytes()))
+            .map_err(|never| match never {})
+            .boxed(),
+    );
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+/// The value a request answers with, or the error it fails with.
+type Outcome = Result<Value, Value>;

@@ -14,6 +14,7 @@
 //! - `ask {method, params}` sends that request to Rust and returns
 //!   `{ok}` or `{error}`. `ask_cancel {method, after_ms}` sends one and
 //!   drops it after `after_ms`.
+//! - `notifications` lists the notifications Rust sent, as `{method, params}`.
 //! - `crash {code}` exits at once with `code`.
 //! - `shutdown` answers, then the process exits when its input closes, or
 //!   never with `FAKE_SHUTDOWN=hang`.
@@ -31,6 +32,7 @@ struct Fake {
     peer: OnceLock<Peer>,
     init: Mutex<Value>,
     cancelled: Arc<Mutex<Vec<Value>>>,
+    received: Mutex<Vec<Value>>,
 }
 
 struct Unfinished {
@@ -101,6 +103,7 @@ impl Handler for Answers {
                     Ok(unfinished.tag.clone())
                 }
                 "cancelled" => Ok(Value::Array(fake.cancelled.lock().unwrap().clone())),
+                "notifications" => Ok(Value::Array(fake.received.lock().unwrap().clone())),
                 "notify" => {
                     let method = params["method"].as_str().unwrap_or("tick");
                     let count = params["count"].as_u64().unwrap_or(1);
@@ -146,7 +149,17 @@ async fn main() {
         notifications,
     );
     let _ = fake.peer.set(peer);
-    tokio::spawn(async move { while received.recv().await.is_some() {} });
+    tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            while let Some(notification) = received.recv().await {
+                fake.received.lock().unwrap().push(json!({
+                    "method": notification.method,
+                    "params": notification.params,
+                }));
+            }
+        }
+    });
     let _ = reading.await;
     if env("FAKE_SHUTDOWN").as_deref() == Some("hang") {
         std::future::pending::<()>().await;

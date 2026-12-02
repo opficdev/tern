@@ -1,9 +1,11 @@
-//! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`
+//! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`, or
+//! `tern-server --own <scratch dir>` with no upstream behind it.
 
 use std::io::{IsTerminal, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use tern_server::own;
 use tern_server::proxy::{self, Upstream};
 use tern_server::reads::Reads;
 use tokio::net::TcpListener;
@@ -12,11 +14,14 @@ use tracing_subscriber::EnvFilter;
 const USAGE: &str =
     "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
                    [--exit-with-stdin]
+       tern-server [--listen <address:port>] --own <dir> [--exit-with-stdin]
 
   --listen           where to accept clients (default 127.0.0.1:3780; port 0 picks a free one)
   --upstream         the upstream server to forward to
   --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
   --exit-with-stdin  stop when standard input closes, as when the app that started it quits
+  --own              serve this base folder without an upstream server, for development on
+                     scratch folders only; prints the token clients must present to stderr
 
 Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
@@ -24,9 +29,16 @@ Set RUST_LOG=tern_server=debug to log each RPC and how long it took.";
 
 struct Args {
     listen: String,
-    upstream: String,
-    base_dir: Option<PathBuf>,
+    mode: Mode,
     exit_with_stdin: bool,
+}
+
+enum Mode {
+    Proxy {
+        upstream: String,
+        base_dir: Option<PathBuf>,
+    },
+    Own(PathBuf),
 }
 
 /// The line printed once the listener is bound, which tern waits for.
@@ -37,6 +49,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut upstream = None;
     let mut base_dir = None;
     let mut exit_with_stdin = false;
+    let mut own = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
@@ -47,14 +60,25 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 ));
             }
             "--exit-with-stdin" => exit_with_stdin = true,
+            "--own" => own = Some(PathBuf::from(args.next().ok_or("--own needs a value")?)),
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    let mode = match (own, upstream) {
+        (Some(_), Some(_)) => return Err("--own and --upstream exclude each other".into()),
+        (Some(_), None) if base_dir.is_some() => {
+            return Err("--own names the base folder; leave out --base-dir".into());
+        }
+        (Some(dir), None) => Mode::Own(dir),
+        (None, upstream) => Mode::Proxy {
+            upstream: upstream.ok_or("--upstream is required")?,
+            base_dir: base_dir.or_else(default_base_dir),
+        },
+    };
     Ok(Args {
         listen,
-        upstream: upstream.ok_or("--upstream is required")?,
-        base_dir: base_dir.or_else(default_base_dir),
+        mode,
         exit_with_stdin,
     })
 }
@@ -108,46 +132,103 @@ fn main() -> ExitCode {
                 .unwrap_or_else(|_| EnvFilter::new("tern_server=info")),
         )
         .init();
-    let upstream = match Upstream::new(&args.upstream) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the Tokio runtime starts");
+    match args.mode {
+        Mode::Proxy { upstream, base_dir } => runtime.block_on(run_proxy(
+            &args.listen,
+            &upstream,
+            base_dir,
+            args.exit_with_stdin,
+        )),
+        Mode::Own(dir) => runtime.block_on(run_own(&args.listen, dir, args.exit_with_stdin)),
+    }
+}
+
+/// Binds `listen`, then prints where it listens for the app that started it.
+async fn bind(listen: &str, exit_with_stdin: bool) -> Option<(TcpListener, String)> {
+    let listener = match TcpListener::bind(listen).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("cannot listen on {listen}: {error}");
+            return None;
+        }
+    };
+    let address = listener
+        .local_addr()
+        .map_or_else(|_| listen.to_owned(), |address| address.to_string());
+    let mut stdout = std::io::stdout();
+    let _ = writeln!(stdout, "{LISTENING}{address}");
+    let _ = stdout.flush();
+    if exit_with_stdin {
+        exit_when_stdin_closes();
+    }
+    Some((listener, address))
+}
+
+async fn run_proxy(
+    listen: &str,
+    upstream_origin: &str,
+    base_dir: Option<PathBuf>,
+    exit_with_stdin: bool,
+) -> ExitCode {
+    let upstream = match Upstream::new(upstream_origin) {
         Ok(upstream) => upstream,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::from(2);
         }
     };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("the Tokio runtime starts");
-    runtime.block_on(async {
-        let listener = match TcpListener::bind(&args.listen).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                eprintln!("cannot listen on {}: {error}", args.listen);
+    let Some((listener, listen)) = bind(listen, exit_with_stdin).await else {
+        return ExitCode::FAILURE;
+    };
+    tracing::info!(%listen, upstream = upstream_origin, "forwarding");
+    let reads = Reads::new(base_dir, upstream.port());
+    tokio::select! {
+        result = proxy::serve(listener, upstream, reads) => {
+            if let Err(error) = result {
+                eprintln!("stopped accepting connections: {error}");
                 return ExitCode::FAILURE;
             }
-        };
-        let listen = listener
-            .local_addr()
-            .map_or_else(|_| args.listen.clone(), |address| address.to_string());
-        tracing::info!(%listen, upstream = %args.upstream, "forwarding");
-        // The app that started it reads where it listens from here.
-        let mut stdout = std::io::stdout();
-        let _ = writeln!(stdout, "{LISTENING}{listen}");
-        let _ = stdout.flush();
-        if args.exit_with_stdin {
-            exit_when_stdin_closes();
+            ExitCode::SUCCESS
         }
-        let reads = Reads::new(args.base_dir, upstream.port());
-        tokio::select! {
-            result = proxy::serve(listener, upstream, reads) => {
-                if let Err(error) = result {
-                    eprintln!("stopped accepting connections: {error}");
-                    return ExitCode::FAILURE;
-                }
-                ExitCode::SUCCESS
+        _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
+    }
+}
+
+async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode {
+    let token = match own::new_token() {
+        Ok(token) => token,
+        Err(error) => {
+            eprintln!("cannot make a token: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
+    let own = own::Own::new(&dir, cwd, token.clone());
+    let _watcher = match own.settings.watch() {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            eprintln!("cannot watch {}: {error}", own.settings.path().display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some((listener, listen)) = bind(listen, exit_with_stdin).await else {
+        return ExitCode::FAILURE;
+    };
+    tracing::info!(%listen, base_dir = %dir.display(), "serving the base folder itself");
+    // Printed to the terminal only, never logged or written to disk.
+    eprintln!("TERN_SERVER=ws://{listen} TERN_TOKEN={token}");
+    tokio::select! {
+        result = own::serve(listener, own) => {
+            if let Err(error) = result {
+                eprintln!("stopped accepting connections: {error}");
+                return ExitCode::FAILURE;
             }
-            _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
+            ExitCode::SUCCESS
         }
-    })
+        _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
+    }
 }

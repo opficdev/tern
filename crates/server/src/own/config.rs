@@ -1,0 +1,44 @@
+//! `subscribeServerConfig` in own mode: the config snapshot, then a
+//! `settingsUpdated` item for each settings change.
+//!
+//! The snapshot holds the fields upstream's `ServerConfig` requires, with
+//! what own mode knows. Providers stay empty until their statuses come
+//! through the bridge (PR 15); the keybindings are upstream's defaults, since
+//! own mode does not read `keybindings.json` yet; and no capability flag is
+//! advertised for a feature own mode does not serve.
+
+use serde_json::{Value, json};
+
+use super::Own;
+
+const KEYBINDINGS: &str = include_str!("baseline/keybindings-defaults.json");
+
+pub fn snapshot(own: &Own) -> Value {
+    let keybindings: Value =
+        serde_json::from_str(KEYBINDINGS).expect("the recorded keybindings are JSON");
+    let state = own.state_dir();
+    let mut config = json!({
+        "cwd": own.cwd,
+        "keybindingsConfigPath": state.join("keybindings.json"),
+        "keybindings": keybindings["keybindings"],
+        "issues": keybindings["issues"],
+        "providers": [],
+        "availableEditors": [],
+        "observability": {
+            "logsDirectoryPath": state.join("logs"),
+            "localTracingEnabled": false,
+            "otlpTracesEnabled": false,
+            "otlpMetricsEnabled": false,
+            "otlpLogsEnabled": false,
+        },
+        "settings": own.settings.current(),
+    });
+    if let Some(hostname) = sysinfo::System::host_name() {
+        config["hostname"] = json!(hostname);
+    }
+    json!({ "version": 1, "type": "snapshot", "config": config })
+}
+
+pub fn settings_updated(settings: Value) -> Value {
+    json!({ "version": 1, "type": "settingsUpdated", "payload": { "settings": settings } })
+}
