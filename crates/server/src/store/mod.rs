@@ -125,6 +125,25 @@ impl Deref for Snapshot<'_> {
     }
 }
 
+/// Where a read that runs in one transaction gets its snapshot: the proxy's [`Store`] of
+/// upstream's file, or own mode's database (`own::db`). The shadow reads take either.
+pub trait Source: Send + Sync + 'static {
+    /// Runs `read` in one read transaction. It blocks, so call it off the async threads.
+    fn view<T>(
+        &self,
+        read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, ReadError>;
+}
+
+impl Source for Store {
+    fn view<T>(
+        &self,
+        read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, ReadError> {
+        self.read(read)
+    }
+}
+
 /// The handle the proxy keeps. Clones share one thread, which stops when the
 /// last clone is dropped.
 #[derive(Clone)]

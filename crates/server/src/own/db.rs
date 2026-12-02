@@ -20,6 +20,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::store::baseline::{self, Mismatch};
+use crate::store::{ReadError, Snapshot, Source};
 
 pub const FILE_NAME: &str = "statev2.sqlite";
 
@@ -197,6 +198,16 @@ impl Database {
         let value = read(&transaction)?;
         transaction.commit()?;
         Ok(value)
+    }
+}
+
+impl Source for Database {
+    /// A read on a query-only connection ([`Database::snapshot`]).
+    fn view<T>(
+        &self,
+        read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, ReadError> {
+        self.snapshot(|transaction| Ok(read(&Snapshot::owned(transaction))?))
     }
 }
 

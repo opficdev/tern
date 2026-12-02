@@ -38,7 +38,7 @@ use self::query::Search;
 use crate::reads::wire::Fields;
 use crate::shadow::schema::{js_trim, utf16_len};
 use crate::shadow::shell::schemas::opens;
-use crate::store::{ReadError, Store};
+use crate::store::{ReadError, Source};
 
 /// `THREAD_SEARCH_QUERY_MAX_LENGTH`.
 const QUERY_MAX_LENGTH: usize = 200;
@@ -128,20 +128,21 @@ impl Input {
     }
 }
 
-/// The search's answer, `{ matches }`, at `now` in epoch milliseconds.
-pub fn answer(store: Option<&Store>, input: &Input, now: f64) -> Result<Value, Refusal> {
+/// The search's answer, `{ matches }`, at `now` in epoch milliseconds, read from the proxy's
+/// store or own mode's database.
+pub fn answer<S: Source>(store: Option<&S>, input: &Input, now: f64) -> Result<Value, Refusal> {
     if input.titles_only {
         return Ok(serde_json::json!({ "matches": [] }));
     }
     let store = store.ok_or(Refusal::Store)?;
     let matcher = Matcher::new(&input.query)?;
-    let rows = store.read(|snapshot| hits(snapshot, input))??;
+    let rows = store.view(|snapshot| hits(snapshot, input))??;
     let best = best_per_thread(rows, &matcher)?;
     let subjects = if best.is_empty() {
         HashMap::new()
     } else {
         let ids: Vec<&str> = best.iter().map(|hit| hit.row.thread_id.as_str()).collect();
-        store.read(|snapshot| subjects(snapshot, &ids))??
+        store.view(|snapshot| subjects(snapshot, &ids))??
     };
     let ranked = rank(best, &subjects, &input.query, now);
     let matches = ranked

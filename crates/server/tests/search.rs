@@ -253,7 +253,7 @@ fn searches_go_upstream_while_the_store_does_not_read() {
     let store = upstream.store();
     assert!(search::answer(Some(&store), &input("sidebar"), NOW).is_ok());
     assert_eq!(
-        search::answer(None, &input("sidebar"), NOW),
+        search::answer(None::<&Store>, &input("sidebar"), NOW),
         Err(Refusal::Store)
     );
     // The runtime file names another server: this one stopped.
@@ -274,7 +274,7 @@ fn searches_go_upstream_while_the_store_does_not_read() {
     // A search for titles only reads nothing, as upstream reads nothing for it.
     let titles = Input::read(&serde_json::json!({ "query": "sidebar", "titlesOnly": true }));
     assert_eq!(
-        search::answer(None, &titles.unwrap(), NOW).unwrap(),
+        search::answer(None::<&Store>, &titles.unwrap(), NOW).unwrap(),
         serde_json::json!({ "matches": [] })
     );
 }
