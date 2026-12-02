@@ -91,11 +91,41 @@ Two tools come with it:
 
 ### What own mode serves so far
 
-PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out as upstream does and serves `/ws` itself. 7a adds the owner lock and the database.
+PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out as upstream does and serves `/ws` itself. 7a added the owner lock, the database and the project commands.
 
 - **Sockets.** Sessions are not issued until PR 14, so own mode makes a random token at start, prints it to the terminal only (`TERN_SERVER=… TERN_TOKEN=…`, never logged or written to disk), and accepts a socket only with `Authorization: Bearer <token>`. The socket gets every scope. Other HTTP paths answer 404.
 - **The RPC protocol** is upstream's: a stream sends a chunk and waits for the client's `Ack` before the next, with what queued meanwhile in one chunk; `Interrupt` ends a call with an interrupt exit; `Ping` gets `Pong`; and a method own mode does not have ends with the defect `Unknown request tag: <tag>`, as [the inventory](server-inventory.md#methods-tern-does-not-port) says.
-- **Methods:** `server.probe`, `server.updateSettings` and `subscribeServerConfig`.
+- **The owner lock.** Own mode takes `userdata/server-owner.sqlite` as upstream does (an exclusive transaction held for the process's life, `serverOwnership.ts`), so own mode and an upstream server never serve one folder at once; a second one exits with an error. Upstream's checks for servers from before the lock (a live pid in the runtime file, an old boot service) and its watch for a lock file removed under it are not ported, since own mode runs on folders only tern made.
+- **The database.** `userdata/statev2.sqlite`, opened read-write with upstream's pragmas (`persistence/Sqlite.ts`) and only when its ledger is the baseline's. A folder without one gets the recorded schema and ledger (`crates/server/tests/fixtures/statev2-baseline.sql`), which matches what upstream creates: its other rows on a new database are the full-text index's own and the startup pairing link. One connection behind a lock serves the commands, so they commit one at a time.
+- **Methods:** `server.probe`, `server.updateSettings`, `subscribeServerConfig` and `projects.mutate`.
+
+### Project commands in own mode
+
+`projects.mutate` applies the three changes tern sends (`crates/servers/src/project.rs`): create with a title and a folder, rename, and delete with `force`. It is ported from `ProjectService`, `planProjectCommand`, `EventSink.commitProjectCommand` and `ProjectStore.apply`:
+
+- The folder is resolved as upstream does (`~`, `..`, no link resolution), must exist, and must not be a folder that only holds a repository's worktrees. Its `trackedFolders` are the repositories found inside it (`WorkspaceFolders.discoverFolders`: children with their own history, one level into plain children, the folders a `.code-workspace` file lists, less submodules, `node_modules`, hidden folders and `t3.json`'s `ignoreRepositories`).
+- The event, its `projection_projects` row and the command receipt commit in one transaction. A command the plan refuses (the project exists, another project has the folder, the project is gone) leaves a rejected receipt with upstream's encoded error, so a retry with the same command id gets the first outcome and a command id used for another command is refused.
+- After each command, own mode reads the project as upstream does and, at most every 30 s per project, brings its found repositories back in step with the disk with a `project.meta.update` of its own.
+- Deleting a project drops its settings overrides as upstream does: the entry and the per-setting maps upstream writes beside it.
+
+What it leaves out, each with the PR that brings it:
+
+- **Other fields** of `ProjectMutation` (scripts, icons, pins, archive, tracked folders, a new folder): refused with a `ProjectMutationError` and nothing written, until tern sends them.
+- **A project that still has threads** is refused on delete, since its threads are deleted first: PR 7b, with `thread.delete`.
+- **The answer's enrichment.** The project in the answer has no repository identity and no favicon found on disk, which upstream adds from its enrichment cache; tern reads nothing from the answer. They come with the shell (PR 7b).
+- **Settings normalization.** Upstream saves `settings.json` on every project delete and adds its normalized keys (`projectSettingsFolded`, `idleCompaction`); own mode writes the file only when an override is removed. PR 15, with the rest of the normalization.
+- **`t3.json`** is read for `ignoreRepositories` only; upstream honors the list only when the whole file passes its schema.
+- **Stored JSON columns** of an existing project are kept as they are, where upstream decodes and encodes the whole row on every change. The harness's second round shows no difference for rows upstream wrote at the baseline.
+
+### The differential harness
+
+`crates/server/tests/own_projects.rs` holds it. The ignored test `differential` starts a scratch upstream (its own `HOME` and base folder), checks that own mode cannot take its folder, copies its database with the copy step below, and runs one script of `projects.mutate` calls through upstream and through own mode on the copy. It compares every table row by row (ids and times left out, the workspace path named `/W`), the answers, and `settings.json`, and prints every difference. It runs two rounds: one from upstream's new database, which `TERN_RECORD=1` records into `crates/server/tests/fixtures/own-projects.json`, and one after upstream alone made a project with scripts, an icon and a pin, to change it through both. `own_mode_matches_the_recorded_upstream` replays the first round against own mode alone in every test run. The file's comment says how to run the harness.
+
+On 2026-12-02 against upstream `9677111`, both rounds showed no difference in tables or answers: 18 calls covering accepted, retried, conflicting, duplicate, missing, refused and reused-id commands, then a rename and delete of the seeded project. The one difference reported is the settings normalization above.
+
+### The copy step
+
+`own::copy::copy_database` copies a `statev2.sqlite` into own mode's folder as upstream copies V1 into V2 (`persistence/initializeV2Database.ts`): `VACUUM INTO` a snapshot in `.v2-import-<pid>-<random>` beside the destination, check the snapshot's ledger against the baseline, then link it into place. It never replaces an existing database, refuses a file another version migrated and leaves nothing behind, and removes copies a dead process abandoned. SQLite refuses upstream's `auto_vacuum` pragma on a read-only WAL file, as upstream's own copy would; V2 files were made with incremental vacuum, so the copy keeps it. The harness uses it on scratch folders; the cutover (PR 16) points it at the live database.
 
 ### Settings and keybindings in own mode
 
@@ -138,8 +168,8 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 
 6. **Inventory (docs).** [Server inventory](server-inventory.md): every RPC upstream exposes and every HTTP route tern uses, each marked as in Rust, moving at the cutover, stateless, or not ported, with the PR that moves it. It fixes the cutover's scope.
 7. **Own mode and the write path.** Splits in two:
-	- **7a.** The owner lock, the writer with upstream's pragmas, event append, projection apply and receipts in one transaction, project commands, and the differential harness.
-	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell from the owned store.
+	- **7a.** The owner lock, the writer with upstream's pragmas, event append, projection apply and receipts in one transaction, project commands, the copy step, and the differential harness. **Done**; see [Project commands in own mode](#project-commands-in-own-mode).
+	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell from the owned store with project enrichment. Deleting a project's threads with the project, which 7a refuses.
 8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge). Own mode starts here, since 7a had not landed: `tern-server --own <dir>` with its own `/ws` server and a token printed at start. The settings file moves here too, with `server.updateSettings` and `subscribeServerConfig` (provider statuses and usage limits join it in PR 15), since the bridge takes each instance's settings from Rust. What own mode leaves out of settings is listed under [Phase 2](#settings-and-keybindings-in-own-mode).
 9. **Turns.** Splits in two:
 	- **9a.** Message intake, run execution, turn start, event ingest and commit batching, for one provider through the bridge. Attachment upload and asset URLs (`attachments.createUploadUrl`, `assets.createUrl` and their HTTP routes), `subscribeCommandOutput` and `subscribePromptSuggestion`.
@@ -170,7 +200,7 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 	- An older file is migrated by starting upstream once, as the proxy mode does anyway. A newer one means proxy mode.
 - **Bumping the baseline.** The bump PR records the schema again with `scripts/record-store-baseline.py`, from a scratch upstream started on an empty base folder, and updates the projection version in `crates/server/src/store/baseline.rs` if upstream's changed. When it differs, Rust's queries are updated in that PR, so a schema change upstream is always visible in review.
 - **No migrations of Rust's own** until the proxy mode is retired. After that, Rust's changes go in a ledger of its own, so upstream's never lists ids it does not know.
-- **Driver.** `rusqlite` with its bundled SQLite (it has FTS5, which message search uses), one writer thread and a small pool of read connections, upstream's pragmas, and short read transactions. Other writers stay possible, since the `t3` CLI writes sessions and projects directly, so Rust relies on `busy_timeout` and reads auth rows on every check rather than caching them.
+- **Driver.** `rusqlite` with its bundled SQLite (it has FTS5, which message search uses), one writer and a small pool of read connections, upstream's pragmas, and short read transactions. Own mode has one connection behind a lock so far (`own::db`); the read pool comes with the shell from the owned store (PR 7b). Other writers stay possible, since the `t3` CLI writes sessions and projects directly, so Rust relies on `busy_timeout` and reads auth rows on every check rather than caching them.
 - **Tables Rust does not serve** are never written or dropped.
 - **Where the code lives.** Modules in `crates/server` (`store`, `orchestration`, and so on). A split into more crates is recorded in `docs/crates.md` when compile times call for it.
 
