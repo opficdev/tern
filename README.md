@@ -14,12 +14,18 @@
 
 ## 구조
 
+[![tern 코드 지도](https://raw.githubusercontent.com/opficdev/tern/crate-map/crate-map.svg)](https://raw.githubusercontent.com/opficdev/tern/crate-map/crate-map.svg)
+
+블록 넓이는 코드 줄 수예요. 파일 블록 안의 가는 선 하나가 실제 코드 한 줄이에요. 들여쓰기와 길이도 그 줄 그대로예요. 오른쪽 아래는 그림을 그린 커밋과 날짜예요.
+
+- 왼쪽은 데스크톱 앱이에요. 위에서부터 App(`crates/app`), Feature, 그 아래 Core와 Foundation이 있어요.
+- Feature는 기능마다 로직, 뷰, 인터페이스 크레이트가 한 묶음이에요.
+- 의존성은 아래로만 흘러요. 규칙은 `docs/crates.md`에 있고, CI가 `scripts/check-layers.py`로 검사해요.
+- 오른쪽은 upstream 서버를 Rust로 옮기는 `crates/server`예요. 공급자 어댑터를 돌리는 Node 브리지(`bridge/`)도 함께 표시했어요.
+
+그림은 `scripts/crate-map.py`가 만들어요. main에 머지될 때마다 CI가 다시 그려서 `crate-map` 브랜치에 올려요.
+
 ```text
-crates/
-	app/        GPUI 데스크톱 앱 (바이너리 이름: tern)
-	client/     서버 연결과 그 위의 상태 (upstream packages/client-runtime 포팅)
-	protocol/   클라이언트와 서버가 공유하는 와이어 타입 (upstream packages/contracts 포팅)
-	server/     upstream apps/server의 Rust 포팅
 UPSTREAM_REF   포팅 기준점인 opficdev/t3code 커밋 SHA
 upstream/      기준점 커밋의 체크아웃 (gitignore, scripts/fetch-upstream.sh로 받음)
 ```
