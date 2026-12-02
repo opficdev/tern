@@ -373,3 +373,109 @@ pub fn scratch_dir() -> PathBuf {
     );
     dir
 }
+
+/// What a stream sent: its items in order, and its exit once it ended.
+#[derive(Debug, Default)]
+pub struct Streamed {
+    pub items: Vec<Value>,
+    pub exit: Option<Value>,
+}
+
+/// Starts a streaming request.
+pub async fn start_stream(socket: &mut Socket, id: u64, method: &str, payload: &Value) {
+    let request = json!({ "_tag": "Request", "id": id.to_string(), "tag": method, "payload": payload, "headers": [] });
+    socket
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
+}
+
+/// Reads a stream's chunks, acknowledging each, until it ends, `done` holds for its items, or
+/// nothing arrives for `quiet`.
+pub async fn collect(
+    socket: &mut Socket,
+    id: u64,
+    streamed: &mut Streamed,
+    done: impl Fn(&[Value]) -> bool,
+    quiet: Duration,
+) {
+    let key = id.to_string();
+    while streamed.exit.is_none() && !done(&streamed.items) {
+        let Ok(message) = tokio::time::timeout(quiet, socket.next()).await else {
+            return;
+        };
+        let Some(Ok(Message::Text(text))) = message else {
+            if message.is_none() {
+                return;
+            }
+            continue;
+        };
+        let value: Value = serde_json::from_str(&text).unwrap();
+        for message in value.as_array().cloned().unwrap_or_else(|| vec![value]) {
+            match message["_tag"].as_str() {
+                Some("Ping") => {
+                    socket
+                        .send(Message::text(r#"{"_tag":"Pong"}"#))
+                        .await
+                        .unwrap();
+                }
+                Some("Chunk") if message["requestId"] == key.as_str() => {
+                    streamed
+                        .items
+                        .extend(message["values"].as_array().cloned().unwrap_or_default());
+                    let ack = json!({ "_tag": "Ack", "requestId": key });
+                    socket.send(Message::text(ack.to_string())).await.unwrap();
+                }
+                Some("Exit") if message["requestId"] == key.as_str() => {
+                    streamed.exit = Some(message["exit"].clone());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A plain HTTP GET: its status and body.
+pub async fn http_get(port: u16, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut request =
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), stream.read_to_end(&mut response))
+        .await
+        .expect("an answer in time")
+        .unwrap();
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .unwrap_or(response.len());
+    let head = String::from_utf8_lossy(&response[..split]).to_ascii_lowercase();
+    let mut body = response.get(split + 4..).unwrap_or_default().to_vec();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok())
+        .unwrap_or(0);
+    if head.contains("transfer-encoding: chunked") {
+        let mut decoded = Vec::new();
+        let mut rest = &body[..];
+        while let Some(line) = rest.windows(2).position(|window| window == b"\r\n") {
+            let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..line]).trim(), 16)
+                .unwrap_or(0);
+            if size == 0 {
+                break;
+            }
+            decoded.extend_from_slice(&rest[line + 2..line + 2 + size]);
+            rest = &rest[line + 4 + size..];
+        }
+        body = decoded;
+    }
+    let body = String::from_utf8(body).unwrap();
+    (status, body)
+}
