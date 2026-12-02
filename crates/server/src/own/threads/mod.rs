@@ -611,6 +611,11 @@ impl Threads {
                 }
                 Err(Refusal::NotApplied(what)) => return Ok(Outcome::NotApplied(what)),
                 Err(Refusal::Dispatch(cause)) => Cause::dispatch(command, Some(cause)),
+                // `dispatchMessage` loads the thread before it decides, so a message to a
+                // missing thread fails with no receipt.
+                Err(Refusal::Missing) if matches!(command.kind, Kind::Message(_)) => {
+                    return Ok(Outcome::Failed(Cause::missing(&command.thread_id)));
+                }
                 Err(Refusal::Missing) => Cause::missing(&command.thread_id),
                 Err(Refusal::Failed { name, message }) => Cause {
                     name,
