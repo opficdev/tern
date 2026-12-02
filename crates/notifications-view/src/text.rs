@@ -76,7 +76,7 @@ static KO: Text = Text {
     thread_completed: "스레드 완료",
     approval_needed: "승인 필요",
     input_needed: "입력 필요",
-    usage_limit_reached: "사용량 한도 도달",
+    usage_limit_reached: "한도 도달",
     thread_failed: "스레드 실패",
 
     section_notifications: "알림",

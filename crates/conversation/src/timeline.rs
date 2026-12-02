@@ -618,7 +618,7 @@ fn work<'a>(
             title.map_or_else(
                 || {
                     if failure.class == "usage_limit" {
-                        say("Usage limit reached", "사용량 한도 도달")
+                        say("Usage limit reached", "한도 도달")
                     } else {
                         say("Provider error", "에이전트 오류")
                     }

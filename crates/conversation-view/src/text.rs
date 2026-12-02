@@ -450,7 +450,7 @@ pub static KO: Text = Text {
     steer_unread_tooltip: "에이전트가 아직 읽지 않았어요. 실행 중인 명령이 끝나면 단계 사이에 읽어요.",
     sent_by_server: "서버가 보냄",
 
-    limit_reached: "사용량 한도 도달",
+    limit_reached: "한도 도달",
     limit_resumes: |time| format!("{time}에 재개"),
     limit_reset: |time| format!("{time}에 초기화됨"),
     limit_resets: |time| format!("{time}에 초기화"),
