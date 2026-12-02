@@ -10,7 +10,7 @@
 //! reach the UI as [`Event::Feature`].
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -119,6 +119,8 @@ pub enum Event {
     ThreadClosed(ThreadId, String),
     /// The server refused a command, with the reason.
     CommandFailed(String),
+    /// A message, or the thread it starts, was not sent, with the reason.
+    SendFailed(MessageId, String),
     /// The server started this thread.
     Launched(ThreadId),
     /// What the server can run, sent first on each connection.
@@ -228,6 +230,8 @@ enum Request {
     /// to send before it, each once the one before it went through.
     Dispatch(Command, Vec<Outgoing>, Vec<Command>),
     Launch(Box<LaunchThread>, Vec<Outgoing>),
+    /// Answers to questions, with the files attached to each by question id.
+    Answer(Command, Vec<(String, Vec<Outgoing>)>),
     LoadAttachment(String),
     MutateProject(ProjectMutation),
     GetTurnItem(ThreadId, TurnItemId),
@@ -450,6 +454,12 @@ impl Backend {
         let _ = self
             .requests
             .send(Request::Dispatch(command, attachments, before));
+    }
+
+    /// Answers questions with `command`, once the files attached to each
+    /// answer, by question id, are stored and attached to it.
+    pub fn answer(&self, command: Command, attachments: Vec<(String, Vec<Outgoing>)>) {
+        let _ = self.requests.send(Request::Answer(command, attachments));
     }
 
     /// Fetches a stored attachment's bytes, to show an image a message
@@ -1394,6 +1404,7 @@ async fn session(
                     let events = events.clone();
                     let endpoint = endpoint.clone();
                     tokio::spawn(async move {
+                        let message = launch.initial_message.message_id.clone();
                         // Stored under the thread's id before the thread exists, as the web does.
                         let stored = persist(
                             &connection,
@@ -1410,7 +1421,7 @@ async fn session(
                                 add_records(&mut message.context, records);
                             }
                             Err(error) => {
-                                let _ = events.send(Event::CommandFailed(error.to_string()));
+                                let _ = events.send(Event::SendFailed(message, error));
                                 return;
                             }
                         }
@@ -1419,7 +1430,7 @@ async fn session(
                             .await
                         {
                             Ok(result) => Event::Launched(result.thread_id),
-                            Err(error) => Event::CommandFailed(error.to_string()),
+                            Err(error) => Event::SendFailed(message, error.to_string()),
                         };
                         let _ = events.send(event);
                     });
@@ -1430,6 +1441,16 @@ async fn session(
                     let events = events.clone();
                     let endpoint = endpoint.clone();
                     tokio::spawn(async move {
+                        // A message that does not go says so by its id, so
+                        // the composer can take it back.
+                        let message = match &command {
+                            Command::MessageDispatch { message_id, .. } => Some(message_id.clone()),
+                            _ => None,
+                        };
+                        let failed = |error: String| match &message {
+                            Some(message) => Event::SendFailed(message.clone(), error),
+                            None => Event::CommandFailed(error),
+                        };
                         if let Command::MessageDispatch {
                             thread_id,
                             message_id,
@@ -1452,7 +1473,7 @@ async fn session(
                                     add_records(context, records);
                                 }
                                 Err(error) => {
-                                    let _ = events.send(Event::CommandFailed(error.to_string()));
+                                    let _ = events.send(failed(error));
                                     return;
                                 }
                             }
@@ -1462,8 +1483,54 @@ async fn session(
                                 .call::<DispatchResult>(DISPATCH_COMMAND, first)
                                 .await;
                             if let Err(error) = result {
-                                let _ = events.send(Event::CommandFailed(error.to_string()));
+                                let _ = events.send(failed(error.to_string()));
                                 return;
+                            }
+                        }
+                        let result = connection
+                            .call::<DispatchResult>(DISPATCH_COMMAND, command)
+                            .await;
+                        if let Err(error) = result {
+                            let _ = events.send(failed(error.to_string()));
+                        }
+                    });
+                }
+                Request::Answer(mut command, attached) => {
+                    let connection = connection.clone();
+                    let events = events.clone();
+                    let endpoint = endpoint.clone();
+                    tokio::spawn(async move {
+                        if let Command::RuntimeRequestRespond {
+                            thread_id,
+                            attachments_by_question_id,
+                            ..
+                        } = &mut command
+                        {
+                            let mut by_question = BTreeMap::new();
+                            for (question, outgoing) in attached {
+                                // Images are stored as a message's are, under
+                                // an id of their own, which the answer claims.
+                                let stored = persist(
+                                    &connection,
+                                    &endpoint,
+                                    thread_id.clone(),
+                                    MessageId(tern_core::command::new_id().0),
+                                    outgoing,
+                                )
+                                .await;
+                                match stored {
+                                    Ok((stored, _)) if !stored.is_empty() => {
+                                        by_question.insert(question, stored);
+                                    }
+                                    Ok(_) => {}
+                                    Err(error) => {
+                                        let _ = events.send(Event::CommandFailed(error));
+                                        return;
+                                    }
+                                }
+                            }
+                            if !by_question.is_empty() {
+                                *attachments_by_question_id = Some(by_question);
                             }
                         }
                         let result = connection
