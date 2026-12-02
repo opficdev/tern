@@ -70,7 +70,7 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-providers-interface` | Feature, interface | `ModelChoice` and `modes`, which the scheduled tasks and the composer offer, and `provider_status`, which the composer checks. |
 | `tern-composer` | Feature, logic | Drafts, attachments, the `@` `/` `$` menu, how a message goes to a run under way (`dispatch`), starting a new thread, moving a thread to another project (`relocate`), and the commands the composer sends. |
 | `tern-composer-view` | Feature, view | What the composer takes in to attach (`intake`), the chips in its text, its menu's catalog, and the composer's text. Example `chips`. |
-| `tern-conversation` | Feature, logic | The open thread's state as its stream builds it (`Thread`), the timeline and work log, messages, the messages sent and not yet echoed (`outbox`), tool output, MCP notices and sign-ins, Markdown, rewinds, questions, the context meter, the message rail, the image viewer's zoom, links to files with their menu, where a file a link names opens and reading one from this Mac (`file_open`), which files the file panel draws as a picture (`file_preview`), and the commands the conversation sends. |
+| `tern-conversation` | Feature, logic | The open thread's state as its stream builds it (`Thread`), the timeline and work log, messages, the messages sent and not yet echoed (`outbox`), tool output, MCP notices and sign-ins, Markdown, rewinds, questions, the context meter, the message rail, the image viewer's zoom, links to files with their menu, where a file a link names opens and reading one from this Mac (`file_open`), which files the file panel draws as a picture (`file_preview`), the last change the agent made to its folder (`folder_changes`), and the commands the conversation sends. |
 | `tern-conversation-view` | Feature, view | The images the conversation shows and their menu, the image viewer, code blocks, the file panel with its SVG preview, the notice that a file could not open, and the conversation's text. They reach the thread view through `images::ImageHost`. Example `images`. |
 | `tern-conversation-interface` | Feature, interface | A message waiting for the run under way (`QueuedMessage`) and the attachments a message carries, which the composer's commands take. |
 | `tern-servers` | Feature, logic | The servers tern follows, pairing, the server on this Mac and the `t3` CLI that runs it (`cli`), a server's folders, the project changes, and the saved servers with their tokens in the Keychain (`saved`). A server found on this Mac behind `testing`. |
@@ -80,6 +80,8 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-sidebar-interface` | Feature, interface | The actions that open the threads the sidebar lists first, whose shortcuts the command palette shows. |
 | `tern-search` | Feature, logic | The command palette's ranking of commands, threads and projects, and the text search of a thread's folder. A fake project's files behind `testing`. |
 | `tern-search-view` | Feature, view | The command palette and the file picker over the workspace's `palette::Host`, the Search tab, and search's text. Example `search`. |
+| `tern-files` | Feature, logic | The Files tab's tree of a thread's folder: listing it a folder at a time, its order, the folders it opens and remembers, its search, its keys, the crumbs of the file it shows (`location`), and the files' icons (`icons`). A fake project behind `testing`. |
+| `tern-files-view` | Feature, view | The Files tab: its tree, the rows' menu, the crumbs and their folder menus, the files' icons, and the Files text. Example `files`. |
 | `tern-notifications` | Feature, logic | Which thread changes notify, and the muted threads' file. |
 | `tern-notifications-view` | Feature, view | The macOS notifications, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
 | `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |
@@ -121,6 +123,8 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | | `tern-devices-view` | `tern-devices`, `tern-backend` |
 | | `tern-servers` | |
 | | `tern-servers-view` | `tern-servers`, `tern-backend` |
+| | `tern-files` | |
+| | `tern-files-view` | `tern-files` |
 | | `tern-notifications` | |
 | | `tern-notifications-view` | `tern-notifications` |
 | | `tern-search` | |
