@@ -62,7 +62,6 @@ struct DraggedAccount {
 /// with a shadow.
 #[derive(Clone)]
 struct DraggedRow {
-    index: usize,
     account: Account,
     active: bool,
     width: Pixels,
@@ -83,7 +82,6 @@ impl Render for DraggedRow {
             .cursor_grabbing()
             .child(grip(theme.foreground))
             .child(h_flex().flex_1().min_w_0().py_3().pr_4().child(summary(
-                self.index,
                 &self.account,
                 self.active,
                 None,
@@ -104,15 +102,9 @@ fn grip(color: Hsla) -> Div {
 /// The width of the handle, which the row's left padding gives way to.
 const GRIP_WIDTH: f32 = 36.;
 
-/// An account's place, name, whether it is in use, who it is and its
-/// limits. `name` takes the name's place, as the field it is renamed in.
-fn summary(
-    index: usize,
-    account: &Account,
-    active: bool,
-    name: Option<AnyElement>,
-    cx: &App,
-) -> Div {
+/// An account's name, whether it is in use, who it is and its limits.
+/// `name` takes the name's place, as the field it is renamed in.
+fn summary(account: &Account, active: bool, name: Option<AnyElement>, cx: &App) -> Div {
     let at = at(cx);
     let locale = tern_ui::text::locale(cx);
     let theme = cx.theme();
@@ -126,12 +118,6 @@ fn summary(
             .child(email::name(account.name(), account.email_name().is_some()))
             .into_any_element()
     });
-    let place = div()
-        .flex_none()
-        .min_w(px(12.))
-        .text_sm()
-        .text_color(muted)
-        .child((index + 1).to_string());
     let badge = active.then(|| {
         div()
             .flex_none()
@@ -198,14 +184,7 @@ fn summary(
         .flex_1()
         .min_w_0()
         .gap_0p5()
-        .child(
-            h_flex()
-                .gap_2()
-                .min_w_0()
-                .child(place)
-                .child(name)
-                .children(badge),
-        )
+        .child(h_flex().gap_2().min_w_0().child(name).children(badge))
         .when(!who.is_empty(), |this| {
             let email = account.label.as_ref().and(account.email.as_deref());
             this.child(
@@ -431,7 +410,7 @@ impl ClaudeAccountsView {
             .as_ref()
             .filter(|(id, _)| *id == account.id)
             .map(|(_, input)| Input::new(input).small().w(px(240.)).into_any_element());
-        let summary = summary(index, account, active, renaming, cx);
+        let summary = summary(account, active, renaming, cx);
 
         let id = account.id.clone();
         let switch = (!active).then(|| {
@@ -480,7 +459,6 @@ impl ClaudeAccountsView {
             index,
         };
         let preview = DraggedRow {
-            index,
             account: account.clone(),
             active,
             width: self.list_width.get(),
