@@ -22,5 +22,8 @@ gpui_kit::actions!(
         NextTerminal,
         /// Shows the thread's previous terminal.
         PreviousTerminal,
+        /// Empties the focused terminal's screen and history, and has its
+        /// shell draw its prompt again.
+        ClearTerminal,
     ]
 );

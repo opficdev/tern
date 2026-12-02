@@ -11,12 +11,13 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
-    AttachEvent, AttachInput, ResizeInput, SessionSnapshot, SessionStatus, WriteInput,
+    AttachEvent, AttachInput, ClearInput, ResizeInput, SessionSnapshot, SessionStatus, WriteInput,
 };
 use tern_terminal::grid::{self, GridSize};
 use tern_terminal::keys::{self, Mods, MouseButton as TermButton};
 use tern_terminal::{CursorShape, Emulator, Frame, Palette, SelectionKind};
 
+use crate::ClearTerminal;
 use tern_backend::Backend;
 use tern_ui::look::{self, Lucide};
 
@@ -472,6 +473,23 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Empties the screen and history on the server, which every viewer
+    /// follows with an empty screen, then sends Ctrl-L after it so the shell
+    /// draws its prompt, and what was typed on it, at the top again.
+    fn clear(&mut self, _: &ClearTerminal, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.attached {
+            return;
+        }
+        tern_terminal::server::clear(
+            &self.backend,
+            ClearInput {
+                thread_id: self.thread.clone(),
+                terminal_id: self.id.clone(),
+            },
+        );
+        self.write("\x0c", cx);
+    }
+
     fn copy(&mut self, _: &TerminalCopy, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.emulator.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -704,6 +722,7 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
+            .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
