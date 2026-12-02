@@ -115,15 +115,20 @@ impl Shared {
     async fn session_scopes(&self) -> Option<Vec<String>> {
         let started = Instant::now();
         let presented = &self.session.presented;
-        let verdict = match self.session.reads.store().filter(|_| scopes::VERIFY) {
-            Some(store) => {
-                let (store, upgrade, at_ms) =
-                    (store.clone(), presented.upgrade.clone(), presented.at_ms);
-                tokio::task::spawn_blocking(move || auth::verify(&upgrade, &store, at_ms))
-                    .await
-                    .unwrap_or(Err(Failure::Undecided(Undecided::Store)))
-            }
-            None => Err(Failure::Undecided(Undecided::Store)),
+        let verdict = if scopes::VERIFY {
+            let (reads, upgrade, at_ms) = (
+                self.session.reads.clone(),
+                presented.upgrade.clone(),
+                presented.at_ms,
+            );
+            tokio::task::spawn_blocking(move || match reads.store() {
+                Some(store) => auth::verify(&upgrade, store, at_ms),
+                None => Err(Failure::Undecided(Undecided::Store)),
+            })
+            .await
+            .unwrap_or(Err(Failure::Undecided(Undecided::Store)))
+        } else {
+            Err(Failure::Undecided(Undecided::Store))
         };
         let why = verdict.as_ref().err().map(|failure| format!("{failure:?}"));
         let (scopes, how) = match scopes::source(verdict, presented.credential.clone()) {

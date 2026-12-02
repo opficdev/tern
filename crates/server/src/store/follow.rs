@@ -82,6 +82,7 @@ enum Opened {
 
 pub(super) fn run(shared: Arc<Shared>, base_dir: Option<PathBuf>, port: u16, timing: Timing) {
     let Some(base_dir) = base_dir else {
+        shared.looked();
         return;
     };
     let mut following: Option<Following> = None;
@@ -118,6 +119,7 @@ pub(super) fn run(shared: Arc<Shared>, base_dir: Option<PathBuf>, port: u16, tim
                 }
                 shared.set(following.as_ref().map(|open| open.db.clone()), status);
             }
+            shared.looked();
         }
         if let Some(open) = &mut following {
             match poll(open) {

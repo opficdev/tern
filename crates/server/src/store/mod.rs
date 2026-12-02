@@ -20,7 +20,7 @@ use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -32,6 +32,10 @@ pub use baseline::Mismatch;
 
 /// Idle read connections kept for reuse. Upstream keeps four readers.
 const IDLE_READERS: usize = 4;
+
+/// How long `Store::follow` waits for the store's first look at upstream.
+/// Opening the file and checking its ledger takes milliseconds.
+const FIRST_LOOK: Duration = Duration::from_secs(1);
 
 /// How long a read waits on a lock. A WAL reader waits only while another
 /// connection recovers the WAL or restarts it, and a read that waits longer
@@ -131,9 +135,20 @@ struct Shared {
     db: Mutex<Option<Arc<OpenDb>>>,
     status: watch::Sender<Status>,
     stop: AtomicBool,
+    /// Set once the thread first looked for upstream.
+    looked: (Mutex<bool>, Condvar),
 }
 
 impl Shared {
+    fn looked(&self) {
+        *self
+            .looked
+            .0
+            .lock()
+            .expect("the store lock is not poisoned") = true;
+        self.looked.1.notify_all();
+    }
+
     fn set(&self, db: Option<Arc<OpenDb>>, status: Status) {
         if db.is_none() && matches!(*self.status.borrow(), Status::Open { .. }) {
             tracing::info!("stopped reading upstream's database");
@@ -218,13 +233,16 @@ fn connect(path: &Path) -> rusqlite::Result<Connection> {
 
 impl Store {
     /// Follows the database of the upstream server whose runtime file under
-    /// `base_dir` names `upstream_port`.
+    /// `base_dir` names `upstream_port`. It returns once the store first
+    /// looked for upstream, so a read right after it finds the file open
+    /// when upstream runs. It blocks, so call it off the async threads.
     pub fn follow(base_dir: Option<PathBuf>, upstream_port: u16, timing: Timing) -> Self {
         let (status, _) = watch::channel(Status::Closed);
         let shared = Arc::new(Shared {
             db: Mutex::new(None),
             status,
             stop: AtomicBool::new(false),
+            looked: (Mutex::new(false), Condvar::new()),
         });
         let thread = {
             let shared = shared.clone();
@@ -235,6 +253,18 @@ impl Store {
                 .thread()
                 .clone()
         };
+        let looked = shared
+            .looked
+            .0
+            .lock()
+            .expect("the store lock is not poisoned");
+        drop(
+            shared
+                .looked
+                .1
+                .wait_timeout_while(looked, FIRST_LOOK, |looked| !*looked)
+                .expect("the store lock is not poisoned"),
+        );
         Self(Arc::new(Handle { shared, thread }))
     }
 

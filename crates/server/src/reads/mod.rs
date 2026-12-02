@@ -22,7 +22,7 @@ pub mod refs;
 pub mod wire;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
@@ -63,13 +63,24 @@ pub struct Reads {
     upstream_port: u16,
     pub(crate) indexes: index::Indexes,
     host: host::HostState,
-    /// Upstream's database and secrets, read-only.
-    store: Option<Store>,
+    /// Upstream's database and secrets, read-only, followed from the first
+    /// time something needs them.
+    store: Option<LazyStore>,
+}
+
+struct LazyStore {
+    base_dir: Option<PathBuf>,
+    upstream_port: u16,
+    store: OnceLock<Store>,
 }
 
 impl Reads {
     pub fn new(base_dir: Option<PathBuf>, upstream_port: u16) -> Arc<Self> {
-        let store = Store::follow(base_dir.clone(), upstream_port, Timing::default());
+        let store = LazyStore {
+            base_dir: base_dir.clone(),
+            upstream_port,
+            store: OnceLock::new(),
+        };
         Arc::new(Self {
             home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
             base_dir: base_dir.and_then(|dir| dir.to_str().map(str::to_owned)),
@@ -94,8 +105,16 @@ impl Reads {
 
     /// Upstream's database, followed while upstream runs. `None` in tests
     /// built with fixed paths.
+    ///
+    /// The store starts on the first call, so a proxy nobody calls a Rust
+    /// method through holds no connection to upstream's database. That call
+    /// blocks while the store first looks for upstream, so make it off the
+    /// async threads.
     pub fn store(&self) -> Option<&Store> {
-        self.store.as_ref()
+        let lazy = self.store.as_ref()?;
+        Some(lazy.store.get_or_init(|| {
+            Store::follow(lazy.base_dir.clone(), lazy.upstream_port, Timing::default())
+        }))
     }
 
     fn home(&self) -> Option<&str> {
