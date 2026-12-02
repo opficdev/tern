@@ -359,7 +359,7 @@ fn json(value: &Value) -> String {
 
 /// `boundDynamicValue`: a string is cut, and any other value too large for
 /// one field becomes its cut JSON text.
-fn bound_value(value: &Value) -> Value {
+pub(crate) fn bound_value(value: &Value) -> Value {
     match value {
         Value::String(text) => Value::String(bound(text)),
         other => {
@@ -374,7 +374,7 @@ fn bound_value(value: &Value) -> Value {
 }
 
 /// `boundToolOutput`: an MCP app keeps its result unless it is too large.
-fn bound_tool_output(output: &Value) -> Value {
+pub(crate) fn bound_tool_output(output: &Value) -> Value {
     let Some(object) = output
         .as_object()
         .filter(|object| object.contains_key("result"))
@@ -425,13 +425,13 @@ fn bound_tool_result(output: &Value) -> Value {
 const MAX_TOOL_OUTPUT_IMAGES: usize = 8;
 const SUPPORTED_IMAGE_TYPES: &[&str] = &["image/gif", "image/jpeg", "image/png", "image/webp"];
 
-struct Image<'a> {
-    mime_type: String,
-    data: Option<&'a str>,
+pub(crate) struct Image<'a> {
+    pub(crate) mime_type: String,
+    pub(crate) data: Option<&'a str>,
 }
 
 /// `readToolOutputImage`: raster images only.
-fn read_image(block: &Value) -> Option<Image<'_>> {
+pub(crate) fn read_image(block: &Value) -> Option<Image<'_>> {
     let block = block.as_object()?;
     if block.get("type")?.as_str()? != "image" {
         return None;
@@ -469,7 +469,7 @@ fn blocks(value: &Value) -> &[Value] {
 }
 
 /// `toolOutputImages`.
-fn images(value: &Value) -> Vec<Image<'_>> {
+pub(crate) fn images(value: &Value) -> Vec<Image<'_>> {
     blocks(value)
         .iter()
         .filter_map(read_image)
@@ -478,7 +478,7 @@ fn images(value: &Value) -> Vec<Image<'_>> {
 }
 
 /// `omitToolOutputImageData`.
-fn omit_image_data(value: &Value) -> Value {
+pub(crate) fn omit_image_data(value: &Value) -> Value {
     let omit = |block: &Value| match read_image(block) {
         Some(Image {
             mime_type,
@@ -501,10 +501,10 @@ fn omit_image_data(value: &Value) -> Value {
 
 // `packages/shared/src/mcpApp.ts`.
 
-const MCP_APP_OUTPUT_KEY: &str = "t3McpApp";
+pub(crate) const MCP_APP_OUTPUT_KEY: &str = "t3McpApp";
 
 /// `readMcpAppReference`.
-fn mcp_app_reference(value: &Value) -> Option<Map<String, Value>> {
+pub(crate) fn mcp_app_reference(value: &Value) -> Option<Map<String, Value>> {
     let object = value.as_object()?;
     let name = |key: &str| {
         object

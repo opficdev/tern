@@ -59,7 +59,7 @@ fn is_silent_shell_run(run: &str) -> String {
 }
 
 /// The newest run not held or outlived before it started, matching `latestUnheldRun`.
-fn presented_shell_run_id(thread_id: &str) -> String {
+pub(crate) fn presented_shell_run_id(thread_id: &str) -> String {
     let earlier = is_silent_shell_run("earlier");
     let candidate = is_silent_shell_run("candidate");
     format!(
