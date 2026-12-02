@@ -64,7 +64,7 @@ pub enum PanelTab {
     Tool(ToolTab),
     /// A file, by the path the server read it at.
     File(String),
-    /// A debug mirror of another Mac app's window.
+    /// A window of another Mac app, mirrored and driven from the panel.
     MacApp,
 }
 

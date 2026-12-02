@@ -113,7 +113,7 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             Box::new(FloatScreen),
         ));
     }
-    #[cfg(all(target_os = "macos", debug_assertions))]
+    #[cfg(target_os = "macos")]
     commands.push(command(
         tern_devices_view::text::t(cx).mac_app.toggle,
         t.menu_view,

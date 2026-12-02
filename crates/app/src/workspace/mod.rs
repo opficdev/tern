@@ -289,8 +289,8 @@ pub struct Workspace {
     closed_device: Option<String>,
     /// The screens the threads float over the conversation.
     floating: mini_player::Floating,
-    /// The debug mirror of another Mac app's window, while its tab is open.
-    #[cfg(all(target_os = "macos", debug_assertions))]
+    /// The mirror of another Mac app's window, while its tab is open.
+    #[cfg(target_os = "macos")]
     mac_app: Option<Entity<tern_devices_view::mac_app_panel::MacAppPanel>>,
     /// The thread whose work a new thread is starting to carry on.
     moving_from: Option<ThreadId>,
@@ -501,7 +501,7 @@ impl Workspace {
             refocus_after_terminal: false,
             changes: None,
             pull_request: None,
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             mac_app: None,
             docker: None,
             project_search: None,
@@ -1164,7 +1164,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
             .on_action(cx.listener(|this, _: &FloatScreen, _, cx| this.float_screen(cx)))
             .map(|this| {
-                #[cfg(all(target_os = "macos", debug_assertions))]
+                #[cfg(target_os = "macos")]
                 let this = this.on_action(cx.listener(
                     |this, _: &tern_devices_view::mac_app_panel::ToggleMacApp, window, cx| {
                         this.toggle_mac_app(window, cx)

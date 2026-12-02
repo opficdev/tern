@@ -14,17 +14,20 @@ use super::{ToolLayout, ToolTab};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
     Tool(ToolTab),
+    /// A window of another Mac app, mirrored. tern's own; upstream has none.
+    MacApp,
 }
 
 impl Surface {
     /// Every surface, in the order the launcher lists them: upstream's
     /// order, with tern's own tools beside their nearest upstream item.
-    pub const ORDER: [Surface; 6] = [
+    pub const ORDER: [Surface; 7] = [
         Surface::Tool(ToolTab::Search),
         Surface::Tool(ToolTab::Changes),
         Surface::Tool(ToolTab::SourceControl),
         Surface::Tool(ToolTab::PullRequest),
         Surface::Tool(ToolTab::Device),
+        Surface::MacApp,
         Surface::Tool(ToolTab::Docker),
     ];
 
@@ -41,6 +44,8 @@ impl Surface {
             Surface::Tool(ToolTab::Docker) => 'O',
             // Upstream's Files, for when the Explorer tool draws.
             Surface::Tool(ToolTab::Explorer) => 'F',
+            // A for app; M is the device's.
+            Surface::MacApp => 'A',
         }
     }
 }
@@ -75,6 +80,8 @@ pub struct Place {
     pub pull_request: bool,
     /// The server runs on this Mac.
     pub this_mac: bool,
+    /// tern can mirror another app's window, as it can on macOS.
+    pub mac_apps: bool,
 }
 
 /// A surface the launcher lists, and why it cannot open, if it cannot.
@@ -91,12 +98,14 @@ impl Offer {
 }
 
 /// What the launcher lists at `place`, in [`Surface::ORDER`]. A tool the
-/// user hid is left out, since the panel does not open it.
+/// user hid is left out, since the panel does not open it, and so is the
+/// Mac app where tern cannot mirror one.
 pub fn offers(place: &Place, layout: &ToolLayout) -> Vec<Offer> {
     Surface::ORDER
         .into_iter()
         .filter(|surface| match surface {
             Surface::Tool(tool) => !layout.is_hidden(*tool),
+            Surface::MacApp => place.mac_apps,
         })
         .map(|surface| Offer {
             surface,
@@ -123,6 +132,8 @@ fn unavailable(surface: Surface, place: &Place) -> Option<Unavailable> {
         }
         Surface::Tool(ToolTab::Device) => (!place.thread).then_some(Unavailable::NoThread),
         Surface::Tool(ToolTab::Docker) => (!place.this_mac).then_some(Unavailable::NotThisMac),
+        // Another app on this Mac, whatever the screen shows.
+        Surface::MacApp => None,
     }
 }
 
@@ -208,6 +219,7 @@ mod tests {
             git_repo: Some(true),
             pull_request: true,
             this_mac: true,
+            mac_apps: true,
         }
     }
 
@@ -305,6 +317,28 @@ mod tests {
         assert_eq!(tool(ToolTab::PullRequest).shortcut(), 'P');
         assert_eq!(tool(ToolTab::Device).shortcut(), 'M');
         assert_eq!(tool(ToolTab::Explorer).shortcut(), 'F');
+        assert_eq!(Surface::MacApp.shortcut(), 'A');
+    }
+
+    #[test]
+    fn a_mac_app_opens_anywhere_tern_can_mirror_one() {
+        let mac = Place {
+            mac_apps: true,
+            ..Place::default()
+        };
+        let offers = offers(&mac, &ToolLayout::default());
+        assert!(offers.contains(&Offer {
+            surface: Surface::MacApp,
+            unavailable: None,
+        }));
+        assert!(any_available(&offers));
+        assert_eq!(for_key(&offers, "a", false), Some(Surface::MacApp));
+        // Off macOS it is not listed.
+        assert!(
+            !super::offers(&Place::default(), &ToolLayout::default())
+                .iter()
+                .any(|offer| offer.surface == Surface::MacApp)
+        );
     }
 
     #[test]

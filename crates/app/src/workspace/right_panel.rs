@@ -88,9 +88,9 @@ impl Workspace {
                 self.files.remove(path);
             }
             PanelTab::Tool(ToolTab::Device) => self.let_go_of_devices(),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             PanelTab::MacApp => self.mac_app = None,
-            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            #[cfg(not(target_os = "macos"))]
             PanelTab::MacApp => {}
             PanelTab::Tool(ToolTab::Changes) => self.changes = None,
             PanelTab::Tool(ToolTab::PullRequest) => self.pull_request = None,
@@ -104,33 +104,59 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows the debug mirror of another Mac app's window, or hides it when
-    /// it shows.
-    #[cfg(all(target_os = "macos", debug_assertions))]
+    /// Shows the Mac app tab, or hides it when it shows.
+    #[cfg(target_os = "macos")]
     pub(super) fn toggle_mac_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tab = PanelTab::MacApp;
         if self.panel_tabs.is_active(&tab) {
             self.close_panel_tab(&tab, cx);
             return;
         }
+        self.open_mac_app(window, cx);
+    }
+
+    /// Shows the Mac app tab, with what it mirrors kept from before.
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_mac_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use tern_devices_view::mac_app_panel::{CloseMacApp, MacAppPanel};
+        use tern_devices_view::place::{Float, OpenWindow};
         let panel = match &self.mac_app {
             Some(panel) => panel.clone(),
             None => {
-                let panel = cx.new(tern_devices_view::mac_app_panel::MacAppPanel::new);
-                cx.subscribe(
-                    &panel,
-                    |this, _, _: &tern_devices_view::place::Float, cx| {
-                        this.float(tern_devices::mini_player::Source::MacApp, cx)
-                    },
-                )
+                let panel = cx.new(MacAppPanel::new);
+                let source = || tern_devices::mini_player::Source::MacApp;
+                cx.subscribe(&panel, move |this, _, _: &Float, cx| {
+                    this.float(source(), cx)
+                })
+                .detach();
+                cx.subscribe(&panel, move |this, _, _: &OpenWindow, cx| {
+                    this.toggle_window(source(), cx)
+                })
+                .detach();
+                cx.subscribe(&panel, |this, _, _: &CloseMacApp, cx| {
+                    this.close_panel_tab(&PanelTab::MacApp, cx)
+                })
                 .detach();
                 self.mac_app = Some(panel.clone());
                 panel
             }
         };
-        self.panel_tabs.open(tab, &prefs::get(cx).panel_tools);
+        self.sync_mac_app_folder(cx);
+        self.panel_tabs
+            .open(PanelTab::MacApp, &prefs::get(cx).panel_tools);
         window.focus(&panel.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Tells the Mac app tab the thread's folder, where it looks for an
+    /// Xcode project to build.
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_mac_app_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.mac_app.clone() else {
+            return;
+        };
+        let folder = self.thread_folder().map(std::path::PathBuf::from);
+        panel.update(cx, |panel, cx| panel.set_folder(folder, cx));
     }
 
     /// Shows the Changes tab, or hides it when it shows, as Cmd-D does in
@@ -262,8 +288,11 @@ impl Workspace {
             PanelTab::Tool(ToolTab::PullRequest) => {
                 self.pull_request.as_ref()?.0.clone().into_any_element()
             }
-            #[cfg(all(target_os = "macos", debug_assertions))]
-            PanelTab::MacApp => self.mac_app.as_ref()?.clone().into_any_element(),
+            #[cfg(target_os = "macos")]
+            PanelTab::MacApp => {
+                self.sync_mac_app_folder(cx);
+                self.mac_app.as_ref()?.clone().into_any_element()
+            }
             PanelTab::Tool(ToolTab::Docker) => self.docker.clone()?.into_any_element(),
             PanelTab::Tool(ToolTab::Search) => {
                 self.project_search.as_ref()?.0.clone().into_any_element()
@@ -331,6 +360,7 @@ impl Workspace {
             git_repo: self.git_status().map(|status| status.is_repo),
             pull_request: self.thread_pull_request().is_some(),
             this_mac: self.on_this_mac(),
+            mac_apps: cfg!(target_os = "macos"),
         }
     }
 
@@ -418,7 +448,14 @@ impl Workspace {
         {
             window.focus(&self.focus_handle, cx);
         }
-        let Surface::Tool(tool) = surface;
+        let tool = match surface {
+            Surface::Tool(tool) => tool,
+            Surface::MacApp => {
+                #[cfg(target_os = "macos")]
+                self.open_mac_app(window, cx);
+                return;
+            }
+        };
         let tab = PanelTab::Tool(tool);
         if self.panel_tabs.contains(&tab) {
             self.panel_tabs.activate(&tab);
@@ -452,13 +489,19 @@ impl Workspace {
                     .get(path)
                     .map_or_else(|| path.clone().into(), FilePanel::name),
             ),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             PanelTab::MacApp => (
-                IconName::Frame.into(),
+                Icon::new(tern_ui::look::Lucide::AppWindowMac),
+                self.mac_app.as_ref().map_or_else(
+                    || tern_devices_view::text::t(cx).mac_app.tab.into(),
+                    |panel| panel.read(cx).name(cx),
+                ),
+            ),
+            #[cfg(not(target_os = "macos"))]
+            PanelTab::MacApp => (
+                Icon::new(tern_ui::look::Lucide::AppWindowMac),
                 tern_devices_view::text::t(cx).mac_app.tab.into(),
             ),
-            #[cfg(not(all(target_os = "macos", debug_assertions)))]
-            PanelTab::MacApp => (IconName::Frame.into(), SharedString::default()),
             PanelTab::Tool(ToolTab::Changes) => {
                 (IconName::FileText.into(), git_text(cx).changes.into())
             }

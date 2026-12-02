@@ -244,6 +244,7 @@ fn icon(surface: Surface) -> Lucide {
         Surface::Tool(ToolTab::PullRequest) => Lucide::GitPullRequest,
         Surface::Tool(ToolTab::Device) => Lucide::Smartphone,
         Surface::Tool(ToolTab::Docker) => Lucide::Container,
+        Surface::MacApp => Lucide::AppWindowMac,
     }
 }
 
@@ -259,6 +260,7 @@ fn label(surface: Surface, cx: &App) -> &'static str {
         Surface::Tool(ToolTab::PullRequest) => t.surface_pull_request,
         Surface::Tool(ToolTab::Device) => t.surface_emulator,
         Surface::Tool(ToolTab::Docker) => tern_docker_view::text::t(cx).docker,
+        Surface::MacApp => tern_devices_view::text::t(cx).mac_app.tab,
     }
 }
 

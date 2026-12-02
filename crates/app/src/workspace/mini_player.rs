@@ -79,7 +79,7 @@ struct Gesture {
 #[derive(Clone)]
 pub(super) enum Screen {
     Device(Entity<DevicePanel>),
-    #[cfg(all(target_os = "macos", debug_assertions))]
+    #[cfg(target_os = "macos")]
     MacApp(Entity<tern_devices_view::mac_app_panel::MacAppPanel>),
 }
 
@@ -87,7 +87,7 @@ impl Screen {
     fn id(&self) -> EntityId {
         match self {
             Screen::Device(panel) => panel.entity_id(),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Screen::MacApp(panel) => panel.entity_id(),
         }
     }
@@ -97,7 +97,7 @@ impl Screen {
     fn aspect(&self, bare: bool, cx: &App) -> Option<f32> {
         match self {
             Screen::Device(panel) => Some(panel.read(cx).screen_aspect(bare, cx)),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Screen::MacApp(panel) => panel.read(cx).aspect(),
         }
     }
@@ -107,7 +107,7 @@ impl Screen {
     fn radius(&self, width: f32, cx: &App) -> f32 {
         match self {
             Screen::Device(panel) => panel.read(cx).screen_radius(width, cx),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Screen::MacApp(_) => 0.,
         }
     }
@@ -115,8 +115,8 @@ impl Screen {
     fn title(&self, cx: &App) -> SharedString {
         match self {
             Screen::Device(panel) => panel.read(cx).name(),
-            #[cfg(all(target_os = "macos", debug_assertions))]
-            Screen::MacApp(_) => tern_devices_view::text::t(cx).mac_app.tab.into(),
+            #[cfg(target_os = "macos")]
+            Screen::MacApp(panel) => panel.read(cx).name(cx),
         }
     }
 
@@ -135,7 +135,7 @@ impl Screen {
             Screen::Device(panel) => Some(panel.update(cx, |panel, cx| {
                 panel.screen(place, margin, bare, window, cx)
             })),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Screen::MacApp(panel) => panel.update(cx, |panel, cx| panel.screen(place, cx)),
         }
     }
@@ -158,9 +158,9 @@ impl Workspace {
                 .as_ref()
                 .filter(|(device, _, _)| device == id)
                 .map(|(_, panel, _)| Screen::Device(panel.clone())),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Source::MacApp => self.mac_app.clone().map(Screen::MacApp),
-            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            #[cfg(not(target_os = "macos"))]
             Source::MacApp => None,
         }
     }
@@ -277,9 +277,14 @@ impl Workspace {
         }
     }
 
-    /// Tells the device panel whether its screen is in a window of its
-    /// own, so its menu offers to close it.
+    /// Tells the device panel and the Mac app tab whether their screen is
+    /// in a window of its own, so their menus offer to close it.
     fn sync_window_label(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        if let Some(panel) = self.mac_app.clone() {
+            let open = self.in_window(&Source::MacApp);
+            panel.update(cx, |panel, cx| panel.set_in_window(open, cx));
+        }
         let Some((device, panel, _)) = &self.device else {
             return;
         };
@@ -316,13 +321,13 @@ impl Workspace {
             .device
             .as_ref()
             .map(|(device, _, _)| Source::Device(device.clone()));
-        #[cfg(all(target_os = "macos", debug_assertions))]
+        #[cfg(target_os = "macos")]
         let mac_app = self
             .mac_app
             .as_ref()
             .filter(|panel| panel.read(cx).aspect().is_some())
             .map(|_| Source::MacApp);
-        #[cfg(not(all(target_os = "macos", debug_assertions)))]
+        #[cfg(not(target_os = "macos"))]
         let mac_app = {
             let _ = cx;
             None
@@ -843,7 +848,7 @@ impl ScreenView {
     fn new(screen: Screen, bare: bool, cx: &mut Context<Self>) -> Self {
         let frames = match &screen {
             Screen::Device(panel) => cx.observe(panel, |_, _, cx| cx.notify()),
-            #[cfg(all(target_os = "macos", debug_assertions))]
+            #[cfg(target_os = "macos")]
             Screen::MacApp(panel) => cx.observe(panel, |_, _, cx| cx.notify()),
         };
         Self {
