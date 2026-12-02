@@ -176,6 +176,34 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "orchestration.getTurnItem"
+        | "orchestration.getArchivedShellSnapshot"
+        | "orchestration.searchThreads" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let shell = socket.own.shell.clone();
+                let answer = tokio::task::spawn_blocking(move || {
+                    let input = input.as_ref();
+                    match method.as_str() {
+                        "orchestration.getTurnItem" => shell.turn_item(input),
+                        "orchestration.getArchivedShellSnapshot" => shell.archived(input),
+                        _ => {
+                            let now = Timestamp::now().as_millisecond() as f64;
+                            shell.search(input, now)
+                        }
+                    }
+                })
+                .await;
+                match answer {
+                    Ok(threads::Answer::Exit(outcome)) => socket.finish(&id, outcome).await,
+                    Ok(threads::Answer::Defect(defect)) => socket.finish_defect(&id, &defect).await,
+                    Err(_) => {}
+                }
+            })
+            .await;
+        }
         "orchestration.subscribeThread" => {
             let input = payload
                 .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())

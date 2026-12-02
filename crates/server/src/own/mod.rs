@@ -12,7 +12,9 @@
 //! bridge's settings, `projects.mutate` (`projects`), the thread commands
 //! of `orchestration.dispatchCommand` (`threads`), and
 //! `orchestration.subscribeThread` with the thread history route (`reads`,
-//! `http`), each importing a pending V1 transcript first (`legacy`). Every other method
+//! `http`), each importing a pending V1 transcript first (`legacy`), and
+//! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot` and
+//! `orchestration.searchThreads` with project enrichment (`shell`). Every other method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.
@@ -27,6 +29,7 @@ pub mod lock;
 pub mod projects;
 pub mod reads;
 pub mod settings;
+pub mod shell;
 mod socket;
 pub mod threads;
 
@@ -65,6 +68,7 @@ pub struct Own {
     pub projects: Arc<projects::Projects>,
     pub threads: Arc<threads::Threads>,
     pub reads: Arc<reads::Reads>,
+    pub shell: Arc<shell::Shell>,
     pub legacy: Arc<legacy::Legacy>,
     _lock: lock::OwnerLock,
 }
@@ -120,9 +124,10 @@ impl Own {
             db.clone(),
             settings.clone(),
             threads.clone(),
-            enrichment,
+            enrichment.clone(),
         );
         let reads = reads::Reads::new(db.clone(), legacy.clone());
+        let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -132,6 +137,7 @@ impl Own {
             projects,
             threads,
             reads,
+            shell,
             legacy,
             _lock: lock,
         }))
