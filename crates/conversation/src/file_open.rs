@@ -1,0 +1,336 @@
+//! Where a file a link names opens in tern, and reading one from this Mac.
+//!
+//! The server reads a file as text only inside the thread's folder
+//! (`projects.readFile`), but serves media anywhere on its machine through a
+//! signed `media-file` asset URL, as upstream's `mediaFileReference` in
+//! `upstream/packages/client-runtime/src/mediaReference.ts` and
+//! `workspaceAssetResource` in `apps/web/src/components/files/filePreviewMode.ts`
+//! choose. A file on this Mac needs neither: tern reads it here.
+
+use std::io::Read;
+use std::path::Path;
+
+use tern_protocol::project::ReadFileFailure;
+
+/// The most bytes of a file tern reads as text, as many as the server sends
+/// before it cuts a file short (upstream's `PROJECT_READ_FILE_MAX_BYTES`).
+pub const READ_MAX_BYTES: usize = 1024 * 1024;
+
+/// What kind of media a file is, by its extension, as upstream's
+/// `hostPreviewMimeTypeFromExtension` sorts the files the server serves as
+/// media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    /// A picture the image viewer draws.
+    Image,
+    /// A picture the image viewer cannot draw, such as HEIC or AVIF.
+    OtherImage,
+    Video,
+    Audio,
+    Pdf,
+    Html,
+}
+
+/// The kind of media at `path`, or `None` for a file that is not media. SVG
+/// is not media here: the file panel draws it from its text, with its source
+/// a toggle away.
+pub fn media_kind(path: &str) -> Option<MediaKind> {
+    let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" => MediaKind::Image,
+        "avif" | "heic" | "heif" | "ico" => MediaKind::OtherImage,
+        "avi" | "m4v" | "mkv" | "mov" | "mp4" | "ogv" | "webm" => MediaKind::Video,
+        "mp3" | "wav" | "ogg" | "oga" | "flac" | "aac" | "m4a" | "opus" | "aiff" | "weba" => {
+            MediaKind::Audio
+        }
+        "pdf" => MediaKind::Pdf,
+        "htm" | "html" => MediaKind::Html,
+        _ => return None,
+    })
+}
+
+/// Whether `path`, absolute, lies inside `folder`, the thread's folder, once
+/// `.` and `..` are resolved, as upstream's `mediaFileReference` decides. The
+/// folder itself is not inside it.
+pub fn inside(path: &str, folder: Option<&str>) -> bool {
+    let (Some(target), Some(folder)) = (segments(path), folder.and_then(segments)) else {
+        return false;
+    };
+    target.len() > folder.len() && target.starts_with(&folder)
+}
+
+/// The segments of an absolute POSIX path, with `.` and `..` resolved, or
+/// `None` for a relative one.
+fn segments(path: &str) -> Option<Vec<&str>> {
+    let rest = path.strip_prefix('/')?;
+    let mut segments = Vec::new();
+    for segment in rest.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            segment => segments.push(segment),
+        }
+    }
+    Some(segments)
+}
+
+/// How tern opens a file a link names, when the user opens files in tern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// In the image viewer, read from this Mac.
+    ViewerHere,
+    /// In the image viewer, from the server's media URL.
+    ViewerFromServer,
+    /// In the app macOS opens it with: media tern cannot show itself.
+    DefaultApp,
+    /// In the browser, from the server's media URL.
+    BrowserFromServer,
+    /// In the file panel, read from this Mac.
+    PanelHere,
+    /// In the file panel, read by the server.
+    PanelFromServer,
+}
+
+/// How to open the file at `path`, absolute, from a thread working in
+/// `folder`. `here` says whether the server runs on this Mac and the file is
+/// there, so tern can read it itself.
+///
+/// Media goes to the image viewer or its own app, from this Mac or from the
+/// server's media URL, which takes a file anywhere on the server's machine.
+/// Text goes to the file panel: the server reads it inside the thread's
+/// folder, and tern reads it from this Mac outside it, where the server
+/// will not. Outside the folder on a remote server, the server is still
+/// asked, and its refusal is what the user sees.
+pub fn opening(path: &str, folder: Option<&str>, here: bool) -> Opening {
+    match (media_kind(path), here) {
+        (Some(MediaKind::Image), true) => Opening::ViewerHere,
+        (Some(MediaKind::Image), false) => Opening::ViewerFromServer,
+        (Some(_), true) => Opening::DefaultApp,
+        (Some(_), false) => Opening::BrowserFromServer,
+        (None, true) if !inside(path, folder) => Opening::PanelHere,
+        (None, _) => Opening::PanelFromServer,
+    }
+}
+
+/// What follows when the server would not read a file as text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Read it from this Mac instead: the server keeps to the thread's
+    /// folder, but the file is here.
+    ReadHere,
+    /// Say it could not open, and why.
+    Notice(Why),
+}
+
+/// Why a file could not open, in words the user reads, as upstream's
+/// `filePreviewReadErrorMessage` puts the server's reasons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// A remote server reads only inside the thread's folder.
+    OutsideOnRemote,
+    /// It is a folder or a special file.
+    NotAFile,
+    /// It holds binary data, not text.
+    NotText,
+    /// It is missing or cannot be read.
+    Unreadable,
+    /// A reason tern does not know: the server's message says it.
+    Other,
+}
+
+/// What follows when the server refused to read `path` for `failure`.
+/// `on_this_mac` says whether the server runs on this Mac.
+pub fn refused(failure: Option<ReadFileFailure>, path: &str, on_this_mac: bool) -> Refused {
+    use ReadFileFailure::*;
+    match failure {
+        Some(WorkspacePathOutsideRoot | ResolvedPathOutsideRoot)
+            if on_this_mac && path.starts_with('/') =>
+        {
+            Refused::ReadHere
+        }
+        Some(WorkspacePathOutsideRoot | ResolvedPathOutsideRoot) if !on_this_mac => {
+            Refused::Notice(Why::OutsideOnRemote)
+        }
+        Some(PathNotFile) => Refused::Notice(Why::NotAFile),
+        Some(BinaryFile) => Refused::Notice(Why::NotText),
+        Some(OperationFailed) => Refused::Notice(Why::Unreadable),
+        _ => Refused::Notice(Why::Other),
+    }
+}
+
+/// Why a file on this Mac could not be read as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// It holds binary data, not text.
+    Binary,
+    /// The system could not read it, with its reason.
+    Io(String),
+}
+
+/// A file read from this Mac: its text, and whether it was cut short at
+/// [`READ_MAX_BYTES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadHere {
+    pub contents: String,
+    pub truncated: bool,
+}
+
+/// Reads the file at `path` from this Mac as text, at most
+/// [`READ_MAX_BYTES`] of it.
+pub fn read_here(path: &Path) -> Result<ReadHere, ReadError> {
+    let file = std::fs::File::open(path).map_err(|error| ReadError::Io(error.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(READ_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| ReadError::Io(error.to_string()))?;
+    text(bytes)
+}
+
+/// `bytes` as text, cut at [`READ_MAX_BYTES`], as upstream's
+/// `decodeFilePreviewText` decodes it: a NUL byte means binary, and a
+/// character the cut splits is dropped.
+fn text(mut bytes: Vec<u8>) -> Result<ReadHere, ReadError> {
+    let truncated = bytes.len() > READ_MAX_BYTES;
+    bytes.truncate(READ_MAX_BYTES);
+    if bytes.contains(&0) {
+        return Err(ReadError::Binary);
+    }
+    let contents = match String::from_utf8(bytes) {
+        Ok(contents) => contents,
+        // The cut split the last character: drop it.
+        Err(error) if error.utf8_error().error_len().is_none() => {
+            let valid = error.utf8_error().valid_up_to();
+            let mut bytes = error.into_bytes();
+            bytes.truncate(valid);
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        // Text that is not UTF-8 shows with what cannot be read replaced.
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
+    Ok(ReadHere {
+        contents,
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_is_sorted_by_extension() {
+        assert_eq!(media_kind("/a/shot.PNG"), Some(MediaKind::Image));
+        assert_eq!(media_kind("/a/photo.heic"), Some(MediaKind::OtherImage));
+        assert_eq!(media_kind("/a/clip.mov"), Some(MediaKind::Video));
+        assert_eq!(media_kind("/a/voice.m4a"), Some(MediaKind::Audio));
+        assert_eq!(media_kind("/a/report.pdf"), Some(MediaKind::Pdf));
+        assert_eq!(media_kind("/a/index.html"), Some(MediaKind::Html));
+        assert_eq!(media_kind("/a/logo.svg"), None);
+        assert_eq!(media_kind("/a/main.rs"), None);
+        assert_eq!(media_kind("/a/png"), None);
+    }
+
+    #[test]
+    fn a_path_is_inside_a_folder_only_below_it() {
+        let folder = Some("/work/app");
+        assert!(inside("/work/app/src/main.rs", folder));
+        assert!(inside("/work/app/./src/../README.md", folder));
+        assert!(inside("/work/app/x", Some("/work/app/")));
+        assert!(!inside("/work/app", folder));
+        assert!(!inside("/work/app-other/x", folder));
+        assert!(!inside("/work/app/../other/x", folder));
+        assert!(!inside("/Volumes/tmp/shot.png", folder));
+        assert!(!inside("/work/app/x", None));
+        assert!(!inside("src/x", folder));
+    }
+
+    #[test]
+    fn media_opens_from_this_mac_or_the_server() {
+        let folder = Some("/work/app");
+        let outside = "/Volumes/tmp/scratchpad/shots/x.png";
+        assert_eq!(opening(outside, folder, true), Opening::ViewerHere);
+        assert_eq!(opening(outside, folder, false), Opening::ViewerFromServer);
+        assert_eq!(
+            opening("/work/app/a.png", folder, false),
+            Opening::ViewerFromServer
+        );
+        assert_eq!(opening("/tmp/clip.mp4", folder, true), Opening::DefaultApp);
+        assert_eq!(
+            opening("/tmp/report.pdf", folder, false),
+            Opening::BrowserFromServer
+        );
+        assert_eq!(
+            opening("/tmp/photo.heic", folder, true),
+            Opening::DefaultApp
+        );
+    }
+
+    #[test]
+    fn text_outside_the_folder_is_read_here_when_it_can_be() {
+        let folder = Some("/work/app");
+        assert_eq!(opening("/tmp/notes.txt", folder, true), Opening::PanelHere);
+        assert_eq!(
+            opening("/tmp/notes.txt", folder, false),
+            Opening::PanelFromServer
+        );
+        assert_eq!(
+            opening("/work/app/src/main.rs", folder, true),
+            Opening::PanelFromServer
+        );
+        assert_eq!(opening("/tmp/logo.svg", folder, true), Opening::PanelHere);
+        assert_eq!(opening("/tmp/notes.txt", None, true), Opening::PanelHere);
+    }
+
+    #[test]
+    fn a_file_the_server_keeps_out_is_read_here_or_explained() {
+        use ReadFileFailure::*;
+        let path = "/tmp/notes.txt";
+        let outside = Some(WorkspacePathOutsideRoot);
+        assert_eq!(refused(outside, path, true), Refused::ReadHere);
+        assert_eq!(
+            refused(Some(ResolvedPathOutsideRoot), path, true),
+            Refused::ReadHere
+        );
+        assert_eq!(
+            refused(outside, path, false),
+            Refused::Notice(Why::OutsideOnRemote)
+        );
+        assert_eq!(
+            refused(outside, "notes.txt", true),
+            Refused::Notice(Why::Other)
+        );
+        assert_eq!(
+            refused(Some(OperationFailed), path, true),
+            Refused::Notice(Why::Unreadable)
+        );
+        assert_eq!(
+            refused(Some(BinaryFile), path, false),
+            Refused::Notice(Why::NotText)
+        );
+        assert_eq!(
+            refused(Some(PathNotFile), path, false),
+            Refused::Notice(Why::NotAFile)
+        );
+        assert_eq!(refused(None, path, false), Refused::Notice(Why::Other));
+    }
+
+    #[test]
+    fn text_read_here_is_cut_short_and_binary_is_refused() {
+        assert_eq!(
+            text(b"hello".to_vec()),
+            Ok(ReadHere {
+                contents: "hello".into(),
+                truncated: false
+            })
+        );
+        assert_eq!(text(b"a\0b".to_vec()), Err(ReadError::Binary));
+
+        let mut long = vec![b'a'; READ_MAX_BYTES - 1];
+        long.extend("é".as_bytes());
+        let read = text(long).unwrap();
+        assert!(read.truncated);
+        assert_eq!(read.contents.len(), READ_MAX_BYTES - 1);
+    }
+}
