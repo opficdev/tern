@@ -21,8 +21,10 @@ use std::rc::Rc;
 use tern_providers::claude_accounts::{Account, AccountError};
 use tern_providers::claude_add::{Choice, Phase};
 use tern_providers::claude_switch::Strategy;
+use tern_providers::provider_settings::{mask_email, mask_email_in};
 use tern_providers::usage_limits;
 
+use crate::email;
 use crate::host::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
 use crate::prefs::{self, Prefs};
 use crate::text::{AccountStrings, t};
@@ -119,10 +121,9 @@ fn summary(
     let name = name.unwrap_or_else(|| {
         div()
             .min_w_0()
-            .truncate()
             .text_sm()
             .font_medium()
-            .child(account.name().to_owned())
+            .child(email::name(account.name(), account.email_name().is_some()))
             .into_any_element()
     });
     let place = div()
@@ -206,7 +207,13 @@ fn summary(
                 .children(badge),
         )
         .when(!who.is_empty(), |this| {
-            this.child(div().text_xs().text_color(muted).child(who.join(", ")))
+            let email = account.label.as_ref().and(account.email.as_deref());
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(email::text_with(&who.join(", "), email)),
+            )
         })
         .child(div().text_xs().text_color(muted).child(limits))
 }
@@ -246,7 +253,7 @@ impl ClaudeAccountsView {
     fn start_rename(&mut self, account: &Account, window: &mut Window, cx: &mut Context<Self>) {
         let id = account.id.clone();
         let name = account.label.clone().unwrap_or_default();
-        let placeholder = account.email.clone().unwrap_or_default();
+        let placeholder = account.email.as_deref().map(mask_email).unwrap_or_default();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(placeholder)
@@ -295,9 +302,11 @@ impl ClaudeAccountsView {
             .as_deref()
             .and_then(|id| shown.accounts.iter().find(|account| account.id == id));
         let current = match (&shown.signed_in, kept) {
-            (None, _) => at.signed_out.to_owned(),
-            (Some(_), Some(account)) => (at.current_help)(account.name()),
-            (Some(_), None) => at.current_not_kept.to_owned(),
+            (None, _) => div().child(at.signed_out).into_any_element(),
+            (Some(_), Some(account)) => {
+                email::text_with(&(at.current_help)(account.name()), account.email_name())
+            }
+            (Some(_), None) => div().child(at.current_not_kept).into_any_element(),
         };
         let error = shown.error.as_ref().map(|error| {
             div()
@@ -305,14 +314,15 @@ impl ClaudeAccountsView {
                 .text_color(theme.danger)
                 .child(look::with_code(&describe(error, cx), cx))
         });
-        let info = |text: String| {
+        let info_with = |text: AnyElement| {
             h_flex()
                 .gap_2()
                 .text_xs()
                 .text_color(theme.muted_foreground)
                 .child(Icon::new(Lucide::Info).size_3p5().flex_none())
-                .child(text)
+                .child(div().flex_1().min_w_0().child(text))
         };
+        let info = |text: String| info_with(div().child(text).into_any_element());
         let remote = (!shown.local).then(|| info(at.remote.to_owned()));
         // Every account at its limit says when tern carries on; else a
         // switch may wait for the turns running.
@@ -324,10 +334,12 @@ impl ClaudeAccountsView {
             }
             None => shown.waiting.then(|| info(at.waiting_for_turns.to_owned())),
         };
-        let running = shown
-            .running_notice
-            .as_deref()
-            .map(|name| info((at.switched_while_running)(name)));
+        let running = shown.running_notice.as_ref().map(|name| {
+            info_with(email::text_with(
+                &(at.switched_while_running)(&name.text),
+                name.email(),
+            ))
+        });
         let list = if accounts.is_empty() {
             div()
                 .text_xs()
@@ -417,7 +429,10 @@ impl ClaudeAccountsView {
                 .outline()
                 .small()
                 .label(at.switch)
-                .tooltip((at.switch_to)(account.name()))
+                .tooltip(mask_email_in(
+                    &(at.switch_to)(account.name()),
+                    account.email_name(),
+                ))
                 .disabled(!shown.local || shown.busy)
                 .on_click(move |_, _, cx| host::switch_claude_account(id.clone(), cx))
         });
@@ -651,13 +666,16 @@ fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
                                                 .size_4()
                                                 .text_color(theme.success),
                                         )
-                                        .child((at.added)(&added)),
+                                        .child(email::text_with(
+                                            &(at.added)(&added.text),
+                                            added.email(),
+                                        )),
                                 )
                                 .children(previous.map(|previous| {
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child((at.finish_help)(&previous))
+                                    div().text_xs().text_color(muted).child(email::text_with(
+                                        &(at.finish_help)(&previous.text),
+                                        previous.email(),
+                                    ))
                                 })),
                         )
                         .child(buttons),
@@ -669,12 +687,15 @@ fn render_adding(adding: AddShown, cx: &App) -> AnyElement {
 
 /// Asks before forgetting an account.
 fn remove_dialog(account: &Account, window: &mut Window, cx: &mut App) {
-    let (id, name) = (account.id.clone(), account.name().to_owned());
+    let (id, name) = (account.id.clone(), account.shown_name());
     window.open_alert_dialog(cx, move |alert, _, cx| {
         let at = at(cx);
         let id = id.clone();
         tern_ui::surfaces::alert(alert, cx)
-            .title((at.remove_title)(&name))
+            .title(email::text_with(
+                &(at.remove_title)(&name.text),
+                name.email(),
+            ))
             .description(at.remove_body)
             .ok_text(at.remove)
             .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)

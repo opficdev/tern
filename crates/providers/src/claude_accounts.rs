@@ -285,6 +285,22 @@ pub struct Account {
     pub limits: Option<KnownLimits>,
 }
 
+/// An account's name as tern shows it, and whether that name is the
+/// account's email, which tern shows masked until the cursor is over it. A
+/// name the user gave is shown as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownName {
+    pub text: String,
+    pub email: bool,
+}
+
+impl ShownName {
+    /// The email the name is, to mask.
+    pub fn email(&self) -> Option<&str> {
+        self.email.then_some(self.text.as_str())
+    }
+}
+
 impl Account {
     /// What the list calls it: the user's name for it, its email, its
     /// organization, or its id.
@@ -294,6 +310,23 @@ impl Account {
             .or(self.email.as_deref())
             .or(self.organization.as_deref())
             .unwrap_or(&self.id)
+    }
+
+    /// Its email, when [`Self::name`] is it rather than a name the user
+    /// gave.
+    pub fn email_name(&self) -> Option<&str> {
+        self.label
+            .is_none()
+            .then_some(self.email.as_deref())
+            .flatten()
+    }
+
+    /// [`Self::name`], with whether it is the email.
+    pub fn shown_name(&self) -> ShownName {
+        ShownName {
+            text: self.name().to_owned(),
+            email: self.email_name().is_some(),
+        }
     }
 
     /// The most used of its windows at `now`, or `None` with none known.
@@ -867,8 +900,12 @@ mod tests {
             (kept.name(), kept.email.as_deref()),
             ("Work", Some("new@example.com"))
         );
+        // A name the user gave shows as it is, the email masked.
+        assert_eq!(kept.email_name(), None);
         accounts.rename("a-1", " ");
-        assert_eq!(accounts.get("a-1").unwrap().name(), "new@example.com");
+        let kept = accounts.get("a-1").unwrap();
+        assert_eq!(kept.name(), "new@example.com");
+        assert_eq!(kept.shown_name().email(), Some("new@example.com"));
         accounts.remove("a-1", None);
         assert!(accounts.accounts.is_empty());
     }

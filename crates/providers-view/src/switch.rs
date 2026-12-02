@@ -10,6 +10,7 @@ use tern_providers::claude_accounts::Offer;
 use tern_providers::usage_limits;
 use tern_ui::look::{self, Lucide};
 
+use crate::email;
 use crate::host::{accounts_shown, open_claude_accounts, switch_claude_account};
 use crate::prefs;
 use crate::text::t;
@@ -25,15 +26,20 @@ fn switch_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
         .others(strategy)
         .into_iter()
         .fold(menu, |menu, account| {
-            let label = match account.used(now) {
-                Some(used) => format!("{} ({}%)", account.name(), usage_limits::percent(used)),
-                None => account.name().to_owned(),
-            };
+            // An email shows masked until the cursor is over it.
+            let name = account.shown_name();
+            let used = account
+                .used(now)
+                .map(|used| format!(" ({}%)", usage_limits::percent(used)));
             let id = account.id.clone();
             menu.item(
-                PopupMenuItem::new(label)
-                    .disabled(shown.busy)
-                    .on_click(move |_, _, cx| switch_claude_account(id.clone(), cx)),
+                PopupMenuItem::element(move |_, _| {
+                    h_flex()
+                        .child(email::name(&name.text, name.email))
+                        .children(used.clone())
+                })
+                .disabled(shown.busy)
+                .on_click(move |_, _, cx| switch_claude_account(id.clone(), cx)),
             )
         });
     menu.separator().item(

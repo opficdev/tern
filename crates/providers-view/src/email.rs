@@ -1,0 +1,74 @@
+//! Account emails, masked wherever tern shows them (`o•••@example.com`)
+//! and whole only while the cursor is over them. The whole email is laid
+//! out with the masked one, hidden, so the email keeps the same width
+//! either way and nothing moves when it shows; it never wraps or shrinks,
+//! so what is around it gives way instead.
+
+use gpui_kit::*;
+use tern_providers::provider_settings::mask_email;
+
+/// The hover group of one email, the nearest of which its parts follow.
+const GROUP: &str = "account-email";
+
+/// `email`, masked until the cursor is over it. Both forms are stacked in
+/// one column, the masked one with no height of its own so it draws over
+/// the whole one, which makes the column as wide as the wider of the two.
+pub fn masked(email: &str) -> AnyElement {
+    div()
+        .group(GROUP)
+        .flex()
+        .flex_col()
+        .flex_none()
+        .whitespace_nowrap()
+        .child(
+            div()
+                .h_0()
+                .group_hover(GROUP, |style| style.invisible())
+                .child(mask_email(email)),
+        )
+        .child(
+            div()
+                .invisible()
+                .group_hover(GROUP, |style| style.visible())
+                .child(email.to_owned()),
+        )
+        .into_any_element()
+}
+
+/// `text`, with `email` in it [`masked`]. The words around the email wrap
+/// as text does. Plain text when there is no email or it is not in `text`.
+pub fn text_with(text: &str, email: Option<&str>) -> AnyElement {
+    let Some((email, before, after)) = email
+        .filter(|email| !email.is_empty())
+        .and_then(|email| text.split_once(email).map(|(a, b)| (email, a, b)))
+    else {
+        return div().child(text.to_owned()).into_any_element();
+    };
+    let words = |part: &str| {
+        part.split_inclusive(' ')
+            .map(|word| div().whitespace_nowrap().child(word.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .children(words(before))
+        .child(masked(email))
+        .children(words(after))
+        .into_any_element()
+}
+
+/// An account's name: its email [`masked`], or the name the user gave it,
+/// cut short when it runs out of room.
+pub fn name(text: &str, email: bool) -> AnyElement {
+    if email {
+        masked(text)
+    } else {
+        div()
+            .min_w_0()
+            .truncate()
+            .child(text.to_owned())
+            .into_any_element()
+    }
+}

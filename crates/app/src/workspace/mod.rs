@@ -207,6 +207,9 @@ pub struct Workspace {
     error: Option<SharedString>,
     /// News of a change that went through, such as a title kept.
     notice: Option<SharedString>,
+    /// An account's email in [`Self::notice`], which shows masked until the
+    /// cursor is over it.
+    notice_email: Option<SharedString>,
     /// A file that could not open, with the timer that puts the notice away.
     file_notice: Option<(tern_conversation_view::notice::FileNotice, Task<()>)>,
     /// The title generations asked for and not yet ended.
@@ -471,6 +474,7 @@ impl Workspace {
             launched: None,
             error: None,
             notice: None,
+            notice_email: None,
             file_notice: None,
             regenerating: Vec::new(),
             undos: Undos::default(),

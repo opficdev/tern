@@ -68,7 +68,7 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-scheduled` | Feature, logic | Scheduled tasks' schedules in words, their next runs, and the calls that change a task. Fake tasks behind `testing`. |
 | `tern-scheduled-view` | Feature, view | The scheduled tasks settings section, its form, and their text. Example `scheduled_tasks`. |
 | `tern-providers` | Feature, logic | The models and the model picker's lists, the AI services settings, usage limits, the Claude Code CLI's sign-in and the Claude accounts, adding an account to an agent, and choosing the Claude account to switch to. Fake providers and accounts behind `testing`. |
-| `tern-providers-view` | Feature, view | The AI services settings with the Claude accounts card, the account switch a usage limit offers, the status bar's usage items, and the providers' text. Example `providers`. |
+| `tern-providers-view` | Feature, view | The AI services settings with the Claude accounts card, the account switch a usage limit offers, the status bar's usage items, account emails masked until the cursor is over them (`email`), and the providers' text. Example `providers`. |
 | `tern-providers-interface` | Feature, interface | `ModelChoice` and `modes`, which the scheduled tasks and the composer offer, and `provider_status`, which the composer checks. |
 | `tern-composer` | Feature, logic | Drafts, attachments, the `@` `/` `$` menu, how a message goes to a run under way (`dispatch`), starting a new thread, moving a thread to another project (`relocate`), and the commands the composer sends. |
 | `tern-composer-view` | Feature, view | What the composer takes in to attach (`intake`), the chips in its text, its menu's catalog, and the composer's text. Example `chips`. |

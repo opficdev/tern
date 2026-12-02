@@ -498,7 +498,11 @@ impl Workspace {
                 )
             })
             .when_some(self.notice.clone(), |this, notice| {
-                this.child(div().child(notice)).child(
+                this.child(tern_providers_view::email::text_with(
+                    &notice,
+                    self.notice_email.as_deref(),
+                ))
+                .child(
                     Button::new("dismiss-notice")
                         .ghost()
                         .xsmall()

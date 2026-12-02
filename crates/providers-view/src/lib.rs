@@ -1,7 +1,8 @@
 //! The providers views: the AI services settings with a card per service,
-//! the Claude accounts and the switch between them, and the status bar's
-//! usage items.
+//! the Claude accounts and the switch between them, the status bar's usage
+//! items, and account emails masked until the cursor is over them.
 
+pub mod email;
 pub mod host;
 pub mod prefs;
 pub mod provider_settings;

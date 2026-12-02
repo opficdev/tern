@@ -6,7 +6,7 @@
 use tern_protocol::ids::RunId;
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
-use tern_providers::claude_accounts::{self as logic, Accounts, AutoSwitch};
+use tern_providers::claude_accounts::{self as logic, Account, Accounts, AutoSwitch, ShownName};
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
 use tern_providers::claude_switch::{self as switching, Next, Pending, ReturnToHigher, Situation};
 use tern_providers::provider_settings::{self, Service};
@@ -49,7 +49,7 @@ pub(super) struct ClaudeAccounts {
     back: ReturnToHigher,
     /// The account the user switched to while Claude turns ran, which they
     /// pick up from their next request, until those turns end.
-    running_notice: Option<String>,
+    running_notice: Option<ShownName>,
     /// When tern last said it carries on with every account at its limit,
     /// so it says it once.
     told_all_limited: Option<Option<Timestamp>>,
@@ -168,7 +168,7 @@ impl Workspace {
                 .list
                 .as_ref()
                 .and_then(|list| list.get(id))
-                .map(|account| account.name().to_owned())
+                .map(Account::shown_name)
         };
         let adding = claude.adding.as_ref().map(|adding| {
             let phase = adding.flow.phase().clone();
@@ -560,27 +560,32 @@ impl Workspace {
                     .list
                     .as_ref()
                     .and_then(|list| list.get(&id))
-                    .map(|account| account.name().to_owned())
-                    .unwrap_or(id);
+                    .map(Account::shown_name)
+                    .unwrap_or(ShownName {
+                        text: id,
+                        email: false,
+                    });
                 let at = &tern_providers_view::text::t(cx).accounts;
                 this.claude.running_notice = None;
                 let notice = if !resume.is_empty() {
-                    Some((at.switched_resuming)(&name))
+                    Some((at.switched_resuming)(&name.text))
                 } else {
                     match why {
-                        Why::Limit => Some((at.switched)(&name)),
-                        Why::Back => Some((at.went_back)(&name)),
+                        Why::Limit => Some((at.switched)(&name.text)),
+                        Why::Back => Some((at.went_back)(&name.text)),
                         // A turn under way keeps the credential it read
                         // for up to 30 seconds.
                         Why::Hand if this.claude_turn_running() => {
                             this.claude.running_notice = Some(name.clone());
-                            Some((at.switched_while_running)(&name))
+                            Some((at.switched_while_running)(&name.text))
                         }
                         Why::Hand => None,
                     }
                 };
                 if let Some(notice) = notice {
                     this.notice = Some(notice.into());
+                    // Masked in the notice until the cursor is over it.
+                    this.notice_email = name.email().map(|email| email.to_owned().into());
                 }
                 this.resume_after_switch(resume, cx);
             },

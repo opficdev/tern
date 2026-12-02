@@ -973,7 +973,7 @@ pub fn known_message(message: &str) -> Option<KnownMessage> {
 }
 
 /// An account's email with its name hidden but its first letter, as
-/// upstream hides it until clicked: `o•••@example.com`.
+/// upstream hides it: `o•••@example.com`.
 pub fn mask_email(email: &str) -> String {
     match email.split_once('@') {
         Some((name, domain)) => {
@@ -981,6 +981,15 @@ pub fn mask_email(email: &str) -> String {
             format!("{first}•••@{domain}")
         }
         None => "•••".to_owned(),
+    }
+}
+
+/// `text` with `email` in it masked, for text the cursor cannot reveal it
+/// in, such as a tooltip or a placeholder.
+pub fn mask_email_in(text: &str, email: Option<&str>) -> String {
+    match email.filter(|email| !email.is_empty()) {
+        Some(email) => text.replace(email, &mask_email(email)),
+        None => text.to_owned(),
     }
 }
 
@@ -1897,6 +1906,11 @@ mod tests {
     fn an_email_hides_its_name_until_revealed() {
         assert_eq!(mask_email("someone@example.com"), "s•••@example.com");
         assert_eq!(mask_email("not an email"), "•••");
+        assert_eq!(
+            mask_email_in("Switch to someone@example.com", Some("someone@example.com")),
+            "Switch to s•••@example.com"
+        );
+        assert_eq!(mask_email_in("Switch to Work", None), "Switch to Work");
     }
 
     #[test]

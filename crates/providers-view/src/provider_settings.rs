@@ -36,6 +36,7 @@ use tern_providers::provider_settings::{
     InstallLine, KnownMessage, PathCheck, Service, Status, Tone,
 };
 
+use crate::email;
 use crate::host::{self, ProvidersShown, ProvidersState, SetupState};
 use crate::prefs::Prefs;
 use crate::text::{ProviderStrings, t};
@@ -84,9 +85,6 @@ pub struct ProvidersView {
     checks: [Option<(Option<String>, PathCheck)>; 3],
     /// The instances whose models are listed.
     models_open: HashSet<String>,
-    /// The services whose account shows in full, as upstream reveals a
-    /// hidden email on a click.
-    revealed: HashSet<String>,
     /// The fields of the sign-in step that asks for them, by field name.
     credentials: HashMap<String, Entity<InputState>>,
     /// The step [`Self::credentials`] belong to.
@@ -156,7 +154,6 @@ impl ProvidersView {
             filled: Default::default(),
             checks: Default::default(),
             models_open: HashSet::new(),
-            revealed: HashSet::new(),
             credentials: HashMap::new(),
             credentials_for: None,
             terminal,
@@ -1187,28 +1184,12 @@ impl ProvidersView {
         let busy = busy || (service == Service::Claude && host::claude_add_shown(cx).is_some());
         let saved_binary = shown(cx).and_then(|state| saved_path(&state, service));
         let line: AnyElement = match &account.line {
-            AccountLine::SignedIn(Some(email)) => {
-                let revealed = self.revealed.contains(instance);
-                let shown = if revealed {
-                    email.clone()
-                } else {
-                    settings::mask_email(email)
-                };
-                div()
-                    .id(SharedString::from(format!("email-{}", instance)))
-                    .cursor_pointer()
-                    .on_click(cx.listener({
-                        let instance = instance.to_owned();
-                        move |this, _, _, cx| {
-                            if !this.revealed.remove(&instance) {
-                                this.revealed.insert(instance.clone());
-                            }
-                            cx.notify();
-                        }
-                    }))
-                    .child(help_text(&(pt.signed_in_as)(&shown), cx))
-                    .into_any_element()
-            }
+            // Masked, and whole while the cursor is over it.
+            AccountLine::SignedIn(Some(email)) => div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(email::text_with(&(pt.signed_in_as)(email), Some(email)))
+                .into_any_element(),
             AccountLine::SignedIn(None) => help_text(pt.signed_in, cx),
             AccountLine::Starting => help_text(pt.starting, cx),
             AccountLine::Verifying => help_text(pt.verifying, cx),

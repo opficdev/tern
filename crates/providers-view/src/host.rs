@@ -11,7 +11,9 @@ use tern_backend::SetupCall;
 use tern_protocol::ids::RunId;
 use tern_protocol::provider_setup::{AuthState, InstallState};
 use tern_protocol::server::ServerProvider;
-use tern_providers::claude_accounts::{self as logic, Account, AccountError, Accounts, Offer};
+use tern_providers::claude_accounts::{
+    self as logic, Account, AccountError, Accounts, Offer, ShownName,
+};
 use tern_providers::claude_add::{Choice, Phase};
 use tern_providers::claude_switch::{self as switching, Strategy};
 use tokio::sync::oneshot;
@@ -59,9 +61,9 @@ pub struct AddShown {
     /// The terminal the sign-in runs in.
     pub terminal: Option<AnyView>,
     /// The name of the account signed in before.
-    pub previous: Option<String>,
+    pub previous: Option<ShownName>,
     /// The name of the account added, once tern keeps it.
-    pub added: Option<String>,
+    pub added: Option<ShownName>,
     pub can_go_back: bool,
 }
 
@@ -86,7 +88,7 @@ pub struct AccountsShown {
     pub all_limited: Option<Option<Timestamp>>,
     /// The account the user switched to while Claude turns ran, until they
     /// end.
-    pub running_notice: Option<String>,
+    pub running_notice: Option<ShownName>,
 }
 
 impl Global for AccountsShown {}
