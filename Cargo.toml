@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Patched dependencies, built as dependencies and not linted or tested here.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -83,3 +85,8 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# markdown-rs with CJK-friendly emphasis, as upstream renders chat Markdown
+# (vendor/markdown/TERN.md). It replaces the crate for gpui-kit's text view too.
+[patch.crates-io]
+markdown = { path = "vendor/markdown" }
