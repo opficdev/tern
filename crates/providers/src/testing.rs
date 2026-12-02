@@ -43,8 +43,10 @@ pub fn providers() -> Vec<ServerProvider> {
 /// The id of the fake account the CLI is signed in to.
 pub const SIGNED_IN: &str = "account-1";
 
-/// Two Claude accounts around `now`: the one signed in, half used, and
-/// another whose weekly window is nearly full and resets in two days.
+/// Four Claude accounts around `now`: the one signed in, half used; one the
+/// user named, whose weekly window is nearly full and resets in two days;
+/// one at its limit for another hour; and one whose limits tern has not
+/// seen.
 pub fn claude_accounts(now: Timestamp) -> Vec<Account> {
     let checked = now.to_string();
     let resets = |hours: i64| (now + hours.hours()).to_string();
@@ -61,6 +63,16 @@ pub fn claude_accounts(now: Timestamp) -> Vec<Account> {
             "limits": { "checkedAt": checked, "windows": [
                 { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 92.0, "resetsAt": resets(48) },
             ] },
+        }),
+        json!({
+            "id": "account-3", "email": "jiwoo.lee@example.com", "oauthAccount": {},
+            "limits": { "checkedAt": checked, "windows": [
+                { "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 100.0, "resetsAt": resets(1) },
+            ] },
+        }),
+        json!({
+            "id": "account-4", "email": "studio@example.org", "organization": "Example Studio",
+            "oauthAccount": {},
         }),
     ]
     .into_iter()

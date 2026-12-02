@@ -90,27 +90,22 @@ pub fn others<'a>(
     others
 }
 
-/// Which way an account moves in the user's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Move {
-    Up,
-    Down,
-}
-
-/// Moves account `id` one place `by` in `accounts`. Returns whether it
-/// moved; the first cannot go up nor the last down.
-pub fn move_account(accounts: &mut [Account], id: &str, by: Move) -> bool {
+/// Moves account `id` to `slot` in `accounts`, the gap before the account
+/// at that index, or after the last one at `accounts.len()`, as a drop
+/// between rows puts it. Returns whether the order changed; a slot right
+/// above or below the account itself leaves it where it is.
+pub fn move_account(accounts: &mut [Account], id: &str, slot: usize) -> bool {
     let Some(at) = accounts.iter().position(|account| account.id == id) else {
         return false;
     };
-    let to = match by {
-        Move::Up => at.checked_sub(1),
-        Move::Down => (at + 1 < accounts.len()).then_some(at + 1),
-    };
-    let Some(to) = to else {
+    let slot = slot.min(accounts.len());
+    if slot < at {
+        accounts[slot..=at].rotate_right(1);
+    } else if slot > at + 1 {
+        accounts[at..slot].rotate_left(1);
+    } else {
         return false;
-    };
-    accounts.swap(at, to);
+    }
     true
 }
 
@@ -500,7 +495,7 @@ mod tests {
             picked(pick(&accounts, None, now, Strategy::MostRoom)),
             Some("a")
         );
-        assert!(move_account(&mut accounts, "b", Move::Up));
+        assert!(move_account(&mut accounts, "b", 0));
         assert_eq!(
             picked(pick(&accounts, None, now, Strategy::MostRoom)),
             Some("b")
@@ -551,16 +546,29 @@ mod tests {
     }
 
     #[test]
-    fn moving_an_account_stops_at_the_ends() {
-        let mut accounts = [account("a", &[]), account("b", &[]), account("c", &[])];
-        assert!(move_account(&mut accounts, "c", Move::Up));
-        assert_eq!(ids(&accounts), ["a", "c", "b"]);
-        assert!(move_account(&mut accounts, "a", Move::Down));
-        assert_eq!(ids(&accounts), ["c", "a", "b"]);
-        assert!(!move_account(&mut accounts, "c", Move::Up));
-        assert!(!move_account(&mut accounts, "b", Move::Down));
-        assert!(!move_account(&mut accounts, "x", Move::Up));
-        assert_eq!(ids(&accounts), ["c", "a", "b"]);
+    fn moving_an_account_puts_it_where_it_is_dropped() {
+        let mut accounts = [
+            account("a", &[]),
+            account("b", &[]),
+            account("c", &[]),
+            account("d", &[]),
+        ];
+        // Up, to the top.
+        assert!(move_account(&mut accounts, "c", 0));
+        assert_eq!(ids(&accounts), ["c", "a", "b", "d"]);
+        // Down, between two others: the gap before d.
+        assert!(move_account(&mut accounts, "c", 3));
+        assert_eq!(ids(&accounts), ["a", "b", "c", "d"]);
+        // To the end, and a slot past it counts as the end.
+        assert!(move_account(&mut accounts, "a", 4));
+        assert_eq!(ids(&accounts), ["b", "c", "d", "a"]);
+        assert!(move_account(&mut accounts, "b", 99));
+        assert_eq!(ids(&accounts), ["c", "d", "a", "b"]);
+        // Right above or below itself, or an unknown account: no change.
+        assert!(!move_account(&mut accounts, "d", 1));
+        assert!(!move_account(&mut accounts, "d", 2));
+        assert!(!move_account(&mut accounts, "x", 0));
+        assert_eq!(ids(&accounts), ["c", "d", "a", "b"]);
     }
 
     #[test]
@@ -603,12 +611,12 @@ mod tests {
         let mut back = ReturnToFirst::loaded(&accounts);
         assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
         // b was full and has reset: moving it to the top does not go to it.
-        move_account(&mut accounts, "b", Move::Up);
+        move_account(&mut accounts, "b", 0);
         back.reordered(&accounts, at(NOW));
         assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
         // A first account still full is gone back to once it resets.
         let mut accounts = [account("a", &[]), account("b", &[(100., Some(LATER))])];
-        move_account(&mut accounts, "b", Move::Up);
+        move_account(&mut accounts, "b", 0);
         back.reordered(&accounts, at(NOW));
         assert_eq!(back.observe(&accounts, Some("a"), at(NOW)), None);
         let back_to = back.observe(&accounts, Some("a"), at("2026-12-01T13:00:01Z"));
@@ -795,7 +803,7 @@ mod tests {
         }
         // The account in use first in the order: no switch.
         let mut accounts = accounts;
-        move_account(&mut accounts, "a", Move::Up);
+        move_account(&mut accounts, "a", 0);
         let mut pending = Pending::default();
         pending.limit_hit(["run-1"]);
         pending.next(at_time(&accounts, NOW, Strategy::InOrder));

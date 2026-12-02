@@ -60,6 +60,7 @@ gpui_kit::assets::icon_assets!(
         List,
         ListPlus,
         ListTodo,
+        Menu,
         MessageCircle,
         MessageCircleQuestionMark,
         MessageSquarePlus,

@@ -1,22 +1,26 @@
 //! The Claude accounts, as rows of Claude Code's card in the providers
 //! settings: the account the CLI is signed in to, each account kept in the
-//! user's order with its last known limits, a switch and a menu to move,
-//! rename or remove it, then whether tern switches on a usage limit, how it
-//! picks the account and whether it goes back to the first. "Add Account" signs the CLI in
-//! to another account in a terminal on the server, then asks whether to
-//! keep using it ([`tern_providers::claude_add`]).
+//! user's order with its last known limits, a handle to drag it to another
+//! place, a switch and a menu to rename or remove it, then whether tern
+//! switches on a usage limit, how it picks the account and whether it goes
+//! back to the first. "Add Account" signs the CLI in to another account in a
+//! terminal on the server, then asks whether to keep using it
+//! ([`tern_providers::claude_add`]).
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
+use std::cell::Cell;
+use std::rc::Rc;
 use tern_providers::claude_accounts::{Account, AccountError};
 use tern_providers::claude_add::{Choice, Phase};
-use tern_providers::claude_switch::{Move, Strategy};
+use tern_providers::claude_switch::Strategy;
 use tern_providers::usage_limits;
 
 use crate::host::{self, AccountsShown, AddShown, ClaudeAddShown, ProvidersShown};
@@ -43,10 +47,181 @@ pub fn describe(error: &AccountError, cx: &App) -> String {
     }
 }
 
+/// An account being dragged to another place in the user's order.
+#[derive(Clone)]
+struct DraggedAccount {
+    id: String,
+    /// Its place when the drag began.
+    index: usize,
+}
+
+/// The row that follows the cursor while an account is dragged: the
+/// account's summary on the card's background, as wide as the list, lifted
+/// with a shadow.
+#[derive(Clone)]
+struct DraggedRow {
+    index: usize,
+    account: Account,
+    active: bool,
+    width: Pixels,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .w(self.width)
+            .items_stretch()
+            .rounded(px(look::RADIUS_XL))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .shadow_lg()
+            .cursor_grabbing()
+            .child(grip(theme.foreground))
+            .child(h_flex().flex_1().min_w_0().py_3().pr_4().child(summary(
+                self.index,
+                &self.account,
+                self.active,
+                None,
+                cx,
+            )))
+    }
+}
+
+/// The handle an account is dragged by: three lines, down the row's left.
+fn grip(color: Hsla) -> Div {
+    h_flex()
+        .flex_none()
+        .w(px(GRIP_WIDTH))
+        .justify_center()
+        .child(Icon::new(Lucide::Menu).size_4().text_color(color))
+}
+
+/// The width of the handle, which the row's left padding gives way to.
+const GRIP_WIDTH: f32 = 36.;
+
+/// An account's place, name, whether it is in use, who it is and its
+/// limits. `name` takes the name's place, as the field it is renamed in.
+fn summary(
+    index: usize,
+    account: &Account,
+    active: bool,
+    name: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let at = at(cx);
+    let locale = tern_ui::text::locale(cx);
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let now = Timestamp::now();
+    let name = name.unwrap_or_else(|| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_medium()
+            .child(account.name().to_owned())
+            .into_any_element()
+    });
+    let place = div()
+        .flex_none()
+        .min_w(px(12.))
+        .text_sm()
+        .text_color(muted)
+        .child((index + 1).to_string());
+    let badge = active.then(|| {
+        div()
+            .flex_none()
+            .px_1p5()
+            .rounded(px(4.))
+            .bg(theme.success.opacity(0.12))
+            .text_color(theme.success)
+            .text_size(px(11.))
+            .font_medium()
+            .child(at.in_use)
+    });
+    // Who it is, when the name does not already say.
+    let who: Vec<&str> = [
+        account.label.as_ref().and(account.email.as_deref()),
+        account.organization.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|who| *who != account.name())
+    .collect();
+    let limits = match &account.limits {
+        Some(limits) if !limits.windows.is_empty() => {
+            let windows: Vec<String> = limits
+                .windows
+                .iter()
+                .map(|known| {
+                    let window = known.window();
+                    let used = if known
+                        .resets_at
+                        .as_deref()
+                        .and_then(|at| at.parse::<Timestamp>().ok())
+                        .is_some_and(|at| at <= now)
+                    {
+                        0.
+                    } else {
+                        known.used_percent
+                    };
+                    format!(
+                        "{} {}%",
+                        usage_limits::short_label(&window, locale),
+                        usage_limits::percent(used)
+                    )
+                })
+                .collect();
+            let fullest = limits
+                .windows
+                .iter()
+                .filter(|window| window.used_percent >= 100.)
+                .filter_map(|window| window.resets_at.as_deref())
+                .filter_map(|at| usage_limits::resets_now(at, locale))
+                .next();
+            let checked = usage_limits::checked_now(&limits.checked_at, locale);
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(div().child(windows.join(", ")))
+                .children(fullest.map(|resets| div().text_color(theme.warning).child(resets)))
+                .children(checked.map(|checked| div().child(checked)))
+                .into_any_element()
+        }
+        _ => div().child(at.limits_unknown).into_any_element(),
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_0p5()
+        .child(
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .child(place)
+                .child(name)
+                .children(badge),
+        )
+        .when(!who.is_empty(), |this| {
+            this.child(div().text_xs().text_color(muted).child(who.join(", ")))
+        })
+        .child(div().text_xs().text_color(muted).child(limits))
+}
+
 /// The accounts, as Claude Code's card shows them.
 pub struct ClaudeAccountsView {
     /// The account being renamed, and the field its name is typed in.
     renaming: Option<(String, Entity<InputState>)>,
+    /// Where a dragged account would go: the gap before the account at
+    /// that index, or after the last.
+    drop_at: Option<usize>,
+    /// The place of the account being dragged.
+    dragging: Option<usize>,
+    /// How wide the list was last drawn, which the dragged row takes.
+    list_width: Rc<Cell<Pixels>>,
     /// Where the settings scroll to when the accounts are asked for.
     anchor: ScrollAnchor,
     _subscriptions: Vec<Subscription>,
@@ -56,6 +231,9 @@ impl ClaudeAccountsView {
     pub fn new(anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             renaming: None,
+            drop_at: None,
+            dragging: None,
+            list_width: Rc::new(Cell::new(px(560.))),
             anchor,
             _subscriptions: vec![
                 cx.observe_global_in::<AccountsShown>(window, |_, _, cx| cx.notify()),
@@ -157,11 +335,21 @@ impl ClaudeAccountsView {
                 .child(at.empty)
                 .into_any_element()
         } else {
+            let width = self.list_width.clone();
             v_flex()
+                .relative()
                 .rounded(px(look::RADIUS_XL))
                 .border_1()
                 .border_color(theme.border)
                 .children(accounts)
+                .child(
+                    canvas(
+                        move |bounds, _, _| width.set(bounds.size.width),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
                 .into_any_element()
         };
         let help = v_flex()
@@ -200,107 +388,27 @@ impl ClaudeAccountsView {
         super::row(at.section, help, add.into_any_element(), Some(under), cx)
     }
 
-    /// One account: its place in the user's order, its name, whether it is
-    /// in use, who it is and its limits, then a switch and its menu.
+    /// One account: a handle to drag it by, its summary, then a switch and
+    /// its menu. While an account is dragged, a line shows where it would
+    /// go, and the account itself is dimmed.
     fn render_account(
         &self,
         index: usize,
         count: usize,
         account: &Account,
         shown: &AccountsShown,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let at = at(cx);
-        let locale = tern_ui::text::locale(cx);
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let active = shown.signed_in.as_deref() == Some(account.id.as_str());
-        let now = Timestamp::now();
 
         let renaming = self
             .renaming
             .as_ref()
             .filter(|(id, _)| *id == account.id)
-            .map(|(_, input)| input.clone());
-        let name = match renaming {
-            Some(input) => Input::new(&input).small().w(px(240.)).into_any_element(),
-            None => div()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .font_medium()
-                .child(account.name().to_owned())
-                .into_any_element(),
-        };
-        let place = div()
-            .flex_none()
-            .min_w(px(12.))
-            .text_sm()
-            .text_color(muted)
-            .child((index + 1).to_string());
-        let badge = active.then(|| {
-            div()
-                .flex_none()
-                .px_1p5()
-                .rounded(px(4.))
-                .bg(theme.success.opacity(0.12))
-                .text_color(theme.success)
-                .text_size(px(11.))
-                .font_medium()
-                .child(at.in_use)
-        });
-        // Who it is, when the name does not already say.
-        let who: Vec<&str> = [
-            account.label.as_ref().and(account.email.as_deref()),
-            account.organization.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|who| *who != account.name())
-        .collect();
-        let limits = match &account.limits {
-            Some(limits) if !limits.windows.is_empty() => {
-                let windows: Vec<String> = limits
-                    .windows
-                    .iter()
-                    .map(|known| {
-                        let window = known.window();
-                        let used = if known
-                            .resets_at
-                            .as_deref()
-                            .and_then(|at| at.parse::<Timestamp>().ok())
-                            .is_some_and(|at| at <= now)
-                        {
-                            0.
-                        } else {
-                            known.used_percent
-                        };
-                        format!(
-                            "{} {}%",
-                            usage_limits::short_label(&window, locale),
-                            usage_limits::percent(used)
-                        )
-                    })
-                    .collect();
-                let fullest = limits
-                    .windows
-                    .iter()
-                    .filter(|window| window.used_percent >= 100.)
-                    .filter_map(|window| window.resets_at.as_deref())
-                    .filter_map(|at| usage_limits::resets_now(at, locale))
-                    .next();
-                let checked = usage_limits::checked_now(&limits.checked_at, locale);
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(div().child(windows.join(", ")))
-                    .children(fullest.map(|resets| div().text_color(theme.warning).child(resets)))
-                    .children(checked.map(|checked| div().child(checked)))
-                    .into_any_element()
-            }
-            _ => div().child(at.limits_unknown).into_any_element(),
-        };
+            .map(|(_, input)| Input::new(input).small().w(px(240.)).into_any_element());
+        let summary = summary(index, account, active, renaming, cx);
 
         let id = account.id.clone();
         let switch = (!active).then(|| {
@@ -313,7 +421,7 @@ impl ClaudeAccountsView {
                 .disabled(!shown.local || shown.busy)
                 .on_click(move |_, _, cx| host::switch_claude_account(id.clone(), cx))
         });
-        let view = cx.weak_entity();
+        let menu_view = cx.weak_entity();
         let menu_account = account.clone();
         let menu = Button::new(("account-menu", index))
             .ghost()
@@ -323,27 +431,9 @@ impl ClaudeAccountsView {
             .disabled(shown.busy)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let at = self::at(cx);
-                let (view, account) = (view.clone(), menu_account.clone());
+                let (view, account) = (menu_view.clone(), menu_account.clone());
                 let removed = menu_account.clone();
-                let (up, down) = (menu_account.id.clone(), menu_account.id.clone());
-                menu.item(
-                    PopupMenuItem::new(at.move_up)
-                        .icon(Lucide::ArrowUp)
-                        .disabled(index == 0)
-                        .on_click(move |_, _, cx| {
-                            host::move_claude_account(up.clone(), Move::Up, cx)
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(at.move_down)
-                        .icon(Lucide::ArrowDown)
-                        .disabled(index + 1 >= count)
-                        .on_click(move |_, _, cx| {
-                            host::move_claude_account(down.clone(), Move::Down, cx)
-                        }),
-                )
-                .separator()
-                .item(PopupMenuItem::new(at.rename).icon(Lucide::Pencil).on_click(
+                menu.item(PopupMenuItem::new(at.rename).icon(Lucide::Pencil).on_click(
                     move |_, window, cx| {
                         let _ = view.update(cx, |view, cx| view.start_rename(&account, window, cx));
                     },
@@ -354,34 +444,101 @@ impl ClaudeAccountsView {
                         .on_click(move |_, window, cx| remove_dialog(&removed, window, cx)),
                 )
             });
-        let _ = window;
+
+        // Dragged by its handle; the row follows the cursor from where it
+        // was grabbed, since the handle starts at the row's corner.
+        let draggable = count > 1 && !shown.busy;
+        let view = cx.weak_entity();
+        let dragged = DraggedAccount {
+            id: account.id.clone(),
+            index,
+        };
+        let preview = DraggedRow {
+            index,
+            account: account.clone(),
+            active,
+            width: self.list_width.get(),
+        };
+        let handle = grip(if draggable {
+            theme.muted_foreground
+        } else {
+            theme.muted_foreground.opacity(0.4)
+        })
+        .id(("account-grip", index))
+        .when(draggable, |this| {
+            this.cursor_grab()
+                .tooltip(move |window, cx| {
+                    Tooltip::new(self::at(cx).drag_to_reorder).build(window, cx)
+                })
+                .on_drag(dragged, move |dragged, _, _, cx| {
+                    let index = dragged.index;
+                    let _ = view.update(cx, |view, cx| {
+                        view.dragging = Some(index);
+                        cx.notify();
+                    });
+                    cx.new(|_| preview.clone())
+                })
+        });
+
+        let dropping = self.drop_at;
+        let line = |top: bool| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(px(2.))
+                .when(top, |this| this.top(px(-1.)))
+                .when(!top, |this| this.bottom(px(-1.)))
+                .bg(theme.primary)
+        };
         h_flex()
+            .id(("account-row", index))
+            .relative()
             .w_full()
-            .gap_4()
-            .px_4()
-            .py_3()
+            .items_stretch()
             .when(index > 0, |this| {
                 this.border_t_1().border_color(theme.border)
             })
+            .child(handle)
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .min_w_0()
-                            .child(place)
-                            .child(name)
-                            .children(badge),
-                    )
-                    .when(!who.is_empty(), |this| {
-                        this.child(div().text_xs().text_color(muted).child(who.join(", ")))
-                    })
-                    .child(div().text_xs().text_color(muted).child(limits)),
+                    .gap_4()
+                    .py_3()
+                    .pr_4()
+                    .child(summary)
+                    .child(h_flex().flex_none().gap_1().children(switch).child(menu)),
             )
-            .child(h_flex().flex_none().gap_1().children(switch).child(menu))
+            .when(self.dragging == Some(index), |this| this.opacity(0.4))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DraggedAccount>, _, cx| {
+                    let bounds = event.bounds;
+                    let position = event.event.position;
+                    if !bounds.contains(&position) {
+                        return;
+                    }
+                    let lower = position.y > bounds.center().y;
+                    let slot = index + usize::from(lower);
+                    // A slot next to the account itself leaves it where it is.
+                    let from = event.drag(cx).index;
+                    let slot = (slot != from && slot != from + 1).then_some(slot);
+                    if this.drop_at != slot {
+                        this.drop_at = slot;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DraggedAccount, _, cx| {
+                if let Some(slot) = this.drop_at.take() {
+                    host::move_claude_account(dragged.id.clone(), slot, cx);
+                }
+                cx.notify();
+            }))
+            .when(dropping == Some(index), |this| this.child(line(true)))
+            .when(dropping == Some(count) && index + 1 == count, |this| {
+                this.child(line(false))
+            })
             .into_any_element()
     }
 }
@@ -531,15 +688,20 @@ fn remove_dialog(account: &Account, window: &mut Window, cx: &mut App) {
 }
 
 impl Render for ClaudeAccountsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = host::accounts_shown(cx);
         let at = at(cx);
         let count = shown.accounts.len();
+        // A drag that ended outside the list leaves no line or dimmed row.
+        if !cx.has_active_drag() {
+            self.drop_at = None;
+            self.dragging = None;
+        }
         let accounts: Vec<AnyElement> = shown
             .accounts
             .iter()
             .enumerate()
-            .map(|(index, account)| self.render_account(index, count, account, &shown, window, cx))
+            .map(|(index, account)| self.render_account(index, count, account, &shown, cx))
             .collect();
         let prefs = prefs::get(cx);
         let auto_switch = super::row(

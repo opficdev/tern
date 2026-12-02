@@ -8,9 +8,7 @@ use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::UsageLimits;
 use tern_providers::claude_accounts::{self as logic, Accounts, AutoSwitch};
 use tern_providers::claude_add::{self as add, AddClaude, Choice, Kept, Phase};
-use tern_providers::claude_switch::{
-    self as switching, Move, Next, Pending, ReturnToFirst, Situation,
-};
+use tern_providers::claude_switch::{self as switching, Next, Pending, ReturnToFirst, Situation};
 use tern_providers::provider_settings::{self, Service};
 
 use super::*;
@@ -661,12 +659,12 @@ impl Workspace {
         );
     }
 
-    /// Moves account `id` one place in the user's order. The order applies
+    /// Moves account `id` to `slot` in the user's order. The order applies
     /// from the next switch; moving never switches.
-    fn move_claude_account(&mut self, id: String, by: Move, cx: &mut Context<Self>) {
+    fn move_claude_account(&mut self, id: String, slot: usize, cx: &mut Context<Self>) {
         self.account_step(
             move |_, list| {
-                if switching::move_account(&mut list.accounts, &id, by) {
+                if switching::move_account(&mut list.accounts, &id, slot) {
                     store::save(list)
                 } else {
                     Ok(())
@@ -953,10 +951,10 @@ pub fn finish_adding_claude(choice: Choice, cx: &mut App) {
     }
 }
 
-/// Moves account `id` one place in the user's order.
-pub fn move_claude_account(id: String, by: Move, cx: &mut App) {
+/// Moves account `id` to `slot` in the user's order.
+pub fn move_claude_account(id: String, slot: usize, cx: &mut App) {
     if let Some(workspace) = workspace(cx) {
-        workspace.update(cx, |this, cx| this.move_claude_account(id, by, cx));
+        workspace.update(cx, |this, cx| this.move_claude_account(id, slot, cx));
     }
 }
 

@@ -1,12 +1,12 @@
 //! The AI services settings on a fake server's providers and two fake Claude
 //! accounts, without a server: `cargo run -p tern-providers-view --example
-//! providers`. Signing in, switching accounts or changing a setting does
-//! nothing.
+//! providers`. Dragging an account reorders the list; signing in, switching
+//! accounts or changing a setting does nothing.
 
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::*;
 use jiff::Timestamp;
-use tern_providers::claude_switch::Strategy;
+use tern_providers::claude_switch::{self as switching, Strategy};
 use tern_providers::testing;
 use tern_providers_view::host::{AccountsShown, Host, ProvidersShown, ProvidersState};
 use tern_providers_view::prefs::Prefs;
@@ -70,7 +70,11 @@ fn main() {
                 add_claude_account: |_| {},
                 cancel_adding_claude: |_| {},
                 finish_adding_claude: |_, _| {},
-                move_claude_account: |_, _, _| {},
+                move_claude_account: |id, slot, cx| {
+                    cx.update_global::<AccountsShown, _>(|shown, _| {
+                        switching::move_account(&mut shown.accounts, &id, slot);
+                    });
+                },
                 rename_claude_account: |_, _, _| {},
                 remove_claude_account: |_, _| {},
                 open_claude_accounts: |_, _| {},

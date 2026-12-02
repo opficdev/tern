@@ -49,7 +49,7 @@ The CLI caches what it read from the Keychain for 30 seconds, then reads the ite
   2. Write the target's sections into the CLI's item, keeping the folder's sections.
   3. Write its `oauthAccount` into `.claude.json`, keeping the rest of the file. If that fails, the old credential goes back.
   4. Ask each connected server on this Mac to check its Claude providers again past its cache (`refreshModels`).
-- **Order.** The accounts are kept in the user's order, which starts as the order they were added. "위로 이동" and "아래로 이동" in an account's ⋯ menu move it (`claude_switch::move_account`), and the list numbers them. Changing the order, like changing the strategy, never switches by itself; it applies from the next switch.
+- **Order.** The accounts are kept in the user's order, which starts as the order they were added. Dragging an account by its handle drops it between two others, or at either end (`claude_switch::move_account`), and the list numbers them. Changing the order, like changing the strategy, never switches by itself; it applies from the next switch.
 - **Strategy** ("전환할 계정"), how tern picks the account to switch to (`claude_switch::pick`):
   - **"여유 많은 순"** (most room), the default: of the other accounts with room, the least used, a window that has reset counting as empty; then those it has not seen limits for; ties go to the first in the user's order.
   - **"순서대로"** (in order): the first other account in the user's order that has room, one whose limits are unknown counting as having room.
