@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::reads::Reads;
 use crate::rpc;
-use crate::scopes::{self, Credential};
+use crate::scopes::{self, Credential, Presented};
 
 pub type Body = BoxBody<Bytes, hyper::Error>;
 
@@ -145,7 +145,7 @@ async fn forward(
         parts.headers.remove(header::SEC_WEBSOCKET_EXTENSIONS);
         rpc::Session {
             upstream: upstream.clone(),
-            credential: scopes::credential(&parts.headers, parts.uri.query()),
+            presented: Presented::read(&parts.headers, &path_and_query, parts.uri.query()),
             reads,
         }
     });

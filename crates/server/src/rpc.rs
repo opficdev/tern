@@ -15,12 +15,13 @@ use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
+use crate::auth::{self, Failure, Undecided};
 use crate::envelope::{self, RequestKey};
 use crate::local::{self, Answer, Handler, UpstreamLink};
 use crate::proxy::Upstream;
 use crate::reads::Reads;
 use crate::routes::{self, Method};
-use crate::scopes::Credential;
+use crate::scopes::{self, Presented, Source};
 
 // Messages waiting for a slow reader on either side. Each direction has its
 // own queue, so a reader that falls behind slows only the traffic it reads.
@@ -31,8 +32,8 @@ const DRAIN: Duration = Duration::from_secs(5);
 /// What a `/ws` relay needs besides its two sockets.
 pub struct Session {
     pub upstream: Upstream,
-    /// The credential the upgrade carried, when the proxy can present it again.
-    pub credential: Option<Credential>,
+    /// What the client presented when it opened the socket.
+    pub presented: Presented,
     pub reads: Arc<Reads>,
 }
 
@@ -103,18 +104,44 @@ struct Shared {
 
 impl Shared {
     async fn may_call(&self, method: &Method) -> bool {
-        let scopes = self
-            .scopes
-            .get_or_init(|| async {
-                match &self.session.credential {
-                    Some(credential) => self.session.upstream.session_scopes(credential).await,
-                    None => None,
-                }
-            })
-            .await;
+        let scopes = self.scopes.get_or_init(|| self.session_scopes()).await;
         scopes
             .as_ref()
             .is_some_and(|scopes| scopes.iter().any(|scope| scope == method.scope))
+    }
+
+    /// The scopes of the socket's session: verified in Rust, else as
+    /// upstream reports them, else unknown.
+    async fn session_scopes(&self) -> Option<Vec<String>> {
+        let started = Instant::now();
+        let presented = &self.session.presented;
+        let verdict = match self.session.reads.store().filter(|_| scopes::VERIFY) {
+            Some(store) => {
+                let (store, upgrade, at_ms) =
+                    (store.clone(), presented.upgrade.clone(), presented.at_ms);
+                tokio::task::spawn_blocking(move || auth::verify(&upgrade, &store, at_ms))
+                    .await
+                    .unwrap_or(Err(Failure::Undecided(Undecided::Store)))
+            }
+            None => Err(Failure::Undecided(Undecided::Store)),
+        };
+        let why = verdict.as_ref().err().map(|failure| format!("{failure:?}"));
+        let (scopes, how) = match scopes::source(verdict, presented.credential.clone()) {
+            Source::Verified(verified) => (Some(verified.scopes), "verified"),
+            Source::Lookup(credential) => (
+                self.session.upstream.session_scopes(&credential).await,
+                "upstream",
+            ),
+            Source::Unknown => (None, "unknown"),
+        };
+        tracing::debug!(
+            how,
+            why,
+            granted = scopes.is_some(),
+            elapsed_ms = %crate::millis(started),
+            "session scopes",
+        );
+        scopes
     }
 
     fn pong(&self) {

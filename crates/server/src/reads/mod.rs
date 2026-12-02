@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::store::{Store, Timing};
+
 /// What Rust does with a read it was routed.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -61,16 +63,20 @@ pub struct Reads {
     upstream_port: u16,
     pub(crate) indexes: index::Indexes,
     host: host::HostState,
+    /// Upstream's database and secrets, read-only.
+    store: Option<Store>,
 }
 
 impl Reads {
     pub fn new(base_dir: Option<PathBuf>, upstream_port: u16) -> Arc<Self> {
+        let store = Store::follow(base_dir.clone(), upstream_port, Timing::default());
         Arc::new(Self {
             home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
             base_dir: base_dir.and_then(|dir| dir.to_str().map(str::to_owned)),
             upstream_port,
             indexes: index::Indexes::default(),
             host: host::HostState::default(),
+            store: Some(store),
         })
     }
 
@@ -82,7 +88,14 @@ impl Reads {
             upstream_port,
             indexes: index::Indexes::default(),
             host: host::HostState::default(),
+            store: None,
         })
+    }
+
+    /// Upstream's database, followed while upstream runs. `None` in tests
+    /// built with fixed paths.
+    pub fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
     }
 
     fn home(&self) -> Option<&str> {
