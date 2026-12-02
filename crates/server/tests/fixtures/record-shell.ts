@@ -5,8 +5,10 @@
 // stored shapes) straight into the server's database, each payload encoded by upstream's own
 // codecs, and asks the running server for `orchestration.getArchivedShellSnapshot` once every
 // repository identity is resolved. The projection tables go to
-// `shell-rows.json` and the frames to `crates/protocol/tests/fixtures/shadow-archived-shell.jsonl`,
-// with the scratch folder written as `/scratch`. The shell tests load the same rows and check
+// `shell-rows.json`, the frames to `crates/protocol/tests/fixtures/shadow-archived-shell.jsonl`,
+// and the frames of `orchestration.subscribeShell` up to its completion marker, from the start
+// and resumed, to `shadow-shell-stream.jsonl` beside it, with the scratch folder written as
+// `/scratch`. The shell tests load the same rows and check
 // that Rust answers each frame byte for byte.
 //
 // No provider runs and no message is sent. Never point it at a live base folder. Start a
@@ -21,7 +23,8 @@
 // `node apps/server/src/bin.ts auth session issue --base-dir <scratch>/base --token-only`:
 //
 //   TERN_TOKEN=<token> HOME=<scratch>/home node <this file> \
-//     <checkout> <scratch>/base <port> <scratch>/workspaces <rows out> <frames out>
+//     <checkout> <scratch>/base <port> <scratch>/workspaces <rows out> <frames out> \
+//     <stream frames out>
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -29,11 +32,21 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
-const [checkout, baseDir, portText, workspaces, rowsOut, framesOut] = process.argv.slice(2);
+const [checkout, baseDir, portText, workspaces, rowsOut, framesOut, streamOut] =
+  process.argv.slice(2);
 const token = process.env.TERN_TOKEN;
-if (!checkout || !baseDir || !portText || !workspaces || !rowsOut || !framesOut || !token) {
+if (
+  !checkout ||
+  !baseDir ||
+  !portText ||
+  !workspaces ||
+  !rowsOut ||
+  !framesOut ||
+  !streamOut ||
+  !token
+) {
   console.error(
-    "usage: TERN_TOKEN=<token> record-shell.ts <checkout> <base dir> <port> <workspaces> <rows out> <frames out>",
+    "usage: TERN_TOKEN=<token> record-shell.ts <checkout> <base dir> <port> <workspaces> <rows out> <frames out> <stream frames out>",
   );
   process.exit(2);
 }
@@ -64,10 +77,12 @@ await new Promise((resolve, reject) => {
   socket.onerror = () => reject(new Error("the socket did not open"));
 });
 const waiting = new Map<string, (frame: string) => void>();
+const streaming = new Map<string, (frame: string, values: Array<{ kind: string }>) => void>();
 socket.onmessage = (event) => {
   const frame = String(event.data);
   for (const message of [JSON.parse(frame)].flat()) {
     if (message._tag === "Exit") waiting.get(message.requestId)?.(frame);
+    if (message._tag === "Chunk") streaming.get(message.requestId)?.(frame, message.values);
   }
 };
 let next = 0;
@@ -439,6 +454,34 @@ async function record(tag: string, payload: unknown) {
 // background; give them time to finish, so every identity is resolved.
 await new Promise((resolve) => setTimeout(resolve, 3000));
 const warm = await record("orchestration.getArchivedShellSnapshot", {});
+
+// The shell stream up to its marker, acknowledging each chunk as clients do, then interrupted.
+const streamFrames: Array<{ dir: string; frame: string }> = [];
+async function stream(payload: unknown) {
+  const id = String(++next);
+  const request = JSON.stringify({
+    _tag: "Request",
+    id,
+    tag: "orchestration.subscribeShell",
+    payload,
+    headers: [],
+  });
+  streamFrames.push({ dir: "client", frame: request });
+  const synchronized = new Promise<void>((resolve) =>
+    streaming.set(id, (frame, values) => {
+      streamFrames.push({ dir: "server", frame });
+      socket.send(JSON.stringify({ _tag: "Ack", requestId: id }));
+      if (values.some((value) => value.kind === "synchronized")) resolve();
+    }),
+  );
+  socket.send(request);
+  await synchronized;
+  streaming.delete(id);
+  socket.send(JSON.stringify({ _tag: "Interrupt", requestId: id }));
+}
+await stream({ requestCompletionMarker: true });
+// From before the last few events: the resolved identities, the replayed updates, the marker.
+await stream({ requestCompletionMarker: true, afterSequence: warm.snapshotSequence - 6 });
 socket.close();
 const resolved = warm.projects.filter((project: any) => project.repositoryIdentity !== null).length;
 
@@ -472,6 +515,10 @@ const scratch = realpathSync(workspaces);
 const local = (text: string) => text.split(scratch).join("/scratch");
 writeFileSync(rowsOut, `${local(JSON.stringify({ tables }, null, 1))}\n`);
 writeFileSync(framesOut, frames.map((frame) => local(JSON.stringify(frame))).join("\n") + "\n");
+writeFileSync(
+  streamOut,
+  streamFrames.map((frame) => local(JSON.stringify(frame))).join("\n") + "\n",
+);
 console.log(
   `recorded ${Object.values(tables).reduce((sum, rows) => sum + rows.length, 0)} rows, ` +
     `${warm.threads.length} archived threads, ${resolved} of ${warm.projects.length} identities`,
