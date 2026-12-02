@@ -6,10 +6,9 @@ use std::{
 };
 
 use gpui::{
-    Action, AnyElement, AnyView, App, AppContext, AvailableSpace, Bounds, Context, ElementId,
-    GlobalElementId, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString, Size,
+    Action, AnyElement, AnyView, App, AppContext, Bounds, Context, ElementId, GlobalElementId,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
-    size,
 };
 pub use gpui_base::TooltipDefaults;
 use gpui_base::{
@@ -18,8 +17,8 @@ use gpui_base::{
 };
 
 use crate::{
-    ActiveTheme, ElementExt as _, Placement, StyledExt,
-    animation::{EffectTransition, ease_in_out_cubic, ease_out_cubic},
+    ActiveTheme, Placement, StyledExt,
+    animation::{EffectTransition, ease_out_cubic},
     kbd::Kbd,
     text::Text,
 };
@@ -160,109 +159,27 @@ impl Render for Tooltip {
 
 /// Duration of the slide-down enter animation.
 const ENTER_DURATION: Duration = Duration::from_millis(150);
-/// Duration of the position-slide animation when switching tooltips.
-const SLIDE_DURATION: Duration = Duration::from_millis(200);
 
-#[derive(Default)]
-struct TooltipMotion {
-    drawn_size: Option<Size<Pixels>>,
-    switch_from: Option<(usize, Size<Pixels>)>,
-}
-
-impl TooltipMotion {
-    fn switch_from(&mut self, epoch: usize) -> Option<Size<Pixels>> {
-        match self.switch_from {
-            Some((switch_epoch, size)) if switch_epoch == epoch => Some(size),
-            _ => {
-                self.switch_from = self.drawn_size.map(|size| (epoch, size));
-                self.drawn_size
-            }
-        }
-    }
-}
-
+// tern: a tooltip that takes over from another one shows at once in its own
+// place, without sliding or resizing from the one before.
 pub(crate) fn tooltip_renderer()
 -> impl Fn(AnyView, BaseTooltipTransition, &mut Window, &mut App) -> AnyElement + 'static {
-    let motion = Rc::new(RefCell::new(TooltipMotion::default()));
-    move |content_view, transition, window, cx| {
-        render_tooltip(content_view, transition, &motion, window, cx)
-    }
+    move |content_view, transition, _, _| render_tooltip(content_view, transition)
 }
 
-fn render_tooltip(
-    content_view: AnyView,
-    transition: BaseTooltipTransition,
-    motion: &Rc<RefCell<TooltipMotion>>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let record_size = {
-        let motion = motion.clone();
-        move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
-            motion.borrow_mut().drawn_size = Some(bounds.size);
-        }
-    };
-
+fn render_tooltip(content_view: AnyView, transition: BaseTooltipTransition) -> AnyElement {
     match transition {
-        BaseTooltipTransition::Switch {
-            epoch,
-            previous,
-            current,
-        } => {
-            let same_row = (current.origin.y - previous.origin.y).abs() < px(10.);
-            if !same_row {
-                return div()
-                    .child(content_view)
-                    .on_prepaint(record_size)
-                    .into_any_element();
-            }
-            let resize = motion
-                .borrow_mut()
-                .switch_from(epoch)
-                .map(|from| (from, natural_size(&content_view, window, cx)))
-                .filter(|(from, to)| from != to);
-            let dx = current.center().x - previous.center().x;
-            EffectTransition::new(SLIDE_DURATION)
-                .ease(ease_in_out_cubic)
-                .slide_x(-dx, px(0.))
-                .when_some(resize, |transition, (from, to)| {
-                    transition
-                        .width(from.width, to.width)
-                        .height(from.height, to.height)
-                })
-                .apply(
-                    div()
-                        .child(content_view)
-                        .when_some(resize, |this, (from, to)| {
-                            this.overflow_hidden()
-                                .when(from.height == to.height, |this| this.whitespace_nowrap())
-                        })
-                        .on_prepaint(record_size),
-                    ElementId::NamedInteger("tooltip-slide".into(), epoch as u64),
-                )
-                .into_any_element()
-        }
+        BaseTooltipTransition::Switch { .. } => div().child(content_view).into_any_element(),
         BaseTooltipTransition::Enter { epoch } => EffectTransition::new(ENTER_DURATION)
             .ease(ease_out_cubic)
             .slide_y(px(4.), px(0.))
             .fade(0.0, 1.0)
             .apply(
-                div().child(content_view).on_prepaint(record_size),
+                div().child(content_view),
                 ElementId::NamedInteger("tooltip-enter".into(), epoch as u64),
             )
             .into_any_element(),
     }
-}
-
-fn natural_size(content_view: &AnyView, window: &mut Window, cx: &mut App) -> Size<Pixels> {
-    div()
-        .child(content_view.clone())
-        .into_any_element()
-        .layout_as_root(
-            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
-            window,
-            cx,
-        )
 }
 
 // ── Extension trait for managed tooltips ─────────────────────────────────────
@@ -427,7 +344,7 @@ mod tests {
         div, point, prelude::FluentBuilder as _, px,
     };
 
-    use super::{ManagedTooltipExt as _, SLIDE_DURATION};
+    use super::ManagedTooltipExt as _;
     use crate::Root;
 
     // Distinct scene markers let assertions observe retained tooltip output
@@ -1024,81 +941,6 @@ mod tests {
         assert!(
             long.height > line.height * 2.,
             "long text wraps onto several lines: {long:?} vs {line:?}"
-        );
-    }
-
-    const SWITCH_TEXTS: [&str; 2] = ["Cancel", "Do something awesome"];
-
-    struct ShortAndLongTriggers;
-
-    impl Render for ShortAndLongTriggers {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().children((0..2).map(|index| {
-                div()
-                    .id(("trigger", index))
-                    .absolute()
-                    .left(px(200. + index as f32 * 100.))
-                    .top(px(10.))
-                    .w(px(100.))
-                    .h(px(30.))
-                    .managed_tooltip(move |_, cx| {
-                        cx.new(|_| {
-                            super::Tooltip::new(SWITCH_TEXTS[index])
-                                .bg(gpui::rgb(TOOLTIP_COLORS[index]))
-                        })
-                        .into()
-                    })
-            }))
-        }
-    }
-
-    fn painted_width(cx: &mut VisualTestContext, index: usize) -> f32 {
-        // The animation's frame request only reaches the test window through
-        // the platform frame callback, which a direct draw skips. Without a
-        // refresh, GPUI Fast replays the retained first frame (fade at 0).
-        cx.update(|window, _| window.refresh());
-        draw(cx);
-        cx.update(|window, _| {
-            let marker: gpui::Background = gpui::rgb(TOOLTIP_COLORS[index]).into();
-            let quad = window
-                .painted_quads()
-                .into_iter()
-                .find(|quad| quad.background == marker)
-                .expect("tooltip is painted");
-            quad.bounds.size.width.0 / window.scale_factor()
-        })
-    }
-
-    #[gpui::test]
-    fn switching_tooltips_animates_the_width(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let view = cx.new(|_| ShortAndLongTriggers);
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.new(|cx| Root::new(view.clone(), window, cx))
-            })
-            .unwrap()
-        });
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        draw(&mut cx);
-
-        cx.simulate_mouse_move(point(px(250.), px(25.)), None, Default::default());
-        wait(&mut cx);
-        let short = painted_width(&mut cx, 0);
-
-        cx.simulate_mouse_move(point(px(350.), px(25.)), None, Default::default());
-        cx.run_until_parked();
-        let start = painted_width(&mut cx, 1);
-        cx.executor().advance_clock(SLIDE_DURATION / 2);
-        let middle = painted_width(&mut cx, 1);
-        wait(&mut cx);
-        let long = painted_width(&mut cx, 1);
-
-        assert!(short < long, "{short} < {long}");
-        assert_eq!(start, short, "the switch starts at the previous width");
-        assert!(
-            short < middle && middle < long,
-            "{short} < {middle} < {long}"
         );
     }
 }
