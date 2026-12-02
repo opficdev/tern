@@ -1,6 +1,6 @@
 # Work board
 
-The work board sits at the top of the sidebar, under the search. It shows at a glance where the threads of the project on screen stand, then the queue of work to come. Upstream has no such board; it is tern's own, for running development as one coordinating thread that starts feature threads.
+The work board sits at the top of the sidebar's list, under the search, and scrolls with the list. It hides while the sidebar searches. It shows at a glance where the threads of the project on screen stand, then the queue of work to come. Upstream has no such board; it is tern's own, for running development as one coordinating thread that starts feature threads.
 
 The project on screen is the open thread's, else the project a new thread would start in, else the first project. The board folds to its heading with a click, and stays folded or open across launches (`workBoardOpen` in `settings.json`). With no thread to list and no queue it does not show.
 

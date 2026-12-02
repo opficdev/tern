@@ -22,7 +22,7 @@ struct Example {
 }
 
 impl Render for Example {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
         let on_open = Rc::new(move |id: &ThreadId, _: &mut Window, cx: &mut App| {
             let id = id.clone();
@@ -41,7 +41,7 @@ impl Render for Example {
         let theme = cx.theme();
         v_flex()
             .size_full()
-            .pt_2()
+            .p_2()
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
             .children(board::board(
@@ -50,7 +50,6 @@ impl Render for Example {
                     queue: &self.queue,
                     open: self.open,
                     selected: self.selected.as_ref(),
-                    max_height: window.viewport_size().height * 0.8,
                     on_open,
                     on_toggle,
                 },

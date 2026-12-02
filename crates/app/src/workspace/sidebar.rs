@@ -23,6 +23,8 @@ use super::*;
 /// did not change keeps its rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Row {
+    /// The work board, first in the list while not searching.
+    Board(WorkBoard),
     /// A server's name, while more than one is followed.
     Server(ServerKey),
     /// Why a server lists nothing yet.
@@ -42,6 +44,15 @@ pub(super) enum Row {
     },
 }
 
+/// What the work board shows: the project's threads, the queue, and
+/// whether it is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WorkBoard {
+    rows: Vec<WorkRow>,
+    queue: Queue,
+    open: bool,
+}
+
 /// What the rows depend on beyond the servers' news, which bumps
 /// [`Workspace::sidebar_epoch`].
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +66,8 @@ pub(super) struct RowsKey {
     found: Vec<ThreadId>,
     /// The minute, for snoozes that end.
     minute: i64,
+    /// The work board, when it shows.
+    board: Option<WorkBoard>,
 }
 
 /// The sidebar's list and what it shows.
@@ -204,6 +217,16 @@ impl Workspace {
             .into_iter()
             .map(|thread| thread.id.clone())
             .collect();
+        // While searching, the list is about the matches.
+        let board = query
+            .trim()
+            .is_empty()
+            .then(|| WorkBoard {
+                rows: self.work_rows(),
+                queue: self.work_queue.clone(),
+                open: prefs.work_board_open,
+            })
+            .filter(|board| board::shows(&board.rows, &board.queue));
         let key = RowsKey {
             epoch: self.sidebar_epoch,
             active: self.servers.active_key().cloned(),
@@ -213,13 +236,14 @@ impl Workspace {
             collapsed: prefs.collapsed_groups.clone(),
             found,
             minute: now.as_second() / 60,
+            board,
         };
         if self.sidebar.key.as_ref() == Some(&key) {
             return;
         }
         let shelves = self.shelves_shown(&key.query);
         let several = self.servers.len() > 1;
-        let mut rows = Vec::new();
+        let mut rows: Vec<Row> = key.board.clone().map(Row::Board).into_iter().collect();
         let mut settled = 0;
         for (server_key, server) in self.servers.iter() {
             if several {
@@ -393,7 +417,6 @@ impl Workspace {
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(header)
-            .children(self.render_work_board(window, cx))
             .child(div().flex_1().min_h_0().px_2().child(list))
             .child(self.render_sidebar_footer(cx))
             .child(
@@ -431,10 +454,9 @@ impl Workspace {
         )
     }
 
-    /// The work board under the search: where the project's threads stand,
-    /// then the queue. `None` with nothing in either.
-    fn render_work_board(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let rows = self.work_rows();
+    /// The work board at the top of the list: where the project's threads
+    /// stand, then the queue.
+    fn render_work_board(&self, work: &WorkBoard, cx: &mut Context<Self>) -> AnyElement {
         let workspace = cx.weak_entity();
         let on_open = Rc::new(move |id: &ThreadId, _: &mut Window, cx: &mut App| {
             let id = id.clone();
@@ -450,17 +472,16 @@ impl Workspace {
         });
         board::board(
             Board {
-                rows: &rows,
-                queue: &self.work_queue,
-                open: prefs::get(cx).work_board_open,
+                rows: &work.rows,
+                queue: &work.queue,
+                open: work.open,
                 selected: self.selected.as_ref(),
-                // The list of threads keeps at least half the sidebar.
-                max_height: window.viewport_size().height * 0.5,
                 on_open,
                 on_toggle,
             },
             cx,
         )
+        .unwrap_or_else(|| div().into_any_element())
     }
 
     /// The footer: news and errors, the servers, the settled threads, and a
@@ -690,6 +711,7 @@ impl Workspace {
             return div().into_any_element();
         };
         match row {
+            Row::Board(work) => self.render_work_board(&work, cx),
             Row::Server(key) => self.render_server_row(&key, cx),
             Row::ServerNote(key) => {
                 let note = self

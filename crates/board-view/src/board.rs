@@ -1,7 +1,8 @@
-//! The work board: a section at the top of the sidebar, under the search,
-//! that folds to its heading. It lists where each thread of the project on
-//! screen stands, then the queue of work to come. With nothing in either it
-//! does not show.
+//! The work board: a section at the top of the sidebar's list, under the
+//! search, that folds to its heading. It lists where each thread of the
+//! project on screen stands, then the queue of work to come. With nothing
+//! in either it does not show. It is as tall as its rows, and scrolls away
+//! with the list.
 
 use std::rc::Rc;
 
@@ -37,8 +38,6 @@ pub struct Board<'a> {
     pub open: bool,
     /// The thread on screen, whose row shows selected.
     pub selected: Option<&'a ThreadId>,
-    /// The most the rows take before they scroll.
-    pub max_height: Pixels,
     pub on_open: OnOpen,
     pub on_toggle: OnToggle,
 }
@@ -59,6 +58,7 @@ pub fn board(board: Board<'_>, cx: &App) -> Option<AnyElement> {
     let header = h_flex()
         .id("work-board-header")
         .w_full()
+        .flex_none()
         .h(px(28.))
         .px(px(INSET))
         .gap_2()
@@ -87,12 +87,7 @@ pub fn board(board: Board<'_>, cx: &App) -> Option<AnyElement> {
         )
         .on_click(move |_, window, cx| toggle(window, cx));
     let body = board.open.then(|| {
-        let mut body = v_flex()
-            .id("work-board-rows")
-            .w_full()
-            .max_h(board.max_height)
-            .overflow_y_scroll()
-            .pb_1();
+        let mut body = v_flex().w_full().pb_1();
         if !board.rows.is_empty() {
             body = body
                 .child(heading(text.threads, Some(board.rows.len()), cx))
@@ -111,9 +106,8 @@ pub fn board(board: Board<'_>, cx: &App) -> Option<AnyElement> {
     Some(
         v_flex()
             .w_full()
-            .flex_none()
-            .px_2()
             .pb_1()
+            .mb_1()
             .border_b_1()
             .border_color(theme.sidebar_border)
             .child(header)
