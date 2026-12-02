@@ -261,6 +261,7 @@ impl Workspace {
                         host_id: key.host_id,
                         thread_id: thread,
                         device_id: key.device_id,
+                        shutdown: None,
                     };
                     // The session's end arrives with the next state.
                     drop(device_server::call(backend, DeviceCall::Close(input)));

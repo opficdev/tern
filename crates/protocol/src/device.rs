@@ -25,6 +25,12 @@ pub const DEVICE_OPEN: &str = "device.open";
 pub const DEVICE_CLOSE: &str = "device.close";
 /// Takes a [`DeviceShutdownInput`]: turns a simulator or emulator off.
 pub const DEVICE_SHUTDOWN: &str = "device.shutdown";
+/// Takes a [`DeviceDetailInput`] and answers the device's [`DeviceDetail`]:
+/// its settings, read on the machine it runs on.
+pub const DEVICE_DETAIL: &str = "device.detail";
+/// Takes a [`DeviceActionInput`]: changes a setting of the device, and
+/// answers its [`DeviceDetail`] after.
+pub const DEVICE_ACTION: &str = "device.action";
 
 /// The host every server has: the machine it runs on.
 pub const LOCAL_HOST_ID: &str = "local";
@@ -237,6 +243,10 @@ pub struct DeviceCloseInput {
     pub host_id: String,
     pub thread_id: ThreadId,
     pub device_id: String,
+    /// Also turns the simulator or emulator off. The server takes it as
+    /// `false` when left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shutdown: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -245,6 +255,78 @@ pub struct DeviceShutdownInput {
     pub host_id: String,
     pub device_id: String,
     pub platform: DevicePlatform,
+}
+
+/// Whether a device shows its light or dark look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceAppearance {
+    Light,
+    Dark,
+}
+
+/// The device's text size setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceTextSize {
+    Small,
+    Default,
+    Large,
+    ExtraLarge,
+}
+
+/// Which way a device is asked to face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceOrientation {
+    Portrait,
+    LandscapeLeft,
+    PortraitUpsideDown,
+    LandscapeRight,
+}
+
+/// A device's settings, each left out when its host cannot read it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceSettings {
+    #[serde(default)]
+    pub appearance: Option<DeviceAppearance>,
+    #[serde(default)]
+    pub text_size: Option<DeviceTextSize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceDetail {
+    pub host_id: String,
+    pub device_id: String,
+    #[serde(default)]
+    pub settings: DeviceSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceDetailInput {
+    pub host_id: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceActionInput {
+    pub host_id: String,
+    pub device_id: String,
+    #[serde(flatten)]
+    pub action: DeviceAction,
+}
+
+/// A change to a device's settings. Only the ones tern sends are here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DeviceAction {
+    SetAppearance { value: DeviceAppearance },
+    SetTextSize { value: DeviceTextSize },
+    SetOrientation { value: DeviceOrientation },
 }
 
 /// Why a device call failed, as the server's tagged errors say.
