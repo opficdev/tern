@@ -347,7 +347,7 @@ impl ThreadView {
         // in the same update that replaces `rows`. The list spans the main
         // area and each row is centered. The message rail beside the column
         // stands in for a scrollbar.
-        let scroller = MessageScroller::new(
+        let scroller = Scroller::new(
             "conversation",
             self.scroller.clone(),
             move |index, _, cx| {
@@ -359,10 +359,6 @@ impl ThreadView {
                 rail::measured(row, rows[index].id().clone(), &measures).into_any_element()
             },
         )
-        // Each row keeps its own room below, as upstream's timeline rows
-        // do, in place of the list's even gap.
-        .with_row_style(StyleRefinement::default().pb_0())
-        .scrollbar(false)
         .size_full();
         div()
             .relative()

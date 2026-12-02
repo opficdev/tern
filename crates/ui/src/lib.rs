@@ -1,9 +1,10 @@
 //! tern's look, shared by every view: the theme and its colors, the shared
-//! controls and sizes, the icons, where palettes and dialogs open, and the
-//! language a window shows its text in.
+//! controls and sizes, the message list, the icons, where palettes and
+//! dialogs open, and the language a window shows its text in.
 
 pub mod assets;
 pub mod look;
+pub mod scroller;
 pub mod surfaces;
 pub mod text;
 pub mod theme;

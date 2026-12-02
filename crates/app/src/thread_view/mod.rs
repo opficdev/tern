@@ -9,7 +9,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::message::{Message, MessageContent, MessageFooter};
-use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -42,6 +41,7 @@ use crate::l10n;
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};
 use tern_conversation_view::text::{self as conversation_text, t};
 use tern_ui::look::{self, Lucide, Spinner};
+use tern_ui::scroller::{Scroller, ScrollerState};
 use tern_ui::text;
 
 #[cfg(debug_assertions)]
@@ -331,7 +331,7 @@ pub struct ThreadView {
     requested: HashSet<TurnItemId>,
     /// The output of running commands opened to show it, as it streams.
     live_output: HashMap<TurnItemId, (CommandOutput, CommandText)>,
-    scroller: Entity<MessageScrollerState>,
+    scroller: Entity<ScrollerState>,
     composer: Entity<TextareaState>,
     /// The open thread as the shell has it, for the usage-limit notice.
     shell_thread: Option<tern_protocol::shell::ThreadShell>,
@@ -560,7 +560,7 @@ impl ThreadView {
                     _ => {}
                 },
             );
-        let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let scroller = cx.new(|cx| ScrollerState::new(0, cx));
         // The scroller tells its observers of every scroll, which is the
         // moment to see whether the top is near.
         let scrolling = cx.observe(&scroller, |this, _, cx| {

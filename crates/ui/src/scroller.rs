@@ -1,0 +1,272 @@
+//! A virtual list of messages that follows its newest row, as gpui-kit's
+//! `MessageScroller`, without the rubber band at its ends.
+//!
+//! `MessageScroller` wraps its list in `ScrollBounce`, which takes the wheel
+//! from the list, scrolls it through the scrollbar's handle and stretches
+//! the list past its ends. Pushing past the newest row moved the whole list
+//! and sprang it back, and scrolling up from the newest row went through the
+//! scrollbar's path instead of the list's own. Upstream's timeline does not
+//! bounce (`overscroll-y-contain` in `MessagesTimeline.tsx`,
+//! `overscroll-behavior: none` in `index.css`), so this list scrolls itself,
+//! as GPUI's list does, and stops at its ends. The rest follows
+//! `MessageScroller`: the same state, the same rows and the same jump button.
+
+use std::ops::Range;
+use std::time::Duration;
+
+use gpui_kit::base::motion::{Transition, transition};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, StyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// How far past the viewport rows are laid out, as `MessageScroller`'s.
+const LIST_OVERDRAW: Pixels = px(400.);
+/// How long the jump button takes to show or hide.
+const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
+
+/// The list's scroll position and rows, which the views that own the rows
+/// keep told of every change.
+pub struct ScrollerState {
+    list_state: ListState,
+}
+
+impl ScrollerState {
+    /// A list of `item_count` rows that follows its newest row.
+    pub fn new(item_count: usize, cx: &mut Context<Self>) -> Self {
+        let list_state = ListState::new(item_count, ListAlignment::Top, LIST_OVERDRAW);
+        list_state.set_follow_mode(FollowMode::Tail);
+        let weak_state = cx.weak_entity();
+        // The list scrolls while it holds its own state, so its observers
+        // hear of it once that is let go.
+        list_state.set_scroll_handler(move |_, _, cx| {
+            let weak_state = weak_state.clone();
+            cx.defer(move |cx| {
+                let _ = weak_state.update(cx, |_, cx| cx.notify());
+            });
+        });
+        Self { list_state }
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.list_state.item_count()
+    }
+
+    /// Whether the reader scrolled away from the newest row.
+    pub fn is_scrolled_up(&self) -> bool {
+        self.list_state.max_offset_for_scrollbar().y > px(0.)
+            && !self.list_state.is_following_tail()
+            && !self.list_state.is_scrolled_to_end().unwrap_or(false)
+    }
+
+    pub fn is_following_tail(&self) -> bool {
+        self.list_state.is_following_tail()
+    }
+
+    /// The row at the top of the viewport and how far into it the list is.
+    pub fn logical_scroll_top(&self) -> ListOffset {
+        self.list_state.logical_scroll_top()
+    }
+
+    /// Replaces `old_range` with `count` new rows, or returns `false` for a
+    /// range outside the list.
+    pub fn splice(
+        &mut self,
+        old_range: Range<usize>,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.valid_range(&old_range) {
+            return false;
+        }
+        let neighbor = old_range.start.checked_sub(1);
+        let touches_start = old_range.start == 0;
+        self.list_state.splice(old_range, count);
+        // Every row but the last keeps room below it, and the first room
+        // above it, so the rows next to the change measure again.
+        if let Some(last) = self.list_state.item_count().checked_sub(1) {
+            self.list_state.remeasure_items(last..last + 1);
+            if let Some(neighbor) = neighbor.filter(|neighbor| *neighbor != last) {
+                self.list_state.remeasure_items(neighbor..neighbor + 1);
+            }
+        }
+        if touches_start {
+            for index in [0, count] {
+                if index < self.list_state.item_count() {
+                    self.list_state.remeasure_items(index..index + 1);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Measures every row again.
+    pub fn remeasure(&mut self, cx: &mut Context<Self>) {
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
+    /// Measures the rows in `range` again, or returns `false` for a range
+    /// outside the list.
+    pub fn remeasure_items(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> bool {
+        if !self.valid_range(&range) {
+            return false;
+        }
+        self.list_state.remeasure_items(range);
+        cx.notify();
+        true
+    }
+
+    /// Scrolls the row at `index` to the top, if it exists.
+    pub fn scroll_to_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        if index >= self.list_state.item_count() {
+            return false;
+        }
+        self.list_state.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+        true
+    }
+
+    /// Follows the newest row again and scrolls to it.
+    pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        self.list_state.set_follow_mode(FollowMode::Tail);
+        self.list_state.scroll_to_end();
+        cx.notify();
+    }
+
+    fn valid_range(&self, range: &Range<usize>) -> bool {
+        range.start <= range.end && range.end <= self.list_state.item_count()
+    }
+}
+
+/// Draws the row at an index.
+type RowRenderer = Box<dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static>;
+
+/// The list itself, with a button that jumps back to the newest row while
+/// the reader is away from it.
+#[derive(IntoElement)]
+pub struct Scroller {
+    id: ElementId,
+    state: Entity<ScrollerState>,
+    renderer: RowRenderer,
+    style: StyleRefinement,
+    jump_button_label: SharedString,
+}
+
+impl Scroller {
+    pub fn new<E: IntoElement>(
+        id: impl Into<ElementId>,
+        state: Entity<ScrollerState>,
+        mut renderer: impl FnMut(usize, &mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            state,
+            renderer: Box::new(move |index, window, cx| {
+                renderer(index, window, cx).into_any_element()
+            }),
+            style: StyleRefinement::default(),
+            jump_button_label: "Jump to latest".into(),
+        }
+    }
+
+    /// What the jump button's tooltip says.
+    pub fn jump_button_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.jump_button_label = label.into();
+        self
+    }
+}
+
+impl Styled for Scroller {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Scroller {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let (list_state, scrolled_up) = {
+            let state = self.state.read(cx);
+            (state.list_state.clone(), state.is_scrolled_up())
+        };
+        let jump_visibility = transition(
+            (id.clone(), "jump-button-visibility"),
+            if scrolled_up { 1. } else { 0. },
+            Transition::new(JUMP_BUTTON_TRANSITION),
+            window,
+            cx,
+        );
+        let mut renderer = self.renderer;
+        // Read outside the rows, which the list renders while it holds its
+        // state.
+        let item_count = list_state.item_count();
+        // The room around the rows rides on the rows, so the list's extent
+        // covers it and its end is the end of the last row.
+        let list = list(list_state, move |index, window, cx| {
+            div()
+                .w_full()
+                .when(index == 0, |this| this.pt_2())
+                .when(index + 1 == item_count, |this| this.pb_2())
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .px_3()
+                        .child(renderer(index, window, cx)),
+                )
+                .into_any_element()
+        })
+        .size_full()
+        .min_h_0();
+        let tokens = cx.theme().semantic_tokens();
+        div()
+            .id(id.clone())
+            .relative()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id((id.clone(), "viewport"))
+                    .role(Role::Log)
+                    .size_full()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(list),
+            )
+            .when(jump_visibility > 0., |this| {
+                let state = self.state.clone();
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(rems(0.5 + jump_visibility * 0.5))
+                        .flex()
+                        .justify_center()
+                        .opacity(jump_visibility)
+                        .child(
+                            Button::new((id, "jump-to-latest"))
+                                .secondary()
+                                .icon(IconName::ArrowDown)
+                                .tooltip(self.jump_button_label)
+                                .rounded(cx.theme().radius_full())
+                                .border_1()
+                                .border_color(tokens.colors.border)
+                                .bg(tokens.colors.background)
+                                .text_color(tokens.colors.foreground)
+                                .on_click(move |_, _, cx| {
+                                    state.update(cx, |state, cx| state.scroll_to_end(cx));
+                                })
+                                .when(!scrolled_up, |button| button.disabled(true)),
+                        ),
+                )
+            })
+            .refine_style(&self.style)
+    }
+}
