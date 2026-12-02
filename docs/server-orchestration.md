@@ -89,7 +89,7 @@ tern starts `tern-server` in own mode instead of the upstream server and the pro
 
 Which file own mode takes at the cutover, the live `~/.t3/userdata` or a copy, is [open](#open-decisions).
 
-At the cutover, every method tern uses that touches orchestration or the database must answer from Rust: nothing can be forwarded, because no upstream server owns the data any more. Methods that keep no state (speech, HTML rendering) could still be forwarded to an upstream started on a throwaway base folder; the inventory PR decides which. What tern does not use is not ported, as CLAUDE.md says, and its tables stay untouched in the file.
+At the cutover, every method tern uses that touches orchestration or the database must answer from Rust: nothing can be forwarded, because no upstream server owns the data any more. The [inventory](server-inventory.md) found no stateless method among those tern uses, so no upstream is started on a throwaway base folder either. What tern does not use is not ported, as CLAUDE.md says: own mode answers it as upstream answers an unknown tag, and its tables stay untouched in the file.
 
 ## PR order
 
@@ -99,26 +99,26 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 
 1. **Read-only store.** A store module in `crates/server` on `rusqlite` opens `statev2.sqlite` read-only (`query_only`, short transactions), checks the ledger head and projection schema version against `UPSTREAM_REF`, follows upstream restarts, and runs the `data_version` poller. The schema at the baseline is recorded from a scratch upstream as a fixture. Visible: nothing. Rollback: nothing routes to it yet.
 2. **Auth verification (first half of step 4).** Rust checks bearer tokens and WebSocket tickets itself, from `secrets/server-signing-key.bin` and the `auth_sessions` row, instead of asking `GET /api/auth/session`. See [Auth](#auth-step-4). Visible: methods served in Rust (file search, host resources, refs) also answer on sockets opened with a ticket or DPoP, which upstream's client runtime uses for remote sockets (`packages/client-runtime/src/connection`); the first Rust call on a socket saves an HTTP round trip. Rollback: one switch back to the lookup.
-3. **Shadow unary reads.** Candidates: `getThreadTitles`, `getWorktreeThreadIds`, `getOlderSettledThreads`, `getArchivedShellSnapshot`, `getThreadFamily`; each moves only after its handler is checked for writes. Visible: archived and older threads open faster (measured in the PR). Rollback: one row each.
+3. **Shadow unary reads.** `getArchivedShellSnapshot` and `getTurnItem`, the unary reads tern calls; each moves only after its handler is checked for writes. Visible: the archived list and expanded turn items open faster (measured in the PR). Rollback: one row each.
 4. **Shadow shell.** `orchestration.subscribeShell` from Rust: snapshot rows, project enrichment, an update per committed event, resume from `afterSequence`, `snapshot-required` past the pruned history, and the same stream shape. It may split into the read model and the route. Visible: the thread list on connect and reconnect, against the baseline of about 100 ms idle and up to 470 ms busy for 1,000 threads; upstream stops building a 1.5 MB snapshot for each client, which is where its memory peaks. Rollback: one row.
-5. **Shadow thread search.** `searchThreads`, `searchThread` and `searchThreadStream` from the FTS5 table (`persistence/Migrations/069_ThreadMessageSearch.ts`), after the same check. Visible: faster search. Rollback: one row each.
+5. **Shadow thread search.** `searchThreads` from the FTS5 table (`persistence/Migrations/069_ThreadMessageSearch.ts`), after the same check. Visible: faster search. Rollback: one row each.
 
 ### Phase 2: own mode
 
-6. **Inventory (docs).** Every RPC and HTTP route tern uses, and those the "done" checklist in `docs/server.md` needs from upstream's web client, each marked as moving at the cutover, forwarded to a throwaway upstream (no state), or not ported. It fixes the cutover's scope.
+6. **Inventory (docs).** [Server inventory](server-inventory.md): every RPC upstream exposes and every HTTP route tern uses, each marked as in Rust, moving at the cutover, stateless, or not ported, with the PR that moves it. It fixes the cutover's scope.
 7. **Own mode and the write path.** Splits in two:
 	- **7a.** The owner lock, the writer with upstream's pragmas, event append, projection apply and receipts in one transaction, project commands, and the differential harness.
-	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging and the legacy import, and the shell from the owned store.
-8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge).
+	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell from the owned store.
+8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge). The settings and keybindings files move here too, with `server.updateSettings` and `subscribeServerConfig` (provider statuses and usage limits join it in PR 15), since the bridge takes each instance's settings from Rust.
 9. **Turns.** Splits in two:
-	- **9a.** Message intake, run execution, turn start, event ingest and commit batching, for one provider through the bridge.
+	- **9a.** Message intake, run execution, turn start, event ingest and commit batching, for one provider through the bridge. Attachment upload and asset URLs (`attachments.createUploadUrl`, `assets.createUrl` and their HTTP routes), `subscribeCommandOutput` and `subscribePromptSuggestion`.
 	- **9b.** Runtime requests (approvals and questions), steering, interrupts, queued turns.
 10. **Recovery and checkpoints.** Restart recovery and continuation, compaction, checkpoint capture and rollback, fork, provider switch, context handoff.
 11. **Workspace.** Thread launch with worktrees and setup scripts, the terminal manager and every `terminal.*` method, auto-settle, storage cleanup, resource cleanup, port discovery for previews.
-12. **Git.** `VcsStatusBroadcaster` with the refreshes upstream triggers, the Git actions, review and `KnownWorkspaces`.
-13. **Agent tools.** The MCP tool server on `/mcp` with per-thread tokens and its toolkits, the device hub, preview automation.
-14. **Auth issuance (second half of step 4).** Sessions, pairing links, tickets, DPoP proof consumption, revocation and the access stream, MCP OAuth, and the runtime file the `t3` CLI uses to reach a running server.
-15. **The rest from the inventory.** Scheduled tasks, the provider registry and status through the bridge, usage, title generation, database maintenance (event pruning, thread purge, incremental vacuum). It may split.
+12. **Git.** `VcsStatusBroadcaster` with the refreshes upstream triggers, the Git actions, review and `KnownWorkspaces`, and the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`).
+13. **Agent tools.** The MCP tool server on `/mcp` with per-thread tokens and its toolkits, the device hub with its HTTP and WebSocket proxy (`/api/device-hub/*`), preview automation.
+14. **Auth issuance (second half of step 4).** Sessions, pairing links, tickets, DPoP proof consumption, revocation and the access stream, MCP OAuth, the environment descriptor and the token exchange (`/.well-known/t3/environment`, `/oauth/token`), a way for tern to mint a pairing code without `t3 auth pairing create`, and the runtime file the `t3` CLI uses to reach a running server.
+15. **The rest from the inventory.** Scheduled tasks, the provider registry and status through the bridge, provider setup (sign-in, install, reset credits, MCP server sign-in), client activity leases, usage, title generation, database maintenance (event pruning, thread purge, incremental vacuum). It may split.
 
 ### Phase 3: cutover
 
@@ -244,7 +244,7 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 - **Lag in phase 1.** A shell update can trail upstream's commit by up to one poll interval (20 ms).
 - **Stream exactness.** The shell's double snapshot, enrichment, and the `omitIdleSubagents` and `omitOlderSettled` flags must match. Recorded fixtures are the reference.
 - **The bridge.** It ties tern to Node and to upstream's adapters at the baseline. A bridge crash is handled like an upstream restart today: sessions resume.
-- **Cutover scope.** Everything tern uses that touches orchestration must be in Rust at once. The inventory (PR 6) bounds it, and stateless methods can still go to a throwaway upstream.
+- **Cutover scope.** Everything tern uses that touches orchestration must be in Rust at once. The [inventory](server-inventory.md) (PR 6) bounds it: 55 methods and seven HTTP routes, none of them stateless.
 - **Live data.** Development and tests never open `~/.t3/userdata`, only scratch folders. Only the cutover touches a user's file, and only as decided below.
 
 ## Open decisions
