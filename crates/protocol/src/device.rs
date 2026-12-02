@@ -285,6 +285,25 @@ pub enum DeviceOrientation {
     LandscapeRight,
 }
 
+/// The look of an iOS 26 simulator's Liquid Glass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiquidGlass {
+    Clear,
+    Tinted,
+}
+
+/// A simulator's color filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceColorFilter {
+    None,
+    Grayscale,
+    RedGreen,
+    GreenRed,
+    BlueYellow,
+}
+
 /// A device's settings, each left out when its host cannot read it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,6 +312,29 @@ pub struct DeviceSettings {
     pub appearance: Option<DeviceAppearance>,
     #[serde(default)]
     pub text_size: Option<DeviceTextSize>,
+    #[serde(default)]
+    pub reduce_motion: Option<bool>,
+    #[serde(default)]
+    pub increase_contrast: Option<bool>,
+    #[serde(default)]
+    pub reduce_transparency: Option<bool>,
+    #[serde(default)]
+    pub show_borders: Option<bool>,
+    #[serde(default)]
+    pub voice_over: Option<bool>,
+    #[serde(default)]
+    pub liquid_glass: Option<LiquidGlass>,
+    #[serde(default)]
+    pub color_filter: Option<DeviceColorFilter>,
+    #[serde(default)]
+    pub network_enabled: Option<bool>,
+}
+
+/// The app in front on a device, as its host reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DeviceForegroundApp {
+    /// Its bundle ID, or an Android app's package name.
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -302,6 +344,8 @@ pub struct DeviceDetail {
     pub device_id: String,
     #[serde(default)]
     pub settings: DeviceSettings,
+    #[serde(default)]
+    pub foreground_app: Option<DeviceForegroundApp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -311,7 +355,7 @@ pub struct DeviceDetailInput {
     pub device_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceActionInput {
     pub host_id: String,
@@ -320,13 +364,97 @@ pub struct DeviceActionInput {
     pub action: DeviceAction,
 }
 
-/// A change to a device's settings. Only the ones tern sends are here.
+/// A setting of a device that is on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceToggle {
+    ReduceMotion,
+    IncreaseContrast,
+    ReduceTransparency,
+    ShowBorders,
+    VoiceOver,
+    NetworkEnabled,
+}
+
+/// What an app may use on a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DevicePermission {
+    Camera,
+    Microphone,
+    Photos,
+    Contacts,
+    Calendar,
+    Reminders,
+    Location,
+    Notifications,
+    Motion,
+    MediaLibrary,
+    #[serde(rename = "faceid")]
+    FaceId,
+}
+
+/// Whether an app gets a permission, loses it, or is asked again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionDecision {
+    Grant,
+    Revoke,
+    Reset,
+}
+
+/// A change to a device's settings, or something it is asked to do. Only
+/// the ones tern sends are here.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DeviceAction {
-    SetAppearance { value: DeviceAppearance },
-    SetTextSize { value: DeviceTextSize },
-    SetOrientation { value: DeviceOrientation },
+    SetAppearance {
+        value: DeviceAppearance,
+    },
+    SetTextSize {
+        value: DeviceTextSize,
+    },
+    SetToggle {
+        setting: DeviceToggle,
+        value: bool,
+    },
+    SetLiquidGlass {
+        value: LiquidGlass,
+    },
+    SetColorFilter {
+        value: DeviceColorFilter,
+    },
+    SetOrientation {
+        value: DeviceOrientation,
+    },
+    SetLocation {
+        latitude: f64,
+        longitude: f64,
+    },
+    ClearLocation,
+    SetPermission {
+        app_id: String,
+        permission: DevicePermission,
+        decision: PermissionDecision,
+    },
+    OpenUrl {
+        url: String,
+    },
+    LaunchApp {
+        app_id: String,
+    },
+    TerminateApp {
+        app_id: String,
+    },
+    /// Sends a push notification with `payload` as its alert text.
+    SendPush {
+        app_id: String,
+        payload: String,
+    },
 }
 
 /// Why a device call failed, as the server's tagged errors say.
