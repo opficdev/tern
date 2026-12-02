@@ -1,10 +1,10 @@
-//! Provider usage limits as the status bar shows them: which providers get an
-//! item, in what order their windows go, which one an item shows, how near
+//! Provider usage limits as the thread panel shows them: which providers get
+//! an item, in what order their windows go, which one an item shows, how near
 //! its limit it is, and the times beside them.
 //!
 //! The rules follow `upstream/packages/shared/src/usageLimits.ts` and
 //! `usageLimitsCopy.ts`, in English and Korean. The window an item shows and
-//! the colors follow Orca's status bar.
+//! the colors follow Orca's usage display.
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
-/// A provider the status bar has an item for.
+/// A provider the thread panel has an item for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderLimits<'a> {
     pub instance_id: &'a str,
@@ -197,7 +197,7 @@ pub fn scoped_alert<'a>(windows: &[&'a UsageWindow]) -> Option<&'a UsageWindow> 
     }))
 }
 
-/// Which providers the user hid from the status bar, or showed again, by
+/// Which providers the user hid from the thread panel, or showed again, by
 /// instance id. Every connected provider shows unless the user hid it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderChoices {
@@ -231,7 +231,7 @@ impl ProviderChoices {
         &self.hidden
     }
 
-    /// Whether `item` shows in the bar.
+    /// Whether `item` shows in the thread panel.
     pub fn is_visible(&self, item: &ProviderLimits) -> bool {
         !self.hidden.iter().any(|id| id == item.instance_id)
     }
@@ -280,7 +280,7 @@ pub fn label(window: &UsageWindow, locale: Locale) -> String {
     }
 }
 
-/// A window's name in the status bar, short: the models it is for, else its
+/// A window's name, short: the models it is for, else its
 /// kind.
 pub fn short_label(window: &UsageWindow, locale: Locale) -> String {
     scope(window)

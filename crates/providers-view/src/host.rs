@@ -67,7 +67,7 @@ pub struct AddShown {
     pub can_go_back: bool,
 }
 
-/// The accounts, where the settings, the status bar and the thread read
+/// The accounts, where the settings, the thread panel and the thread read
 /// them.
 #[derive(Debug, Clone, Default)]
 pub struct AccountsShown {

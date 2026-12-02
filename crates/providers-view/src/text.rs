@@ -561,7 +561,7 @@ static KO: Text = Text {
     automatic: "자동",
 };
 
-/// The Claude accounts tern keeps, in the settings, the status bar and a
+/// The Claude accounts tern keeps, in the settings, the thread panel and a
 /// usage limit notice.
 pub struct AccountStrings {
     pub section: &'static str,

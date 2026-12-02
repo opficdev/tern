@@ -1,5 +1,5 @@
 //! The switch between Claude accounts that a usage limit offers, in a
-//! conversation row and in the status bar's usage details.
+//! conversation row and in the thread panel's usage details.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -80,7 +80,7 @@ pub fn switch_control(id: &str, row: bool, cx: &App) -> Option<AnyElement> {
             button(Lucide::ArrowLeftRight, at.switch_account)
                 .loading(shown.busy)
                 .dropdown_caret(true)
-                // Over the status bar, the menu opens upward.
+                // In the usage details, the menu opens upward.
                 .dropdown_menu_with_anchor(
                     if row {
                         Anchor::TopLeft

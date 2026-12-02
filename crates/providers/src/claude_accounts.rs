@@ -226,7 +226,7 @@ impl KnownWindow {
         }
     }
 
-    /// The window as the server sends one, to show as the status bar does.
+    /// The window as the server sends one, to show as the thread panel does.
     pub fn window(&self) -> UsageWindow {
         UsageWindow {
             id: self.id.clone(),
