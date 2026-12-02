@@ -25,7 +25,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pkg-config libfontconfig-dev libfreetype-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
+      # Only main saves: each cache is gigabytes and the repository keeps
+      # 10 GB, so caches saved by PRs pushed main's out. PRs restore main's.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       # Colors come from the theme only; see docs/ui.md.
       - run: ./scripts/check-colors.sh
