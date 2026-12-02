@@ -372,6 +372,19 @@ pub fn choices<T: Copy + PartialEq + 'static, const N: usize>(
     choose: fn(T, &mut App),
     cx: &App,
 ) -> AnyElement {
+    choices_enabled(id, options, current, choose, true, cx)
+}
+
+/// [`choices`] that can be turned off, dimmed and taking no clicks, as a
+/// switch is when a setting it depends on is off.
+pub fn choices_enabled<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    options: [(T, &'static str); N],
+    current: T,
+    choose: fn(T, &mut App),
+    enabled: bool,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     h_flex()
         .p_0p5()
@@ -380,6 +393,7 @@ pub fn choices<T: Copy + PartialEq + 'static, const N: usize>(
         .border_1()
         .border_color(theme.border)
         .bg(theme.background.opacity(0.5))
+        .when(!enabled, |this| this.opacity(0.5))
         .children(
             options
                 .into_iter()
@@ -392,21 +406,25 @@ pub fn choices<T: Copy + PartialEq + 'static, const N: usize>(
                         .py_0p5()
                         .rounded_sm()
                         .text_xs()
-                        .cursor_pointer()
+                        .when(enabled, |this| this.cursor_pointer())
                         .map(|this| {
                             if chosen {
                                 this.bg(theme.accent)
                                     .font_medium()
                                     .text_color(theme.accent_foreground)
-                            } else {
+                            } else if enabled {
                                 this.text_color(theme.muted_foreground)
                                     .hover(|this| this.text_color(theme.foreground))
+                            } else {
+                                this.text_color(theme.muted_foreground)
                             }
                         })
-                        .on_click(move |_, _, cx| {
-                            if !chosen {
-                                choose(value, cx);
-                            }
+                        .when(enabled, |this| {
+                            this.on_click(move |_, _, cx| {
+                                if !chosen {
+                                    choose(value, cx);
+                                }
+                            })
                         })
                         .child(label)
                 }),
