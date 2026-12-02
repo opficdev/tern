@@ -25,5 +25,9 @@ tern-protocol.workspace = true
 tokio.workspace = true
 ureq.workspace = true
 
+[dev-dependencies]
+# Paused time, so the route's timeouts pass at once in tests.
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

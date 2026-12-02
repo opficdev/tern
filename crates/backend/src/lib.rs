@@ -8,6 +8,9 @@
 //! [`Backend::call`], [`Backend::subscribe`], [`Backend::with`],
 //! [`Backend::with_connection`] and [`Backend::on_connect`], and its events
 //! reach the UI as [`Event::Feature`].
+//!
+//! The backend dials the server where its [`Route`] leads, directly or
+//! through a proxy, and moves the connection when the route changes.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
@@ -85,6 +88,9 @@ use tern_protocol::vcs::{
     VCS_REFRESH_STATUS, VCS_SWITCH_REF, VcsStatus,
 };
 use tokio::sync::{mpsc, oneshot, watch};
+
+mod route;
+pub use route::Route;
 
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long a page of older history may take, as upstream allows.
@@ -406,10 +412,12 @@ pub struct Backend {
 
 impl Backend {
     /// Follows the server's shell until the UI goes away, reconnecting whenever
-    /// the connection drops. The server is kept told how `presence` is, so it
-    /// goes on checking the providers while the window is in use.
+    /// the connection drops. Each connection goes where `route` leads, and
+    /// moves when it changes. The server is kept told how `presence` is, so
+    /// it goes on checking the providers while the window is in use.
     pub fn start(
         endpoint: Endpoint,
+        mut route: watch::Receiver<Route>,
         mut presence: watch::Receiver<Presence>,
     ) -> (Self, mpsc::UnboundedReceiver<Event>) {
         let (events, receiver) = mpsc::unbounded_channel();
@@ -424,7 +432,7 @@ impl Backend {
                 runtime.block_on(async {
                     tokio::select! {
                         () = events.closed() => {}
-                        () = run(&endpoint, &events, &mut pending, &mut presence) => {}
+                        () = run(&endpoint, &mut route, &events, &mut pending, &mut presence) => {}
                     }
                 });
             })
@@ -840,6 +848,7 @@ impl Backend {
 
 async fn run(
     endpoint: &Endpoint,
+    route: &mut watch::Receiver<Route>,
     events: &mpsc::UnboundedSender<Event>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     presence: &mut watch::Receiver<Presence>,
@@ -853,12 +862,13 @@ async fn run(
     loop {
         // A send fails only once the receiver is gone, and then `start` stops this loop.
         let _ = events.send(Event::Status(ConnectionStatus::Connecting));
-        let reason = match Connection::connect(endpoint).await {
+        let dialed = route::dial(route, endpoint).await;
+        let reason = match Connection::connect(&dialed).await {
             Ok(connection) => {
                 let reporter = connection.clone();
                 let session = session(
                     connection,
-                    endpoint,
+                    &dialed,
                     events,
                     requests,
                     &mut open,
@@ -870,6 +880,9 @@ async fn run(
                 tokio::select! {
                     reason = session => reason,
                     never = report_presence(&reporter, presence) => match never {},
+                    // The session drops with its streams, and the next one
+                    // starts from snapshots where the route leads now.
+                    () = route::moved(route, endpoint, &dialed) => continue,
                 }
             }
             Err(ConnectError::Refused { status: 401, .. }) => {
@@ -879,7 +892,12 @@ async fn run(
             Err(error) => error.to_string(),
         };
         let _ = events.send(Event::Status(ConnectionStatus::Disconnected(reason)));
-        tokio::time::sleep(RETRY_DELAY).await;
+        // A route that changes meanwhile, as when the proxy stopped, is
+        // dialed at once.
+        tokio::select! {
+            () = tokio::time::sleep(RETRY_DELAY) => {}
+            () = route::moved(route, endpoint, &dialed) => {}
+        }
     }
 }
 
