@@ -1161,9 +1161,13 @@ impl Workspace {
                 .find(|project| &project.id == draft)
         }) {
             let _ = project;
+            let inset = self.thread_view.read(cx).lane_inset();
             return main
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()))
-                .children(self.render_git_line(cx).map(|line| in_column(line, cx)));
+                .children(
+                    self.render_git_line(cx)
+                        .map(|line| in_column(line, inset, cx)),
+                );
         }
         if self.selected_thread().is_some() {
             return main
@@ -1549,9 +1553,10 @@ enum Target {
     Draft(ProjectId),
 }
 
-/// `content` in the column the composer is in.
-fn in_column(content: AnyElement, cx: &App) -> Div {
-    crate::thread_view::in_column(content, crate::thread_view::column_width(cx))
+/// `content` in the column the composer is in, `inset` in from the
+/// conversation's sides as the composer is.
+fn in_column(content: AnyElement, inset: Pixels, cx: &App) -> Div {
+    crate::thread_view::in_lane(content, crate::thread_view::column_width(cx), inset)
 }
 
 fn dot(color: Hsla) -> impl IntoElement {

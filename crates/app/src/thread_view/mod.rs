@@ -331,6 +331,9 @@ pub struct ThreadView {
     message_heights: Rc<RefCell<HashMap<SharedString, f32>>>,
     /// The rail's tick under the pointer, whose prompt shows beside it.
     rail_hover: Option<usize>,
+    /// The user's prompts in the whole thread, loaded or not, which the
+    /// rail has a tick for each of.
+    turns: usize,
     /// Turn items fetched whole, and those asked for.
     fetched: HashMap<TurnItemId, TurnItem>,
     requested: HashSet<TurnItemId>,
@@ -440,9 +443,10 @@ pub(crate) fn column_width(cx: &App) -> Option<Pixels> {
 }
 
 /// `content` centered in a column at most `width` wide, as upstream's chat
-/// lane, so lines stay short enough to read on a wide window.
-pub(crate) fn in_column(content: impl IntoElement, width: Option<Pixels>) -> Div {
-    h_flex().w_full().justify_center().child(
+/// lane, so lines stay short enough to read on a wide window, and `inset`
+/// in from each side, so the message rail has its room beside it.
+pub(crate) fn in_lane(content: impl IntoElement, width: Option<Pixels>, inset: Pixels) -> Div {
+    h_flex().w_full().px(inset).justify_center().child(
         div()
             .w_full()
             .min_w_0()
@@ -614,6 +618,7 @@ impl ThreadView {
             measures: Rc::default(),
             message_heights: Rc::default(),
             rail_hover: None,
+            turns: 0,
             fetched: HashMap::new(),
             requested: HashSet::new(),
             live_output: HashMap::new(),
@@ -851,7 +856,11 @@ impl Render for ThreadView {
         let t = t(cx);
         // A message just sent shows at once, before the thread has loaded
         // or, for a new thread, before it exists.
-        let body = if self.sending_here() {
+        let conversation = self.sending_here()
+            || (!matches!((&self.open, &self.draft), (None, Some(_)))
+                && self.thread.projection.is_some()
+                && !self.rows.is_empty());
+        let body = if conversation {
             self.render_conversation(cx)
         } else if let (None, Some(project)) = (&self.open, &self.draft) {
             self.render_placeholder(Lucide::MessagesSquare, (t.start_thread_in)(project), cx)
@@ -861,19 +870,24 @@ impl Render for ThreadView {
                 Some(_) => self.render_placeholder(Lucide::CircleAlert, t.thread_not_loaded, cx),
                 None => div().into_any_element(),
             }
-        } else if self.rows.is_empty() {
-            self.render_placeholder(Lucide::MessagesSquare, t.no_messages_yet, cx)
         } else {
-            self.render_conversation(cx)
+            self.render_placeholder(Lucide::MessagesSquare, t.no_messages_yet, cx)
         };
 
+        let rail = conversation.then(|| self.render_rail(cx)).flatten();
         self.tick_while_working(cx);
         let width = column_width(cx);
+        let inset = self.lane_inset();
         v_flex()
             .id("thread-view")
             .group(attach::drop_group())
+            .relative()
             .size_full()
             .min_h_0()
+            // The rail is centered on the conversation and the composer
+            // together, as upstream's minimap is on the timeline the composer
+            // floats over, so a taller composer does not move it.
+            .child(rail::measure_frame(&self.measures))
             // Files dropped anywhere on the conversation are attached, as
             // upstream takes them.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
@@ -881,7 +895,7 @@ impl Render for ThreadView {
             }))
             .child(div().flex_1().min_h_0().child(body))
             .when_some(self.closed.clone(), |this, reason| {
-                this.child(in_column(
+                this.child(in_lane(
                     div()
                         .flex_none()
                         .px_4()
@@ -890,16 +904,18 @@ impl Render for ThreadView {
                         .text_color(cx.theme().danger)
                         .child(reason),
                     width,
+                    inset,
                 ))
             })
-            // The conversation's rows sit in the list's 12px gutters, so the
-            // composer keeps the same ones and its edges line up with theirs.
-            .child(
-                div()
-                    .flex_none()
-                    .px_3()
-                    .child(in_column(self.render_composer(window, cx), width)),
-            )
+            // The conversation's rows sit in the list's 12px gutters, and
+            // further in beside a rail, so the composer keeps the same room
+            // and its edges line up with theirs.
+            .child(div().flex_none().px_3().child(in_lane(
+                self.render_composer(window, cx),
+                width,
+                inset,
+            )))
+            .children(rail)
             .children(
                 self.viewer
                     .as_ref()

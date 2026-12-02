@@ -11,12 +11,14 @@ use super::*;
 
 /// What the list measured as it drew, for the rail to read on the next
 /// frame: each drawn row's height, by the row's id so an older page put
-/// above the rows does not hand their heights to others, and the
-/// conversation area.
+/// above the rows does not hand their heights to others, the conversation
+/// area, and the view the rail is centered in, the area and the composer
+/// together.
 #[derive(Default)]
 pub(super) struct Measured {
     heights: HashMap<SharedString, Pixels>,
     area: Bounds<Pixels>,
+    frame: Bounds<Pixels>,
 }
 
 impl Measured {
@@ -28,11 +30,6 @@ impl Measured {
 }
 
 pub(super) type Measures = Rc<RefCell<Measured>>;
-
-/// The room between the column's edge and the rail, and the rail's width,
-/// as wide as upstream's longest strip.
-const GAP: f32 = 10.;
-const WIDTH: f32 = 24.;
 
 /// The row `id` with what it measures to, which the rail reads.
 pub(super) fn measured(row: Div, id: SharedString, measures: &Measures) -> Div {
@@ -56,9 +53,21 @@ pub(super) fn measured(row: Div, id: SharedString, measures: &Measures) -> Div {
 
 /// The conversation area with what it measures to.
 pub(super) fn measure_area(measures: &Measures) -> impl IntoElement + use<> {
+    measure(measures, |measured, bounds| measured.area = bounds)
+}
+
+/// The whole view, the rail's frame, with what it measures to.
+pub(super) fn measure_frame(measures: &Measures) -> impl IntoElement + use<> {
+    measure(measures, |measured, bounds| measured.frame = bounds)
+}
+
+fn measure(
+    measures: &Measures,
+    keep: fn(&mut Measured, Bounds<Pixels>),
+) -> impl IntoElement + use<> {
     let measures = measures.clone();
     canvas(
-        move |bounds, _, _| measures.borrow_mut().area = bounds,
+        move |bounds, _, _| keep(&mut measures.borrow_mut(), bounds),
         |_, _, _, _| {},
     )
     .absolute()
@@ -68,6 +77,17 @@ pub(super) fn measure_area(measures: &Measures) -> impl IntoElement + use<> {
 }
 
 impl ThreadView {
+    /// Whether the conversation has a rail, which the column narrows for.
+    pub(super) fn has_rail(&self) -> bool {
+        !self.rows.is_empty() && message_rail::shows(self.turns)
+    }
+
+    /// How much further in than the list's gutter the column and the
+    /// composer sit on each side, to leave the rail its room.
+    pub fn lane_inset(&self) -> Pixels {
+        px(message_rail::side_room(self.has_rail()) - message_rail::GUTTER)
+    }
+
     /// The rows on screen, from the top one down as far as the area reaches,
     /// by the heights the rows last drew at.
     fn visible_rows(&self, cx: &App) -> Option<Range<usize>> {
@@ -94,8 +114,7 @@ impl ThreadView {
         )
     }
 
-    /// The rail, or `None` when the thread has fewer than two prompts or
-    /// there is no room beside the column.
+    /// The rail, or `None` when the thread has fewer than two prompts.
     pub(super) fn render_rail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prompts: Vec<(usize, SharedString)> = self
             .rows
@@ -110,20 +129,20 @@ impl ThreadView {
                 _ => None,
             })
             .collect();
-        let area = self.measures.borrow().area;
+        // Prompts in pages not loaded yet come first.
+        let older = self.turns.saturating_sub(prompts.len());
+        let frame = self.measures.borrow().frame;
         let turn_rows: Vec<usize> = prompts.iter().map(|(index, _)| *index).collect();
         let rail = message_rail::rail(
+            self.turns,
             &turn_rows,
             self.visible_rows(cx),
-            f32::from(area.size.height),
+            f32::from(frame.size.height),
         )?;
-        // The column sits centered in the list, inside its 12px gutters.
-        let full = f32::from(area.size.width);
-        let column = column_width(cx).map_or(full - 24., |width| f32::from(width).min(full - 24.));
+        // The column sits centered, leaving the rail its room on the right.
+        let full = f32::from(frame.size.width);
+        let column = message_rail::column(full, column_width(cx).map(f32::from), true);
         let right = (full + column) / 2.;
-        if full - right < GAP + WIDTH {
-            return None;
-        }
         let theme = cx.theme();
         // Upstream's strips: muted at a quarter, the pointed one stronger,
         // and those of the turns on screen in the text color over them.
@@ -132,41 +151,45 @@ impl ThreadView {
             theme.muted_foreground.opacity(0.6),
             theme.foreground.opacity(0.55),
         );
-        let top = (f32::from(area.size.height) - rail.height) / 2.;
+        let top = (f32::from(frame.size.height) - rail.height) / 2.;
         let reach = (rail.height / rail.ticks.len().max(2) as f32).clamp(4., 8.);
         let view = cx.weak_entity();
         let hovered = self.rail_hover.or_else(debug_hover);
-        let popover = hovered.and_then(|index| rail.ticks.get(index)).map(|tick| {
-            let (row, text) = &prompts[tick.turn];
-            let title = message_rail::preview(text).to_owned();
-            let answer = self.answer_after(*row);
-            // Upstream's preview card: the prompt's first line, then the
-            // start of the answer, beside the rail toward the column.
-            v_flex()
-                .absolute()
-                .top(px(top + tick.top))
-                .right(px(full - right + 4.))
-                .w(px(320.))
-                .mt(px(-22.))
-                .p_3()
-                .rounded(px(look::RADIUS_XL))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .shadow_xl()
-                .text_sm()
-                .line_height(px(20.))
-                .text_color(theme.popover_foreground)
-                .child(div().min_w_0().truncate().font_medium().child(title))
-                .children(answer.map(|answer| {
-                    div()
-                        .mt_1()
-                        .max_h(px(60.))
-                        .overflow_hidden()
-                        .text_color(theme.muted_foreground)
-                        .child(answer)
-                }))
-        });
+        // A prompt not loaded has nothing to preview.
+        let popover = hovered
+            .and_then(|index| rail.ticks.get(index))
+            .filter(|tick| tick.loaded)
+            .map(|tick| {
+                let (row, text) = &prompts[tick.turn - older];
+                let title = message_rail::preview(text).to_owned();
+                let answer = self.answer_after(*row);
+                // Upstream's preview card: the prompt's first line, then the
+                // start of the answer, beside the rail toward the column.
+                v_flex()
+                    .absolute()
+                    .top(px(top + tick.top))
+                    .right(px(full - right + 4.))
+                    .w(px(320.))
+                    .mt(px(-22.))
+                    .p_3()
+                    .rounded(px(look::RADIUS_XL))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow_xl()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .text_color(theme.popover_foreground)
+                    .child(div().min_w_0().truncate().font_medium().child(title))
+                    .children(answer.map(|answer| {
+                        div()
+                            .mt_1()
+                            .max_h(px(60.))
+                            .overflow_hidden()
+                            .text_color(theme.muted_foreground)
+                            .child(answer)
+                    }))
+            });
         Some(
             div()
                 .absolute()
@@ -178,11 +201,11 @@ impl ThreadView {
                     div()
                         .absolute()
                         .top(px(top))
-                        .left(px(right + GAP))
-                        .w(px(WIDTH))
+                        .left(px(right + message_rail::GAP))
+                        .w(px(message_rail::WIDTH))
                         .h(px(rail.height))
                         .children(rail.ticks.into_iter().enumerate().map(|(index, tick)| {
-                            let row = prompts[tick.turn].0;
+                            let row = tick.loaded.then(|| prompts[tick.turn - older].0);
                             let view = view.clone();
                             let hover_view = view.clone();
                             // The fisheye: the pointed strip at full width,
@@ -203,7 +226,7 @@ impl ThreadView {
                                 .absolute()
                                 .top(px(tick.top - reach / 2.))
                                 .left_0()
-                                .w(px(WIDTH))
+                                .w(px(message_rail::WIDTH))
                                 .h(px(reach))
                                 .flex()
                                 .items_center()
@@ -232,9 +255,15 @@ impl ThreadView {
                                 .on_click(move |_, _, cx| {
                                     // The view outlives its rail, so the update only fails while it closes.
                                     let _ = view.update(cx, |view, cx| {
+                                        // A prompt not loaded is above the
+                                        // top, so the top goes up and the
+                                        // page before it loads.
                                         view.scroller.update(cx, |scroller, cx| {
-                                            scroller.scroll_to_item(row, cx)
+                                            scroller.scroll_to_item(row.unwrap_or(0), cx)
                                         });
+                                        if row.is_none() {
+                                            view.load_older(cx);
+                                        }
                                         cx.notify();
                                     });
                                 })

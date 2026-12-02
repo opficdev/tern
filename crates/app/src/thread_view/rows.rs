@@ -151,10 +151,30 @@ impl ThreadView {
         let kept_tail = kept.len();
         let same_tail = kept.iter().take_while(|same| **same).count();
         self.measures.borrow_mut().keep_rows(&rows);
+        let had_rail = self.has_rail();
+        let prompts = rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row,
+                    Row::Message {
+                        author: Author::User,
+                        ..
+                    }
+                )
+            })
+            .count();
+        self.turns = self.thread.older_turns() + prompts;
         self.rows = rows;
+        let rewrap = had_rail != self.has_rail();
         self.scroller.update(cx, |scroller, cx| {
             if old != new || kept_tail != new - unchanged {
                 scroller.splice(unchanged..old - kept_tail, new - unchanged - kept_tail, cx);
+            }
+            // The column narrows or widens for the rail, so every row wraps anew.
+            if rewrap {
+                scroller.remeasure(cx);
+                return;
             }
             // Rows that only changed keep their place and get a new height.
             let changed = new - kept_tail..new - same_tail;
@@ -341,19 +361,21 @@ impl ThreadView {
         let view = cx.weak_entity();
         let images = self.sent_images.clone();
         let width = column_width(cx);
+        let inset = self.lane_inset();
         let measures = self.measures.clone();
         let heights = self.message_heights.clone();
         // The list asks only for rows it was told about, and `set_rows` tells it
         // in the same update that replaces `rows`. The list spans the main
         // area and each row is centered. The message rail beside the column
-        // stands in for a scrollbar.
+        // stands in for a scrollbar, drawn over the whole view.
         let scroller = Scroller::new(
             "conversation",
             self.scroller.clone(),
             move |index, _, cx| {
-                let row = in_column(
+                let row = in_lane(
                     render_row(index, &rows[index], &expanded, &heights, &view, &images, cx),
                     width,
+                    inset,
                 )
                 .pb(row_gap(&rows[index], rows.get(index + 1)));
                 rail::measured(row, rows[index].id().clone(), &measures).into_any_element()
@@ -365,7 +387,6 @@ impl ThreadView {
             .size_full()
             .child(rail::measure_area(&self.measures))
             .child(scroller)
-            .children(self.render_rail(cx))
             .children(self.render_older_status(cx))
             .into_any_element()
     }
