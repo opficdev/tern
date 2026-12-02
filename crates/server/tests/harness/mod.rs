@@ -20,6 +20,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use tern_server::own::{self, Own};
+use tern_server::shadow::identity::Tools;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -101,8 +102,24 @@ pub async fn call(socket: &mut Socket, id: u64, method: &str, payload: &Value) -
 }
 
 pub async fn start_own(base_dir: &Path) -> (Arc<Own>, String) {
+    start_own_with(base_dir, Tools::system()).await
+}
+
+/// Git and ssh as a server started with `home` runs them, without the developer's own config.
+pub fn scratch_tools(home: &Path) -> Tools {
+    let mut tools = Tools::system();
+    tools.env = vec![
+        ("HOME".into(), Some(home.into())),
+        ("XDG_CONFIG_HOME".into(), None),
+    ];
+    tools
+}
+
+/// Own mode whose repository identities are looked up with `tools`, such as Git with the scratch
+/// upstream's home.
+pub async fn start_own_with(base_dir: &Path, tools: Tools) -> (Arc<Own>, String) {
     let token = own::new_token().unwrap();
-    let own = Own::open(base_dir, base_dir, token.clone()).unwrap();
+    let own = Own::open_with(base_dir, base_dir, token.clone(), tools).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/ws", listener.local_addr().unwrap());
     tokio::spawn(own::serve(listener, own.clone()));
@@ -320,6 +337,12 @@ pub fn start_upstream(checkout: &Path, node: &Path, scratch: &Path) -> Upstream 
             .current_dir(checkout)
             .env("HOME", &home)
             .env_remove("T3CODE_HOME")
+            // No source control CLI login reaches the scratch server.
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env_remove("GH_ENTERPRISE_TOKEN")
+            .env_remove("GITLAB_TOKEN")
+            .env_remove("XDG_CONFIG_HOME")
             .arg("apps/server/src/bin.ts")
             .args(args)
             .arg("--base-dir")
