@@ -61,6 +61,7 @@ mod attach;
 mod composer;
 mod composer_menu;
 mod image_host;
+mod limit_recovery;
 mod menus;
 mod queue;
 mod rail;
@@ -332,6 +333,10 @@ pub struct ThreadView {
     live_output: HashMap<TurnItemId, (CommandOutput, CommandText)>,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<TextareaState>,
+    /// The open thread as the shell has it, for the usage-limit notice.
+    shell_thread: Option<tern_protocol::shell::ThreadShell>,
+    /// Redraws the usage-limit notice when its reset or resume time comes.
+    _limit_tick: Option<Task<()>>,
     /// Why the last command failed, until the next one goes out.
     command_error: Option<SharedString>,
     /// Why the last attachment was turned away, until the next comes in.
@@ -595,6 +600,8 @@ impl ThreadView {
             live_output: HashMap::new(),
             scroller,
             composer,
+            shell_thread: None,
+            _limit_tick: None,
             command_error: None,
             attach_error: None,
             attachments: attach::Attachments::default(),

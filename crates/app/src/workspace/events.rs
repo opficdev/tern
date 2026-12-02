@@ -86,6 +86,7 @@ impl Workspace {
                         backend.get_archived();
                     }
                     self.prune_picked();
+                    self.sync_shell_thread(cx);
                     self.open_launched(cx);
                     self.settle_regenerations();
                     self.track_visit(cx);

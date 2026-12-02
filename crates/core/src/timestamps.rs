@@ -66,6 +66,41 @@ pub fn ahead(at: Timestamp, now: Timestamp, zone: &TimeZone, locale: Locale) -> 
     }
 }
 
+/// `at`, an ISO 8601 time, as a label shows a time to come: the time of
+/// day when it is today in `zone`, "tomorrow at" that time, or the date and
+/// time after that. A time already past reads as [`day_aware`] does. `None`
+/// when `at` does not parse.
+///
+/// Ported from `formatUpcomingTimestamp` in
+/// `upstream/apps/web/src/timestampFormat.ts`.
+pub fn upcoming(at: &str, now: Timestamp, zone: &TimeZone, locale: Locale) -> Option<String> {
+    let parsed = at
+        .parse::<Timestamp>()
+        .ok()?
+        .to_zoned_datetime(zone.clone());
+    let today = now.to_zoned_datetime(zone.clone());
+    let days = (parsed.date() - today.date()).get_days();
+    if days < 0 {
+        return day_aware(at, now, zone, locale);
+    }
+    let time = clock(&parsed, locale);
+    let (month, day, year) = (parsed.month(), parsed.day(), parsed.year());
+    Some(match locale {
+        _ if days == 0 => time,
+        Locale::English if days == 1 => format!("tomorrow at {time}"),
+        Locale::English if year == today.year() => format!("{month}/{day} {time}"),
+        Locale::English => format!("{month}/{day}/{year} {time}"),
+        Locale::Korean if days == 1 => format!("내일 {time}"),
+        Locale::Korean if year == today.year() => format!("{month}월 {day}일 {time}"),
+        Locale::Korean => format!("{year}년 {month}월 {day}일 {time}"),
+    })
+}
+
+/// [`upcoming`] from now, in the system's time zone.
+pub fn upcoming_now(at: &str, locale: Locale) -> Option<String> {
+    upcoming(at, Timestamp::now(), &TimeZone::system(), locale)
+}
+
 /// [`ahead`] from now, in the system's time zone.
 pub fn ahead_now(at: Timestamp, locale: Locale) -> String {
     ahead(at, Timestamp::now(), &TimeZone::system(), locale)
@@ -116,6 +151,24 @@ mod tests {
         assert_eq!(
             shown("2026-11-29T23:30:00Z", "2026-11-30T03:00:00Z"),
             Some("8:30 AM".into())
+        );
+    }
+
+    #[test]
+    fn a_time_to_come_names_its_day_only_after_today() {
+        let zone = TimeZone::get("Asia/Seoul").unwrap();
+        let now = "2026-11-30T03:00:00Z".parse().unwrap();
+        let shown = |at: &str| upcoming(at, now, &zone, Locale::English);
+        assert_eq!(shown("2026-11-30T05:04:00Z"), Some("2:04 PM".into()));
+        assert_eq!(
+            shown("2026-12-01T05:04:00Z"),
+            Some("tomorrow at 2:04 PM".into())
+        );
+        assert_eq!(shown("2026-12-03T05:04:00Z"), Some("12/3 2:04 PM".into()));
+        // One already past reads as a past time does.
+        assert_eq!(
+            shown("2026-11-29T05:04:00Z"),
+            Some("yesterday at 2:04 PM".into())
         );
     }
 

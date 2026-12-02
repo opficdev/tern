@@ -900,6 +900,7 @@ impl Workspace {
         self.follow_device(cx);
         self.sync_player(cx);
         self.sync_rewind(cx);
+        self.sync_shell_thread(cx);
         self.sync_pull_request(cx);
         self.sync_docker(cx);
         self.sync_project_search(cx);
@@ -1034,6 +1035,21 @@ impl Workspace {
                 ..SettingsPatch::default()
             });
         }
+    }
+
+    /// Asks the server to change its settings. The menu and the settings
+    /// page show the change once the server confirms.
+    fn update_server_settings(&mut self, patch: SettingsPatch) {
+        if let Some(backend) = self.backend() {
+            backend.update_settings(patch);
+        }
+    }
+
+    /// Tells the thread view about the selected thread as the shell has it.
+    fn sync_shell_thread(&mut self, cx: &mut Context<Self>) {
+        let thread = self.selected_thread().cloned();
+        self.thread_view
+            .update(cx, |view, cx| view.set_shell_thread(thread, cx));
     }
 
     /// The folder the selected thread works in: its worktree, else its
@@ -1374,6 +1390,15 @@ pub fn set_suggestions(on: bool, cx: &mut App) {
     };
     let workspace = workspace.clone();
     let _ = workspace.update(cx, |workspace, _| workspace.set_suggestions(on));
+}
+
+/// Changes the server's settings, from outside the main window.
+pub fn update_server_settings(patch: SettingsPatch, cx: &mut App) {
+    let Some(Links(workspace)) = cx.try_global::<Links>() else {
+        return;
+    };
+    let workspace = workspace.clone();
+    let _ = workspace.update(cx, |workspace, _| workspace.update_server_settings(patch));
 }
 
 /// What the menu of a link in the conversation offers.

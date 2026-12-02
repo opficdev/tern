@@ -192,6 +192,15 @@ pub enum Command {
         thread_id: ThreadId,
         snoozed_until: String,
     },
+    /// Changes what happens to a thread once the usage limit that stopped
+    /// its run resets. Upstream's command takes more of a thread's metadata;
+    /// tern sends only this.
+    #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]
+    ThreadMetadataUpdate {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        limit_recovery: LimitRecoveryUpdate,
+    },
     /// Wakes a snoozed thread early.
     #[serde(rename = "thread.unsnooze", rename_all = "camelCase")]
     ThreadUnsnooze {
@@ -447,4 +456,20 @@ pub struct LaunchResult {
 pub struct DispatchResult {
     /// The sequence of the last event the command produced.
     pub sequence: u64,
+}
+
+/// A change to what happens once the usage limit that stopped `run_id`
+/// resets. It sets one of the two at a time.
+///
+/// Ported from `OrchestrationV2LimitRecoveryUpdate` in
+/// `upstream/packages/contracts/src/orchestrationV2.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitRecoveryUpdate {
+    pub run_id: RunId,
+    pub reset_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_resume: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<bool>,
 }

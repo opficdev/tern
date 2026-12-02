@@ -19,6 +19,7 @@ use gpui_kit::*;
 use tern_composer::dispatch::FollowUp;
 use tern_conversation::file_links::OpenWith;
 use tern_docker::{self as docker, Version};
+use tern_protocol::server::SettingsPatch;
 use tern_sidebar::row_layout::{Item as RowItem, Line};
 use tern_sidebar::settings::{Grouping, ProjectSort, ThreadSort};
 
@@ -54,6 +55,7 @@ enum Section {
     ScheduledTasks,
     Providers,
     Ai,
+    UsageLimits,
     Shortcuts,
 }
 
@@ -81,6 +83,8 @@ enum Item {
     Suggestions,
     SkillsInSlashMenu,
     FollowUp,
+    AutoResumeLimited,
+    SnoozeLimited,
     GitCli,
     DockerCli,
     LocalAutoConnect,
@@ -102,7 +106,7 @@ enum Item {
 }
 
 impl Section {
-    const ALL: [Section; 11] = [
+    const ALL: [Section; 12] = [
         Section::Appearance,
         Section::Sidebar,
         Section::Files,
@@ -113,6 +117,7 @@ impl Section {
         Section::ScheduledTasks,
         Section::Providers,
         Section::Ai,
+        Section::UsageLimits,
         Section::Shortcuts,
     ];
 
@@ -129,6 +134,7 @@ impl Section {
             Section::ScheduledTasks => scheduled_text(cx).section,
             Section::Providers => providers_text(cx).providers.section,
             Section::Ai => t.section_ai,
+            Section::UsageLimits => t.section_usage_limits,
             Section::Shortcuts => t.section_shortcuts,
         }
     }
@@ -146,6 +152,7 @@ impl Section {
             Section::ScheduledTasks => Lucide::CalendarClock,
             Section::Providers => Lucide::Bot,
             Section::Ai => Lucide::Sparkles,
+            Section::UsageLimits => Lucide::Gauge,
             Section::Shortcuts => Lucide::Keyboard,
         }
     }
@@ -163,6 +170,7 @@ impl Section {
             Section::ScheduledTasks => scheduled_text(cx).section_help,
             Section::Providers => providers_text(cx).providers.section_help,
             Section::Ai => t.section_ai_help,
+            Section::UsageLimits => t.section_usage_limits_help,
             Section::Shortcuts => t.section_shortcuts_help,
         }
     }
@@ -208,6 +216,7 @@ impl Section {
                 Item::ClaudeReturnToHigher,
             ],
             Section::Ai => vec![Item::Suggestions, Item::SkillsInSlashMenu, Item::FollowUp],
+            Section::UsageLimits => vec![Item::AutoResumeLimited, Item::SnoozeLimited],
             Section::Shortcuts => (0..crate::keymap::SHORTCUTS.len())
                 .map(Item::Shortcut)
                 .collect(),
@@ -236,6 +245,7 @@ fn groups(t: &Strings) -> [(&'static str, &'static [Section]); 3] {
                 Section::ScheduledTasks,
                 Section::Providers,
                 Section::Ai,
+                Section::UsageLimits,
             ],
         ),
         (t.group_help, &[Section::Shortcuts]),
@@ -341,6 +351,16 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             composer_text(cx).setting_follow_up,
             composer_text(cx).setting_follow_up_help,
             composer_text(cx).setting_follow_up_keywords,
+        ],
+        Item::AutoResumeLimited => [
+            t.setting_auto_resume_limited,
+            t.setting_auto_resume_limited_help,
+            t.setting_auto_resume_limited_keywords,
+        ],
+        Item::SnoozeLimited => [
+            t.setting_snooze_limited,
+            t.setting_snooze_limited_help,
+            t.setting_snooze_limited_keywords,
         ],
         Item::GitCli => [
             git_text(cx).setting_git_cli,
@@ -1266,6 +1286,50 @@ impl SettingsPage {
                 prefs::set_follow_up,
                 cx,
             ),
+            Item::AutoResumeLimited | Item::SnoozeLimited => {
+                // Unknown until the server sends its settings.
+                let settings = cx
+                    .try_global::<ServerSettingsShown>()
+                    .and_then(|shown| shown.0.as_ref());
+                let on = settings.map(|settings| match item {
+                    Item::AutoResumeLimited => settings.auto_resume_limited_threads,
+                    _ => settings.snooze_limited_threads,
+                });
+                let help = if on.is_some() {
+                    help
+                } else {
+                    t.setting_server_unknown
+                };
+                let id = if item == Item::AutoResumeLimited {
+                    "auto-resume-limited"
+                } else {
+                    "snooze-limited"
+                };
+                return row(
+                    label,
+                    Some(help),
+                    Switch::new(id)
+                        .checked(on == Some(true))
+                        .disabled(on.is_none())
+                        // The switch shows the change once the server confirms it.
+                        .on_change(move |on, _, cx| {
+                            let patch = if item == Item::AutoResumeLimited {
+                                SettingsPatch {
+                                    auto_resume_limited_threads: Some(*on),
+                                    ..SettingsPatch::default()
+                                }
+                            } else {
+                                SettingsPatch {
+                                    snooze_limited_threads: Some(*on),
+                                    ..SettingsPatch::default()
+                                }
+                            };
+                            workspace::update_server_settings(patch, cx)
+                        })
+                        .into_any_element(),
+                    cx,
+                );
+            }
             Item::GitCli => return self.render_git_cli(cx),
             Item::DockerCli => return self.render_docker_cli(cx),
             Item::LocalAutoConnect => Switch::new("local-auto-connect")

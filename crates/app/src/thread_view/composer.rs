@@ -508,6 +508,7 @@ impl ThreadView {
         let card = div().relative().child(card).children(menu);
         // A question waiting shows in a banner the card sits over.
         let card = v_flex()
+            .children(self.render_limit_banner(cx))
             .children(self.render_question_banner(cx))
             .child(card);
         // The composer with what shows above it, such as approvals and

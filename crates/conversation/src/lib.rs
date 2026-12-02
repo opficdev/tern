@@ -14,6 +14,7 @@ pub mod file_open;
 pub mod file_preview;
 pub mod folder_changes;
 pub mod image_viewer;
+pub mod limit_recovery;
 pub mod markdown;
 pub mod mcp;
 pub mod message_rail;

@@ -157,6 +157,18 @@ pub struct Text {
     /// Over a message the server sent on its own.
     pub sent_by_server: &'static str,
 
+    // The notice over the composer while a usage limit holds the run.
+    pub limit_reached: &'static str,
+    pub limit_resumes: fn(&str) -> String,
+    pub limit_reset: fn(&str) -> String,
+    pub limit_resets: fn(&str) -> String,
+    pub limit_reset_unknown: &'static str,
+    pub limit_resume_at_reset: &'static str,
+    pub limit_cancel_auto_resume: &'static str,
+    pub limit_resume_now: &'static str,
+    pub limit_snooze_until_reset: &'static str,
+    pub limit_wake_now: &'static str,
+
     // What the provider waits on.
     /// The composer's placeholder while a question with options is shown.
     pub own_answer_placeholder: &'static str,
@@ -296,6 +308,17 @@ pub static EN: Text = Text {
     steer_unread_tooltip: "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
     sent_by_server: "Sent by the server",
 
+    limit_reached: "Usage limit reached",
+    limit_resumes: |time| format!("Resumes {time}"),
+    limit_reset: |time| format!("Reset {time}"),
+    limit_resets: |time| format!("Resets {time}"),
+    limit_reset_unknown: "Reset time unavailable; retry manually",
+    limit_resume_at_reset: "Resume at reset",
+    limit_cancel_auto_resume: "Cancel auto-resume",
+    limit_resume_now: "Resume now",
+    limit_snooze_until_reset: "Snooze until reset",
+    limit_wake_now: "Wake now",
+
     own_answer_placeholder: "Type your own answer, or leave this blank to use the selected option",
     type_your_answer: "Type your answer",
     choose_option_above: "Choose an option above",
@@ -426,6 +449,17 @@ pub static KO: Text = Text {
     steer_promoted_tooltip: "대기 중이던 메시지를 진행 중인 실행에 보냈어요",
     steer_unread_tooltip: "에이전트가 아직 읽지 않았어요. 실행 중인 명령이 끝나면 단계 사이에 읽어요.",
     sent_by_server: "서버가 보냄",
+
+    limit_reached: "사용량 한도 도달",
+    limit_resumes: |time| format!("{time}에 재개"),
+    limit_reset: |time| format!("{time}에 초기화됨"),
+    limit_resets: |time| format!("{time}에 초기화"),
+    limit_reset_unknown: "초기화 시간을 알 수 없어요. 직접 다시 시도하세요.",
+    limit_resume_at_reset: "초기화되면 재개",
+    limit_cancel_auto_resume: "자동 재개 취소",
+    limit_resume_now: "지금 재개",
+    limit_snooze_until_reset: "초기화될 때까지 미루기",
+    limit_wake_now: "미루기 해제",
 
     own_answer_placeholder: "직접 답을 입력하거나, 비워 두면 고른 답으로 보내요",
     type_your_answer: "답을 입력하세요",

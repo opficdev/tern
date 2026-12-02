@@ -220,6 +220,14 @@ pub struct ThreadShell {
     /// while the thread is failed.
     #[serde(default)]
     pub last_error_class: Option<String>,
+    /// When the usage limit that stopped the latest run resets, if the
+    /// provider said.
+    #[serde(default)]
+    pub usage_limit_reset_at: Option<String>,
+    /// What the user chose to do once a usage limit resets: resume the run,
+    /// snooze the thread until then, or both.
+    #[serde(default)]
+    pub limit_recovery: Option<LimitRecovery>,
     /// When the work under way began, which can be before the latest run,
     /// such as a run that woke for a background task.
     #[serde(default)]
@@ -249,6 +257,24 @@ pub struct ThreadShell {
     /// How the latest title generation ended.
     #[serde(default)]
     pub last_title_regeneration: Option<LastTitleRegeneration>,
+}
+
+/// What the user chose to do once the usage limit that stopped a run
+/// resets.
+///
+/// Ported from `OrchestrationV2LimitRecovery` in
+/// `upstream/packages/contracts/src/orchestrationV2.ts`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitRecovery {
+    /// The run the limit stopped.
+    pub run_id: RunId,
+    pub reset_at: String,
+    /// Whether the server resumes the run at the reset.
+    pub auto_resume: bool,
+    /// Whether the thread is snoozed until the reset.
+    #[serde(default)]
+    pub snooze: Option<bool>,
 }
 
 /// How often and lately the user opened a thread, kept by the server.

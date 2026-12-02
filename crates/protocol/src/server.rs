@@ -76,6 +76,14 @@ pub struct ServerSettings {
     /// each turn.
     #[serde(default)]
     pub prompt_suggestions_enabled: bool,
+    /// Whether a run a usage limit stopped resumes on its own once the limit
+    /// resets.
+    #[serde(default)]
+    pub auto_resume_limited_threads: bool,
+    /// Whether a thread a usage limit stopped is snoozed until the limit
+    /// resets.
+    #[serde(default)]
+    pub snooze_limited_threads: bool,
     /// Each provider instance's saved settings, by instance id, kept whole
     /// so a change to one field can send the rest back as they were.
     #[serde(default)]
@@ -177,6 +185,10 @@ impl UpdateSettingsInput {
 pub struct SettingsPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_suggestions_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_resume_limited_threads: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snooze_limited_threads: Option<bool>,
     /// Stars or unstars models. Each change says the state it wants, so two
     /// clients starring the same model do not undo each other.
     #[serde(skip_serializing_if = "Option::is_none")]
