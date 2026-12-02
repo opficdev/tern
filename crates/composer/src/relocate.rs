@@ -1,16 +1,17 @@
 //! Moving a thread to another project, and so another folder.
 //!
-//! No server moves a running provider session to a new folder. A thread that
-//! already works in the target project's folder joins it with
-//! `thread.project.adopt-folder`. Any other thread continues in a new thread
-//! of the target project, whose first message attaches the old one as a
-//! thread reference, which the agent reads with `t3_thread_read`, as
-//! upstream's thread chips do (`threadContextRecord` in
-//! `upstream/packages/shared/src/composerContextReferences.ts`).
+//! No server moves a running provider session to a new folder, and upstream's
+//! clients no longer move a thread between projects: the command that let a
+//! thread join a project rooted at its folder, `thread.project.adopt-folder`,
+//! is internal at the baseline (`OrchestrationV2InternalCommand`), and only
+//! the server's "Turn into project" for a No project thread sends it. So a
+//! thread continues in a new thread of the target project, whose first
+//! message attaches the old one as a thread reference, which the agent reads
+//! with `t3_thread_read`, as upstream's thread chips do (`threadContextRecord`
+//! in `upstream/packages/shared/src/composerContextReferences.ts`).
 
 use tern_protocol::command::{
-    Command, ContextRecord, CreationSource, InitialMessage, LaunchThread, MessageContext,
-    WorkspaceStrategy,
+    ContextRecord, CreationSource, InitialMessage, LaunchThread, MessageContext, WorkspaceStrategy,
 };
 use tern_protocol::ids::{CommandId, MessageId, ProjectId, ThreadId};
 use tern_protocol::shell::ThreadShell;
@@ -18,56 +19,24 @@ use uuid::Uuid;
 
 use tern_core::Shell;
 
-/// How a thread gets to another project.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Move {
-    /// The thread already works in the project's folder: it joins as it is.
-    Adopt(Command),
-    /// A new thread in the project carries the work on, reading the old one.
-    ContinueIn(Box<LaunchThread>),
-}
-
 /// The longest label a context link takes.
 const LABEL_MAX_CHARS: usize = 200;
 
-/// How `thread` moves to `project`, or `None` when it is there already, or
-/// when either is gone. `environment` names the server's machine, which a
-/// thread reference needs; without it only an adoption can be made.
+/// The new thread of `project` that carries `thread` on, or `None` when it
+/// is there already, when either is gone, or without `environment`, which
+/// names the server's machine and which the thread reference needs.
 pub fn move_thread(
     shell: &Shell,
     thread: &ThreadId,
     project: &ProjectId,
     environment: Option<&str>,
-) -> Option<Move> {
+) -> Option<LaunchThread> {
     let thread = shell.threads.iter().find(|row| &row.id == thread)?;
-    let target = shell.projects.iter().find(|row| &row.id == project)?;
+    shell.projects.iter().find(|row| &row.id == project)?;
     if &thread.project_id == project {
         return None;
     }
-    let folder = thread.worktree_path.clone().or_else(|| {
-        shell
-            .projects
-            .iter()
-            .find(|row| row.id == thread.project_id)
-            .map(|row| row.workspace_root.clone())
-    })?;
-    if same_folder(&folder, &target.workspace_root) {
-        return Some(Move::Adopt(Command::ThreadAdoptFolder {
-            command_id: CommandId(Uuid::new_v4().to_string()),
-            thread_id: thread.id.clone(),
-            project_id: project.clone(),
-        }));
-    }
-    let environment = environment?;
-    Some(Move::ContinueIn(Box::new(continue_in(
-        thread,
-        project,
-        environment,
-    ))))
-}
-
-fn same_folder(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
+    Some(continue_in(thread, project, environment?))
 }
 
 fn continue_in(thread: &ThreadShell, project: &ProjectId, environment: &str) -> LaunchThread {
@@ -190,20 +159,16 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_in_the_target_folder_joins_as_it_is() {
+    fn a_thread_in_the_target_folder_continues_there_too() {
+        // Upstream refuses `thread.project.adopt-folder` from a client, so a
+        // thread that already works in the folder moves as any other.
         let mut shell = shell();
         let thread = shell.threads[0].id.clone();
         shell.threads[0].worktree_path = Some("/elsewhere/".into());
-        let moved = move_thread(&shell, &thread, &ProjectId("other".into()), None);
-        let Some(Move::Adopt(Command::ThreadAdoptFolder {
-            thread_id,
-            project_id,
-            ..
-        })) = moved
-        else {
-            panic!("expected an adoption, got {moved:?}");
-        };
-        assert_eq!((thread_id, project_id.0.as_str()), (thread, "other"));
+        let other = ProjectId("other".into());
+        let launch = move_thread(&shell, &thread, &other, Some("env")).unwrap();
+        assert_eq!(launch.project_id, other);
+        assert_eq!(move_thread(&shell, &thread, &other, None), None);
     }
 
     #[test]
@@ -214,10 +179,7 @@ mod tests {
         let other = ProjectId("other".into());
         // Without the machine's id there is no reference to make.
         assert_eq!(move_thread(&shell, &thread.id, &other, None), None);
-        let Some(Move::ContinueIn(launch)) = move_thread(&shell, &thread.id, &other, Some("env"))
-        else {
-            panic!("expected a new thread");
-        };
+        let launch = move_thread(&shell, &thread.id, &other, Some("env")).unwrap();
         assert_eq!(launch.project_id, other);
         assert_eq!(launch.model_selection, thread.model_selection);
         assert_eq!(launch.runtime_mode, thread.runtime_mode);

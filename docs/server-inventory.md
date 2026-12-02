@@ -47,7 +47,7 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 | 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.edit`, `queued-run.cancel`, `queued-message.promote-to-steer` |
 | 10 | `checkpoint.rollback`, `thread.fork` |
 
-`thread.project.adopt-folder`, which tern's composer sends, is a command only the server sends at the baseline: upstream's `dispatchCommand` refuses it with a schema defect, and own mode answers the same way.
+`thread.project.adopt-folder` is a command only the server sends at the baseline: upstream's `dispatchCommand` refuses it with a schema defect, and own mode answers the same way. tern no longer sends it; moving a thread to another project continues it in a new thread there.
 
 `thread.delete` and `thread.settle` also close terminals and device sessions (`orchestration-v2/ResourceCleanupService.ts`, `ThreadSettlementService.ts`), so their side effects are finished in PRs 11 and 13.
 

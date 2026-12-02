@@ -399,8 +399,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Moves `thread` to `project`: as it is when it already works in the
-    /// project's folder, else by a new thread there that reads it.
+    /// Moves `thread` to `project` by a new thread there that reads it.
     pub(super) fn move_thread(
         &mut self,
         thread: ThreadId,
@@ -412,10 +411,9 @@ impl Workspace {
         };
         self.error = None;
         match relocate::move_thread(self.shell(), &thread, &project, self.environment()) {
-            Some(Move::Adopt(adopt)) => backend.dispatch(adopt),
-            Some(Move::ContinueIn(launch)) => {
+            Some(launch) => {
                 self.moving_from = Some(thread);
-                backend.launch(*launch, Vec::new());
+                backend.launch(launch, Vec::new());
             }
             None => {
                 self.error = Some(t(cx).no_machine_to_reference.into());

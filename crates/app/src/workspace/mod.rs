@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
 use tern_composer::new_thread;
-use tern_composer::relocate::{self, Move};
+use tern_composer::relocate;
 use tern_conversation::file_links::LinkItem;
 use tern_conversation::file_links::{self, OpenWith};
 use tern_core::outgoing::Outgoing;

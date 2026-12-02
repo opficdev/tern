@@ -256,13 +256,6 @@ pub enum Command {
         checkpoint_id: String,
         restore_files: bool,
     },
-    /// Moves a thread to a project rooted at the folder it already works in.
-    #[serde(rename = "thread.project.adopt-folder", rename_all = "camelCase")]
-    ThreadAdoptFolder {
-        command_id: CommandId,
-        thread_id: ThreadId,
-        project_id: ProjectId,
-    },
     /// Answers an approval with a decision, or questions with answers.
     #[serde(rename = "runtime-request.respond", rename_all = "camelCase")]
     RuntimeRequestRespond {

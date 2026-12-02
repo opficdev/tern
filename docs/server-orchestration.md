@@ -124,7 +124,7 @@ What it leaves out, each with the PR that brings it:
 - The thread payload is written in the schema's field order, with the defaulted fields upstream's encoder adds; a stored payload Rust could not write back the same way (not exact JSON, or a field missing) is not changed.
 - The effects run after the commit, one at a time per thread in the order they were queued, and are recorded as upstream's worker records them: claimed, then succeeded. `scheduled-tasks.cleanup` deletes the thread's scheduled tasks; `thread-content.purge` runs `purgeDeletedThread` (its content, the events a resuming client no longer needs, the title "Deleted thread", the run-fork sources the thread was the last to show) in one transaction; `terminal.cleanup`, `preview.cleanup` and `provider-session.apply-thread-title` have nothing to act on in own mode yet.
 - Deleting a project deletes its threads first, archived ones too, newest first, each with the command id `<project command id>:delete-thread:<thread id>`, and only with `force`. Own mode plans every thread before writing any, so a thread it cannot delete yet leaves nothing behind.
-- `thread.project.adopt-folder`, which tern's composer sends to move a thread, is a command only the server sends at the baseline (`OrchestrationV2InternalCommand`), so upstream's schema refuses it with a defect; own mode answers with a defect too.
+- `thread.project.adopt-folder` is a command only the server sends at the baseline (`OrchestrationV2InternalCommand`), so upstream's schema refuses it with a defect; own mode answers with a defect too. tern no longer sends it.
 
 What it leaves out, each with the PR that brings it. Each is refused with an answer that names it (`tern-server does not apply … in own mode yet.`) and nothing written:
 
