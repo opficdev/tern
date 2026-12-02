@@ -69,9 +69,6 @@ impl Workspace {
         if open && !self.thread_panel_open {
             self.limits_shown();
         }
-        if !open {
-            self.all_limits_open = false;
-        }
         self.thread_panel_open = open;
         cx.notify();
     }
@@ -329,9 +326,6 @@ impl Workspace {
                         this.child(summary)
                     }),
             )
-            .when(section == Section::Limits, |this| {
-                this.child(self.render_all_limits_button(cx))
-            })
             .on_click(move |_, _, cx| {
                 prefs::update_thread_sections(cx, |sections| sections.set_folded(section, !folded))
             });

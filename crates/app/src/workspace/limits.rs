@@ -1,15 +1,16 @@
 //! The providers' usage limits: reading them again, at a reset and when
-//! the user asks, the thread panel's limits section, which shows the
-//! agent the thread sends to, and the details of each agent, which open
-//! from it. Right-clicking the details chooses which agents show.
+//! the user asks, and the thread panel's limits section, which shows every
+//! agent that reports them, the one the thread sends to first. Right-clicking
+//! the section reads them again, opens a usage page, redeems a reset and
+//! chooses which agents show.
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::popover::Popover;
 
+#[cfg(debug_assertions)]
 use tern_protocol::server::ServerProvider;
-use tern_protocol::usage_limits::{ResetCredits, ResetOutcome, UsageLimits};
+use tern_protocol::usage_limits::{ResetOutcome, UsageLimits};
 use tern_providers::usage_limits::{self, LimitsState};
 
 use super::*;
@@ -34,39 +35,74 @@ impl Workspace {
             .collect()
     }
 
-    /// The limits section: the windows of the agent the thread sends to,
-    /// one line each, and the busiest of them for the section's folded
-    /// line. The other agents and each one's details open from the
-    /// heading's "Show all".
+    /// The limits section: every agent that reports limits and that the
+    /// user did not hide, the one the thread sends to first, each with its
+    /// mark and name and a line per window, and the busiest window of them
+    /// for the section's folded line. Right-clicking the section reads the
+    /// limits again, opens an agent's usage page, redeems a reset credit and
+    /// chooses which agents show.
     pub(super) fn render_limits(&self, cx: &mut Context<Self>) -> Option<(AnyElement, String)> {
         let config = self.servers.active()?.config.as_ref()?;
         let items = usage_limits::providers(&config.providers);
         if items.is_empty() {
             return None;
         }
-        let instance = self.composer_instance();
-        let item = instance.as_deref().and_then(|instance| {
+        let mut shown: Vec<&usage_limits::ProviderLimits<'_>> = {
+            let ids = self.shown_limits(cx);
             items
                 .iter()
-                .find(|item| item.instance_id == instance || is_debug_stand_in(item, instance))
-        });
-        let locale = text::locale(cx);
-        let t = t(cx);
-        let muted = cx.theme().muted_foreground;
-        let note = |text: String| {
-            div()
-                .px(px(10.))
-                .py_1()
-                .text_xs()
-                .text_color(muted)
-                .child(text)
+                .filter(|item| ids.iter().any(|id| id == item.instance_id))
+                .collect()
+        };
+        // The agent the thread sends to first.
+        if let Some(instance) = self.composer_instance()
+            && let Some(index) = shown
+                .iter()
+                .position(|item| item.instance_id == instance || is_debug_stand_in(item, &instance))
+        {
+            let own = shown.remove(index);
+            shown.insert(0, own);
+        }
+        let ids: Vec<String> = shown
+            .iter()
+            .map(|item| item.instance_id.to_owned())
+            .collect();
+        let summary = self.limits_summary(&ids);
+        let workspace = cx.weak_entity();
+        let body = if shown.is_empty() {
+            note(t(cx).limits_all_hidden.into(), cx)
+        } else {
+            v_flex()
+                .gap_1()
+                .children(
+                    shown
+                        .iter()
+                        .map(|item| self.provider_limits(item, &workspace, cx)),
+                )
                 .into_any_element()
         };
-        let Some(item) = item else {
-            return Some((note(t.limits_not_reported.into()), String::new()));
-        };
-        let summary = self.limits_summary(&[item.instance_id.to_owned()]);
-        let lines = match &item.state {
+        let menu = workspace.clone();
+        let body = div()
+            .id("thread-limits")
+            .pb_1()
+            .child(body)
+            .context_menu(move |menu_, window, cx| limits_menu(menu_, &menu, window, cx))
+            .into_any_element();
+        Some((body, summary))
+    }
+
+    /// An agent's limits in the section: its mark and name, with Claude's
+    /// account switch at the end of the line, then a line per window, or
+    /// why there are none.
+    fn provider_limits(
+        &self,
+        item: &usage_limits::ProviderLimits<'_>,
+        workspace: &WeakEntity<Workspace>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = text::locale(cx);
+        let t = t(cx);
+        let lines: Vec<AnyElement> = match &item.state {
             LimitsState::Windows(windows) => windows
                 .iter()
                 .map(|window| {
@@ -82,15 +118,52 @@ impl Workspace {
                         .into_any_element()
                 })
                 .collect(),
-            LimitsState::NeedsAccess => vec![note(t.usage_needs_access.into())],
+            LimitsState::NeedsAccess => {
+                let workspace = workspace.clone();
+                let instance = item.instance_id.to_owned();
+                let driver = item.driver.unwrap_or(item.instance_id).to_owned();
+                let name = item.name.to_owned();
+                let saved = self
+                    .servers
+                    .active()
+                    .and_then(|server| server.config.as_ref())
+                    .and_then(|config| config.settings.provider_instances.get(&instance))
+                    .cloned();
+                let button = Button::new(ElementId::Name(
+                    format!("allow-usage-access-{instance}").into(),
+                ))
+                .xsmall()
+                .primary()
+                .label(t.allow_usage_access)
+                .on_click(move |_, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.close_thread_popover(cx));
+                    allow_access_dialog(
+                        workspace.clone(),
+                        instance.clone(),
+                        driver.clone(),
+                        name.clone(),
+                        saved.clone(),
+                        window,
+                        cx,
+                    );
+                });
+                vec![
+                    note(t.usage_needs_access.into(), cx),
+                    h_flex().px(px(10.)).pb_1().child(button).into_any_element(),
+                ]
+            }
             LimitsState::Unavailable(message) => vec![note(
                 message
                     .map(str::to_owned)
                     .unwrap_or_else(|| t.usage_unavailable.into()),
+                cx,
             )],
-            LimitsState::Empty => vec![note(t.usage_not_checked.into())],
+            LimitsState::Empty => vec![note(t.usage_not_checked.into(), cx)],
         };
-        let name = SharedString::from(item.name.to_owned());
+        // Claude's limits are the account's, so its line offers another one.
+        let switch = (item.driver == Some(accounts::CLAUDE))
+            .then(|| tern_providers_view::switch::switch_control("thread-limits", false, cx))
+            .flatten();
         let heading = super::thread_panel::row_with(
             div()
                 .size_4()
@@ -100,15 +173,11 @@ impl Workspace {
                 .justify_center()
                 .child(provider_icon(item.driver, 14., cx))
                 .into_any_element(),
-            name,
+            SharedString::from(item.name.to_owned()),
             cx,
-        );
-        let body = v_flex()
-            .pb_1()
-            .child(heading)
-            .children(lines)
-            .into_any_element();
-        Some((body, summary))
+        )
+        .children(switch);
+        v_flex().child(heading).children(lines).into_any_element()
     }
 
     /// The provider instance the composer sends to.
@@ -116,67 +185,6 @@ impl Workspace {
         let target = self.settings_target()?;
         let (selection, _, _) = self.current_settings(&target)?;
         selection.0.get("instanceId")?.as_str().map(str::to_owned)
-    }
-
-    /// The limits heading's "Show all": every agent's details in a popover,
-    /// with their resets, usage pages and accounts.
-    pub(super) fn render_all_limits_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = t(cx);
-        let workspace = cx.weak_entity();
-        let changed = workspace.clone();
-        let button = Button::new("all-limits-button")
-            .ghost()
-            .xsmall()
-            .label(t.all_limits)
-            .selected(self.all_limits_open);
-        Popover::new("all-limits")
-            .anchor(Anchor::TopRight)
-            .open(self.all_limits_open)
-            .on_open_change(move |open, _, cx| {
-                let open = *open;
-                let _ = changed.update(cx, |this, cx| this.set_all_limits_open(open, cx));
-            })
-            .trigger(button)
-            .p_0()
-            .rounded(px(look::RADIUS_XL))
-            .content(move |_, window, cx| {
-                workspace
-                    .update(cx, |this, cx| this.render_all_limits(window, cx))
-                    .unwrap_or_else(|_| div().into_any_element())
-            })
-            .into_any_element()
-    }
-
-    pub(super) fn set_all_limits_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if open && !self.all_limits_open {
-            self.limits_shown();
-        }
-        self.all_limits_open = open;
-        cx.notify();
-    }
-
-    /// Each shown agent's details, one under another. Right-clicking them
-    /// chooses which agents show.
-    fn render_all_limits(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.shown_limits(cx);
-        let workspace = cx.weak_entity();
-        let border = cx.theme().border;
-        let cards = shown.iter().enumerate().map(|(index, instance)| {
-            div()
-                .id(ElementId::Name(format!("limits-{instance}").into()))
-                .px_3()
-                .py(px(10.))
-                .when(index > 0, |this| this.border_t_1().border_color(border))
-                .child(card(self, &workspace, instance, cx))
-        });
-        v_flex()
-            .id("all-limits")
-            .w(px(super::thread_panel::CARD_WIDTH))
-            .max_h(px(f32::from(window.viewport_size().height) - 104.))
-            .overflow_y_scroll()
-            .children(cards.collect::<Vec<_>>())
-            .context_menu(move |menu, _, cx| providers_menu(menu, &workspace, cx))
-            .into_any_element()
     }
 
     /// The busiest window among `shown`, as "Claude 42%".
@@ -361,24 +369,26 @@ impl Workspace {
         }
         cx.notify();
     }
-
-    /// The active server's provider `instance`, as it last reported.
-    fn provider(&self, instance: &str) -> Option<&ServerProvider> {
-        self.servers
-            .active()?
-            .config
-            .as_ref()?
-            .providers
-            .iter()
-            .find(|provider| provider.instance_id == instance)
-    }
 }
 
-/// The menu that chooses which providers show in the limits section, from
-/// a right click on it.
-fn providers_menu(
+/// A muted line in the limits section.
+fn note(text: String, cx: &App) -> AnyElement {
+    div()
+        .px(px(10.))
+        .py_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+        .into_any_element()
+}
+
+/// The limits section's menu, from a right click on it: reading the limits
+/// again, each agent's usage page and banked resets, then which agents
+/// show.
+fn limits_menu(
     menu: PopupMenu,
     workspace: &WeakEntity<Workspace>,
+    _: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let Some(this) = workspace.upgrade() else {
@@ -392,23 +402,67 @@ fn providers_menu(
     else {
         return menu;
     };
-    let choices = prefs::get(cx).usage_providers;
-    let entries: Vec<(String, Option<String>, String, bool)> =
-        usage_limits::providers(&config.providers)
-            .iter()
-            .map(|item| {
-                (
-                    item.instance_id.to_owned(),
-                    item.driver.map(str::to_owned),
-                    item.name.to_owned(),
-                    choices.is_visible(item),
-                )
-            })
-            .collect();
     let t = t(cx);
-    entries
-        .into_iter()
-        .fold(menu, |menu, (instance, driver, name, visible)| {
+    let locale = text::locale(cx);
+    let choices = prefs::get(cx).usage_providers;
+    let items = usage_limits::providers(&config.providers);
+
+    let refresh = workspace.clone();
+    let mut menu = menu.item(
+        PopupMenuItem::new(t.refresh_usage).on_click(move |_, _, cx| {
+            let _ = refresh.update(cx, |this, cx| this.refresh_limits(cx));
+        }),
+    );
+
+    // Each shown agent's usage page and banked resets.
+    let mut actions: Vec<PopupMenuItem> = Vec::new();
+    for item in items.iter().filter(|item| choices.is_visible(item)) {
+        let Some(limits) = item.limits else {
+            continue;
+        };
+        if let Some(external) = &limits.external_usage {
+            let url = external.url.clone();
+            actions.push(
+                PopupMenuItem::new((t.usage_page_of)(item.name))
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        for (label, credit_id, body) in reset_choices(item.name, limits, t, locale) {
+            let workspace = workspace.clone();
+            let instance = item.instance_id.to_owned();
+            actions.push(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                let _ = workspace.update(cx, |this, cx| this.close_thread_popover(cx));
+                use_reset_dialog(
+                    workspace.clone(),
+                    instance.clone(),
+                    credit_id.clone(),
+                    body.clone(),
+                    window,
+                    cx,
+                );
+            }));
+        }
+    }
+    if !actions.is_empty() {
+        menu = actions
+            .into_iter()
+            .fold(menu.separator(), |menu, action| menu.item(action));
+    }
+
+    let entries: Vec<(String, Option<String>, String, bool)> = items
+        .iter()
+        .map(|item| {
+            (
+                item.instance_id.to_owned(),
+                item.driver.map(str::to_owned),
+                item.name.to_owned(),
+                choices.is_visible(item),
+            )
+        })
+        .collect();
+    entries.into_iter().fold(
+        menu.separator(),
+        |menu, (instance, driver, name, visible)| {
             let label = (t.usage_menu_item)(&name);
             menu.item(
                 PopupMenuItem::element(move |_, cx| {
@@ -420,263 +474,52 @@ fn providers_menu(
                 .checked(visible)
                 .on_click(move |_, _, cx| prefs::set_usage_provider(&instance, !visible, cx)),
             )
-        })
+        },
+    )
 }
 
-/// A provider's details, read from the workspace each time they draw, so a
-/// refresh shows in them at once.
-fn card(
-    this: &Workspace,
-    workspace: &WeakEntity<Workspace>,
-    instance: &str,
-    cx: &mut App,
-) -> AnyElement {
-    let Some(provider) = this.provider(instance) else {
-        return div().into_any_element();
-    };
-    let Some(item) = usage_limits::providers(std::slice::from_ref(provider)).pop() else {
-        return div().into_any_element();
-    };
-    let refreshing = this.limits_refreshing();
-    let saved_instance = this
-        .servers
-        .active()
-        .and_then(|server| server.config.as_ref())
-        .and_then(|config| config.settings.provider_instances.get(instance))
-        .cloned();
-    let locale = text::locale(cx);
-    let t = t(cx);
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let name = item.name.to_owned();
-    let close = {
-        let workspace = workspace.clone();
-        move |cx: &mut App| {
-            let _ = workspace.update(cx, |this, cx| {
-                this.set_all_limits_open(false, cx);
-                this.close_thread_popover(cx);
-            });
-        }
-    };
-
-    let refresh = {
-        let workspace = workspace.clone();
-        Button::new("refresh-limits")
-            .ghost()
-            .xsmall()
-            .icon(IconName::RefreshCw)
-            .loading(refreshing)
-            .tooltip(t.refresh_usage)
-            .on_click(move |_, _, cx| {
-                let _ = workspace.update(cx, |this, cx| this.refresh_limits(cx));
-            })
-    };
-    let header = h_flex()
-        .justify_between()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap(px(6.))
-                .min_w_0()
-                .child(provider_icon(item.driver, 14., cx))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_semibold()
-                                .text_color(theme.foreground)
-                                .child((t.usage_of)(&name)),
-                        )
-                        .children(
-                            item.limits
-                                .and_then(|limits| {
-                                    usage_limits::checked_now(&limits.checked_at, locale)
-                                })
-                                .map(|checked| {
-                                    div().text_size(px(11.)).text_color(muted).child(checked)
-                                }),
-                        ),
-                ),
-        )
-        .child(refresh);
-
-    let note = |text: String| div().text_color(muted).child(text);
-    let body = match &item.state {
-        LimitsState::Windows(windows) => v_flex()
-            .gap(px(6.))
-            .children(windows.iter().map(|window| window_row(window, locale, cx)))
-            .into_any_element(),
-        LimitsState::NeedsAccess => {
-            let workspace = workspace.clone();
-            let driver = item.driver.unwrap_or(instance).to_owned();
-            let instance = instance.to_owned();
-            let close = close.clone();
-            v_flex()
-                .gap_2()
-                .child(note(t.usage_needs_access.into()))
-                .child(
-                    h_flex().child(
-                        Button::new("allow-usage-access")
-                            .xsmall()
-                            .primary()
-                            .label(t.allow_usage_access)
-                            .on_click(move |_, window, cx| {
-                                close(cx);
-                                allow_access_dialog(
-                                    workspace.clone(),
-                                    instance.clone(),
-                                    driver.clone(),
-                                    name.clone(),
-                                    saved_instance.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    ),
-                )
-                .into_any_element()
-        }
-        LimitsState::Unavailable(message) => note(
-            message
-                .map(str::to_owned)
-                .unwrap_or_else(|| t.usage_unavailable.into()),
-        )
-        .into_any_element(),
-        LimitsState::Empty => note(t.usage_not_checked.into()).into_any_element(),
-    };
-
-    let credits = item
-        .limits
-        .and_then(|limits| limits.reset_credits.as_ref())
-        .map(|credits| credit_rows(credits, workspace, instance, close.clone(), locale, cx));
-    let external = item
-        .limits
-        .and_then(|limits: &UsageLimits| limits.external_usage.clone())
-        .map(|external| {
-            Button::new("external-usage")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::ExternalLink)
-                .label(t.usage_page)
-                .on_click(move |_, _, cx| cx.open_url(&external.url))
-        });
-
-    // Claude's limits are the account's, so the card offers another one.
-    let accounts = (item.driver == Some(accounts::CLAUDE)).then(|| {
-        match tern_providers_view::switch::switch_control("usage-card", false, cx) {
-            Some(control) => h_flex().child(control).into_any_element(),
-            None => {
-                note(tern_providers_view::text::t(cx).accounts.remote.into()).into_any_element()
-            }
-        }
-    });
-    v_flex()
-        .gap_2()
-        .text_xs()
-        .child(header)
-        .child(body)
-        .children(credits.map(|credits| {
-            v_flex()
-                .pt_2()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(credits)
-        }))
-        .children(external.map(|external| h_flex().child(external)))
-        .children(accounts.map(|accounts| {
-            v_flex()
-                .pt_2()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(accounts)
-        }))
-        .into_any_element()
-}
-
-/// The banked resets, each with a button that redeems one after the user
-/// confirms.
-fn credit_rows(
-    credits: &ResetCredits,
-    workspace: &WeakEntity<Workspace>,
-    instance: &str,
-    close: impl Fn(&mut App) + Clone + 'static,
+/// The resets an agent has banked that can be redeemed now, as the menu's
+/// label, the credit to redeem (none for the next one banked) and what the
+/// dialog that asks first says.
+fn reset_choices(
+    name: &str,
+    limits: &UsageLimits,
+    t: &crate::l10n::Strings,
     locale: tern_l10n::Locale,
-    cx: &App,
-) -> AnyElement {
-    let t = t(cx);
-    let muted = cx.theme().muted_foreground;
+) -> Vec<(String, Option<String>, String)> {
+    let Some(credits) = limits.reset_credits.as_ref() else {
+        return Vec::new();
+    };
     let expires = |at: Option<&String>| at.and_then(|at| usage_limits::until_now(at, locale));
-    // A kind of reset per option, else the next one banked.
-    let choices: Vec<(String, u64, Option<String>, String)> = match &credits.options {
+    match &credits.options {
         Some(options) if !options.is_empty() => options
             .iter()
+            .filter(|option| option.available_count > 0)
             .map(|option| {
                 (
-                    (t.reset_option)(
-                        &option.label,
+                    (t.use_reset_of)(
+                        name,
+                        Some(&option.label),
                         option.available_count,
                         expires(option.expires_at.as_ref()).as_deref(),
                     ),
-                    option.available_count,
                     Some(option.credit_id.clone()),
                     (t.use_reset_option_body)(&option.label, &option.description),
                 )
             })
             .collect(),
-        _ => vec![(
-            (t.reset_credits)(
+        _ if credits.available_count > 0 => vec![(
+            (t.use_reset_of)(
+                name,
+                None,
                 credits.available_count,
                 expires(credits.next_expires_at.as_ref()).as_deref(),
             ),
-            credits.available_count,
             None,
             t.use_reset_body.to_owned(),
         )],
-    };
-    v_flex()
-        .gap_2()
-        .children(choices.into_iter().enumerate().map(
-            |(index, (summary, count, credit_id, body))| {
-                let workspace = workspace.clone();
-                let instance = instance.to_owned();
-                let close = close.clone();
-                h_flex()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(summary),
-                    )
-                    .when(count > 0, |this| {
-                        this.child(
-                            Button::new(("use-reset", index))
-                                .flex_shrink_0()
-                                .outline()
-                                .xsmall()
-                                .label(t.use_reset)
-                                .on_click(move |_, window, cx| {
-                                    close(cx);
-                                    use_reset_dialog(
-                                        workspace.clone(),
-                                        instance.clone(),
-                                        credit_id.clone(),
-                                        body.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                        )
-                    })
-            },
-        ))
-        .into_any_element()
+        _ => Vec::new(),
+    }
 }
 
 /// Asks before redeeming a reset credit, which cannot be undone.
