@@ -177,6 +177,33 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "attachments.createUploadUrl" | "assets.createUrl" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let assets = socket.own.assets.clone();
+                let answer = tokio::task::spawn_blocking(move || {
+                    if method == "assets.createUrl" {
+                        assets.create_url(input.as_ref())
+                    } else {
+                        assets.create_upload_url(input.as_ref())
+                    }
+                })
+                .await;
+                match answer {
+                    Ok(Ok(value)) => socket.finish(&id, Ok(value)).await,
+                    Ok(Err(crate::own::assets::Failure::Error(error))) => {
+                        socket.finish(&id, Err(error)).await;
+                    }
+                    Ok(Err(crate::own::assets::Failure::Defect(defect))) => {
+                        socket.finish_defect(&id, &defect).await;
+                    }
+                    Err(_) => {}
+                }
+            })
+            .await;
+        }
         "orchestration.getTurnItem"
         | "orchestration.getArchivedShellSnapshot"
         | "orchestration.searchThreads" => {

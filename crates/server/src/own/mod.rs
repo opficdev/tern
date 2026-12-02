@@ -15,11 +15,13 @@
 //! `http`), each importing a pending V1 transcript first (`legacy`), and
 //! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
 //! `orchestration.searchThreads` and `orchestration.subscribeShell` with project enrichment
-//! (`shell`). Every other method
+//! (`shell`), and attachment uploads and asset URLs with their routes (`assets`). Every other
+//! method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.
 
+pub mod assets;
 mod config;
 pub mod copy;
 pub mod db;
@@ -73,6 +75,7 @@ pub struct Own {
     pub reads: Arc<reads::Reads>,
     pub shell: Arc<shell::Shell>,
     pub legacy: Arc<legacy::Legacy>,
+    pub assets: Arc<assets::Assets>,
     _lock: lock::OwnerLock,
 }
 
@@ -123,6 +126,7 @@ impl Own {
         let legacy = legacy::Legacy::new(db.clone());
         let reads = reads::Reads::new(db.clone(), legacy.clone());
         let turns = turns::Turns::new(db.clone(), settings.clone(), reads.viewers.clone());
+        let assets = assets::Assets::new(&base_dir, &state);
         let threads =
             threads::Threads::new(db.clone(), legacy.clone(), state.clone(), turns.clone());
         let enrichment = Enrichment::new(enrich::Settled(tools));
@@ -145,6 +149,7 @@ impl Own {
             reads,
             shell,
             legacy,
+            assets,
             _lock: lock,
         }))
     }
@@ -189,6 +194,7 @@ impl Own {
         let options = self.bridge_options(command, Arc::new(turns::Questions));
         let (bridge, events) = bridge::Bridge::new(options);
         self.turns.attach(bridge.clone(), events);
+        self.assets.attach(bridge.clone());
         self.follow_settings(bridge.clone());
         tokio::spawn(async move {
             if let Err(error) = bridge.client().await {
@@ -256,6 +262,10 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
                 async move {
                     if let Some(thread_id) = http::history_thread(request.uri().path()) {
                         return Ok::<_, Infallible>(http::history(request, own, thread_id).await);
+                    }
+                    if assets::http::handles(request.uri().path()) {
+                        let assets = own.assets.clone();
+                        return Ok::<_, Infallible>(assets::http::answer(request, assets).await);
                     }
                     Ok::<_, Infallible>(answer(request, own))
                 }

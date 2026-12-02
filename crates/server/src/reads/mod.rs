@@ -175,6 +175,14 @@ pub struct ServerPaths {
 }
 
 impl ServerPaths {
+    /// The folders of a base folder own mode serves itself.
+    pub fn own(base_dir: &Path, state_dir: &Path) -> Self {
+        Self {
+            base_dir: base_dir.to_string_lossy().into_owned(),
+            state_dirs: vec![state_dir.to_string_lossy().into_owned()],
+        }
+    }
+
     pub fn worktrees_dir(&self) -> String {
         node::join(&[&self.base_dir, "worktrees"])
     }
