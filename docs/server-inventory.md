@@ -26,15 +26,15 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 
 | Class | Methods | tern calls |
 | :-- | --: | --: |
-| Rust | 11 | 7 |
-| Cutover | 54 | 54 |
+| Rust | 14 | 10 |
+| Cutover | 51 | 51 |
 | Stateless | 0 | 0 |
 | Not ported | 197 | 0 |
 | **Total** | **262** | **61** |
 
-- tern calls 61 methods. Seven are in Rust already; the other four Rust methods (`server.probe`, `server.getHostResources`, `filesystem.getMetadata`, `projects.listIgnoredFiles`) serve upstream's web client, which the done checklist in `docs/server.md` uses.
+- tern calls 61 methods. Ten are in Rust already; the other four Rust methods (`server.probe`, `server.getHostResources`, `filesystem.getMetadata`, `projects.listIgnoredFiles`) serve upstream's web client, which the done checklist in `docs/server.md` uses.
 - Every method tern calls that is not in Rust touches state the upstream server owns. None is stateless, so **the cutover needs no throwaway upstream.** The stateless examples the plan named (speech, HTML rendering) are methods and routes tern does not call.
-- The 54 cutover methods spread over PRs 4 to 15 as the tables say. Seven HTTP routes and the `t3` CLI are in [their own table](#http-routes-and-the-cli).
+- The 51 cutover methods spread over the PRs the tables name. Seven HTTP routes and the `t3` CLI are in [their own table](#http-routes-and-the-cli).
 
 ### Commands tern dispatches
 
@@ -84,7 +84,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 
 - **PR 3** shadows only `getTurnItem`. tern calls neither `getThreadTitles`, `getWorktreeThreadIds`, `getOlderSettledThreads` nor `getThreadFamily`. `getTurnItem` reads one projection row, but first imports a V1 thread's transcript when that is pending, so Rust forwards those threads.
 - **PR 4** also takes `getArchivedShellSnapshot`, which PR 3 found runs the shell read model and the project enrichment the shell needs.
-- **PR 5** shadows only `searchThreads`. tern calls neither `searchThread` nor `searchThreadStream`.
+- **PR 5** shadows only `searchThreads`, without `olderSettledBefore`, which tern does not send. tern calls neither `searchThread` nor `searchThreadStream`. Agents' `t3_thread_search` is not this RPC: it runs `ThreadSearch.searchThreads` in process behind `/mcp`, so it moves with the MCP tool server in PR 13.
 - **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
 - **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP, and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream.
@@ -101,14 +101,14 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `orchestration.dispatchCommand` | unary | `orchestration:operate` † | tern (backend), web, MCP: orchestrator, thread, message | Writes events, projections and the outbox; per command type, also runs, worktrees, terminals and devices | Cutover | 7b, 9a, 9b, 10 (by command) |
-| `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows and every project, with project enrichment (no writes) | Cutover | 4a (shadow), 7b |
+| `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows and every project, with project enrichment (no writes) | Rust | 4a (shadow, done), 7b |
 | `orchestration.getTurnDiff` | unary | `orchestration:read` | tern (backend), web | Reads checkpoint refs in the thread's repository and its projections | Cutover | 10 |
 | `orchestration.getTurnItem` | unary | `orchestration:read` | tern (backend), web | Reads one turn item projection row; imports a pending V1 transcript first | Rust | 3 (shadow, done), 7b |
 | `orchestration.launchThread` | unary | `orchestration:operate` † | tern (backend), web, MCP: project (`t3_thread_launch`), orchestrator | Writes a thread and its first message; may make a worktree and run setup scripts in a terminal | Cutover | 11 |
-| `orchestration.searchThreads` | unary | `orchestration:read` | tern (backend), web, MCP: thread (`t3_thread_search`) | Reads the message search FTS5 table and shell rows | Cutover | 5 (shadow), 7b |
+| `orchestration.searchThreads` | unary | `orchestration:read` | tern (backend), web | Reads the message search FTS5 table, and shell rows with `olderSettledBefore` | Rust | 5 (shadow, done), 7b |
 | `orchestration.subscribeCommandOutput` | stream | `orchestration:read` | tern (backend), web | Reads the in-memory command output hub (never stored) | Cutover | 9a |
 | `orchestration.subscribePromptSuggestion` | stream | `orchestration:read` | tern (backend), web | Reads the provider session's in-memory prompt suggestion | Cutover | 9a |
-| `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Cutover | 4b (shadow), 7b |
+| `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Rust | 4b (shadow, done), 7b |
 | `orchestration.subscribeThread` | stream | `orchestration:read` | tern (backend), web | Reads thread projections and events; writes a V1 import and registers the viewer | Cutover | 7b |
 | `orchestration.forceStopThread` | unary | `orchestration:operate` | web | Kills a thread's agent processes; writes run state | Not ported | — |
 | `orchestration.getFullThreadDiff` | unary | `orchestration:read` | web | Reads checkpoint refs and projections | Not ported | — |
