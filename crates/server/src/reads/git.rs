@@ -32,6 +32,8 @@ pub struct Run<'a> {
     pub max_output_bytes: usize,
     /// Without it, a non-zero exit is a failure.
     pub allow_non_zero_exit: bool,
+    /// Variables a command sets on top of what every call sets.
+    pub env: &'a [(&'a str, &'a str)],
 }
 
 #[derive(Debug)]
@@ -60,6 +62,7 @@ pub fn run(input: Run<'_>) -> Option<Output> {
     for name in REPOSITORY_SELECTORS {
         command.env_remove(name);
     }
+    command.envs(input.env.iter().copied());
     let mut count: usize = std::env::var("GIT_CONFIG_COUNT")
         .ok()
         .and_then(|count| count.parse().ok())

@@ -266,6 +266,7 @@ fn check_ignore(
         timeout: Duration::from_secs(10),
         max_output_bytes: 16 * 1024 * 1024,
         allow_non_zero_exit: true,
+        env: &[],
     })
 }
 
@@ -416,6 +417,7 @@ pub fn list_ignored_files(reads: &Reads, payload: &Value) -> Outcome {
         timeout: Duration::from_secs(10),
         max_output_bytes: 4 * 1024 * 1024,
         allow_non_zero_exit: true,
+        env: &[],
     });
     let Some(output) = output.filter(|output| output.exit_code == 0) else {
         return Outcome::Value(json!({ "files": [], "truncated": false }));

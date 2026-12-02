@@ -308,6 +308,7 @@ fn nested_worktree_files(cwd: &str, query: &str, indexed: &[Entry]) -> Vec<Entry
             timeout: Duration::from_secs(5),
             max_output_bytes: 1_000_000,
             allow_non_zero_exit: true,
+            env: &[],
         })
         .filter(|output| output.exit_code == 0)
         .map(|output| output.stdout)

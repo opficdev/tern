@@ -349,6 +349,7 @@ fn run_git_grep(cwd: &str, options: &GitGrep<'_>) -> Option<git::Output> {
         timeout: Duration::from_secs(30),
         max_output_bytes: GIT_GREP_MAX_OUTPUT_BYTES,
         allow_non_zero_exit: true,
+        env: &[],
     })
 }
 

@@ -880,6 +880,7 @@ fn list_git_ignored_paths(cwd: &str) -> Vec<String> {
         timeout: Duration::from_secs(10),
         max_output_bytes: 16 * 1024 * 1024,
         allow_non_zero_exit: true,
+        env: &[],
     });
     match output {
         Some(output) if output.exit_code == 0 && !output.stdout_truncated => output
@@ -1183,6 +1184,7 @@ fn list_git_ignored(cwd: &str, repository: &str, entries: &[&Entry]) -> Vec<Stri
         timeout: Duration::from_secs(10),
         max_output_bytes: 16 * 1024 * 1024,
         allow_non_zero_exit: true,
+        env: &[],
     });
     match output {
         Some(output) if output.exit_code == 1 => Vec::new(),
@@ -1205,6 +1207,7 @@ fn list_git_ignored(cwd: &str, repository: &str, entries: &[&Entry]) -> Vec<Stri
                 timeout: Duration::from_secs(10),
                 max_output_bytes: 1_000_000,
                 allow_non_zero_exit: false,
+                env: &[],
             })
             .is_some();
             if inside {
