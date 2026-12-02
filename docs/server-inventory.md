@@ -76,7 +76,7 @@ Upstream's other routes are not ported: the auth management endpoints besides th
 
 `docs/server.md` checks each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open`, `terminal.observe` and `terminal.clear`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
 
-That check fits the proxy phases, where everything Rust does not serve is forwarded. It does not hold after the cutover: those methods are not ported, so a web client connected to own mode loses them. If T3 Code's clients should keep working against `tern-server` (option (a) in [Open decisions](server-orchestration.md#open-decisions)), these rows change class to cutover first.
+That check fits the proxy phases, where everything Rust does not serve is forwarded. It does not hold after the cutover: those methods are not ported, so a web client connected to own mode loses them. Own mode takes a copy of the data ([Decided: own mode takes a copy](server-orchestration.md#decided-own-mode-takes-a-copy)), so T3 Code's clients keep their own server and these rows stay not ported.
 
 ## What the inventory changed in the plan
 

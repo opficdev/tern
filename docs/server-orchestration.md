@@ -89,7 +89,7 @@ Two tools come with it:
 
 tern starts `tern-server` in own mode instead of the upstream server and the proxy. The bridge runs the providers. Rollback is the launch mode: start the upstream server and the proxy again. Upstream at the same baseline opens the file Rust wrote, because Rust writes upstream's schema and never migrates it. If the ledger in the file does not match tern's baseline, own mode does not start and tern falls back to the proxy by itself.
 
-Which file own mode takes at the cutover, the live `~/.t3/userdata` or a copy, is [open](#open-decisions).
+Own mode takes a copy of the live `~/.t3/userdata` database, made once at the cutover, and owns that copy ([decided](#decided-own-mode-takes-a-copy)).
 
 At the cutover, every method tern uses that touches orchestration or the database must answer from Rust: nothing can be forwarded, because no upstream server owns the data any more. The [inventory](server-inventory.md) found no stateless method among those tern uses, so no upstream is started on a throwaway base folder either. What tern does not use is not ported, as CLAUDE.md says: own mode answers it as upstream answers an unknown tag, and its tables stay untouched in the file.
 
@@ -249,9 +249,14 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 - **Cutover scope.** Everything tern uses that touches orchestration must be in Rust at once. The [inventory](server-inventory.md) (PR 6) bounds it: 55 methods and seven HTTP routes, none of them stateless.
 - **Live data.** Development and tests never open `~/.t3/userdata`, only scratch folders. Only the cutover touches a user's file, and only as decided below.
 
-## Open decisions
+## Decided: own mode takes a copy
 
-- **Which file own mode takes at the cutover.** This is the user's call and is not decided here.
-	- **(a) The live `~/.t3/userdata`, shared with T3 Code.** Threads stay the same in both apps. T3 Code's own server cannot run while `tern-server` owns the folder, since one lock admits one owner, but T3 Code's clients can connect to `tern-server` for what it serves. Rollback is starting `t3` again. tern must keep its baseline at or above the user's T3 Code version, or own mode falls back to the proxy.
-	- **(b) A copy in tern's own folder, made once at the cutover** (as upstream copies V1 into V2 with `VACUUM INTO`, `persistence/initializeV2Database.ts:31-97`). The two apps diverge from then on, and threads made in tern do not show in T3 Code. Rollback to the proxy returns to the old data.
-	- Either way the schema stays upstream's, so phases 1 and 2 do not depend on this choice.
+At the cutover, own mode copies the live `~/.t3/userdata` database once into tern's own folder (as upstream copies V1 into V2 with `VACUUM INTO`, `persistence/initializeV2Database.ts:31-97`) and owns that copy. The user chose this on 2026-12-02.
+
+- T3 Code keeps its own server and data and runs beside tern. The two apps diverge from the copy on, so threads made in tern do not show in T3 Code and the other way round.
+- tern no longer has to keep its baseline at or above the user's T3 Code version once the copy is made; only the copy's schema has to match tern's.
+- T3 Code's clients do not need to work against `tern-server`, so methods only upstream's web client calls stay "not ported". tern's own web client, when it comes, talks to `tern-server` and needs only what tern uses.
+- Rollback to the proxy returns to T3 Code's data as it was at the copy.
+- The schema stays upstream's, so phases 1 and 2 do not change.
+
+The option not taken was sharing the live folder with T3 Code, which would have stopped T3 Code's server from running while `tern-server` owned it.
