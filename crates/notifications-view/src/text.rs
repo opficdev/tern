@@ -1,5 +1,6 @@
 //! The notifications' text, in English and Korean: a notification's title,
-//! muting a thread, turning notifications on or off, and their settings.
+//! muting a thread, turning notifications on or off, and their settings with
+//! whether macOS allows them.
 //! `docs/l10n.md` governs how it reads.
 
 use gpui_kit::App;
@@ -40,9 +41,11 @@ pub struct Text {
     pub mode_notifications: &'static str,
     pub mode_sound: &'static str,
     pub mode_notifications_and_sound: &'static str,
-    /// In place of the setting's help after the user declined
+    /// In place of the setting's help while macOS does not allow tern's
     /// notifications.
-    pub notifications_declined: &'static str,
+    pub notifications_denied: &'static str,
+    /// The button beside it, to tern's page in System Settings.
+    pub open_system_settings: &'static str,
 }
 
 static EN: Text = Text {
@@ -65,7 +68,8 @@ static EN: Text = Text {
     mode_notifications: "Notifications only",
     mode_sound: "Sound only",
     mode_notifications_and_sound: "Notifications with sound",
-    notifications_declined: "Allow notifications for tern in System Settings, then choose this option again. Sound only is still available.",
+    notifications_denied: "Notifications for tern are off. Turn them on in System Settings to receive them. Sound only is still available.",
+    open_system_settings: "Open System Settings",
 };
 
 static KO: Text = Text {
@@ -88,5 +92,6 @@ static KO: Text = Text {
     mode_notifications: "알림만",
     mode_sound: "소리만",
     mode_notifications_and_sound: "알림과 소리",
-    notifications_declined: "시스템 설정에서 tern의 알림을 허용한 뒤 이 옵션을 다시 고르세요. 소리만은 계속 쓸 수 있어요.",
+    notifications_denied: "tern의 알림이 꺼져 있어요. 알림을 받으려면 시스템 설정에서 켜세요. 소리만은 계속 쓸 수 있어요.",
+    open_system_settings: "시스템 설정 열기",
 };
