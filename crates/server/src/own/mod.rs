@@ -9,8 +9,10 @@
 //!
 //! What it serves so far: `server.probe`, the settings file with
 //! `server.updateSettings` and `subscribeServerConfig`, the provider
-//! bridge's settings, `projects.mutate` (`projects`), and the thread commands
-//! of `orchestration.dispatchCommand` (`threads`). Every other method
+//! bridge's settings, `projects.mutate` (`projects`), the thread commands
+//! of `orchestration.dispatchCommand` (`threads`), and
+//! `orchestration.subscribeThread` with the thread history route (`reads`,
+//! `http`). Every other method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.
@@ -19,8 +21,10 @@ mod config;
 pub mod copy;
 pub mod db;
 pub mod folders;
+mod http;
 pub mod lock;
 pub mod projects;
+pub mod reads;
 pub mod settings;
 mod socket;
 pub mod threads;
@@ -57,6 +61,7 @@ pub struct Own {
     pub db: Arc<db::Database>,
     pub projects: Arc<projects::Projects>,
     pub threads: Arc<threads::Threads>,
+    pub reads: Arc<reads::Reads>,
     _lock: lock::OwnerLock,
 }
 
@@ -95,6 +100,7 @@ impl Own {
         let settings = Settings::open(state.join("settings.json"));
         let threads = threads::Threads::new(db.clone(), state.clone());
         let projects = projects::Projects::new(db.clone(), settings.clone(), threads.clone());
+        let reads = reads::Reads::new(db.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -103,6 +109,7 @@ impl Own {
             db,
             projects,
             threads,
+            reads,
             _lock: lock,
         }))
     }
@@ -175,9 +182,14 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
         let (stream, peer) = listener.accept().await?;
         let own = own.clone();
         tokio::spawn(async move {
-            let service = service_fn(move |request| {
+            let service = service_fn(move |request: Request<Incoming>| {
                 let own = own.clone();
-                async move { Ok::<_, Infallible>(answer(request, own)) }
+                async move {
+                    if let Some(thread_id) = http::history_thread(request.uri().path()) {
+                        return Ok::<_, Infallible>(http::history(request, own, thread_id).await);
+                    }
+                    Ok::<_, Infallible>(answer(request, own))
+                }
             });
             if let Err(error) = http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), service)

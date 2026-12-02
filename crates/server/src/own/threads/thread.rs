@@ -76,6 +76,11 @@ const FIELDS: &[(&str, Presence)] = &[
     ("deletedAt", Required),
 ];
 
+/// `OrchestrationV2AppThread`'s field names in order.
+pub fn field_order() -> impl Iterator<Item = &'static str> {
+    FIELDS.iter().map(|(key, _)| *key)
+}
+
 /// A decoded thread: its fields by key, as the decider reads and sets them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thread(pub Map<String, Value>);

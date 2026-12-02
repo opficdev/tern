@@ -20,7 +20,7 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Outcome, Own, config, threads};
+use super::{Outcome, Own, config, reads, threads};
 use crate::envelope::{self, RequestKey};
 
 const QUEUE: usize = 64;
@@ -176,6 +176,27 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "orchestration.subscribeThread" => {
+            let input = payload
+                .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
+                .as_ref()
+                .and_then(reads::SubscribeInput::read);
+            let Some(input) = input else {
+                let defect = "orchestration.subscribeThread payload does not match its schema";
+                socket.send(envelope::defect_exit(id, defect)).await;
+                return;
+            };
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    stream_thread(&socket, &id, input, acks.expect("a stream has acks")).await;
+                },
+            )
+            .await;
+        }
         "subscribeServerConfig" => {
             let (acks, received) = mpsc::unbounded_channel();
             start(
@@ -251,5 +272,90 @@ async fn next_change(own: &Own, changes: &mut broadcast::Receiver<Value>) -> Opt
         // Only the latest settings matter to a client that fell behind.
         Err(broadcast::error::RecvError::Lagged(_)) => Some(own.settings.current()),
         Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
+/// `orchestration.subscribeThread`: what the subscription opens with, the completion marker,
+/// then the thread's events as they commit, one chunk per ack.
+async fn stream_thread(
+    socket: &Socket,
+    id: &RequestKey,
+    input: reads::SubscribeInput,
+    mut acks: mpsc::UnboundedReceiver<()>,
+) {
+    let reads = socket.own.reads.clone();
+    let _viewing = reads.viewers.view(&input.thread_id);
+    // Watched before the first read, so a commit after it wakes the tail.
+    let mut changes = reads.changes();
+    changes.borrow_and_update();
+    let opening = {
+        let reads = reads.clone();
+        let input = input.clone();
+        tokio::task::spawn_blocking(move || reads.open(&input)).await
+    };
+    let opening = match opening {
+        Ok(Ok(opening)) => opening,
+        Ok(Err(error)) => {
+            socket.finish(id, Err(error)).await;
+            return;
+        }
+        Err(_) => return,
+    };
+    let mut cursor = opening.cursor;
+    // What is not sent yet, and whether a chunk waits for its ack.
+    let mut pending = opening.items;
+    let mut in_flight = false;
+    // The marker follows the opening items once the client has them.
+    let mut marker_due = input.completion_marker && !pending.is_empty();
+    if input.completion_marker && pending.is_empty() {
+        pending.push(serde_json::json!({ "kind": "synchronized" }));
+    }
+    loop {
+        if !in_flight && !pending.is_empty() {
+            socket.send(envelope::chunk(id, &pending)).await;
+            pending.clear();
+            in_flight = true;
+            continue;
+        }
+        tokio::select! {
+            ack = acks.recv(), if in_flight => {
+                if ack.is_none() {
+                    return;
+                }
+                in_flight = false;
+                if marker_due {
+                    marker_due = false;
+                    pending.insert(0, serde_json::json!({ "kind": "synchronized" }));
+                }
+            }
+            // Each commit is read as it lands, so only what one commit wrote is coalesced, as
+            // upstream coalesces within a short window; unacknowledged items wait in `pending`.
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                changes.borrow_and_update();
+                let read = {
+                    let reads = reads.clone();
+                    let thread_id = input.thread_id.clone();
+                    tokio::task::spawn_blocking(move || reads.live(&thread_id, cursor)).await
+                };
+                match read {
+                    Ok(Ok((events, next))) => {
+                        cursor = next;
+                        pending.extend(events);
+                    }
+                    Ok(Err(error)) => {
+                        socket.finish(id, Err(error)).await;
+                        return;
+                    }
+                    Err(_) => return,
+                }
+                if let Some(error) = reads::overflow(&input.thread_id, &pending) {
+                    socket.finish(id, Err(error)).await;
+                    return;
+                }
+            }
+        }
     }
 }
