@@ -15,6 +15,8 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 
 `tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate.
 
+`vendor/` sits outside them too: third-party crates tern patches, put in place of the registry's by `[patch.crates-io]` and left out of the workspace. `vendor/markdown` is markdown-rs with CJK-friendly emphasis (`vendor/markdown/TERN.md`).
+
 ## Rules
 
 1. **Foundation knows no feature.** `tern-ui` is a design system: theme, controls, icons, surfaces, and the GPUI side of the text framework. `tern-text` is the GPUI-free side: `Locale` and choosing a table by it. Neither holds a feature's strings or types.
