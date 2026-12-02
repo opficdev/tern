@@ -104,7 +104,7 @@ pub fn threads(now: Timestamp) -> Vec<ThreadShell> {
     ]
 }
 
-/// A queue with two slots and a few loose items.
+/// A queue with two slots and a dozen items, so places reach two digits.
 pub fn queue() -> Queue {
     let item = |title: &str, kind: Option<&str>, note: Option<&str>, slot: Option<&str>| Item {
         title: title.into(),
@@ -132,6 +132,24 @@ pub fn queue() -> Queue {
             Some("Later"),
         ),
         item("Web client spike", None, None, Some("Later")),
+        item("Preview panel", Some("ui"), None, Some("Later")),
+        item(
+            "Notification permission and Dock badge",
+            Some("ui"),
+            None,
+            Some("Later"),
+        ),
+        item(
+            "Settings tabs as a sidebar",
+            Some("ui"),
+            None,
+            Some("Later"),
+        ),
+        item("Theme tab", Some("ui"), None, Some("Later")),
+        item("MCP connections tab", Some("ui"), None, Some("Later")),
+        item("Restore after a crash", Some("server"), None, Some("Later")),
+        item("Git and review", Some("server"), None, Some("Later")),
+        item("Issue auth tokens", Some("server"), None, Some("Later")),
     ])
 }
 
