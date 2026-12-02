@@ -479,3 +479,119 @@ pub async fn http_get(port: u16, path: &str, headers: &[(&str, &str)]) -> (u16, 
     let body = String::from_utf8(body).unwrap();
     (status, body)
 }
+
+// ---- Recording ----
+
+/// Every table's rows, the workspace root taken out, so a replay can load them.
+pub fn raw_rows(db: &Path, root: &Path, skipped: &[&str]) -> BTreeMap<String, Vec<Value>> {
+    let connection =
+        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let tables: Vec<String> = connection
+        .prepare(
+            // `sqlite_sequence` too: new events continue the recorded sequences, rows of threads
+            // left out or not.
+            "SELECT name FROM sqlite_schema WHERE type = 'table' \
+             AND (name NOT LIKE 'sqlite_%' OR name = 'sqlite_sequence') \
+             AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut rows_by_table = BTreeMap::new();
+    for table in tables {
+        // The search index's tables rebuild from the messages.
+        if skipped.contains(&table.as_str()) || table.contains("_search_") {
+            continue;
+        }
+        // A table without a rowid keeps its primary key's order.
+        let order = if connection
+            .prepare(&format!("SELECT rowid FROM \"{table}\" LIMIT 0"))
+            .is_ok()
+        {
+            "rowid"
+        } else {
+            "1"
+        };
+        let mut statement = connection
+            .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY {order}"))
+            .unwrap();
+        let columns: Vec<String> = statement.column_names().map(ToOwned::to_owned).collect();
+        let rows: Vec<Value> = statement
+            .query_map([], |row| {
+                let mut object = serde_json::Map::new();
+                for (index, column) in columns.iter().enumerate() {
+                    let value = match row.get_ref(index)? {
+                        rusqlite::types::ValueRef::Null => Value::Null,
+                        rusqlite::types::ValueRef::Integer(value) => json!(value),
+                        rusqlite::types::ValueRef::Real(value) => json!(value),
+                        rusqlite::types::ValueRef::Text(text) => json!(
+                            String::from_utf8_lossy(text).replace(&*root.to_string_lossy(), ROOT)
+                        ),
+                        rusqlite::types::ValueRef::Blob(_) => panic!("{table} holds a blob"),
+                    };
+                    object.insert(column.clone(), value);
+                }
+                Ok(Value::Object(object))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        if !rows.is_empty() {
+            rows_by_table.insert(table, rows);
+        }
+    }
+    rows_by_table
+}
+
+/// Loads recorded rows into a database, the workspace root put back.
+pub fn load_rows(db: &Path, root: &Path, tables: &BTreeMap<String, Vec<Value>>) {
+    let mut connection = Connection::open(db).unwrap();
+    let transaction = connection.transaction().unwrap();
+    for (table, rows) in tables {
+        transaction
+            .execute(&format!("DELETE FROM \"{table}\""), [])
+            .unwrap();
+        for row in rows {
+            let object = row.as_object().unwrap();
+            let columns: Vec<String> = object.keys().map(|key| format!("\"{key}\"")).collect();
+            let marks: Vec<String> = (1..=object.len())
+                .map(|index| format!("?{index}"))
+                .collect();
+            let values: Vec<rusqlite::types::Value> = object
+                .values()
+                .map(|value| match value {
+                    Value::Null => rusqlite::types::Value::Null,
+                    Value::Number(number) if number.is_i64() => {
+                        rusqlite::types::Value::Integer(number.as_i64().unwrap())
+                    }
+                    Value::Number(number) => rusqlite::types::Value::Real(number.as_f64().unwrap()),
+                    Value::String(text) => {
+                        rusqlite::types::Value::Text(text.replace(ROOT, &root.to_string_lossy()))
+                    }
+                    other => panic!("{table} holds {other}"),
+                })
+                .collect();
+            transaction
+                .execute(
+                    &format!(
+                        "INSERT INTO \"{table}\" ({}) VALUES ({})",
+                        columns.join(", "),
+                        marks.join(", ")
+                    ),
+                    rusqlite::params_from_iter(values),
+                )
+                .unwrap();
+        }
+    }
+    transaction.commit().unwrap();
+}
+
+/// FNV-1a over a text, with its length: what a recording keeps of an answer or a table.
+pub fn digest(text: &str) -> Value {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    json!({ "fnv": format!("{hash:016x}"), "bytes": text.len() })
+}
