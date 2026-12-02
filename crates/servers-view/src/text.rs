@@ -43,6 +43,10 @@ pub struct Text {
     pub local_pair_failed: fn(&str) -> String,
     pub local_start_failed: fn(&str) -> String,
     pub local_start_timeout: &'static str,
+    /// `tern-server` would not start, with why.
+    pub front_not_started: fn(&str) -> String,
+    /// `tern-server` stopped on its own.
+    pub front_stopped: &'static str,
     pub retry: &'static str,
     pub local_ask_title: &'static str,
     pub local_ask_body: &'static str,
@@ -94,6 +98,12 @@ static EN: Text = Text {
     local_pair_failed: |reason| format!("Couldn't connect to the server on this Mac: {reason}"),
     local_start_failed: |reason| format!("Couldn't run the local server: {reason}"),
     local_start_timeout: "The local server didn't answer in time. Its output is in ~/Library/Application Support/tern/local-server.log.",
+    front_not_started: |reason| {
+        format!(
+            "tern-server didn't start, so tern connects to the server on this Mac directly: {reason}"
+        )
+    },
+    front_stopped: "tern-server stopped, so tern connects to the server on this Mac directly.",
     retry: "Retry",
     local_ask_title: "Start a server on this Mac?",
     local_ask_body: "No server is running on this Mac. tern can run `t3 serve` in the background, connect to it, and stop it when you quit. You can change this anytime under Local server in Settings.",
@@ -150,6 +160,10 @@ static KO: Text = Text {
     local_pair_failed: |reason| format!("이 Mac의 서버에 연결하지 못했어요: {reason}"),
     local_start_failed: |reason| format!("로컬 서버를 실행하지 못했어요: {reason}"),
     local_start_timeout: "로컬 서버가 시간 안에 응답하지 않았어요. 로그는 ~/Library/Application Support/tern/local-server.log에 있어요.",
+    front_not_started: |reason| {
+        format!("tern-server를 시작하지 못해서 이 Mac의 서버에 바로 연결해요: {reason}")
+    },
+    front_stopped: "tern-server가 멈춰서 이 Mac의 서버에 바로 연결해요.",
     retry: "다시 시도",
     local_ask_title: "이 Mac에서 서버를 시작할까요?",
     local_ask_body: "이 Mac에서 실행 중인 서버가 없어요. tern이 백그라운드에서 `t3 serve`를 실행해 연결하고 tern을 종료하면 서버도 함께 종료돼요. 설정의 로컬 서버에서 언제든 바꿀 수 있어요.",

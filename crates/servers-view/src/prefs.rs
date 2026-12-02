@@ -18,6 +18,8 @@ pub struct Prefs {
     pub local_keep_running: bool,
     /// The port the server tern started took last.
     pub local_port: Option<u16>,
+    /// Whether tern connects to this Mac's server through `tern-server`.
+    pub via_tern_server: bool,
     /// The origins of this Mac's servers the user removed.
     pub dismissed_local: BTreeSet<String>,
     /// Saves a change to `t3_cli`.

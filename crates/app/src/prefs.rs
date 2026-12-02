@@ -85,6 +85,9 @@ pub struct Prefs {
     pub local_keep_running: bool,
     /// The port the server tern started took, which it starts on again.
     pub local_port: Option<u16>,
+    /// Whether tern connects to the server on this Mac through
+    /// `tern-server`, which it starts in front of it.
+    pub via_tern_server: bool,
     /// The `t3` CLI the user pointed tern at, tried before tern looks for
     /// one itself.
     pub t3_cli: Option<String>,
@@ -126,6 +129,7 @@ impl Default for Prefs {
             local_auto_start: None,
             local_keep_running: false,
             local_port: None,
+            via_tern_server: true,
             t3_cli: None,
             dismissed_local: BTreeSet::new(),
             keybindings: Overrides::default(),
@@ -438,6 +442,10 @@ fn parse(text: &str) -> Prefs {
             .and_then(serde_json::Value::as_u64)
             .and_then(|port| u16::try_from(port).ok())
             .filter(|port| *port != 0),
+        via_tern_server: value
+            .get("localServerViaTernServer")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
         t3_cli: key("t3CliPath")
             .map(str::trim)
             .filter(|path| !path.is_empty())
@@ -516,6 +524,7 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("localServerAutoConnect", json!(prefs.local_auto_connect)),
         ("localServerKeepRunning", json!(prefs.local_keep_running)),
         ("localServerPort", json!(prefs.local_port)),
+        ("localServerViaTernServer", json!(prefs.via_tern_server)),
         ("t3CliPath", json!(prefs.t3_cli)),
         ("localServersDismissed", json!(prefs.dismissed_local)),
     ];
@@ -765,6 +774,10 @@ pub fn set_local_keep_running(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.local_keep_running = on);
 }
 
+pub fn set_via_tern_server(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.via_tern_server = on);
+}
+
 /// Remembers that the user removed this Mac's server at `origin`, or with
 /// `dismissed` false, that they paired with it again.
 pub fn set_local_dismissed(origin: &str, dismissed: bool, cx: &mut App) {
@@ -821,6 +834,7 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         local_auto_start: prefs.local_auto_start,
         local_keep_running: prefs.local_keep_running,
         local_port: prefs.local_port,
+        via_tern_server: prefs.via_tern_server,
         dismissed_local: prefs.dismissed_local.clone(),
         save_t3_cli: set_t3_cli,
         save_local_auto_start: set_local_auto_start,

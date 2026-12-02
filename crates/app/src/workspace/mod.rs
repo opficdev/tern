@@ -121,6 +121,7 @@ pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
+pub use tern_servers_view::front::finish_fronts;
 pub use tern_servers_view::local::finish_local_server;
 
 /// A server tern follows, and what it sent.
@@ -386,6 +387,7 @@ impl Workspace {
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
             local_settings_changed(this, window, cx);
+            tern_servers_view::front::front_settings_changed(this, cx);
             // Such as the status bar turned on or off.
             cx.notify();
         });
@@ -697,7 +699,9 @@ impl Workspace {
             self.leave_server(cx);
         }
         let token = endpoint.bearer_token.clone();
-        let (backend, mut events) = Backend::start(endpoint, self.presence.presence.subscribe());
+        let route = tern_servers_view::front::route(&endpoint.origin, cx);
+        let (backend, mut events) =
+            Backend::start(endpoint, route, self.presence.presence.subscribe());
         tern_devices::server::follow_state(&backend);
         tern_terminal::server::follow(&backend);
         let from = key.clone();

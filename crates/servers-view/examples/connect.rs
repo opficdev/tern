@@ -83,6 +83,7 @@ fn main() {
                 local_auto_start: None,
                 local_keep_running: false,
                 local_port: None,
+                via_tern_server: true,
                 dismissed_local: BTreeSet::new(),
                 save_t3_cli: |_, _| {},
                 save_local_auto_start: |_, _| {},

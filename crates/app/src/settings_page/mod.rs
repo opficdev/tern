@@ -86,6 +86,7 @@ enum Item {
     LocalAutoConnect,
     LocalAutoStart,
     LocalKeepRunning,
+    ViaTernServer,
     T3Cli,
     /// The scheduled tasks, which the section draws itself.
     ScheduledTasks,
@@ -195,6 +196,7 @@ impl Section {
                 Item::LocalAutoConnect,
                 Item::LocalAutoStart,
                 Item::LocalKeepRunning,
+                Item::ViaTernServer,
                 Item::T3Cli,
             ],
             Section::ScheduledTasks => vec![Item::ScheduledTasks],
@@ -363,6 +365,11 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
         Item::LocalKeepRunning => [
             t.setting_local_keep_running,
             t.setting_local_keep_running_help,
+            t.setting_local_keywords,
+        ],
+        Item::ViaTernServer => [
+            t.setting_via_tern_server,
+            t.setting_via_tern_server_help,
             t.setting_local_keywords,
         ],
         Item::T3Cli => [
@@ -1274,6 +1281,10 @@ impl SettingsPage {
             Item::LocalKeepRunning => Switch::new("local-keep-running")
                 .checked(prefs.local_keep_running)
                 .on_change(|on, _, cx| prefs::set_local_keep_running(*on, cx))
+                .into_any_element(),
+            Item::ViaTernServer => Switch::new("via-tern-server")
+                .checked(prefs.via_tern_server)
+                .on_change(|on, _, cx| prefs::set_via_tern_server(*on, cx))
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
             // The sections draw these themselves.
