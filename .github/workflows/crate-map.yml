@@ -1,0 +1,39 @@
+name: Crate map
+
+# Draws the README's map of the code (scripts/crate-map.py) after each push to
+# main and keeps it as the one commit of the `crate-map` branch, so the map
+# stays current without a commit to main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "bridge/**"
+      - "Cargo.toml"
+      - "scripts/crate-map.py"
+      - ".github/workflows/crate-map.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: crate-map
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir -p "$RUNNER_TEMP/map"
+          python3 scripts/crate-map.py "$RUNNER_TEMP/map/crate-map.svg"
+      - working-directory: ${{ runner.temp }}/map
+        run: |
+          git init -q -b crate-map
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add crate-map.svg
+          git commit -q -m "Crate map at ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" crate-map
