@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, Stream, StreamExt};
+use serde_json::Value;
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OnceCell, mpsc, oneshot};
@@ -23,6 +24,7 @@ use crate::proxy::Upstream;
 use crate::reads::Reads;
 use crate::routes::{self, Method};
 use crate::scopes::{self, Presented, Source};
+use crate::shadow::shell::stream;
 
 // Messages waiting for a slow reader on either side. Each direction has its
 // own queue, so a reader that falls behind slows only the traffic it reads.
@@ -83,6 +85,13 @@ impl Calls {
     }
 }
 
+/// A request Rust is answering.
+struct Local {
+    task: AbortHandle,
+    /// Where a stream learns of the client's acks. A unary call takes none.
+    acks: Option<mpsc::UnboundedSender<()>>,
+}
+
 /// State both directions of one relay share.
 struct Shared {
     session: Session,
@@ -92,7 +101,7 @@ struct Shared {
     /// Requests Rust is answering. A request leaves this map in the same
     /// critical section that sends its answer or forwards it, so an
     /// `Interrupt` sees it either here or already gone.
-    local: tokio::sync::Mutex<HashMap<RequestKey, AbortHandle>>,
+    local: tokio::sync::Mutex<HashMap<RequestKey, Local>>,
     /// Waiting for upstream's next `Pong`.
     pings: Mutex<Vec<oneshot::Sender<()>>>,
     /// The session's scopes, read once when a Rust method is first called.
@@ -238,8 +247,8 @@ where
         () = from_client(client_stream, &shared) => {}
         () = from_upstream(upstream_stream, &shared) => {}
     }
-    for (_, task) in shared.local.lock().await.drain() {
-        task.abort();
+    for (_, local) in shared.local.lock().await.drain() {
+        local.task.abort();
     }
     shared.pings.lock().expect("pings lock").clear();
     shared.calls.log_unfinished();
@@ -300,21 +309,46 @@ async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
         if message.is("Request") {
             let method = message.method.as_deref().unwrap_or_default();
             // A shadow read behind a write in flight goes upstream, after it.
-            let behind_write =
-                |handler| matches!(handler, Handler::Shadow(_)) && shared.pending.any();
+            let behind_write = |handler| {
+                matches!(handler, Handler::Shadow(_) | Handler::ShellStream) && shared.pending.any()
+            };
             if let Some((method, handler)) =
                 routes::rust_method(method).filter(|(_, handler)| !behind_write(*handler))
             {
                 let mut local = shared.local.lock().await;
-                let task = tokio::spawn(serve(
-                    shared.clone(),
-                    id.clone(),
-                    method,
-                    handler,
+                let (request, payload) = (
                     message.raw.get().to_owned(),
                     message.payload.map(ToOwned::to_owned),
-                ));
-                local.insert(id.clone(), task.abort_handle());
+                );
+                let (task, acks) = if handler == Handler::ShellStream {
+                    let (acks, received) = mpsc::unbounded_channel();
+                    let task = tokio::spawn(stream_shell(
+                        shared.clone(),
+                        id.clone(),
+                        method,
+                        request,
+                        payload,
+                        received,
+                    ));
+                    (task, Some(acks))
+                } else {
+                    let task = tokio::spawn(serve(
+                        shared.clone(),
+                        id.clone(),
+                        method,
+                        handler,
+                        request,
+                        payload,
+                    ));
+                    (task, None)
+                };
+                local.insert(
+                    id.clone(),
+                    Local {
+                        task: task.abort_handle(),
+                        acks,
+                    },
+                );
                 continue;
             }
             if method == "projects.writeFile" {
@@ -327,9 +361,9 @@ async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
         } else if message.is("Interrupt") || message.is("Ack") {
             let mut local = shared.local.lock().await;
             if message.is("Interrupt")
-                && let Some(task) = local.remove(id)
+                && let Some(call) = local.remove(id)
             {
-                task.abort();
+                call.task.abort();
                 let _ = shared
                     .to_client
                     .send(Message::text(envelope::interrupt_exit(id)))
@@ -337,8 +371,14 @@ async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
                 tracing::debug!(id = %id, route = "rust", "rpc interrupted");
                 continue;
             }
-            // A unary call in Rust takes no acks; the rest belong upstream.
-            if message.is("Ack") && local.contains_key(id) {
+            // A stream in Rust takes its acks, a unary call takes none, and
+            // the rest belong upstream.
+            if message.is("Ack")
+                && let Some(call) = local.get(id)
+            {
+                if let Some(acks) = &call.acks {
+                    let _ = acks.send(());
+                }
                 continue;
             }
         }
@@ -395,6 +435,93 @@ async fn serve(
         }
     }
     drop(local);
+}
+
+/// Runs `orchestration.subscribeShell` in Rust, or hands it upstream.
+async fn stream_shell(
+    shared: Arc<Shared>,
+    id: RequestKey,
+    method: &'static Method,
+    request: String,
+    payload: Option<Box<RawValue>>,
+    acks: mpsc::UnboundedReceiver<()>,
+) {
+    let link = ShellLink {
+        shared: shared.clone(),
+        id,
+        request,
+        started: Instant::now(),
+    };
+    if !shared.may_call(method).await {
+        return stream::Link::hand_off(&link, None).await;
+    }
+    let reads = shared.session.reads.clone();
+    let sources = tokio::task::spawn_blocking(move || {
+        Some((reads.store()?.clone(), reads.enrichment()?.clone()))
+    })
+    .await
+    .ok()
+    .flatten();
+    let payload = payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+    let (Some((store, enrichment)), Some(payload)) = (sources, payload) else {
+        return stream::Link::hand_off(&link, None).await;
+    };
+    tracing::debug!(method = %method.tag, id = %link.id, route = "rust", "rpc stream");
+    stream::run(link, acks, store, enrichment, payload).await;
+}
+
+/// A shell stream's way to the client, and to upstream when it hands over.
+struct ShellLink {
+    shared: Arc<Shared>,
+    id: RequestKey,
+    request: String,
+    started: Instant,
+}
+
+impl stream::Link for ShellLink {
+    async fn chunk(&self, values: Vec<Value>) {
+        let _ = self
+            .shared
+            .to_client
+            .send(Message::text(envelope::chunk(&self.id, &values)))
+            .await;
+    }
+
+    async fn finish(&self) {
+        let mut local = self.shared.local.lock().await;
+        if local.remove(&self.id).is_some() {
+            let exit = envelope::success_exit(&self.id, &Value::Null);
+            let _ = self.shared.to_client.send(Message::text(exit)).await;
+        }
+    }
+
+    async fn hand_off(&self, payload: Option<Value>) {
+        let mut local = self.shared.local.lock().await;
+        if local.remove(&self.id).is_none() {
+            return;
+        }
+        let request = match payload {
+            None => self.request.clone(),
+            Some(payload) => {
+                let mut request: Value =
+                    serde_json::from_str(&self.request).expect("the request was read as JSON");
+                request["payload"] = payload;
+                request.to_string()
+            }
+        };
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            tracing::debug!(
+                id = %self.id,
+                elapsed_ms = %crate::millis(self.started),
+                "rpc stream handed upstream",
+            );
+            self.shared
+                .calls
+                .start(self.id.clone(), "orchestration.subscribeShell");
+        }
+        let _ = self.shared.to_upstream.send(Message::text(request)).await;
+        drop(local);
+    }
 }
 
 async fn from_upstream<S>(mut stream: S, shared: &Shared)

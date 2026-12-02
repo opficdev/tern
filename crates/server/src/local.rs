@@ -18,6 +18,9 @@ pub enum Handler {
     Read(Read),
     /// A read of upstream's database (`shadow`).
     Shadow(Shadow),
+    /// `orchestration.subscribeShell` from upstream's database
+    /// (`shadow::shell::stream`), which the relay runs as a stream.
+    ShellStream,
 }
 
 /// What Rust does with a request it was routed.
@@ -73,6 +76,8 @@ pub async fn answer(
                 Err(_) => Answer::Forward,
             }
         }
+        // A stream, which the relay runs itself.
+        Handler::ShellStream => Answer::Forward,
         Handler::ServerProbe => {
             // Upstream decodes `Schema.Struct({})`, which takes any object.
             if !payload.is_some_and(|payload| payload.get().trim_start().starts_with('{')) {

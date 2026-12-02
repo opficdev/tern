@@ -89,6 +89,11 @@ pub const METHODS: &[Method] = &[
         route: Route::Rust(Handler::Shadow(Shadow::ArchivedShell)),
         scope: ORCHESTRATION_READ,
     },
+    Method {
+        tag: "orchestration.subscribeShell",
+        route: Route::Rust(Handler::ShellStream),
+        scope: ORCHESTRATION_READ,
+    },
 ];
 
 /// The method and its handler when Rust answers `tag`.
@@ -111,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_probe_the_stateless_reads_ref_listing_turn_items_and_the_archive_are_answered_in_rust() {
+    fn the_probe_the_stateless_reads_ref_listing_turn_items_and_the_shell_are_answered_in_rust() {
         for (tag, expected, scope) in [
             ("server.probe", Handler::ServerProbe, ORCHESTRATION_READ),
             (
@@ -169,6 +174,11 @@ mod tests {
                 Handler::Shadow(Shadow::ArchivedShell),
                 ORCHESTRATION_READ,
             ),
+            (
+                "orchestration.subscribeShell",
+                Handler::ShellStream,
+                ORCHESTRATION_READ,
+            ),
         ] {
             let (method, handler) = rust_method(tag).unwrap();
             assert_eq!(handler, expected, "{tag}");
@@ -176,7 +186,7 @@ mod tests {
         }
         for forwarded in [
             "server.getConfig",
-            "orchestration.subscribeShell",
+            "orchestration.subscribeThread",
             "orchestration.dispatchCommand",
             "terminal.attach",
             "terminal.open",
