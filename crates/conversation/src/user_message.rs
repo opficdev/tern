@@ -6,16 +6,7 @@
 //! `TimelineUserMessageRow.tsx` and `useTallEnoughToFold.ts` in
 //! `upstream/apps/web/src/components/chat`.
 
-/// Who sent a user message, when it was not the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Attribution {
-    /// A scheduled task sent it.
-    Automation,
-    /// An agent in another thread sent it.
-    Agent,
-    /// The server sent it on its own.
-    Server,
-}
+pub use tern_conversation_interface::Attribution;
 
 /// What a message's start says when an older server sent it for a schedule,
 /// ahead of the prompt.

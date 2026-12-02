@@ -1,8 +1,29 @@
 //! What other features use of the conversation: a message waiting for the
-//! run under way, which the composer's queue shows and changes, and the
-//! attachments a message carries.
+//! run under way, which the composer's queue shows and changes, who sent a
+//! message, and the attachments a message carries.
 
-use tern_protocol::ids::RunId;
+use tern_protocol::ids::{RunId, ThreadId};
+
+/// Who sent a user message, when it was not the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attribution {
+    /// A scheduled task sent it.
+    Automation,
+    /// An agent in another thread sent it.
+    Agent,
+    /// The server sent it on its own.
+    Server,
+}
+
+/// The thread whose agent sent a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sender<'a> {
+    pub thread: &'a ThreadId,
+    /// Its title, as the message carries it from a linked server.
+    pub title: Option<&'a str>,
+    /// Whether it is on a linked server rather than this one.
+    pub linked: bool,
+}
 
 /// An attachment a message carries, as the server stored it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

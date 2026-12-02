@@ -1,6 +1,6 @@
 [package]
 name = "tern-conversation-interface"
-description = "What other features use of the conversation: a message waiting for the run under way and the attachments a message carries"
+description = "What other features use of the conversation: a message waiting for the run under way, who sent a message and the attachments a message carries"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

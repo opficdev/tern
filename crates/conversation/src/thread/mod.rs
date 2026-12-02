@@ -18,7 +18,7 @@ use tern_protocol::thread::{
 };
 use tern_text::Locale;
 
-pub use tern_conversation_interface::{QueuedMessage, SentAttachment};
+pub use tern_conversation_interface::{QueuedMessage, Sender, SentAttachment};
 
 mod history;
 mod queue;
@@ -72,16 +72,6 @@ pub struct Message<'a> {
     pub started_at: Option<&'a str>,
     /// The run it starts or answers in.
     pub run: Option<&'a RunId>,
-}
-
-/// The thread whose agent sent a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Sender<'a> {
-    pub thread: &'a ThreadId,
-    /// Its title, as the message carries it from a linked server.
-    pub title: Option<&'a str>,
-    /// Whether it is on a linked server rather than this one.
-    pub linked: bool,
 }
 
 /// An approval the provider waits on.
