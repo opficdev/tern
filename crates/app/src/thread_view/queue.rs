@@ -638,6 +638,7 @@ fn queued_item(
                 .when_some(source, |this, source| {
                     this.child(
                         div()
+                            .id(SharedString::from(format!("queued-link-{key}")))
                             .px_1()
                             .mr_1()
                             .invisible()

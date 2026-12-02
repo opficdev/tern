@@ -777,8 +777,11 @@ pub(super) fn render_row(
             });
             // The actions and the time show while the pointer is on the
             // message, as upstream's do. They keep their room, so the row's
-            // height does not change.
+            // height does not change. With an id, the row repaints itself
+            // when the pointer comes or goes, without waiting for anything
+            // else to repaint it.
             let actions = h_flex()
+                .id(SharedString::from(format!("actions-{id}")))
                 .invisible()
                 .group_hover(MESSAGE_GROUP, |style| style.visible());
             let time = time
@@ -1411,6 +1414,7 @@ fn group_line(
         })
         .child(
             div()
+                .id(SharedString::from(format!("group-chevron-{}", group.id)))
                 .flex_none()
                 .text_color(theme.muted_foreground)
                 .when(!group.open, |this| {
