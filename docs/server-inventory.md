@@ -99,14 +99,14 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `orchestration.dispatchCommand` | unary | `orchestration:operate` † | tern (backend), web, MCP: orchestrator, thread, message | Writes events, projections and the outbox; per command type, also runs, worktrees, terminals and devices | Cutover | 7b, 9a, 9b, 10 (by command) |
-| `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows and every project, with project enrichment (no writes) | Cutover | 4 (shadow), 7b |
+| `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows and every project, with project enrichment (no writes) | Cutover | 4a (shadow), 7b |
 | `orchestration.getTurnDiff` | unary | `orchestration:read` | tern (backend), web | Reads checkpoint refs in the thread's repository and its projections | Cutover | 10 |
 | `orchestration.getTurnItem` | unary | `orchestration:read` | tern (backend), web | Reads one turn item projection row; imports a pending V1 transcript first | Rust | 3 (shadow, done), 7b |
 | `orchestration.launchThread` | unary | `orchestration:operate` † | tern (backend), web, MCP: project (`t3_thread_launch`), orchestrator | Writes a thread and its first message; may make a worktree and run setup scripts in a terminal | Cutover | 11 |
 | `orchestration.searchThreads` | unary | `orchestration:read` | tern (backend), web, MCP: thread (`t3_thread_search`) | Reads the message search FTS5 table and shell rows | Cutover | 5 (shadow), 7b |
 | `orchestration.subscribeCommandOutput` | stream | `orchestration:read` | tern (backend), web | Reads the in-memory command output hub (never stored) | Cutover | 9a |
 | `orchestration.subscribePromptSuggestion` | stream | `orchestration:read` | tern (backend), web | Reads the provider session's in-memory prompt suggestion | Cutover | 9a |
-| `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Cutover | 4 (shadow), 7b |
+| `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Cutover | 4a (shadow), 7b |
 | `orchestration.subscribeThread` | stream | `orchestration:read` | tern (backend), web | Reads thread projections and events; writes a V1 import and registers the viewer | Cutover | 7b |
 | `orchestration.forceStopThread` | unary | `orchestration:operate` | web | Kills a thread's agent processes; writes run state | Not ported | — |
 | `orchestration.getFullThreadDiff` | unary | `orchestration:read` | web | Reads checkpoint refs and projections | Not ported | — |
