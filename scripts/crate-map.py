@@ -262,11 +262,12 @@ class Svg:
         def free(box, bounds):
             x, y, w, h = box[:4]
             left, top, right, bottom = bounds
-            if x < left or x + w > right or y + h > bottom:
+            if x < left or y < top or x + w > right or y + h > bottom:
                 return False
             return all(x + w <= px or px + pw <= x or y + h <= py or py + ph <= y for px, py, pw, ph, _ in self.placed)
 
-        for x, y, text, room, tall, bounds in self.pending:
+        # The longest first, so the names hardest to place get the room.
+        for x, y, text, room, tall, bounds in sorted(self.pending, key=lambda item: -len(item[2])):
             if "-" in text:
                 head, tail = text.split("-", 1)
                 chip = self.chip(x, y, [head + "-", tail], size)
@@ -274,14 +275,14 @@ class Svg:
                     self.placed.append(chip)
                     continue
             width, height = chip_width(text, size), size + 6
-            corners = [
-                (x, y),
-                (x + room - width, y),
-                (x, y + tall - height),
-                (x + room - width, y + tall - height),
-            ]
+            left, top, right, bottom = bounds
+            # From the block's corners first, then slid back inside the
+            # layer, then just above or below the block.
+            xs = [x, x + room - width, min(x, right - width), max(x + room - width, left)]
+            ys = [y, y + tall - height, y - height, y + tall]
+            places = [(cx, cy) for cy in ys for cx in xs]
             spilled = next(
-                (c for c in (self.chip(cx, cy, [text], size) for cx, cy in corners) if free(c, bounds)),
+                (c for c in (self.chip(cx, cy, [text], size) for cx, cy in places) if free(c, bounds)),
                 None,
             )
             if spilled is not None:
