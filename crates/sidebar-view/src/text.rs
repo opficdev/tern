@@ -126,6 +126,16 @@ pub struct Text {
     pub settle_count: fn(usize) -> String,
     pub archive_count: fn(usize) -> String,
     pub clear_selection: &'static str,
+
+    // A thread's hover card.
+    pub hover_branch_mismatch: &'static str,
+    /// The agents that ran the thread before, listed.
+    pub hover_handed_off_from: fn(&str) -> String,
+    pub hover_terminals: fn(usize) -> String,
+    pub hover_usage_limit: &'static str,
+    pub hover_error: &'static str,
+    /// The pull requests past those a card lists.
+    pub hover_more: fn(usize) -> String,
 }
 
 static EN: Text = Text {
@@ -245,6 +255,19 @@ static EN: Text = Text {
     settle_count: |count| format!("Settle {count}"),
     archive_count: |count| format!("Archive {count}"),
     clear_selection: "Clear Selection",
+
+    hover_branch_mismatch: "You're currently checked out on another branch.",
+    hover_handed_off_from: |names| format!("Handed off from {names}"),
+    hover_terminals: |count| {
+        if count == 1 {
+            "1 terminal process running".to_owned()
+        } else {
+            format!("{count} terminal processes running")
+        }
+    },
+    hover_usage_limit: "Usage limit reached",
+    hover_error: "Error occurred",
+    hover_more: |count| format!("+{count} more"),
 };
 
 static KO: Text = Text {
@@ -361,4 +384,11 @@ static KO: Text = Text {
     settle_count: |count| format!("{count}개 완료로 표시"),
     archive_count: |count| format!("{count}개 보관"),
     clear_selection: "선택 해제",
+
+    hover_branch_mismatch: "지금 다른 브랜치가 체크아웃되어 있어요.",
+    hover_handed_off_from: |names| format!("{names}에서 넘겨받음"),
+    hover_terminals: |count| format!("터미널 프로세스 {count}개 실행 중"),
+    hover_usage_limit: "사용량 한도 도달",
+    hover_error: "오류 발생",
+    hover_more: |count| format!("+{count}개 더"),
 };

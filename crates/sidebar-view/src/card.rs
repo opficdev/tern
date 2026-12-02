@@ -47,6 +47,11 @@ const CARD_PADDING: f32 = 8.;
 
 /// A project's badge: its monogram on its color.
 pub fn project_badge(name: &str, cx: &App) -> Div {
+    project_badge_sized(name, 16., cx)
+}
+
+/// A project's badge `size` pixels square.
+pub fn project_badge_sized(name: &str, size: f32, cx: &App) -> Div {
     let (light, dark) = BADGE_COLORS[badge::color(name)];
     let color: Hsla = rgb(if cx.theme().mode.is_dark() {
         dark
@@ -56,14 +61,14 @@ pub fn project_badge(name: &str, cx: &App) -> Div {
     .into();
     div()
         .flex_none()
-        .size(px(16.))
-        .rounded(px(4.))
+        .size(px(size))
+        .rounded(px(size / 4.))
         .bg(color.opacity(0.14))
         .text_color(color)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(8.25))
+        .text_size(px(size * 8.25 / 16.))
         .font_weight(FontWeight::BOLD)
         .font_family(cx.theme().mono_font_family.clone())
         .child(badge::monogram(name))
