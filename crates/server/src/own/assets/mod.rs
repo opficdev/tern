@@ -924,8 +924,9 @@ mod tests {
         let (token, name) = (token.to_owned(), name.to_owned());
         assert!(assets.resolve(&token, &name).is_some());
         assert!(assets.resolve(&token, "other.png").is_none());
-        // A file put in its place is another file.
-        std::fs::remove_file(&file).unwrap();
+        // A file put in its place is another file. The old one is kept so a disk that reuses
+        // inodes at once (Linux) cannot give the new file the same identity.
+        std::fs::rename(&file, base.path().join("old.png")).unwrap();
         std::fs::write(&file, b"png2").unwrap();
         assert!(assets.resolve(&token, &name).is_none());
         // The server's own database is never served.
