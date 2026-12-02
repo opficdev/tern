@@ -94,6 +94,11 @@ pub const METHODS: &[Method] = &[
         route: Route::Rust(Handler::ShellStream),
         scope: ORCHESTRATION_READ,
     },
+    Method {
+        tag: "orchestration.searchThreads",
+        route: Route::Rust(Handler::Shadow(Shadow::SearchThreads)),
+        scope: ORCHESTRATION_READ,
+    },
 ];
 
 /// The method and its handler when Rust answers `tag`.
@@ -116,7 +121,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_probe_the_stateless_reads_ref_listing_turn_items_and_the_shell_are_answered_in_rust() {
+    fn the_probe_the_stateless_reads_ref_listing_turn_items_the_shell_and_search_are_answered_in_rust()
+     {
         for (tag, expected, scope) in [
             ("server.probe", Handler::ServerProbe, ORCHESTRATION_READ),
             (
@@ -177,6 +183,11 @@ mod tests {
             (
                 "orchestration.subscribeShell",
                 Handler::ShellStream,
+                ORCHESTRATION_READ,
+            ),
+            (
+                "orchestration.searchThreads",
+                Handler::Shadow(Shadow::SearchThreads),
                 ORCHESTRATION_READ,
             ),
         ] {
