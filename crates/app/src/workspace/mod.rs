@@ -1120,6 +1120,11 @@ impl Render for Workspace {
                     this.file_action(FileAction::OpenWithDefaultApp, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &file_panel::ToggleFilePreview, _, cx| {
+                    this.toggle_file_preview(cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &AddServer, window, cx| add_server(this, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
                 this.open_palette(window, cx)

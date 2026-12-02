@@ -35,6 +35,17 @@ impl Workspace {
             .open(PanelTab::File(path), &prefs::get(cx).panel_tools);
     }
 
+    /// Switches the SVG in the tab that shows between its picture and its
+    /// code.
+    pub(super) fn toggle_file_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(PanelTab::File(path)) = self.panel_tabs.active()
+            && let Some(file) = self.files.get_mut(path)
+        {
+            file.toggle_preview();
+            cx.notify();
+        }
+    }
+
     /// Shows the device tab for the device the thread has open now, or the
     /// list while the user keeps it open, or closes it.
     pub(super) fn show_device_tab(&mut self, cx: &App) {
