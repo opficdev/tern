@@ -3,6 +3,10 @@
 //! path (`docs/server-orchestration.md`, "Phase 2: own mode") and runs on
 //! scratch folders only; users stay on the proxy.
 //!
+//! It takes the folder's owner lock as upstream does (`lock`), so the two
+//! never serve one folder at once, and opens the database read-write on
+//! upstream's schema (`db`).
+//!
 //! What it serves so far: `server.probe`, the settings file with
 //! `server.updateSettings` and `subscribeServerConfig`, and the provider
 //! bridge's settings. Every other method is answered as upstream answers a
@@ -10,6 +14,9 @@
 //! prints a token at start and accepts only sockets that present it.
 
 mod config;
+pub mod copy;
+pub mod db;
+pub mod lock;
 pub mod settings;
 mod socket;
 
@@ -42,21 +49,51 @@ pub struct Own {
     cwd: PathBuf,
     token: String,
     pub settings: Arc<Settings>,
+    pub db: Arc<db::Database>,
+    _lock: lock::OwnerLock,
 }
+
+/// Why own mode cannot serve a folder.
+#[derive(Debug)]
+pub enum OpenError {
+    Lock(lock::LockError),
+    Database(db::OpenError),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Lock(error) => error.fmt(f),
+            Self::Database(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
 
 impl Own {
     /// Own mode on `base_dir`, which it lays out as upstream does
-    /// (`userdata/settings.json`, and so on). `token` is what sockets must
-    /// present.
-    pub fn new(base_dir: impl Into<PathBuf>, cwd: impl Into<PathBuf>, token: String) -> Arc<Self> {
+    /// (`userdata/settings.json`, `userdata/statev2.sqlite`, and so on). It
+    /// holds the folder's owner lock until dropped. `token` is what sockets
+    /// must present.
+    pub fn open(
+        base_dir: impl Into<PathBuf>,
+        cwd: impl Into<PathBuf>,
+        token: String,
+    ) -> Result<Arc<Self>, OpenError> {
         let base_dir = base_dir.into();
-        let settings = Settings::open(state_dir(&base_dir).join("settings.json"));
-        Arc::new(Self {
+        let state = state_dir(&base_dir);
+        let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
+        let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
+        let settings = Settings::open(state.join("settings.json"));
+        Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
             token,
             settings,
-        })
+            db,
+            _lock: lock,
+        }))
     }
 
     pub fn base_dir(&self) -> &Path {

@@ -207,7 +207,13 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode 
         }
     };
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
-    let own = own::Own::new(&dir, cwd, token.clone());
+    let own = match own::Own::open(&dir, cwd, token.clone()) {
+        Ok(own) => own,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let _watcher = match own.settings.watch() {
         Ok(watcher) => watcher,
         Err(error) => {

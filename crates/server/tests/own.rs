@@ -20,7 +20,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start() -> (tempfile::TempDir, Arc<Own>, String) {
     let dir = tempfile::tempdir().unwrap();
-    let own = Own::new(dir.path(), dir.path(), TOKEN.to_owned());
+    let own = Own::open(dir.path(), dir.path(), TOKEN.to_owned()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/ws", listener.local_addr().unwrap());
     tokio::spawn(own::serve(listener, own.clone()));
@@ -267,4 +267,16 @@ async fn the_bridge_starts_with_the_current_settings_and_follows_changes() {
             .all(|notification| notification["method"] == "settings.changed")
     );
     bridge.shutdown().await;
+}
+
+#[test]
+fn one_server_owns_a_folder_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = Own::open(dir.path(), dir.path(), TOKEN.to_owned()).unwrap();
+    assert!(matches!(
+        Own::open(dir.path(), dir.path(), TOKEN.to_owned()),
+        Err(own::OpenError::Lock(own::lock::LockError::Owned(_)))
+    ));
+    drop(own);
+    assert!(Own::open(dir.path(), dir.path(), TOKEN.to_owned()).is_ok());
 }
