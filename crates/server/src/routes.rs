@@ -7,6 +7,7 @@
 
 use crate::local::Handler;
 use crate::reads::Read;
+use crate::shadow::Shadow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -78,6 +79,11 @@ pub const METHODS: &[Method] = &[
         route: Route::Rust(Handler::Read(Read::ListRefs)),
         scope: ORCHESTRATION_READ,
     },
+    Method {
+        tag: "orchestration.getTurnItem",
+        route: Route::Rust(Handler::Shadow(Shadow::TurnItem)),
+        scope: ORCHESTRATION_READ,
+    },
 ];
 
 /// The method and its handler when Rust answers `tag`.
@@ -100,7 +106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_probe_the_stateless_reads_and_ref_listing_are_answered_in_rust() {
+    fn the_probe_the_stateless_reads_ref_listing_and_turn_items_are_answered_in_rust() {
         for (tag, expected, scope) in [
             ("server.probe", Handler::ServerProbe, ORCHESTRATION_READ),
             (
@@ -148,6 +154,11 @@ mod tests {
                 Handler::Read(Read::ListRefs),
                 ORCHESTRATION_READ,
             ),
+            (
+                "orchestration.getTurnItem",
+                Handler::Shadow(Shadow::TurnItem),
+                ORCHESTRATION_READ,
+            ),
         ] {
             let (method, handler) = rust_method(tag).unwrap();
             assert_eq!(handler, expected, "{tag}");
@@ -156,6 +167,8 @@ mod tests {
         for forwarded in [
             "server.getConfig",
             "orchestration.subscribeShell",
+            // Moves with the shell's read model (`docs/server-orchestration.md`).
+            "orchestration.getArchivedShellSnapshot",
             "orchestration.dispatchCommand",
             "terminal.attach",
             "terminal.open",

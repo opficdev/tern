@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use crate::auth::{self, Failure, Undecided};
 use crate::envelope::{self, RequestKey};
 use crate::local::{self, Answer, Handler, UpstreamLink};
+use crate::pending::Pending;
 use crate::proxy::Upstream;
 use crate::reads::Reads;
 use crate::routes::{self, Method};
@@ -100,6 +101,9 @@ struct Shared {
     /// folder each writes in. Upstream rescans a folder's search index
     /// after a write; the index now lives here, so the proxy does.
     writes: Mutex<HashMap<RequestKey, String>>,
+    /// Forwarded requests that may write and that upstream has not begun to
+    /// answer. Shadow reads wait behind them.
+    pending: Pending,
 }
 
 impl Shared {
@@ -227,6 +231,7 @@ where
         pings: Mutex::default(),
         scopes: OnceCell::new(),
         writes: Mutex::default(),
+        pending: Pending::default(),
     });
 
     tokio::select! {
@@ -294,7 +299,12 @@ async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
         };
         if message.is("Request") {
             let method = message.method.as_deref().unwrap_or_default();
-            if let Some((method, handler)) = routes::rust_method(method) {
+            // A shadow read behind a write in flight goes upstream, after it.
+            let behind_write =
+                |handler| matches!(handler, Handler::Shadow(_)) && shared.pending.any();
+            if let Some((method, handler)) =
+                routes::rust_method(method).filter(|(_, handler)| !behind_write(*handler))
+            {
                 let mut local = shared.local.lock().await;
                 let task = tokio::spawn(serve(
                     shared.clone(),
@@ -310,6 +320,7 @@ async fn route(text: &str, shared: &Arc<Shared>) -> Routed {
             if method == "projects.writeFile" {
                 shared.note_write(id, message.payload);
             }
+            shared.pending.forwarded(id, method);
             if debug {
                 shared.calls.start(id.clone(), method);
             }
@@ -395,12 +406,16 @@ where
             Message::Text(text)
                 if tracing::enabled!(tracing::Level::DEBUG)
                     || shared.awaits_pong()
-                    || shared.awaits_write() =>
+                    || shared.awaits_write()
+                    || shared.pending.any() =>
             {
                 for message in envelope::read_frame(text).unwrap_or_default() {
                     if message.is("Pong") {
                         shared.pong();
+                    } else if let (true, Some(id)) = (message.is("Chunk"), &message.id) {
+                        shared.pending.answered(id);
                     } else if let (true, Some(id)) = (message.is("Exit"), &message.id) {
+                        shared.pending.answered(id);
                         shared.finish_write(id, message.exit.as_deref());
                         shared
                             .calls

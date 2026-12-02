@@ -8,6 +8,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use crate::reads::{self, Read, Reads};
+use crate::shadow::{self, Shadow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handler {
@@ -15,6 +16,8 @@ pub enum Handler {
     ServerProbe,
     /// A read of the disk or the host (`reads`).
     Read(Read),
+    /// A read of upstream's database (`shadow`).
+    Shadow(Shadow),
 }
 
 /// What Rust does with a request it was routed.
@@ -48,6 +51,21 @@ pub async fn answer(
             reads::Outcome::Failure(error) => Answer::Failure(error),
             reads::Outcome::Forward => Answer::Forward,
         },
+        Handler::Shadow(shadow) => {
+            let (reads, payload) = (reads.clone(), payload.map(ToOwned::to_owned));
+            let answered = tokio::task::spawn_blocking(move || {
+                shadow::answer(shadow, payload.as_deref(), reads.store())
+            })
+            .await;
+            match answered {
+                Ok(Ok(value)) => Answer::Value(value),
+                Ok(Err(why)) => {
+                    tracing::debug!(?shadow, ?why, "shadow read forwarded");
+                    Answer::Forward
+                }
+                Err(_) => Answer::Forward,
+            }
+        }
         Handler::ServerProbe => {
             // Upstream decodes `Schema.Struct({})`, which takes any object.
             if !payload.is_some_and(|payload| payload.get().trim_start().starts_with('{')) {
