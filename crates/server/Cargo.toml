@@ -21,6 +21,9 @@ futures-util.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+# NFC and NFKD for the palette queries a thread visit records, as upstream's
+# `String.prototype.normalize`; already in the lock through `url`.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 jiff.workspace = true
 # fff's watcher builds against this release candidate and breaks on 9.0.0.
 notify = "=9.0.0-rc.4"

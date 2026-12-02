@@ -9,7 +9,8 @@
 //!
 //! What it serves so far: `server.probe`, the settings file with
 //! `server.updateSettings` and `subscribeServerConfig`, the provider
-//! bridge's settings, and `projects.mutate` (`projects`). Every other method
+//! bridge's settings, `projects.mutate` (`projects`), and the thread commands
+//! of `orchestration.dispatchCommand` (`threads`). Every other method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.
@@ -22,6 +23,7 @@ pub mod lock;
 pub mod projects;
 pub mod settings;
 mod socket;
+pub mod threads;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -54,6 +56,7 @@ pub struct Own {
     pub settings: Arc<Settings>,
     pub db: Arc<db::Database>,
     pub projects: Arc<projects::Projects>,
+    pub threads: Arc<threads::Threads>,
     _lock: lock::OwnerLock,
 }
 
@@ -90,7 +93,8 @@ impl Own {
         let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
         let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
         let settings = Settings::open(state.join("settings.json"));
-        let projects = projects::Projects::new(db.clone(), settings.clone());
+        let threads = threads::Threads::new(db.clone(), state.clone());
+        let projects = projects::Projects::new(db.clone(), settings.clone(), threads.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -98,6 +102,7 @@ impl Own {
             settings,
             db,
             projects,
+            threads,
             _lock: lock,
         }))
     }

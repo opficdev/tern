@@ -20,7 +20,7 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Outcome, Own, config};
+use super::{Outcome, Own, config, threads};
 use crate::envelope::{self, RequestKey};
 
 const QUEUE: usize = 64;
@@ -57,6 +57,15 @@ impl Socket {
             Err(error) => envelope::failure_exit(id, error),
         };
         self.send(exit).await;
+    }
+
+    /// Ends call `id` with a defect, unless it was interrupted first.
+    async fn finish_defect(&self, id: &RequestKey, defect: &str) {
+        let mut calls = self.calls.lock().await;
+        if calls.remove(id).is_none() {
+            return;
+        }
+        self.send(envelope::defect_exit(id, defect)).await;
     }
 }
 
@@ -152,6 +161,18 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             start(socket, id, None, |socket, id, _| async move {
                 let outcome = socket.own.projects.mutate(&input).await;
                 socket.finish(&id, outcome).await;
+            })
+            .await;
+        }
+        "orchestration.dispatchCommand" => {
+            let input: Value = payload
+                .and_then(|payload| serde_json::from_str(payload.get()).ok())
+                .unwrap_or(Value::Null);
+            start(socket, id, None, |socket, id, _| async move {
+                match socket.own.threads.dispatch(&input).await {
+                    threads::Answer::Exit(outcome) => socket.finish(&id, outcome).await,
+                    threads::Answer::Defect(defect) => socket.finish_defect(&id, &defect).await,
+                }
             })
             .await;
         }

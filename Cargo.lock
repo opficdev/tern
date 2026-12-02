@@ -7580,6 +7580,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
  "jiff",
  "notify 9.0.0-rc.4",
  "rayon",

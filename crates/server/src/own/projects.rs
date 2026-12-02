@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use super::db::Database;
 use super::folders::{self, Folder};
 use super::settings::Settings;
+use super::threads::{self, Threads};
 
 /// How often reading a project brings its found repositories back in step
 /// with the disk (`FOLDER_SYNC_INTERVAL_MS`).
@@ -65,6 +66,7 @@ const NOT_APPLIED: &[(&str, &[&str])] = &[
 pub struct Projects {
     db: Arc<Database>,
     settings: Arc<Settings>,
+    threads: Arc<Threads>,
     /// When each project's folders may next be synced, in milliseconds.
     folder_sync_due: Mutex<HashMap<String, i64>>,
 }
@@ -253,7 +255,8 @@ pub enum Failure {
         operation: &'static str,
         cause: Value,
     },
-    /// A field upstream takes that own mode does not apply yet.
+    /// Something upstream does that own mode does not apply yet: a field, or
+    /// threads with work Rust does not delete yet. Nothing was written.
     NotApplied(String),
 }
 
@@ -271,9 +274,7 @@ impl Failure {
         match self {
             Self::NotEmpty => format!("Project {project_id} is not empty."),
             Self::Invalid(detail) => detail.clone(),
-            Self::NotApplied(field) => {
-                format!("tern-server does not apply `{field}` in own mode yet.")
-            }
+            Self::NotApplied(what) => format!("tern-server does not apply {what} in own mode yet."),
             _ => "Failed to mutate project.".to_owned(),
         }
     }
@@ -392,7 +393,7 @@ pub fn format_iso(time: Timestamp) -> String {
 }
 
 /// `encodeURIComponent`, which upstream's id allocator applies to each part.
-fn encode_uri_component(part: &str) -> String {
+pub(crate) fn encode_uri_component(part: &str) -> String {
     let mut encoded = String::with_capacity(part.len());
     for byte in part.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -724,10 +725,11 @@ enum Committed {
 }
 
 impl Projects {
-    pub fn new(db: Arc<Database>, settings: Arc<Settings>) -> Arc<Self> {
+    pub fn new(db: Arc<Database>, settings: Arc<Settings>, threads: Arc<Threads>) -> Arc<Self> {
         Arc::new(Self {
             db,
             settings,
+            threads,
             folder_sync_due: Mutex::default(),
         })
     }
@@ -818,7 +820,7 @@ impl Projects {
                 };
                 first_delete = existing.deleted_at.is_none();
                 if first_delete {
-                    self.refuse_threads(project_id, *force)?;
+                    self.delete_threads(command_id, project_id, *force)?;
                 }
                 self.commit(
                     Command::Delete {
@@ -846,28 +848,40 @@ impl Projects {
             .map_err(|error| Failure::operation("read-project", error))
     }
 
-    /// A project's threads are deleted before it. Own mode does not delete
-    /// threads until PR 7b, so a project that has any is refused.
-    fn refuse_threads(&self, project_id: &str, force: bool) -> Result<(), Failure> {
-        let threads: i64 = self
-            .db
-            .read(|transaction| {
-                transaction.query_row(
-                    "SELECT COUNT(*) FROM orchestration_v2_projection_threads \
-                     WHERE project_id = ?1 AND deleted_at IS NULL",
-                    [project_id],
-                    |row| row.get(0),
-                )
-            })
-            .map_err(|error| Failure::operation("list-threads", error))?;
-        match (threads, force) {
-            (0, _) => Ok(()),
-            (_, false) => Err(Failure::NotEmpty),
-            (_, true) => Err(Failure::operation(
-                "delete-thread",
-                "tern-server does not delete threads in own mode yet.",
-            )),
+    /// `deleteChildThreads`: a project's threads, archived ones too, are
+    /// deleted before it, newest first, and only when `force` is set. Own mode
+    /// deletes them all in one transaction, or none when one holds something
+    /// it does not delete yet; their effects then run as each thread's do.
+    fn delete_threads(
+        &self,
+        command_id: &str,
+        project_id: &str,
+        force: bool,
+    ) -> Result<(), Failure> {
+        let deleted = self.db.write(|transaction| {
+            let threads = threads::project_threads(transaction, project_id)
+                .map_err(|error| Failure::operation("list-threads", error))?;
+            if threads.is_empty() {
+                return Ok(threads);
+            }
+            if !force {
+                return Err(Failure::NotEmpty);
+            }
+            match threads::delete_project_threads(transaction, command_id, project_id, &threads) {
+                Ok(Ok(())) => Ok(threads),
+                Ok(Err(threads::CascadeRefusal::NotApplied(what))) => {
+                    Err(Failure::NotApplied(what))
+                }
+                Ok(Err(threads::CascadeRefusal::Failed(cause))) => {
+                    Err(Failure::operation("delete-thread", cause))
+                }
+                Err(error) => Err(Failure::operation("delete-thread", error)),
+            }
+        })?;
+        for thread_id in &deleted {
+            self.threads.run_effects_later(thread_id);
         }
+        Ok(())
     }
 
     /// `ProjectService.commit`: plans the command against the row as it is
@@ -1050,7 +1064,7 @@ fn decode(input: &Value) -> Result<Mutation, Value> {
         .iter()
         .find(|field| object.contains_key(**field))
     {
-        let failure = Failure::NotApplied((*field).to_owned());
+        let failure = Failure::NotApplied(format!("`{field}`"));
         let project_id = trimmed(object, "projectId").unwrap_or_default();
         return Err(error(&command_id, &project_id, &failure));
     }
@@ -1193,7 +1207,8 @@ mod tests {
         let db = Arc::new(Database::open(&dir.path().join("userdata")).unwrap());
         let settings = Settings::open(dir.path().join("userdata/settings.json"));
         std::fs::create_dir(dir.path().join("work")).unwrap();
-        (dir, Projects::new(db, settings))
+        let threads = Threads::new(db.clone(), dir.path().join("userdata"));
+        (dir, Projects::new(db, settings, threads))
     }
 
     fn create(dir: &tempfile::TempDir) -> Value {
@@ -1249,28 +1264,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_project_with_threads_is_not_deleted_until_threads_can_be() {
+    async fn a_project_with_threads_is_deleted_after_them_only_when_forced() {
         let (dir, projects) = projects();
         projects.mutate(&create(&dir)).await.unwrap();
+        let payload = r#"{"createdBy":"user","creationSource":"web","id":"t","projectId":"p","title":"Thread","providerInstanceId":"codex","modelSelection":{"instanceId":"codex","model":"gpt-5.5"},"runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,"pullRequests":[],"activeProviderThreadId":null,"lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"t"},"forkedFrom":null,"createdAt":"2026-12-02T07:56:46.080Z","updatedAt":"2026-12-02T07:56:46.080Z","archivedAt":null,"settledOverride":null,"settledAt":null,"snoozedUntil":null,"snoozedAt":null,"lastVisitedAt":null,"deletedAt":null}"#;
         projects
             .db
             .write(|tx| {
                 tx.execute(
                     "INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, \
                      default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json) \
-                     VALUES ('t', 'p', 'Thread', 'codex', 'full-access', 'default', 'x', 'x', '{}')",
-                    [],
+                     VALUES ('t', 'p', 'Thread', 'codex', 'full-access', 'default', \
+                     '2026-12-02T07:56:46.080Z', '2026-12-02T07:56:46.080Z', ?1)",
+                    [payload],
                 )
             })
             .unwrap();
         let delete = |force| json!({ "type": "project.delete", "commandId": "c-delete", "projectId": "p", "force": force });
-        let refused = projects.mutate(&delete(true)).await.unwrap_err();
-        assert_eq!(refused["message"], "Failed to mutate project.");
         let not_empty = projects.mutate(&delete(false)).await.unwrap_err();
         assert_eq!(not_empty["message"], "Project p is not empty.");
-        // Neither left a receipt, so the same command id works later.
+        // It left no receipt, so the same command id works with force.
         assert_eq!(count(&projects, "orchestration_command_receipts"), 1);
-        assert_eq!(count(&projects, "orchestration_events"), 1);
+        projects.mutate(&delete(true)).await.unwrap();
+        let (thread_receipt, deleted): (String, bool) = projects
+            .db
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT (SELECT command_id FROM orchestration_command_receipts \
+                     WHERE aggregate_kind = 'thread'), \
+                     (SELECT deleted_at IS NOT NULL FROM orchestration_v2_projection_threads)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(thread_receipt, "c-delete:delete-thread:t");
+        assert!(deleted);
+        // The project's create, the thread's delete, then the project's delete.
+        assert_eq!(count(&projects, "orchestration_events"), 3);
     }
 
     #[test]

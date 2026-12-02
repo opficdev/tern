@@ -98,6 +98,17 @@ pub struct Snapshot<'a> {
     generation: u64,
 }
 
+impl<'a> Snapshot<'a> {
+    /// A view through a connection own mode holds, inside a transaction it
+    /// opened. Own mode never reopens its file, so its generation is 0.
+    pub fn owned(connection: &'a Connection) -> Self {
+        Self {
+            connection,
+            generation: 0,
+        }
+    }
+}
+
 impl Snapshot<'_> {
     /// The opening this snapshot was read from. Sequences read in one
     /// generation may not hold in the next, since the file may be another.

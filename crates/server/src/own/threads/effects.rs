@@ -1,0 +1,188 @@
+//! The effect outbox (`EffectOutbox.ts`) and the effects own mode runs (`EffectWorker.ts`).
+//!
+//! A command queues its effects in its own transaction. After it commits, Rust runs the
+//! thread's pending effects one at a time in the order they were queued, as upstream's worker
+//! claims them (`claimableCandidatePredicate`: one effect per thread at a time, oldest first),
+//! and records each as upstream does: claimed (`running`, one attempt, a lease), then
+//! `succeeded` with the lease cleared.
+//!
+//! What each effect does in own mode, which has no terminals, previews, devices or provider
+//! sessions yet:
+//!
+//! - `terminal.cleanup` and `preview.cleanup`: nothing to close (PR 11 and 13 bring them).
+//! - `provider-session.apply-thread-title`: no live session holds the thread (PR 9a).
+//! - `scheduled-tasks.cleanup`: deletes the thread's scheduled tasks and their deliveries.
+//! - `thread-content.purge`: `purgeDeletedThread` (`purge`).
+
+use std::path::Path;
+
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Transaction, params};
+
+use super::decide::Effect;
+use super::purge;
+use super::thread::iso;
+use crate::own::db::Database;
+
+/// The worker id own mode leases effects under.
+const WORKER: &str = "tern-server";
+
+fn now() -> String {
+    iso(Timestamp::now().as_millisecond())
+}
+
+/// `EffectOutbox.enqueue`.
+pub fn enqueue(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+    thread_id: &str,
+    effects: &[Effect],
+) -> rusqlite::Result<()> {
+    let now = now();
+    for effect in effects {
+        transaction
+            .prepare_cached(
+                "INSERT INTO orchestration_v2_effect_outbox (effect_id, command_id, thread_id, \
+                 effect_type, payload_json, status, attempt_count, available_at, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?6, ?6) \
+                 ON CONFLICT(effect_id) DO NOTHING",
+            )?
+            .execute(params![
+                effect.id,
+                command_id,
+                thread_id,
+                effect.request["type"].as_str(),
+                effect.request.to_string(),
+                now,
+            ])?;
+    }
+    Ok(())
+}
+
+/// `EffectOutbox.cancelUnsettled`.
+pub fn cancel_unsettled(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    types: &[&str],
+    reason: &str,
+) -> rusqlite::Result<()> {
+    let now = now();
+    let types = serde_json::to_string(types).expect("strings encode");
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', lease_owner = NULL, \
+             completed_at = ?2, updated_at = ?2, last_error = ?3 \
+             WHERE thread_id = ?1 AND status IN ('pending', 'running') \
+               AND effect_type IN (SELECT value FROM json_each(?4))",
+        )?
+        .execute(params![thread_id, now, reason, types])?;
+    Ok(())
+}
+
+/// A claimed effect.
+struct Claimed {
+    id: String,
+    kind: String,
+}
+
+/// `claimNext`, for one thread: its oldest pending effect, unless one is running.
+fn claim(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<Option<Claimed>> {
+    let now = now();
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_v2_effect_outbox SET status = 'running', \
+             attempt_count = attempt_count + 1, lease_owner = ?2, updated_at = ?3, last_error = NULL \
+             WHERE effect_id = ( \
+               SELECT candidate.effect_id FROM orchestration_v2_effect_outbox AS candidate \
+               WHERE candidate.thread_id = ?1 AND candidate.status = 'pending' \
+                 AND candidate.available_at <= ?3 \
+                 AND NOT EXISTS ( \
+                   SELECT 1 FROM orchestration_v2_effect_outbox AS active \
+                   WHERE active.thread_id = candidate.thread_id \
+                     AND (active.status = 'running' \
+                       OR (active.status = 'pending' AND active.rowid < candidate.rowid)) \
+                     AND ((candidate.effect_type = 'thread-title.generate' \
+                         AND active.effect_type = 'thread-title.generate') \
+                       OR (candidate.effect_type != 'thread-title.generate' \
+                         AND active.effect_type != 'thread-title.generate'))) \
+               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC \
+               LIMIT 1) \
+             RETURNING effect_id, effect_type",
+        )?
+        .query_row(params![thread_id, WORKER, now], |row| {
+            Ok(Claimed {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+            })
+        })
+        .optional()
+}
+
+/// `EffectOutbox.succeed`.
+fn succeed(transaction: &Transaction<'_>, effect_id: &str) -> rusqlite::Result<()> {
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_v2_effect_outbox SET status = 'succeeded', lease_owner = NULL, \
+             completed_at = ?2, updated_at = ?2, last_error = NULL \
+             WHERE effect_id = ?1 AND status = 'running' AND lease_owner = ?3",
+        )?
+        .execute(params![effect_id, now(), WORKER])?;
+    Ok(())
+}
+
+/// `ScheduledTaskService.deleteForThread`.
+fn delete_scheduled_tasks(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<()> {
+    transaction.execute(
+        "DELETE FROM scheduled_task_webhook_deliveries \
+         WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ?1)",
+        [thread_id],
+    )?;
+    transaction.execute(
+        "DELETE FROM scheduled_tasks WHERE thread_id = ?1",
+        [thread_id],
+    )?;
+    Ok(())
+}
+
+/// The effects own mode runs.
+const RUNS: &[&str] = &[
+    "terminal.cleanup",
+    "preview.cleanup",
+    "provider-session.apply-thread-title",
+    "scheduled-tasks.cleanup",
+    "thread-content.purge",
+];
+
+/// Runs the thread's pending effects until none is left to claim. An effect own mode does not
+/// run, which only a copied database can hold, goes back to pending and holds the ones after it,
+/// as an effect upstream cannot finish does.
+pub fn run(db: &Database, _state_dir: &Path, thread_id: &str) -> rusqlite::Result<()> {
+    loop {
+        let Some(claimed) = db.write(|transaction| claim(transaction, thread_id))? else {
+            return Ok(());
+        };
+        if !RUNS.contains(&claimed.kind.as_str()) {
+            tracing::warn!(
+                effect = claimed.id,
+                kind = claimed.kind,
+                "an effect own mode does not run"
+            );
+            db.write(|transaction| {
+                transaction.execute(
+                    "UPDATE orchestration_v2_effect_outbox SET status = 'pending', \
+                     attempt_count = attempt_count - 1, lease_owner = NULL WHERE effect_id = ?1",
+                    [&claimed.id],
+                )
+            })?;
+            return Ok(());
+        }
+        db.write(|transaction| {
+            match claimed.kind.as_str() {
+                "scheduled-tasks.cleanup" => delete_scheduled_tasks(transaction, thread_id)?,
+                "thread-content.purge" => purge::purge_deleted_thread(transaction, thread_id)?,
+                _ => {}
+            }
+            succeed(transaction, &claimed.id)
+        })?;
+    }
+}

@@ -1,0 +1,645 @@
+//! `orchestration.dispatchCommand` in own mode: the thread commands tern sends, written as
+//! upstream writes them (`docs/server-orchestration.md`, "Thread commands in own mode").
+//!
+//! Ported from `ws.ts` (the handler and its error answer), `Orchestrator.ts`
+//! (`dispatchWithReceiptEffect`, `replayCommandReceipt`), `EventSink.ts` (`commitCommand`,
+//! `commitRejectedCommand`), `ProjectionStore.ts` (`apply` for thread events) and
+//! `EffectOutbox.ts` (`enqueue`, `cancelUnsettled`). A command's events, its thread row, its
+//! effects and its receipt commit in one transaction; a refused command leaves a rejected
+//! receipt, so a retry with the same id gets the first answer. The effects then run in Rust
+//! (`effects`), as upstream's effect worker runs them.
+//!
+//! One connection serves every command, so commands commit one at a time, which also stands in
+//! for upstream's per-thread locks.
+
+mod command;
+mod decide;
+mod effects;
+mod opens;
+pub mod purge;
+mod records;
+mod thread;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde_json::{Map, Value, json};
+
+use self::command::{Command, Kind, Refused};
+use self::decide::{Plan, Refusal};
+use self::thread::iso;
+use super::db::Database;
+
+pub use self::decide::plan_deletion;
+
+/// The generic message upstream's answer falls back to.
+const GENERIC_MESSAGE: &str = "Failed to dispatch orchestration V2 command";
+
+pub struct Threads {
+    db: Arc<Database>,
+    /// `userdata`, where attachments and the database live.
+    state_dir: PathBuf,
+}
+
+/// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cause {
+    pub name: &'static str,
+    pub message: String,
+    pub cause: Option<Value>,
+}
+
+impl Cause {
+    fn to_json(&self) -> Value {
+        let mut value = json!({ "name": self.name, "message": self.message });
+        if let Some(cause) = &self.cause {
+            value["cause"] = cause.clone();
+        }
+        value
+    }
+
+    fn dispatch(command: &Command, cause: Option<String>) -> Self {
+        Self {
+            name: "OrchestratorDispatchError",
+            message: format!(
+                "Failed to dispatch orchestration command {} ({}).",
+                command.kind_name(),
+                command.command_id
+            ),
+            cause: cause.map(Value::String),
+        }
+    }
+
+    fn missing(thread_id: &str) -> Self {
+        Self {
+            name: "OrchestratorProjectionError",
+            message: format!("Failed to load orchestration projection for thread {thread_id}."),
+            cause: Some(json!({
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": format!("No orchestration projection exists for thread {thread_id}."),
+            })),
+        }
+    }
+}
+
+/// How `orchestration.dispatchCommand` ends.
+pub enum Answer {
+    Exit(Result<Value, Value>),
+    /// An input the schema does not decode.
+    Defect(String),
+}
+
+/// What a dispatch did.
+#[derive(Debug)]
+enum Outcome {
+    /// The answer: the receipt's sequence.
+    Accepted(i64),
+    Failed(Cause),
+    /// Own mode does not apply this yet; nothing was written.
+    NotApplied(String),
+}
+
+const USER_FACING_SKIPPED: &[&str] = &[
+    GENERIC_MESSAGE,
+    "Failed to dispatch orchestration command ",
+    "Provider adapter failed while dispatching orchestration command ",
+];
+
+/// `collectErrorMessages` over an encoded error.
+fn collect_messages(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            let text = crate::shadow::schema::js_trim(text);
+            if !text.is_empty() {
+                out.push(text.to_owned());
+            }
+        }
+        Value::Object(object) => {
+            if let Some(message) = object
+                .get("message")
+                .and_then(Value::as_str)
+                .map(crate::shadow::schema::js_trim)
+                .filter(|message| !message.is_empty())
+            {
+                out.push(message.to_owned());
+            }
+            if let Some(cause) = object.get("cause") {
+                collect_messages(cause, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `userFacingDispatchErrorMessage`: the last message that is not a generic one.
+fn user_facing(cause: &Value) -> Option<String> {
+    let mut messages = Vec::new();
+    collect_messages(cause, &mut messages);
+    let mut seen: Vec<&String> = Vec::new();
+    for message in &messages {
+        if !USER_FACING_SKIPPED
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
+            && !seen.contains(&message)
+        {
+            seen.push(message);
+        }
+    }
+    seen.last().map(|message| (*message).clone())
+}
+
+/// `OrchestrationV2DispatchCommandError` as `ws.ts` answers it.
+fn dispatch_error(command_id: &str, command_type: &str, cause: &Value) -> Value {
+    let detail = user_facing(cause);
+    let mut error = Map::new();
+    error.insert("_tag".into(), json!("OrchestrationV2DispatchCommandError"));
+    error.insert("commandId".into(), json!(command_id));
+    error.insert("commandType".into(), json!(command_type));
+    error.insert(
+        "message".into(),
+        json!(detail.clone().unwrap_or_else(|| GENERIC_MESSAGE.to_owned())),
+    );
+    if let Some(detail) = detail {
+        error.insert("detail".into(), json!(detail));
+    }
+    error.insert("cause".into(), cause.clone());
+    Value::Object(error)
+}
+
+/// The answer for a command own mode does not apply yet.
+fn not_applied_error(command_id: &str, command_type: &str, what: &str) -> Value {
+    let cause = json!({
+        "name": "OrchestratorDispatchError",
+        "message": format!("Failed to dispatch orchestration command {command_type} ({command_id})."),
+        "cause": format!("tern-server does not apply {what} in own mode yet."),
+    });
+    dispatch_error(command_id, command_type, &cause)
+}
+
+/// A thread command receipt (`CommandReceiptV2`).
+struct Receipt {
+    thread_id: String,
+    result_sequence: i64,
+    status: String,
+    error: Option<String>,
+}
+
+/// `getByCommandId`: only a thread command's receipt.
+fn read_receipt(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+) -> rusqlite::Result<Option<Receipt>> {
+    transaction
+        .prepare_cached(
+            "SELECT aggregate_id, result_sequence, status, error FROM orchestration_command_receipts \
+             WHERE command_id = ?1 AND aggregate_kind = 'thread'",
+        )?
+        .query_row([command_id], |row| {
+            Ok(Receipt {
+                thread_id: row.get(0)?,
+                result_sequence: row.get(1)?,
+                status: row.get(2)?,
+                error: row.get(3)?,
+            })
+        })
+        .optional()
+}
+
+/// `insertIfAbsent`: whether this receipt is the first for its command id.
+fn insert_receipt(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+    thread_id: &str,
+    command_type: &str,
+    accepted_at: &str,
+    result_sequence: i64,
+    error: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let status = if error.is_none() {
+        "accepted"
+    } else {
+        "rejected"
+    };
+    let inserted = transaction
+        .prepare_cached(
+            "INSERT INTO orchestration_command_receipts (command_id, aggregate_kind, aggregate_id, \
+             command_type, accepted_at, result_sequence, status, error) \
+             VALUES (?1, 'thread', ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(command_id) DO NOTHING",
+        )?
+        .execute(params![
+            command_id,
+            thread_id,
+            command_type,
+            accepted_at,
+            result_sequence,
+            status,
+            error
+        ])?;
+    Ok(inserted == 1)
+}
+
+/// `replayCommandReceipt`.
+fn replay(command: &Command, receipt: &Receipt) -> Outcome {
+    if receipt.status == "rejected" {
+        let detail = receipt
+            .error
+            .clone()
+            .unwrap_or_else(|| "Previously rejected.".to_owned());
+        return Outcome::Failed(Cause {
+            name: "OrchestratorCommandPreviouslyRejectedError",
+            message: format!(
+                "Command {} was previously rejected: {detail}",
+                command.command_id
+            ),
+            cause: None,
+        });
+    }
+    if receipt.thread_id != command.thread_id {
+        return Outcome::Failed(Cause {
+            name: "OrchestratorCommandIdConflictError",
+            message: format!(
+                "Command {} was already handled for thread {} and cannot be replayed for {}.",
+                command.command_id, receipt.thread_id, command.thread_id
+            ),
+            cause: None,
+        });
+    }
+    Outcome::Accepted(receipt.result_sequence)
+}
+
+/// `IdAllocatorV2.allocate.event({ threadId, commandId })`.
+fn new_event_id(thread_id: &str, command_id: &str) -> String {
+    format!(
+        "event:thread:{}:command:{}:{}",
+        super::projects::encode_uri_component(thread_id),
+        super::projects::encode_uri_component(command_id),
+        uuid::Uuid::new_v4()
+    )
+}
+
+/// What `commit` stored.
+pub struct Committed {
+    pub sequence: i64,
+    /// The receipt existed already: the sequence is the first commit's.
+    pub replayed: bool,
+}
+
+/// `EventSink.commitCommand`: the plan's events, their thread rows, its effects and an accepted
+/// receipt, in the caller's transaction.
+pub fn commit(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+    thread_id: &str,
+    command_type: &str,
+    plan: &Plan,
+) -> rusqlite::Result<Committed> {
+    let accepted_at = plan
+        .events
+        .last()
+        .map(|event| event.occurred_at.clone())
+        .unwrap_or_else(|| iso(Timestamp::now().as_millisecond()));
+    if !insert_receipt(
+        transaction,
+        command_id,
+        thread_id,
+        command_type,
+        &accepted_at,
+        0,
+        None,
+    )? {
+        let existing = read_receipt(transaction, command_id)?;
+        return Ok(Committed {
+            sequence: existing.map_or(0, |receipt| receipt.result_sequence),
+            replayed: true,
+        });
+    }
+    let mut last = None;
+    for event in &plan.events {
+        let mut metadata = Map::new();
+        if let Some(instance) = &event.provider_instance_id {
+            metadata.insert("providerInstanceId".into(), json!(instance));
+        }
+        let sequence: i64 = transaction
+            .prepare_cached(
+                "INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, \
+                 event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, \
+                 payload_json, metadata_json, application_event_version) \
+                 VALUES (?1, 'thread', ?2, COALESCE((SELECT MAX(stream_version) + 1 \
+                 FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = ?2), 0), \
+                 ?3, ?4, ?5, NULL, ?5, 'server', ?6, ?7, 2) RETURNING sequence",
+            )?
+            .query_row(
+                params![
+                    new_event_id(&event.thread_id, command_id),
+                    event.thread_id,
+                    event.kind,
+                    event.occurred_at,
+                    command_id,
+                    Value::Object(event.payload.clone()).to_string(),
+                    Value::Object(metadata).to_string(),
+                ],
+                |row| row.get(0),
+            )?;
+        thread::write(transaction, &event.thread)?;
+        last = Some(sequence);
+    }
+    let sequence = match last {
+        Some(sequence) => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO orchestration_v2_projection_metadata \
+                     (projection_name, schema_version, last_sequence, updated_at) \
+                     VALUES ('thread-projections', ?1, ?2, ?3) \
+                     ON CONFLICT(projection_name) DO UPDATE SET \
+                     schema_version = excluded.schema_version, \
+                     last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
+                )?
+                .execute(params![
+                    crate::shadow::shell::SCHEMA_VERSION,
+                    sequence,
+                    iso(Timestamp::now().as_millisecond())
+                ])?;
+            sequence
+        }
+        None => records::latest_sequence(transaction, thread_id)?,
+    };
+    effects::enqueue(transaction, command_id, thread_id, &plan.effects)?;
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_command_receipts SET result_sequence = ?2 WHERE command_id = ?1",
+        )?
+        .execute(params![command_id, sequence])?;
+    if let Some((types, reason)) = plan.cancel_unsettled {
+        effects::cancel_unsettled(transaction, thread_id, types, reason)?;
+    }
+    Ok(Committed {
+        sequence,
+        replayed: false,
+    })
+}
+
+/// Why a project's threads were not deleted.
+pub enum CascadeRefusal {
+    /// A thread holds something own mode does not delete yet.
+    NotApplied(String),
+    /// `deleteChildThread` failed: its cause.
+    Failed(String),
+}
+
+/// The project's threads that a delete removes first, archived ones too, newest first: the
+/// shell snapshot's order (active, then archived, each by `updated_at` and id), sorted stably by
+/// `createdAt`.
+pub fn project_threads(
+    transaction: &Transaction<'_>,
+    project_id: &str,
+) -> rusqlite::Result<Vec<String>> {
+    transaction
+        .prepare_cached(
+            "SELECT thread_id FROM orchestration_v2_projection_threads \
+             WHERE project_id = ?1 AND deleted_at IS NULL \
+             ORDER BY created_at DESC, archived_at IS NOT NULL, updated_at ASC, thread_id ASC",
+        )?
+        .query_map([project_id], |row| row.get(0))?
+        .collect()
+}
+
+/// `deleteChildThreads` after its not-empty check: each thread's `thread.delete`, with the
+/// command id `<project command id>:delete-thread:<thread id>`, in the caller's transaction.
+/// Every thread is planned before any is written, so a refusal writes nothing.
+pub fn delete_project_threads(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+    project_id: &str,
+    thread_ids: &[String],
+) -> rusqlite::Result<Result<(), CascadeRefusal>> {
+    let mut plans = Vec::new();
+    for thread_id in thread_ids {
+        if records::import_pending(transaction, thread_id)? {
+            return Ok(Err(CascadeRefusal::NotApplied(
+                "a thread whose V1 transcript import is pending (PR 7b, with subscribeThread)"
+                    .to_owned(),
+            )));
+        }
+        let thread = match thread::read(transaction, thread_id)? {
+            None => continue,
+            Some(Ok(thread)) => thread,
+            Some(Err(_)) => {
+                return Ok(Err(CascadeRefusal::NotApplied(
+                    "a thread whose stored payload Rust cannot write back exactly".to_owned(),
+                )));
+            }
+        };
+        if thread.deleted() || thread.text("projectId") != Some(project_id) {
+            continue;
+        }
+        let work = records::read(transaction, thread_id)?;
+        let child = format!("{command_id}:delete-thread:{thread_id}");
+        let now = Timestamp::now().as_millisecond();
+        match plan_deletion(transaction, &thread, &work, &child, now)? {
+            Ok(plan) => plans.push((child, thread_id, plan)),
+            Err(Refusal::NotApplied(what)) => return Ok(Err(CascadeRefusal::NotApplied(what))),
+            Err(Refusal::Dispatch(cause)) => return Ok(Err(CascadeRefusal::Failed(cause))),
+            Err(Refusal::Missing) => continue,
+        }
+    }
+    for (child, thread_id, plan) in plans {
+        let committed = commit(transaction, &child, thread_id, "thread.delete", &plan)?;
+        if !committed.replayed {
+            continue;
+        }
+        let receipt = read_receipt(transaction, &child)?;
+        match receipt {
+            Some(receipt) if receipt.thread_id != *thread_id => {
+                return Ok(Err(CascadeRefusal::Failed(
+                    "The thread deletion command ID belongs to a different command.".to_owned(),
+                )));
+            }
+            Some(receipt) if receipt.status == "rejected" => {
+                return Ok(Err(CascadeRefusal::Failed(receipt.error.unwrap_or_else(
+                    || "Thread deletion was previously rejected.".to_owned(),
+                ))));
+            }
+            Some(_) => {}
+            None => {
+                return Ok(Err(CascadeRefusal::Failed(
+                    "The thread deletion command ID belongs to a different command.".to_owned(),
+                )));
+            }
+        }
+    }
+    Ok(Ok(()))
+}
+
+impl Threads {
+    pub fn new(db: Arc<Database>, state_dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self { db, state_dir })
+    }
+
+    /// `orchestration.dispatchCommand`: `{ sequence }`, or the error upstream answers.
+    pub async fn dispatch(self: &Arc<Self>, input: &Value) -> Answer {
+        let command = match command::decode(input) {
+            Ok(command) => command,
+            Err(Refused::NotApplied {
+                command_id,
+                command_type,
+                what,
+            }) => {
+                return Answer::Exit(Err(not_applied_error(&command_id, &command_type, &what)));
+            }
+            // Upstream's RPC layer refuses an input its schema does not decode with a defect
+            // that spells out the schema; own mode names only the command.
+            Err(Refused::Invalid { command_type, .. }) => {
+                return Answer::Defect(format!(
+                    "The {command_type} command does not match its schema."
+                ));
+            }
+        };
+        let this = self.clone();
+        let blocking = command.clone();
+        let outcome = tokio::task::spawn_blocking(move || this.run(&blocking))
+            .await
+            .unwrap_or_else(|error| {
+                Err(rusqlite::Error::InvalidParameterName(format!(
+                    "the command's task ended: {error}"
+                )))
+            });
+        let (id, kind) = (&command.command_id, command.kind_name());
+        Answer::Exit(match outcome {
+            Ok(Outcome::Accepted(sequence)) => {
+                self.run_effects_later(&command.thread_id);
+                Ok(json!({ "sequence": sequence }))
+            }
+            Ok(Outcome::Failed(cause)) => Err(dispatch_error(id, kind, &cause.to_json())),
+            Ok(Outcome::NotApplied(what)) => Err(not_applied_error(id, kind, &what)),
+            Err(error) => {
+                tracing::warn!(%error, command = id, "a thread command failed");
+                let cause = Cause::dispatch(&command, Some(error.to_string()));
+                Err(dispatch_error(id, kind, &cause.to_json()))
+            }
+        })
+    }
+
+    fn run(&self, command: &Command) -> rusqlite::Result<Outcome> {
+        self.db.write(|transaction| {
+            let reads_only = matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread);
+            if !reads_only && records::import_pending(transaction, &command.thread_id)? {
+                return Ok(Outcome::NotApplied(
+                    "a thread whose V1 transcript import is pending (PR 7b, with subscribeThread)"
+                        .to_owned(),
+                ));
+            }
+            if let Some(receipt) = read_receipt(transaction, &command.command_id)? {
+                return Ok(replay(command, &receipt));
+            }
+            let now = Timestamp::now().as_millisecond();
+            let refused = match decide::decide(transaction, command, now)? {
+                Ok(plan) => {
+                    if plan.events.is_empty() && plan.effects.is_empty() {
+                        // A visit that changes nothing, or a delete of a used thread with
+                        // `onlyIfUnused`: the receipt still records the command.
+                        let sequence = records::latest_sequence(transaction, &command.thread_id)?;
+                        let inserted = insert_receipt(
+                            transaction,
+                            &command.command_id,
+                            &command.thread_id,
+                            command.kind_name(),
+                            &iso(now),
+                            sequence,
+                            None,
+                        )?;
+                        if !inserted {
+                            let receipt = read_receipt(transaction, &command.command_id)?;
+                            return Ok(match receipt {
+                                Some(receipt) => replay(command, &receipt),
+                                None => Outcome::Failed(Cause::dispatch(
+                                    command,
+                                    Some(
+                                        "Conflicting receipt is not a thread command receipt."
+                                            .into(),
+                                    ),
+                                )),
+                            });
+                        }
+                        return Ok(Outcome::Accepted(sequence));
+                    }
+                    let committed = commit(
+                        transaction,
+                        &command.command_id,
+                        &command.thread_id,
+                        command.kind_name(),
+                        &plan,
+                    )?;
+                    return Ok(Outcome::Accepted(committed.sequence));
+                }
+                Err(Refusal::NotApplied(what)) => return Ok(Outcome::NotApplied(what)),
+                Err(Refusal::Dispatch(cause)) => Cause::dispatch(command, Some(cause)),
+                Err(Refusal::Missing) => Cause::missing(&command.thread_id),
+            };
+            // `commitRejectedCommand`, with the error's own message.
+            let sequence = records::latest_sequence(transaction, &command.thread_id)?;
+            let inserted = insert_receipt(
+                transaction,
+                &command.command_id,
+                &command.thread_id,
+                command.kind_name(),
+                &iso(Timestamp::now().as_millisecond()),
+                sequence,
+                Some(&refused.message),
+            )?;
+            if !inserted && let Some(receipt) = read_receipt(transaction, &command.command_id)? {
+                return Ok(replay(command, &receipt));
+            }
+            Ok(Outcome::Failed(refused))
+        })
+    }
+
+    /// Runs the thread's pending effects off the async threads, as upstream's effect worker
+    /// claims them after a commit.
+    pub fn run_effects_later(self: &Arc<Self>, thread_id: &str) {
+        let this = self.clone();
+        let thread_id = thread_id.to_owned();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn_blocking(move || {
+            if let Err(error) = this.run_effects(&thread_id) {
+                tracing::warn!(%error, thread = thread_id, "an effect failed");
+            }
+        });
+    }
+
+    /// Runs the thread's pending effects now, one at a time in the order they were queued.
+    pub fn run_effects(&self, thread_id: &str) -> rusqlite::Result<()> {
+        effects::run(&self.db, &self.state_dir, thread_id)
+    }
+
+    pub fn db(&self) -> &Arc<Database> {
+        &self.db
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_answer_names_the_last_message_that_is_not_generic() {
+        let command = command::decode(&json!({
+            "type": "thread.pin",
+            "commandId": "c",
+            "threadId": "t",
+        }))
+        .unwrap();
+        let cause = Cause::dispatch(&command, Some("Thread t is archived.".into()));
+        let error = dispatch_error("c", "thread.pin", &cause.to_json());
+        assert_eq!(error["message"], "Thread t is archived.");
+        assert_eq!(error["detail"], "Thread t is archived.");
+        let missing = dispatch_error("c", "thread.pin", &Cause::missing("t").to_json());
+        assert_eq!(
+            missing["detail"],
+            "No orchestration projection exists for thread t."
+        );
+    }
+}
