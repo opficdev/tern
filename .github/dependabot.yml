@@ -6,6 +6,11 @@ updates:
       interval: monthly
     commit-message:
       prefix: chore(deps)
+    ignore:
+      # fff's file watcher (fff-notify-debouncer-full 0.9.4) builds only
+      # against notify 9.0.0-rc.4, which crates/server pins. Drop this once
+      # fff builds against a release.
+      - dependency-name: notify
     groups:
       # GPUI releases can change its API, so they land apart from routine bumps.
       gpui:
