@@ -1,6 +1,7 @@
 //! Own mode's shell reads against upstream's: `orchestration.getTurnItem`,
-//! `orchestration.getArchivedShellSnapshot` with project enrichment, and
-//! `orchestration.searchThreads`, before and after commands.
+//! `orchestration.getArchivedShellSnapshot` with project enrichment,
+//! `orchestration.searchThreads`, and `orchestration.subscribeShell` from the start, resumed and
+//! live, before and after commands.
 //!
 //! `differential` seeds a scratch upstream server whose provider is the dev Replay agent, in
 //! projects whose folders are Git repositories with remotes on a public forge, on a host no CLI
@@ -39,6 +40,7 @@ const DISPATCH: &str = "orchestration.dispatchCommand";
 const TURN_ITEM: &str = "orchestration.getTurnItem";
 const ARCHIVED: &str = "orchestration.getArchivedShellSnapshot";
 const SEARCH: &str = "orchestration.searchThreads";
+const SHELL: &str = "orchestration.subscribeShell";
 
 /// Tables a server writes for itself, and the counts triggers keep as the replay loads the turn
 /// items, which the recording leaves out.
@@ -273,7 +275,83 @@ async fn warm(socket: &mut Socket, project: &str) {
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
 
-/// Every read, then the same reads after commands change threads and a project.
+/// Opens a shell stream on a new socket and reads it until it is synchronized or ends.
+async fn shell_stream(address: &str, payload: &Value) -> (Socket, Streamed) {
+    let mut socket = open(address).await;
+    let mut streamed = Streamed::default();
+    start_stream(&mut socket, 1, SHELL, payload).await;
+    collect(
+        &mut socket,
+        1,
+        &mut streamed,
+        synchronized,
+        Duration::from_secs(20),
+    )
+    .await;
+    (socket, streamed)
+}
+
+fn synchronized(items: &[Value]) -> bool {
+    items.iter().any(|item| item["kind"] == "synchronized")
+}
+
+fn observed(streamed: &Streamed) -> Value {
+    json!({ "items": streamed.items, "exit": streamed.exit })
+}
+
+/// Waits until a shell stream opens with every project's lookup fresh, so the streams compared
+/// next do not depend on when each server last looked: a lookup is fresh for a minute.
+async fn fresh(address: &str) {
+    let started = Instant::now();
+    loop {
+        let (_, streamed) =
+            shell_stream(address, &json!({ "requestCompletionMarker": true })).await;
+        let roots: Vec<&Value> = streamed
+            .items
+            .first()
+            .and_then(|item| item["snapshot"]["projects"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|project| &project["workspaceRoot"])
+            .collect();
+        let resolved: Vec<&Value> = streamed
+            .items
+            .iter()
+            .filter_map(|item| item["resolvedRepositoryIdentityRoots"].as_array())
+            .flatten()
+            .collect();
+        if !roots.is_empty() && roots.iter().all(|root| resolved.contains(root)) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "lookups did not finish: {:?}",
+            streamed.items.first()
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// The shell from the start and resumed from a few cursors; returns the latest sequence.
+async fn shells(address: &str, round: &str, also: &[i64]) -> (Vec<Observation>, i64) {
+    fresh(address).await;
+    let (_, opened) = shell_stream(address, &json!({ "requestCompletionMarker": true })).await;
+    let high = opened.items[0]["snapshot"]["snapshotSequence"]
+        .as_i64()
+        .expect("the stream opens with a snapshot");
+    let mut observations = vec![(format!("{round}: shell"), observed(&opened))];
+    let mut cursors = vec![high - 40, high - 3, high];
+    cursors.extend(also);
+    for after in cursors {
+        let payload = json!({ "afterSequence": after, "requestCompletionMarker": true });
+        let (_, resumed) = shell_stream(address, &payload).await;
+        observations.push((format!("{round}: shell after {after}"), observed(&resumed)));
+    }
+    (observations, high)
+}
+
+/// Every read, then the same reads after commands change threads and projects, which a shell
+/// stream watches.
 async fn reads(address: &str, root: &Path, items: &[(String, String, bool)]) -> Vec<Observation> {
     let mut socket = open(address).await;
     warm(&mut socket, "p-main").await;
@@ -283,6 +361,7 @@ async fn reads(address: &str, root: &Path, items: &[(String, String, bool)]) -> 
         id += 1;
         id
     };
+    let mut seeded_high = 0;
     for round in ["seeded", "after commands"] {
         if round == "after commands" {
             warm(&mut socket, "p-new").await;
@@ -294,6 +373,8 @@ async fn reads(address: &str, root: &Path, items: &[(String, String, bool)]) -> 
             observations.push((format!("{round}: search {query}"), exit));
         }
         if round == "after commands" {
+            let (shells, _) = shells(address, round, &[seeded_high]).await;
+            observations.extend(shells);
             break;
         }
         for (thread, item, ported) in items.iter().filter(|(.., ported)| *ported) {
@@ -319,7 +400,32 @@ async fn reads(address: &str, root: &Path, items: &[(String, String, bool)]) -> 
             .await;
             observations.push((format!("turn item: {name}"), exit));
         }
-        for payload in commands(root) {
+        // The whole history, half of it, and a cursor past the end, which gets a snapshot.
+        let (shells, high) = shells(address, round, &[0, 200, 100_000]).await;
+        observations.extend(shells);
+        seeded_high = high;
+        for payload in creates(root) {
+            let exit = call(&mut socket, next(), "projects.mutate", &payload).await;
+            observations.push((format!("command {}", payload["commandId"]), exit));
+        }
+        fresh(address).await;
+        // A stream watches while the commands run, acknowledging each chunk as it comes, so no
+        // item waits to be coalesced with a later one.
+        let (mut watcher, mut watched) =
+            shell_stream(address, &json!({ "requestCompletionMarker": true })).await;
+        let opened = watched.items.len();
+        let watching = tokio::spawn(async move {
+            collect(
+                &mut watcher,
+                1,
+                &mut watched,
+                |_| false,
+                Duration::from_secs(3),
+            )
+            .await;
+            watched
+        });
+        for payload in commands() {
             let method = if payload["type"]
                 .as_str()
                 .is_some_and(|kind| kind.starts_with("project."))
@@ -330,14 +436,30 @@ async fn reads(address: &str, root: &Path, items: &[(String, String, bool)]) -> 
             };
             let exit = call(&mut socket, next(), method, &payload).await;
             observations.push((format!("command {}", payload["commandId"]), exit));
+            tokio::time::sleep(Duration::from_millis(300)).await;
         }
+        let watched = watching.await.unwrap();
+        observations.push((
+            "live shell after commands".to_owned(),
+            json!({ "items": watched.items[opened..], "exit": watched.exit }),
+        ));
     }
     observations
 }
 
-/// What changes the threads and projects between the two rounds of reads. Own mode leaves
-/// detaching a provider session to PR 9a, so the archived thread is one that never ran.
-fn commands(root: &Path) -> Vec<Value> {
+/// The projects made before a stream watches the other commands: a project's first item races
+/// the lookup its creation asks for, upstream's as much as own mode's.
+fn creates(root: &Path) -> Vec<Value> {
+    vec![
+        json!({ "type": "project.create", "commandId": "c-create-new", "projectId": "p-new", "title": "New", "workspaceRoot": root.join("new") }),
+        json!({ "type": "project.create", "commandId": "c-create-extra", "projectId": "p-extra", "title": "Extra", "workspaceRoot": root.join("extra") }),
+    ]
+}
+
+/// What changes the threads and projects between the two rounds of reads, while a shell stream
+/// watches. Own mode leaves detaching a provider session to PR 9a, so the archived thread is one
+/// that never ran.
+fn commands() -> Vec<Value> {
     vec![
         thread_command("c-archive-idle", "thread.archive", "t-idle"),
         thread_command("c-unarchive-todo", "thread.unarchive", "t-todo"),
@@ -345,8 +467,6 @@ fn commands(root: &Path) -> Vec<Value> {
         thread_command("c-delete-quiet", "thread.delete", "t-quiet"),
         json!({ "type": "thread.metadata.update", "commandId": "c-rename-old", "threadId": "t-old", "title": "Kettles" }),
         json!({ "type": "project.update", "commandId": "c-rename-forge", "projectId": "p-forge", "title": "Forge" }),
-        json!({ "type": "project.create", "commandId": "c-create-new", "projectId": "p-new", "title": "New", "workspaceRoot": root.join("new") }),
-        json!({ "type": "project.create", "commandId": "c-create-extra", "projectId": "p-extra", "title": "Extra", "workspaceRoot": root.join("extra") }),
         json!({ "type": "project.update", "commandId": "c-rename-extra", "projectId": "p-extra", "title": "Extra 2" }),
         json!({ "type": "project.delete", "commandId": "c-delete-extra", "projectId": "p-extra", "force": true }),
         json!({ "type": "project.update", "commandId": "c-rename-spare", "projectId": "p-spare", "title": "Spare" }),
@@ -609,7 +729,7 @@ async fn time_calls(socket: &mut Socket, method: &str, payload: &Value) -> (f64,
     (median(times), bytes)
 }
 
-async fn measure_server(label: &str, address: &str, items: &[(&str, &str)]) {
+async fn measure_server(label: &str, address: &str, items: &[(&str, &str)], latest: i64) {
     let mut socket = open(address).await;
     let mut calls: Vec<(String, &str, Value)> = items
         .iter()
@@ -638,9 +758,34 @@ async fn measure_server(label: &str, address: &str, items: &[(&str, &str)]) {
         let (median, bytes) = time_calls(&mut socket, method, &payload).await;
         eprintln!("{label}: {name} ({bytes} bytes), median {median:.2} ms");
     }
+    // From opening a socket to the completion marker, the snapshot included, as tern connects.
+    for (name, payload) in [
+        ("from the start", json!({ "requestCompletionMarker": true })),
+        (
+            "resumed at the latest sequence",
+            json!({ "requestCompletionMarker": true, "afterSequence": latest }),
+        ),
+    ] {
+        let mut times = Vec::new();
+        let mut bytes = 0;
+        for round in 0..23 {
+            let started = Instant::now();
+            let (_, streamed) = shell_stream(address, &payload).await;
+            let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+            assert!(synchronized(&streamed.items), "{:?}", streamed.exit);
+            bytes = serde_json::to_string(&streamed.items).unwrap().len();
+            if round >= 3 {
+                times.push(elapsed);
+            }
+        }
+        eprintln!(
+            "{label}: subscribeShell {name} ({bytes} bytes), connect to synchronized, median {:.2} ms",
+            median(times)
+        );
+    }
 }
 
-/// The three unary shell reads with 20 projects and 1,000 threads, upstream against
+/// The shell reads with 20 projects and 1,000 threads, upstream against
 /// `tern-server --own` on a copy. Run it with release builds:
 ///
 /// ```sh
@@ -696,6 +841,13 @@ async fn measure() {
             items.extend(item.filter(|item| !items.contains(item)));
         }
     }
+    let latest: i64 = connection
+        .query_row(
+            "SELECT MAX(sequence) FROM orchestration_events",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     drop(connection);
     let items: Vec<(&str, &str)> = items
         .iter()
@@ -736,8 +888,8 @@ async fn measure() {
         rss_kb(server.id()) / 1024
     );
     for _ in 0..2 {
-        measure_server("upstream", &upstream_address, &items).await;
-        measure_server("tern-server", &own_address, &items).await;
+        measure_server("upstream", &upstream_address, &items, latest).await;
+        measure_server("tern-server", &own_address, &items, latest).await;
     }
     eprintln!(
         "RSS after: upstream {} MB, tern-server {} MB",
