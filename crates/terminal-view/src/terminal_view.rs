@@ -172,6 +172,17 @@ impl TerminalView {
         self
     }
 
+    /// Types `command` and presses Return, now if the shell shows, or
+    /// once it first does.
+    pub fn type_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        let input = format!("{command}\r");
+        match self.status {
+            Status::Running if self.attached => self.write(&input, cx),
+            Status::Failed(_) => {}
+            _ => self.typed_on_start = Some(input),
+        }
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }

@@ -115,6 +115,37 @@ impl Sessions {
         id
     }
 
+    /// Opens the thread's drawer on the terminal a code block's command
+    /// runs in, as upstream's `findReusableProjectScriptTerminal`: the one on
+    /// screen when no process runs in it, else the first such terminal, else
+    /// a new one. Returns its id.
+    pub fn open_for_command(&mut self, thread: &ThreadId) -> String {
+        let terminals = self.threads.entry(thread.clone()).or_default();
+        let idle = |id: &str| {
+            terminals
+                .tabs
+                .iter()
+                .any(|tab| tab.id == id && !tab.running)
+        };
+        let reusable = terminals
+            .active
+            .clone()
+            .filter(|active| idle(active))
+            .or_else(|| {
+                terminals
+                    .tabs
+                    .iter()
+                    .find(|tab| !tab.running)
+                    .map(|tab| tab.id.clone())
+            });
+        let Some(id) = reusable else {
+            return self.open_new(thread);
+        };
+        terminals.active = Some(id.clone());
+        terminals.open = true;
+        id
+    }
+
     /// Shows `id` in the thread's drawer. False when the thread has no such
     /// terminal.
     pub fn select(&mut self, thread: &ThreadId, id: &str) -> bool {
@@ -454,5 +485,44 @@ mod tests {
             resolve_label("shell", "", false),
             Label::Named("shell".into())
         );
+    }
+
+    #[test]
+    fn a_command_runs_in_the_idle_terminal_on_screen() {
+        let mut sessions = Sessions::default();
+        let t = thread("t");
+        let first = sessions.open_new(&t);
+        let second = sessions.open_new(&t);
+        sessions.toggle(&t);
+        assert_eq!(sessions.open_for_command(&t), second);
+        assert!(sessions.is_open(&t));
+        assert_eq!(ids(&sessions, &t), vec![first, second]);
+    }
+
+    #[test]
+    fn a_command_skips_a_busy_terminal_for_an_idle_one_or_a_new_one() {
+        let mut sessions = Sessions::default();
+        let t = thread("t");
+        let first = sessions.open_new(&t);
+        let second = sessions.open_new(&t);
+        sessions.threads.get_mut(&t).unwrap().tabs[1].running = true;
+        assert_eq!(sessions.open_for_command(&t), first);
+        assert_eq!(sessions.active(&t), Some(first.as_str()));
+
+        sessions.threads.get_mut(&t).unwrap().tabs[0].running = true;
+        let third = sessions.open_for_command(&t);
+        assert!(third != first && third != second);
+        assert_eq!(sessions.active(&t), Some(third.as_str()));
+        assert_eq!(sessions.tabs(&t).len(), 3);
+    }
+
+    #[test]
+    fn a_command_in_a_thread_without_terminals_starts_one() {
+        let mut sessions = Sessions::default();
+        let t = thread("t");
+        let id = sessions.open_for_command(&t);
+        assert_eq!(ids(&sessions, &t), vec![id.clone()]);
+        assert_eq!(sessions.active(&t), Some(id.as_str()));
+        assert!(sessions.is_open(&t));
     }
 }
