@@ -82,9 +82,10 @@ use crate::state::{Name as StateName, State};
 use crate::subtokenize::Subresult;
 use crate::tokenizer::Tokenizer;
 use crate::util::char::{
-    after_index as char_after_index, before_index as char_before_index, classify_opt,
+    after_index as char_after_index, before_index as char_before_index, classify,
     Kind as CharacterKind,
 };
+use crate::util::cjk::is_cjk;
 use alloc::{vec, vec::Vec};
 
 /// Attentention sequence that we can take markers from.
@@ -239,22 +240,13 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                 let exit = &tokenizer.events[end];
 
                 let marker = tokenizer.parse_state.bytes[enter.point.index];
-                let before_char = char_before_index(tokenizer.parse_state.bytes, enter.point.index);
-                let before = classify_opt(before_char);
-                let after_char = char_after_index(tokenizer.parse_state.bytes, exit.point.index);
-                let after = classify_opt(after_char);
-                let open = after == CharacterKind::Other
-                    || (after == CharacterKind::Punctuation && before != CharacterKind::Other)
-                    // For regular attention markers (not strikethrough), the
-                    // other attention markers can be used around them
-                    || (marker != b'~' && matches!(after_char, Some('*' | '_')))
-                    || (marker != b'~' && tokenizer.parse_state.options.constructs.gfm_strikethrough && matches!(after_char, Some('~')));
-                let close = before == CharacterKind::Other
-                    || (before == CharacterKind::Punctuation && after != CharacterKind::Other)
-                    || (marker != b'~' && matches!(before_char, Some('*' | '_')))
-                    || (marker != b'~'
-                        && tokenizer.parse_state.options.constructs.gfm_strikethrough
-                        && matches!(before_char, Some('~')));
+                let (open, close) = flanking(
+                    tokenizer.parse_state.bytes,
+                    enter.point.index,
+                    exit.point.index,
+                    marker,
+                    tokenizer.parse_state.options.constructs.gfm_strikethrough,
+                );
 
                 sequences.push(Sequence {
                     index,
@@ -262,16 +254,8 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
                     start_point: enter.point.clone(),
                     end_point: exit.point.clone(),
                     size: exit.point.index - enter.point.index,
-                    open: if marker == b'_' {
-                        open && (before != CharacterKind::Other || !close)
-                    } else {
-                        open
-                    },
-                    close: if marker == b'_' {
-                        close && (after != CharacterKind::Other || !open)
-                    } else {
-                        close
-                    },
+                    open,
+                    close,
                     marker,
                 });
             }
@@ -285,6 +269,132 @@ fn get_sequences(tokenizer: &mut Tokenizer) -> Vec<Sequence> {
     }
 
     sequences
+}
+
+// tern: CJK-friendly flanking.
+//
+// Whether a sequence can open and close, as `micromark-extension-cjk-friendly`
+// 2.0.2 (`*`, `_`) and `micromark-extension-cjk-friendly-gfm-strikethrough`
+// 2.0.1 (`~`) decide it, the rules upstream's chat renders with
+// (<https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md>).
+// Next to anything but CJK text they decide as CommonMark and GFM do.
+// Character groups are bit sets, as the packages' `classifyCharacter` returns.
+
+/// Unicode whitespace, or the start or end of the document.
+const WHITESPACE: u32 = 1;
+/// Unicode punctuation.
+const PUNCTUATION: u32 = 2;
+/// A CJK character.
+const CJK: u32 = 4096;
+/// A CJK punctuation character: both bits.
+const CJK_PUNCTUATION: u32 = CJK | PUNCTUATION;
+/// An ideographic variation selector (U+E0100 to U+E01EF).
+const IVS: u32 = 8192;
+/// A non-emoji general-use variation selector (U+FE00 to U+FE0E).
+const NON_EMOJI_VS: u32 = 16384;
+
+/// The group of a character, `None` being the start or end of the document.
+fn group(char: Option<char>) -> u32 {
+    let char = match char {
+        Some(char) => char,
+        None => return WHITESPACE,
+    };
+    let kind = classify(char);
+    if kind == CharacterKind::Whitespace {
+        return WHITESPACE;
+    }
+    let code = char as u32;
+    let mut value = 0;
+    if code >= 0x1100 {
+        if (0xFE00..=0xFE0E).contains(&code) {
+            return NON_EMOJI_VS;
+        }
+        if (0xE0100..=0xE01EF).contains(&code) {
+            return IVS;
+        }
+        if is_cjk(char) {
+            value |= CJK;
+        }
+    }
+    if kind == CharacterKind::Punctuation {
+        value |= PUNCTUATION;
+    }
+    value
+}
+
+/// The group of the character before a sequence, looking through a
+/// variation selector to the character it modifies (`classifyPrecedingCharacter`).
+fn group_before(bytes: &[u8], index: usize, previous: Option<char>, before: u32) -> u32 {
+    if before != NON_EMOJI_VS {
+        return before;
+    }
+    let two_previous =
+        previous.and_then(|previous| char_before_index(bytes, index - previous.len_utf8()));
+    let two_before = group(two_previous);
+    match two_previous {
+        None => before,
+        Some(_) if two_before & WHITESPACE != 0 => before,
+        // A quote with VS2 is the CJK (full-width) form of the quote.
+        Some('\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}') if previous == Some('\u{FE01}') => {
+            CJK_PUNCTUATION
+        }
+        Some(_) => two_before & !IVS,
+    }
+}
+
+/// Punctuation that is not CJK punctuation.
+fn non_cjk_punctuation(group: u32) -> bool {
+    group & CJK_PUNCTUATION == PUNCTUATION
+}
+
+/// Whether the sequence from `start` to `end` can open and close.
+fn flanking(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    marker: u8,
+    strikethrough: bool,
+) -> (bool, bool) {
+    let previous = char_before_index(bytes, start);
+    let next = char_after_index(bytes, end);
+    let before = group(previous);
+    let before_primary = group_before(bytes, start, previous, before);
+    let after = group(next);
+    let before_whitespace = before_primary & WHITESPACE != 0;
+    let after_whitespace = after & WHITESPACE != 0;
+
+    if marker == b'~' {
+        let before_space_or_punctuation = non_cjk_punctuation(before_primary) || before_whitespace;
+        let after_space_or_punctuation = non_cjk_punctuation(after) || after_whitespace;
+        let before_cjk_or_ivs = before_primary & CJK != 0 || before == IVS;
+        let open = !after_space_or_punctuation
+            || (after == PUNCTUATION && (before_space_or_punctuation || before_cjk_or_ivs));
+        let close = !before_space_or_punctuation
+            || (before == PUNCTUATION && (after_space_or_punctuation || after & CJK != 0));
+        return (open, close);
+    }
+
+    let before_punctuation = non_cjk_punctuation(before_primary);
+    let before_space_or_punctuation =
+        before_punctuation || before_whitespace || matches!(previous, Some('*' | '_'));
+    let after_punctuation = non_cjk_punctuation(after);
+    let after_space_or_punctuation =
+        after_punctuation || after_whitespace || matches!(next, Some('*' | '_'));
+    let before_cjk_or_ivs = before_primary & (CJK | IVS) != 0;
+    let open = !after_space_or_punctuation
+        || (after_punctuation && (before_space_or_punctuation || before_cjk_or_ivs))
+        || (strikethrough && next == Some('~'));
+    let close = !before_space_or_punctuation
+        || (before_punctuation && (after_space_or_punctuation || after & CJK != 0))
+        || (strikethrough && previous == Some('~'));
+    if marker == b'*' {
+        (open, close)
+    } else {
+        (
+            open && (before_primary & (WHITESPACE | PUNCTUATION) != 0 || !close),
+            close && (after & (WHITESPACE | PUNCTUATION) != 0 || !open),
+        )
+    }
 }
 
 /// Match two sequences.

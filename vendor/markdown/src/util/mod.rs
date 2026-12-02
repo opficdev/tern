@@ -2,6 +2,7 @@
 
 pub mod char;
 pub mod character_reference;
+pub mod cjk;
 pub mod constant;
 pub mod edit_map;
 pub mod encode;
