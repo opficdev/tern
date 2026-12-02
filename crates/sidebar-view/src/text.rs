@@ -388,7 +388,7 @@ static KO: Text = Text {
     hover_branch_mismatch: "지금 다른 브랜치가 체크아웃되어 있어요.",
     hover_handed_off_from: |names| format!("{names}에서 넘겨받음"),
     hover_terminals: |count| format!("터미널 프로세스 {count}개 실행 중"),
-    hover_usage_limit: "사용량 한도 도달",
+    hover_usage_limit: "한도 도달",
     hover_error: "오류 발생",
     hover_more: |count| format!("+{count}개 더"),
 };
