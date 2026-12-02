@@ -5,15 +5,19 @@
 //! tern saw at its limit, has room again, it switches to the highest such
 //! account.
 //!
-//! An automatic switch, going back included, waits until no Claude turn
-//! runs on a server on this Mac, so a turn never changes accounts between
-//! its requests. A switch the user makes happens at once. Changing the
-//! order or the strategy never switches by itself.
+//! A switch away from a limit happens at once, since the turns running on
+//! that account fail anyway. Going back up the order waits until no Claude
+//! turn runs on a server on this Mac, so a turn does not change accounts
+//! between its requests, but only for [`WAIT_FOR_TURNS`]: agents that keep
+//! turns running all the time would hold it back for good. A turn running
+//! through a switch carries on, on the new account from its next request.
+//! A switch the user makes happens at once. Changing the order or the
+//! strategy never switches by itself.
 //!
 //! Codex and Google accounts are provider instances of their own, which the
 //! model picker chooses between, so none of this applies to them.
 
-use crate::claude_accounts::{self as accounts, Account, Pick};
+use crate::claude_accounts::{self as accounts, Account, COOLDOWN, Pick, RESUME_AFTER};
 use jiff::{SignedDuration, Timestamp};
 use tern_protocol::shell::ThreadShell;
 
@@ -191,6 +195,24 @@ impl ReturnToHigher {
             .iter()
             .find(|account| account.has_room(now) && self.armed.contains(&account.id))
     }
+
+    /// The highest account above `active` with room that tern does not go
+    /// back to, since it did not see it at its limit: the user left it with
+    /// room, or tern never read its limits. Said in the switch log, so a
+    /// switch the user expected can be traced.
+    pub fn passed_over<'a>(
+        &self,
+        accounts: &'a [Account],
+        active: Option<&str>,
+        now: Timestamp,
+    ) -> Option<&'a Account> {
+        let place = accounts
+            .iter()
+            .position(|account| Some(account.id.as_str()) == active)?;
+        accounts[..place]
+            .iter()
+            .find(|account| account.has_room(now) && !self.armed.contains(&account.id))
+    }
 }
 
 /// Whether a Claude turn is under way on `threads`, those `is_claude` runs
@@ -210,6 +232,27 @@ pub fn turn_running<'a>(
 /// How long after an account's reset tern counts it as having room, so the
 /// reset has happened on Anthropic's side as well.
 pub const AFTER_RESET: SignedDuration = SignedDuration::from_secs(30);
+
+/// How long going back up the order waits for the Claude turns running to
+/// end before it switches anyway. The turns survive the switch: each picks
+/// up the new account from a request about 30 seconds later, and only its
+/// first request there misses the prompt cache. Ten minutes lets most turns
+/// end, while agents that always have one running still get the account
+/// back soon after it resets.
+pub const WAIT_FOR_TURNS: SignedDuration = SignedDuration::from_secs(10 * 60);
+
+/// When to resume a run a usage limit stopped at `now`, after tern switched
+/// away from a limit at `switched`: a turn that ran on through the switch
+/// fails on the old account until its session drops the credential, so it
+/// carries on with the runs the switch resumes, once the sessions use the
+/// new account. `None` once the switch's [`COOLDOWN`] has passed, when a
+/// stop is the new account's own limit and owes a switch of its own.
+pub fn late_stop_resume(switched: Option<Timestamp>, now: Timestamp) -> Option<Timestamp> {
+    let switched = switched?;
+    let cooldown = SignedDuration::try_from(COOLDOWN).ok()?;
+    let resume = SignedDuration::try_from(RESUME_AFTER).ok()?;
+    (now.duration_since(switched) < cooldown).then(|| (switched + resume).max(now))
+}
 
 /// When `account`'s limits were read.
 fn checked_at(account: &Account) -> Option<Timestamp> {
@@ -243,7 +286,8 @@ pub struct Situation<'a> {
     /// The higher account to go back to, when the setting is on and
     /// [`ReturnToHigher::observe`] names it.
     pub back_to: Option<&'a Account>,
-    /// Whether a Claude turn runs on a server on this Mac ([`turn_running`]).
+    /// Whether a Claude turn runs on a server on this Mac ([`turn_running`]),
+    /// which holds going back up the order.
     pub turn_running: bool,
 }
 
@@ -251,14 +295,20 @@ pub struct Situation<'a> {
 #[derive(Debug, PartialEq)]
 pub enum Next<'a, R> {
     Nothing,
-    /// A switch is wanted, after the turns under way end.
-    Wait,
+    /// Going back to `to` waits for the turns under way to end, or for
+    /// `until`, when it switches anyway.
+    Wait {
+        to: &'a Account,
+        until: Timestamp,
+    },
     /// Switch to `to`, then resume `resume`.
     Switch {
         to: &'a Account,
         resume: Vec<R>,
         /// Whether it goes back up the order rather than away from a limit.
         back: bool,
+        /// Whether it gave up waiting for the turns under way.
+        gave_up: bool,
     },
     /// The account in use has room again before any other: resume `resume`
     /// on it, at once, since the credential stays the same.
@@ -278,6 +328,8 @@ pub struct Pending<R> {
     resume: Vec<R>,
     /// Every account was at its limit.
     waiting: Option<Waiting>,
+    /// Since when going back up the order waits for the turns under way.
+    held: Option<Timestamp>,
 }
 
 /// Waiting for an account to reset.
@@ -295,6 +347,7 @@ impl<R> Default for Pending<R> {
             limited: false,
             resume: Vec::new(),
             waiting: None,
+            held: None,
         }
     }
 }
@@ -345,36 +398,40 @@ impl<R: PartialEq> Pending<R> {
         self.limited = false;
         self.resume.clear();
         self.waiting = None;
+        self.held = None;
     }
 
-    /// What to do in `now`: nothing while a Claude turn runs, then switch
-    /// away from a limit, or else go back to a higher account. When every
-    /// account is at its limit, it waits for the first to reset, by the
-    /// strategy when several do at once, and resumes the stopped runs on
-    /// it: after a switch, or at once when it is the account in use.
+    /// What to do in `now`: switch away from a limit at once, or else go
+    /// back to a higher account once no Claude turn runs, or after
+    /// [`WAIT_FOR_TURNS`]. When every account is at its limit, it waits for
+    /// the first to reset, by the strategy when several do at once, and
+    /// resumes the stopped runs on it: after a switch, or at once when it
+    /// is the account in use.
     pub fn next<'a>(&mut self, now: Situation<'a>) -> Next<'a, R> {
-        let wanted = self.limited || self.waiting.is_some() || now.back_to.is_some();
-        if !wanted {
-            return Next::Nothing;
-        }
-        if now.turn_running {
-            return Next::Wait;
-        }
         let since = match (self.limited, self.waiting) {
             // A new limit: the account in use is at it now.
             (true, _) => now.now,
             (false, Some(waiting)) => waiting.since,
             (false, None) => {
-                return match now.back_to {
-                    Some(higher) => Next::Switch {
-                        to: higher,
-                        resume: Vec::new(),
-                        back: true,
-                    },
-                    None => Next::Nothing,
+                let Some(higher) = now.back_to else {
+                    self.held = None;
+                    return Next::Nothing;
+                };
+                let until = *self.held.get_or_insert(now.now) + WAIT_FOR_TURNS;
+                if now.turn_running && now.now < until {
+                    return Next::Wait { to: higher, until };
+                }
+                self.held = None;
+                return Next::Switch {
+                    to: higher,
+                    resume: Vec::new(),
+                    back: true,
+                    gave_up: now.turn_running,
                 };
             }
         };
+        // A limit goes first: the turns on the account in use fail anyway.
+        self.held = None;
         self.limited = false;
         // Waiting, an account counts as reset a little after its reset time.
         let at = if self.waiting.is_some() {
@@ -405,6 +462,7 @@ impl<R: PartialEq> Pending<R> {
                         to,
                         resume,
                         back: false,
+                        gave_up: false,
                     }
                 }
             }
@@ -612,6 +670,9 @@ mod tests {
         let mut back = ReturnToHigher::loaded(&accounts);
         assert_eq!(back.observe(&accounts, Some("b"), at(NOW)), None);
         assert_eq!(back, ReturnToHigher::default());
+        let passed = back.passed_over(&accounts, Some("b"), at(NOW));
+        assert_eq!(passed.map(|a| a.id.as_str()), Some("a"));
+        assert_eq!(back.passed_over(&accounts, Some("a"), at(NOW)), None);
     }
 
     #[test]
@@ -769,32 +830,54 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_waits_for_the_running_turns_then_switches_and_resumes() {
+    fn a_limit_switches_at_once_with_turns_running() {
         let accounts = [account("a", &[(100., Some(LATER))]), account("b", &[])];
         let mut pending = Pending::default();
         assert_eq!(
-            pending.next(situation(&accounts, None, false)),
+            pending.next(situation(&accounts, None, true)),
             Next::Nothing
         );
 
+        // Two turns stop before tern looks: both resume, each once.
         pending.limit_hit(["run-1"]);
-        assert_eq!(pending.next(situation(&accounts, None, true)), Next::Wait);
-        // Another turn stops while tern waits: both resume, each once.
         pending.limit_hit(["run-2", "run-1"]);
-        assert_eq!(pending.next(situation(&accounts, None, true)), Next::Wait);
-
-        let next = pending.next(situation(&accounts, None, false));
+        let next = pending.next(situation(&accounts, None, true));
         assert_eq!(switched_to(&next), Some(("b", false)));
-        let Next::Switch { resume, .. } = next else {
+        let Next::Switch {
+            resume, gave_up, ..
+        } = next
+        else {
             unreachable!()
         };
         assert_eq!(resume, ["run-1", "run-2"]);
+        assert!(!gave_up);
         // Owed once.
         assert!(!pending.is_limited());
         assert_eq!(
-            pending.next(situation(&accounts, None, false)),
+            pending.next(situation(&accounts, None, true)),
             Next::Nothing
         );
+    }
+
+    #[test]
+    fn a_turn_stopped_just_after_a_limit_switch_resumes_with_the_others() {
+        let switched = at(NOW);
+        // Stopped 10 seconds after: resumed with the others, 35 seconds in.
+        assert_eq!(
+            late_stop_resume(Some(switched), at("2026-12-01T12:00:10Z")),
+            Some(at("2026-12-01T12:00:35Z"))
+        );
+        // Stopped 50 seconds after: at once, the sessions use the new one.
+        assert_eq!(
+            late_stop_resume(Some(switched), at("2026-12-01T12:00:50Z")),
+            Some(at("2026-12-01T12:00:50Z"))
+        );
+        // A minute on, a stop is the new account's own limit.
+        assert_eq!(
+            late_stop_resume(Some(switched), at("2026-12-01T12:01:00Z")),
+            None
+        );
+        assert_eq!(late_stop_resume(None, at(NOW)), None);
     }
 
     fn at_time<'a>(accounts: &'a [Account], now: &str, strategy: Strategy) -> Situation<'a> {
@@ -862,11 +945,9 @@ mod tests {
             pending.next(situation(&accounts, None, false)),
             Next::AllLimited(wake("2026-12-01T12:30:00Z"))
         );
-        // Still the gate: no Claude turn may be running.
+        // Turns running do not hold it: they fail on the limit as well.
         let mut busy = at_time(&accounts, "2026-12-01T12:31:00Z", Strategy::InOrder);
         busy.turn_running = true;
-        assert_eq!(pending.next(busy), Next::Wait);
-        busy.turn_running = false;
         assert_eq!(pending.next(busy), Next::Resume(vec!["run-1"]));
         assert_eq!(pending.next(busy), Next::Nothing);
     }
@@ -1033,16 +1114,43 @@ mod tests {
         let accounts = [account("b", &[]), account("a", &[(100., Some(LATER))])];
         let first = &accounts[0];
         let mut pending: Pending<&str> = Pending::default();
+        let until = at(NOW) + WAIT_FOR_TURNS;
         assert_eq!(
             pending.next(situation(&accounts, Some(first), true)),
-            Next::Wait
+            Next::Wait { to: first, until }
         );
         let next = pending.next(situation(&accounts, Some(first), false));
         assert_eq!(switched_to(&next), Some(("b", true)));
+        assert!(matches!(next, Next::Switch { gave_up: false, .. }));
 
-        // A limit owed is switched away from by the strategy.
+        // A wait that runs past the cap switches anyway.
+        let mut busy = situation(&accounts, Some(first), true);
+        assert_eq!(pending.next(busy), Next::Wait { to: first, until });
+        busy.now = at("2026-12-01T12:09:59Z");
+        assert_eq!(pending.next(busy), Next::Wait { to: first, until });
+        busy.now = until;
+        let next = pending.next(busy);
+        assert_eq!(switched_to(&next), Some(("b", true)));
+        assert!(matches!(next, Next::Switch { gave_up: true, .. }));
+
+        // The account to go back to filling again ends the wait, and the
+        // next wait starts over.
+        assert!(matches!(pending.next(busy), Next::Wait { .. }));
+        busy.back_to = None;
+        assert_eq!(pending.next(busy), Next::Nothing);
+        busy.back_to = Some(first);
+        busy.now = at(LATER);
+        assert_eq!(
+            pending.next(busy),
+            Next::Wait {
+                to: first,
+                until: at(LATER) + WAIT_FOR_TURNS
+            }
+        );
+
+        // A limit owed goes first, at once, by the strategy.
         pending.limit_hit(["run-1"]);
-        let next = pending.next(situation(&accounts, Some(first), false));
+        let next = pending.next(busy);
         assert_eq!(switched_to(&next), Some(("b", false)));
 
         // The user switched by hand: nothing is owed.

@@ -832,12 +832,12 @@ impl Workspace {
                         back_to,
                         turn_running: running,
                     }) {
-                        Next::Switch { to, resume, back } => {
-                            Some(Decided::Switch(to.id.clone(), resume, back))
-                        }
+                        Next::Switch {
+                            to, resume, back, ..
+                        } => Some(Decided::Switch(to.id.clone(), resume, back)),
                         Next::Resume(resume) => Some(Decided::Resume(resume)),
                         Next::AllLimited(wake) => Some(Decided::Wait(wake)),
-                        Next::Nothing | Next::Wait => None,
+                        Next::Nothing | Next::Wait { .. } => None,
                     }
                 }
             }
