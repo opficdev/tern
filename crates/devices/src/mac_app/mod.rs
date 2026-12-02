@@ -1,6 +1,20 @@
-//! Mirroring one window of another Mac app in the panel: where a pointer on
-//! the picture lands in that window, and which key the app is sent for a key
-//! pressed over it.
+//! Mirroring one window of another Mac app in the panel, as the device tab
+//! shows a simulator: which windows to offer (`windows`), the apps tern
+//! launches and remembers (`apps`), building an Xcode project's macOS app
+//! (`xcode_build`), the permissions macOS asks for (`permissions`), how big
+//! the picture is drawn (`zoom`), where a pointer on the picture lands in the
+//! window, and which key the app is sent for a key pressed over it.
+//!
+//! What a later agent needs to see and drive the window is here too: the
+//! window (`windows::AppWindow`), where a point on it lands
+//! ([`Picture::to_window`]) and the key a press sends ([`key_press`]). The
+//! view's input functions take a window and a point in it, not the panel.
+
+pub mod apps;
+pub mod permissions;
+pub mod windows;
+pub mod xcode_build;
+pub mod zoom;
 
 /// Where the window's picture is drawn in the panel, in the panel's points.
 #[derive(Debug, Clone, Copy, PartialEq)]
