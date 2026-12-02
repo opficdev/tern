@@ -110,6 +110,9 @@ pub struct VcsStatus {
     /// The branch checked out, or `None` for a detached HEAD.
     pub ref_name: Option<String>,
     pub has_working_tree_changes: bool,
+    /// The uncommitted changes, file by file. Older servers leave it out.
+    #[serde(default)]
+    pub working_tree: WorkingTree,
     /// Whether the branch tracks a branch on a remote.
     pub has_upstream: bool,
     /// Commits the branch has that its upstream does not.
@@ -123,6 +126,22 @@ pub struct VcsStatus {
     /// The open or last pull request of the branch, if the forge has one.
     #[serde(default)]
     pub pr: Option<StatusPullRequest>,
+}
+
+/// The uncommitted changes of a folder's repository: the files changed and
+/// the lines added and removed across them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingTree {
+    pub files: Vec<WorkingTreeFile>,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingTreeFile {
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

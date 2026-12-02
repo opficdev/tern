@@ -523,6 +523,7 @@ mod tests {
             is_default_ref: true,
             ref_name: Some("main".into()),
             has_working_tree_changes: changes,
+            working_tree: Default::default(),
             has_upstream: false,
             ahead_count: 0,
             behind_count: 0,

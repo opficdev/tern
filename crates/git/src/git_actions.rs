@@ -364,6 +364,7 @@ mod tests {
             is_default_ref: false,
             ref_name: Some("feature".into()),
             has_working_tree_changes: true,
+            working_tree: Default::default(),
             has_upstream: false,
             ahead_count: 0,
             behind_count: 0,
