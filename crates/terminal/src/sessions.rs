@@ -26,6 +26,9 @@ pub struct Tab {
     /// Chosen by tern, such as `term-1`.
     pub id: String,
     pub label: Label,
+    /// Whether a process other than the shell runs in it, as the server
+    /// last said.
+    pub running: bool,
 }
 
 #[derive(Debug, Default)]
@@ -56,6 +59,12 @@ impl Sessions {
         self.threads
             .get(thread)
             .map_or(&[], |terminals| terminals.tabs.as_slice())
+    }
+
+    /// How many of the thread's terminals run a process other than the
+    /// shell.
+    pub fn running(&self, thread: &ThreadId) -> usize {
+        self.tabs(thread).iter().filter(|tab| tab.running).count()
     }
 
     /// The terminal on screen in the thread's drawer.
@@ -99,6 +108,7 @@ impl Sessions {
         terminals.tabs.push(Tab {
             label: default_label(&id),
             id: id.clone(),
+            running: false,
         });
         terminals.active = Some(id.clone());
         terminals.open = true;
@@ -195,6 +205,7 @@ impl Sessions {
             .find(|tab| tab.id == summary.terminal_id)
         {
             tab.label = label;
+            tab.running = summary.has_running_subprocess;
             return;
         }
         // A shell that stopped has nothing to type into.
@@ -205,6 +216,7 @@ impl Sessions {
             terminals.tabs.push(Tab {
                 id: summary.terminal_id.clone(),
                 label,
+                running: summary.has_running_subprocess,
             });
         } else if terminals.tabs.is_empty() {
             self.threads.remove(&summary.thread_id);
