@@ -88,8 +88,10 @@ fn cpu_sample() -> CpuMemory {
     #[cfg(target_os = "linux")]
     let linux = linux::Limits::read();
 
-    let mut system = sysinfo::System::new();
-    let read_cpu = |system: &mut sysinfo::System| -> Option<CpuTimes> {
+    // sysinfo cannot fail to start on macOS or Linux; where it does, it reads
+    // as a host with no CPUs and no memory, as before it could fail.
+    let mut system = sysinfo::System::new().ok();
+    let read_cpu = |system: &mut Option<sysinfo::System>| -> Option<CpuTimes> {
         #[cfg(target_os = "linux")]
         {
             let _ = system;
@@ -97,7 +99,9 @@ fn cpu_sample() -> CpuMemory {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            system.refresh_cpu_usage();
+            if let Some(system) = system {
+                system.refresh_cpu_usage();
+            }
             None
         }
     };
@@ -125,8 +129,11 @@ fn cpu_sample() -> CpuMemory {
             (utilization, current.count)
         }
         _ => {
-            let count = system.cpus().len();
-            let usage = f64::from(system.global_cpu_usage()) / 100.0;
+            let count = system.as_ref().map_or(0, |system| system.cpus().len());
+            let usage = system
+                .as_ref()
+                .map_or(0.0, |system| f64::from(system.global_cpu_usage()))
+                / 100.0;
             ((count > 0).then_some(usage.clamp(0.0, 1.0)), count)
         }
     };
@@ -153,11 +160,13 @@ fn cpu_sample() -> CpuMemory {
         cpu_utilization = idle.map(|idle| (1.0 - idle / capacity).clamp(0.0, 1.0));
     }
 
-    system.refresh_memory();
+    if let Some(system) = system.as_mut() {
+        system.refresh_memory();
+    }
     #[allow(unused_mut)]
-    let mut total_memory = system.total_memory() as f64;
+    let mut total_memory = system.as_ref().map_or(0, |system| system.total_memory()) as f64;
     #[allow(unused_mut)]
-    let mut available_memory = system.free_memory() as f64;
+    let mut available_memory = system.as_ref().map_or(0, |system| system.free_memory()) as f64;
     #[cfg(target_os = "linux")]
     {
         if let Some(available) = linux::mem_available() {

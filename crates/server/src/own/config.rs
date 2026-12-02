@@ -33,7 +33,7 @@ pub fn snapshot(own: &Own) -> Value {
         },
         "settings": own.settings.current(),
     });
-    if let Some(hostname) = sysinfo::System::host_name() {
+    if let Ok(hostname) = sysinfo::System::host_name() {
         config["hostname"] = json!(hostname);
     }
     json!({ "version": 1, "type": "snapshot", "config": config })
