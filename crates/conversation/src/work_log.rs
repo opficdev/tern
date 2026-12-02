@@ -249,22 +249,33 @@ impl TurnSpan<'_> {
 }
 
 /// The turns of the conversation, each the entries after a prompt of the
-/// user's up to the next one.
+/// user's, or a notification such as a background task's, up to the next
+/// one.
 fn turns<'a>(entries: &[Entry<'a>]) -> Vec<TurnSpan<'a>> {
     let mut turns: Vec<TurnSpan<'a>> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        if let Entry::Message(message) = entry
-            && message.author == Author::User
-        {
+        let start = match entry {
+            Entry::Message(message) if message.author == Author::User => Some((
+                message.run,
+                message.id,
+                message.started_at.or(message.updated_at),
+            )),
+            Entry::Work(steps) => steps
+                .iter()
+                .find(|step| step.starts_response)
+                .map(|step| (None, step.id, step.updated_at)),
+            _ => None,
+        };
+        if let Some((run, prompt, since)) = start {
             if let Some(last) = turns.last_mut() {
                 last.end = index;
             }
             turns.push(TurnSpan {
                 start: index + 1,
                 end: entries.len(),
-                run: message.run,
-                prompt: Some(message.id),
-                since: message.started_at.or(message.updated_at),
+                run,
+                prompt: Some(prompt),
+                since,
             });
             continue;
         }
@@ -874,6 +885,7 @@ mod tests {
             usage_limit: false,
             alone: false,
             notice: false,
+            starts_response: false,
             run: Some(run("r1")),
             updated_at: Some("2026-12-01T09:00:10Z"),
         }
@@ -1185,6 +1197,52 @@ mod tests {
         assert_eq!(shown.len(), 3, "{shown:?}");
         assert!(shown[1].starts_with("Turn("), "{shown:?}");
         assert_eq!(shown[2], "Step(Cancelled)");
+    }
+
+    #[test]
+    fn a_background_tasks_notification_starts_a_response_of_its_own() {
+        let in_run = |entry: Entry<'static>, run_id: &'static RunId| match entry {
+            Entry::Message(message) => Entry::Message(Message {
+                run: Some(run_id),
+                ..message
+            }),
+            Entry::Work(steps) => Entry::Work(
+                steps
+                    .into_iter()
+                    .map(|step| Work {
+                        run: Some(run_id),
+                        ..step
+                    })
+                    .collect(),
+            ),
+            entry => entry,
+        };
+        let mut entries = long_turn();
+        entries.push(Entry::Work(vec![Work {
+            label: "Command finished".to_owned(),
+            tone: Tone::Info,
+            alone: true,
+            starts_response: true,
+            run: None,
+            ..step("n1", Action::Update)
+        }]));
+        entries.push(in_run(
+            Entry::Work(vec![step("c3", Action::Command)]),
+            run("r2"),
+        ));
+        entries.push(in_run(
+            message("b1", Author::Assistant, "2026-12-01T09:01:30Z"),
+            run("r2"),
+        ));
+        let shown = shape(&rows(entries, context(&[], false)));
+        // The answer before the notification stays in view, as upstream's.
+        assert_eq!(shown.len(), 6, "{shown:?}");
+        assert_eq!(shown[0], "User");
+        assert!(shown[1].starts_with("Turn("), "{shown:?}");
+        assert_eq!(shown[2], "Assistant");
+        assert_eq!(shown[3], "Step(Command finished)");
+        assert!(shown[4].starts_with("Turn("), "{shown:?}");
+        assert_eq!(shown[5], "Assistant");
     }
 
     #[test]

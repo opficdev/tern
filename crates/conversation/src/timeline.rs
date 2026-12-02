@@ -64,6 +64,10 @@ pub struct Work<'a> {
     /// Whether it is a notice from the server, such as why a turn was
     /// cancelled, which stays in view when its turn folds.
     pub notice: bool,
+    /// Whether it starts a response of its own, as a background task's
+    /// notification does, so the answer before it closes its own response.
+    /// As upstream's `timelineEntryStartsResponse`.
+    pub starts_response: bool,
     pub run: Option<&'a RunId>,
     /// ISO 8601: when it last changed.
     pub updated_at: Option<&'a str>,
@@ -724,6 +728,7 @@ fn work<'a>(
         ),
         alone,
         notice: matches!(item.content, TurnItemContent::SystemNotice { .. }),
+        starts_response: matches!(item.content, TurnItemContent::Notification { .. }),
         run: item.run_id.as_ref(),
         updated_at: item.updated_at.as_deref(),
     }
