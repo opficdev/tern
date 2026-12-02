@@ -17,6 +17,7 @@
 
 pub mod identity;
 pub mod schema;
+pub mod shell;
 pub mod turn_item;
 
 use serde_json::Value;

@@ -16,8 +16,15 @@ pub enum Kind {
     Trimmed {
         max: Option<usize>,
     },
-    /// `ProviderDriverKind`: a trimmed slug of at most 64 characters.
+    /// `ProviderDriverKind` and `ProviderInstanceId`: a trimmed slug of at most 64 characters.
     Slug,
+    /// `GitRefName`: ASCII white space trimmed, and refused when nothing is left. Unicode white
+    /// space stays, as Git allows it in a name.
+    GitRef,
+    /// `Schema.String` with `isMaxLength` in UTF-16 units.
+    MaxString(usize),
+    /// `Schema.Finite`: any JSON number.
+    Finite,
     /// A trimmed string of at most 512 characters that only holds
     /// `[A-Za-z0-9._-]`, as `ToolActivityNativeAppReference` checks an app id.
     AppId,
@@ -32,18 +39,29 @@ pub enum Kind {
     /// `Schema.Unknown`: kept as it is.
     Unknown,
     Array(&'static Kind),
+    /// `Schema.Record(TrimmedNonEmptyString, …)`. Upstream wrote the keys trimmed, so a key that
+    /// is not is refused rather than trimmed into a possible collision.
+    Record(&'static Kind),
     Struct(&'static [Field]),
+    /// `Schema.Union` of members upstream tries in order; the first that takes the value wins.
+    Union(&'static [Kind]),
+    /// A schema with a transformation, written out by hand.
+    Custom(fn(&Value) -> Option<Value>),
     /// A union of `Schema.TaggedStruct`s, told apart by `_tag`.
     Tagged(&'static [(&'static str, &'static [Field])]),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Presence {
     Required,
     /// `Schema.optional` and `Schema.optionalKey`: the key may be missing.
     Optional,
     /// `Schema.NullOr`: required, and may be `null`.
     Nullable,
+    /// `Schema.optional(Schema.NullOr(…))`: may be missing or `null`.
+    OptionalNullable,
+    /// `withDecodingDefault`: a missing key decodes to this value, so it goes out.
+    Default(fn() -> Value),
 }
 
 #[derive(Debug)]
@@ -77,6 +95,22 @@ pub const fn nullable(key: &'static str, kind: Kind) -> Field {
     }
 }
 
+pub const fn optional_nullable(key: &'static str, kind: Kind) -> Field {
+    Field {
+        key,
+        kind,
+        presence: Presence::OptionalNullable,
+    }
+}
+
+pub const fn defaulted(key: &'static str, kind: Kind, default: fn() -> Value) -> Field {
+    Field {
+        key,
+        kind,
+        presence: Presence::Default(default),
+    }
+}
+
 pub const TRIMMED: Kind = Kind::Trimmed { max: None };
 
 /// Re-encodes `value` as `kind`.
@@ -106,6 +140,14 @@ pub fn encode(kind: &Kind, value: &Value) -> Option<Value> {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
             valid.then(|| Value::String(id.to_owned()))
         }
+        Kind::GitRef => {
+            let trimmed = value
+                .as_str()?
+                .trim_matches(|c: char| c == ' ' || ('\u{9}'..='\u{d}').contains(&c));
+            (!trimmed.is_empty()).then(|| Value::String(trimmed.to_owned()))
+        }
+        Kind::MaxString(max) => (utf16_len(value.as_str()?) <= *max).then(|| value.clone()),
+        Kind::Finite => value.is_number().then(|| value.clone()),
         Kind::Int { min } => {
             let n = value.as_i64()?;
             // `Number.isSafeInteger`: below 2^53 either way.
@@ -128,9 +170,21 @@ pub fn encode(kind: &Kind, value: &Value) -> Option<Value> {
             .map(|value| encode(item, value))
             .collect::<Option<Vec<_>>>()
             .map(Value::Array),
+        Kind::Record(item) => value
+            .as_object()?
+            .iter()
+            .map(|(key, value)| {
+                let kept = !key.is_empty() && js_trim(key) == key;
+                kept.then(|| Some((key.clone(), encode(item, value)?)))
+                    .flatten()
+            })
+            .collect::<Option<Map<_, _>>>()
+            .map(Value::Object),
         Kind::Struct(fields) => {
             encode_struct(fields, value.as_object()?, Stage::Decode).map(Value::Object)
         }
+        Kind::Union(members) => members.iter().find_map(|member| encode(member, value)),
+        Kind::Custom(encode) => encode(value),
         Kind::Tagged(members) => {
             let object = value.as_object()?;
             let tag = object.get("_tag")?.as_str()?;
@@ -164,12 +218,15 @@ pub fn encode_struct(
     let mut out = Map::new();
     for field in fields {
         match (object.get(field.key), field.presence) {
-            (None, Presence::Optional) => {}
+            (None, Presence::Optional | Presence::OptionalNullable) => {}
+            (None, Presence::Default(default)) => {
+                out.insert(field.key.to_owned(), default());
+            }
             (None, _) => return None,
             (Some(Value::Null), Presence::Optional) if stage == Stage::Wire => {
                 out.insert(field.key.to_owned(), Value::Null);
             }
-            (Some(Value::Null), Presence::Nullable) => {
+            (Some(Value::Null), Presence::Nullable | Presence::OptionalNullable) => {
                 out.insert(field.key.to_owned(), Value::Null);
             }
             (Some(value), _) => {
