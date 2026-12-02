@@ -15,6 +15,7 @@
 pub mod baseline;
 mod follow;
 
+use std::collections::HashMap;
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -164,6 +165,9 @@ struct OpenDb {
     schema_version: i64,
     generation: u64,
     idle: Mutex<Vec<Connection>>,
+    /// Secrets read from the state folder, by name. Upstream loads its
+    /// secrets once when it starts, so one opening keeps what it read.
+    secrets: Mutex<HashMap<&'static str, Arc<[u8]>>>,
 }
 
 impl OpenDb {
@@ -181,6 +185,7 @@ impl OpenDb {
             schema_version,
             generation,
             idle: Mutex::new(Vec::new()),
+            secrets: Mutex::default(),
         }
     }
 
@@ -243,6 +248,34 @@ impl Store {
         let receiver = self.0.shared.status.subscribe();
         self.0.thread.unpark();
         receiver
+    }
+
+    /// A secret in upstream's state folder (`secrets/<name>.bin`), as the
+    /// running upstream loaded it. It blocks, so call it off the async
+    /// threads.
+    pub fn secret(&self, name: &'static str) -> Result<Arc<[u8]>, ReadError> {
+        let db = self.0.shared.current().ok_or(ReadError::Unavailable)?;
+        if !follow::is_running(db.pid) {
+            self.0.thread.unpark();
+            return Err(ReadError::Unavailable);
+        }
+        let mut secrets = db.secrets.lock().expect("the secrets lock is not poisoned");
+        if let Some(secret) = secrets.get(name) {
+            return Ok(secret.clone());
+        }
+        let path = db
+            .path
+            .with_file_name("secrets")
+            .join(format!("{name}.bin"));
+        let secret: Arc<[u8]> = std::fs::read(path)
+            .map_err(|_| ReadError::Unavailable)?
+            .into();
+        // Upstream never keys anything with an empty secret.
+        if secret.is_empty() {
+            return Err(ReadError::Unavailable);
+        }
+        secrets.insert(name, secret.clone());
+        Ok(secret)
     }
 
     /// Runs `read` in one read transaction. It blocks, so call it off the
