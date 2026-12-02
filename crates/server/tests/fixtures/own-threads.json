@@ -1,0 +1,1424 @@
+{
+  "seed": {
+    "orchestration_command_receipts": [
+      {
+        "command_id": "s-p-main",
+        "aggregate_kind": "project",
+        "aggregate_id": "p-main",
+        "accepted_at": "2026-12-02T08:23:14.166Z",
+        "result_sequence": 1,
+        "status": "accepted",
+        "error": null,
+        "command_type": "project.create"
+      },
+      {
+        "command_id": "s-p-gone",
+        "aggregate_kind": "project",
+        "aggregate_id": "p-gone",
+        "accepted_at": "2026-12-02T08:23:14.192Z",
+        "result_sequence": 2,
+        "status": "accepted",
+        "error": null,
+        "command_type": "project.create"
+      },
+      {
+        "command_id": "s-t-rename",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-rename",
+        "accepted_at": "2026-12-02T08:23:14.206Z",
+        "result_sequence": 3,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-archive",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-archive",
+        "accepted_at": "2026-12-02T08:23:14.240Z",
+        "result_sequence": 4,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-pin-1",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-pin-1",
+        "accepted_at": "2026-12-02T08:23:14.255Z",
+        "result_sequence": 5,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-pin-2",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-pin-2",
+        "accepted_at": "2026-12-02T08:23:14.297Z",
+        "result_sequence": 6,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-visit",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-visit",
+        "accepted_at": "2026-12-02T08:23:14.302Z",
+        "result_sequence": 7,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-unread",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-unread",
+        "accepted_at": "2026-12-02T08:23:14.307Z",
+        "result_sequence": 8,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-modes",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-modes",
+        "accepted_at": "2026-12-02T08:23:14.313Z",
+        "result_sequence": 9,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-settle",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-settle",
+        "accepted_at": "2026-12-02T08:23:14.318Z",
+        "result_sequence": 10,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-snooze",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-snooze",
+        "accepted_at": "2026-12-02T08:23:14.325Z",
+        "result_sequence": 11,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-delete",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-delete",
+        "accepted_at": "2026-12-02T08:23:14.329Z",
+        "result_sequence": 12,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-unused",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-unused",
+        "accepted_at": "2026-12-02T08:23:14.333Z",
+        "result_sequence": 13,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-used",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-used",
+        "accepted_at": "2026-12-02T08:23:14.337Z",
+        "result_sequence": 14,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-gone-1",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-gone-1",
+        "accepted_at": "2026-12-02T08:23:14.342Z",
+        "result_sequence": 15,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-t-gone-2",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-gone-2",
+        "accepted_at": "2026-12-02T08:23:14.347Z",
+        "result_sequence": 16,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.create"
+      },
+      {
+        "command_id": "s-archive-gone-2",
+        "aggregate_kind": "thread",
+        "aggregate_id": "t-gone-2",
+        "accepted_at": "2026-12-02T08:23:14.359Z",
+        "result_sequence": 17,
+        "status": "accepted",
+        "error": null,
+        "command_type": "thread.archive"
+      }
+    ],
+    "orchestration_events": [
+      {
+        "sequence": 1,
+        "event_id": "event:command:s-p-main:99c9b8be-1207-4b76-8384-22301d64fbdb",
+        "aggregate_kind": "project",
+        "stream_id": "p-main",
+        "stream_version": 0,
+        "event_type": "project.created",
+        "occurred_at": "2026-12-02T08:23:14.166Z",
+        "command_id": "s-p-main",
+        "causation_event_id": null,
+        "correlation_id": "s-p-main",
+        "actor_kind": "client",
+        "payload_json": "{\"projectId\":\"p-main\",\"title\":\"Main\",\"workspaceRoot\":\"/W/main\",\"defaultModelSelection\":null,\"faviconPath\":null,\"projectIcon\":null,\"scripts\":[],\"createdAt\":\"2026-12-02T08:23:14.166Z\",\"updatedAt\":\"2026-12-02T08:23:14.166Z\"}",
+        "metadata_json": "{}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 2,
+        "event_id": "event:command:s-p-gone:815d8a99-5dfc-49ca-b1b2-acec10ef45d8",
+        "aggregate_kind": "project",
+        "stream_id": "p-gone",
+        "stream_version": 0,
+        "event_type": "project.created",
+        "occurred_at": "2026-12-02T08:23:14.192Z",
+        "command_id": "s-p-gone",
+        "causation_event_id": null,
+        "correlation_id": "s-p-gone",
+        "actor_kind": "client",
+        "payload_json": "{\"projectId\":\"p-gone\",\"title\":\"Gone\",\"workspaceRoot\":\"/W/gone\",\"defaultModelSelection\":null,\"faviconPath\":null,\"projectIcon\":null,\"scripts\":[],\"createdAt\":\"2026-12-02T08:23:14.192Z\",\"updatedAt\":\"2026-12-02T08:23:14.192Z\"}",
+        "metadata_json": "{}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 3,
+        "event_id": "event:thread:t-rename:command:s-t-rename:4dd5619d-feab-4fcc-b036-71198036c358",
+        "aggregate_kind": "thread",
+        "stream_id": "t-rename",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.206Z",
+        "command_id": "s-t-rename",
+        "causation_event_id": null,
+        "correlation_id": "s-t-rename",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-rename\",\"projectId\":\"p-main\",\"title\":\"Thread t-rename\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-rename\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.206Z\",\"updatedAt\":\"2026-12-02T08:23:14.206Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 4,
+        "event_id": "event:thread:t-archive:command:s-t-archive:ca5bfa9f-7226-4691-a323-11a0579498a6",
+        "aggregate_kind": "thread",
+        "stream_id": "t-archive",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.240Z",
+        "command_id": "s-t-archive",
+        "causation_event_id": null,
+        "correlation_id": "s-t-archive",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-archive\",\"projectId\":\"p-main\",\"title\":\"Thread t-archive\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-archive\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.240Z\",\"updatedAt\":\"2026-12-02T08:23:14.240Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 5,
+        "event_id": "event:thread:t-pin-1:command:s-t-pin-1:e8d596a6-20c5-4143-b28d-72335ef9cd2f",
+        "aggregate_kind": "thread",
+        "stream_id": "t-pin-1",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.255Z",
+        "command_id": "s-t-pin-1",
+        "causation_event_id": null,
+        "correlation_id": "s-t-pin-1",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-pin-1\",\"projectId\":\"p-main\",\"title\":\"Thread t-pin-1\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-pin-1\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.255Z\",\"updatedAt\":\"2026-12-02T08:23:14.255Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 6,
+        "event_id": "event:thread:t-pin-2:command:s-t-pin-2:16da9d27-e655-4f50-b70b-040a11f6679a",
+        "aggregate_kind": "thread",
+        "stream_id": "t-pin-2",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.297Z",
+        "command_id": "s-t-pin-2",
+        "causation_event_id": null,
+        "correlation_id": "s-t-pin-2",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-pin-2\",\"projectId\":\"p-main\",\"title\":\"Thread t-pin-2\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-pin-2\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.297Z\",\"updatedAt\":\"2026-12-02T08:23:14.297Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 7,
+        "event_id": "event:thread:t-visit:command:s-t-visit:6d307d78-0ad6-4d70-b18f-60e6d46a1b2b",
+        "aggregate_kind": "thread",
+        "stream_id": "t-visit",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.302Z",
+        "command_id": "s-t-visit",
+        "causation_event_id": null,
+        "correlation_id": "s-t-visit",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-visit\",\"projectId\":\"p-main\",\"title\":\"Thread t-visit\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-visit\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.302Z\",\"updatedAt\":\"2026-12-02T08:23:14.302Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 8,
+        "event_id": "event:thread:t-unread:command:s-t-unread:0c06dbc3-9c64-4356-8fa3-625a786fde14",
+        "aggregate_kind": "thread",
+        "stream_id": "t-unread",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.307Z",
+        "command_id": "s-t-unread",
+        "causation_event_id": null,
+        "correlation_id": "s-t-unread",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-unread\",\"projectId\":\"p-main\",\"title\":\"Thread t-unread\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-unread\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.307Z\",\"updatedAt\":\"2026-12-02T08:23:14.307Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 9,
+        "event_id": "event:thread:t-modes:command:s-t-modes:ed71169e-0ece-48df-8f70-ad46eb941b76",
+        "aggregate_kind": "thread",
+        "stream_id": "t-modes",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.313Z",
+        "command_id": "s-t-modes",
+        "causation_event_id": null,
+        "correlation_id": "s-t-modes",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-modes\",\"projectId\":\"p-main\",\"title\":\"Thread t-modes\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-modes\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.313Z\",\"updatedAt\":\"2026-12-02T08:23:14.313Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 10,
+        "event_id": "event:thread:t-settle:command:s-t-settle:d04f6253-642a-4690-9c4b-11fb615181d4",
+        "aggregate_kind": "thread",
+        "stream_id": "t-settle",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.318Z",
+        "command_id": "s-t-settle",
+        "causation_event_id": null,
+        "correlation_id": "s-t-settle",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-settle\",\"projectId\":\"p-main\",\"title\":\"Thread t-settle\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-settle\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.318Z\",\"updatedAt\":\"2026-12-02T08:23:14.318Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 11,
+        "event_id": "event:thread:t-snooze:command:s-t-snooze:11b6f654-24a3-4506-a75d-e1f005991ff8",
+        "aggregate_kind": "thread",
+        "stream_id": "t-snooze",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.325Z",
+        "command_id": "s-t-snooze",
+        "causation_event_id": null,
+        "correlation_id": "s-t-snooze",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-snooze\",\"projectId\":\"p-main\",\"title\":\"Thread t-snooze\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-snooze\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.325Z\",\"updatedAt\":\"2026-12-02T08:23:14.325Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 12,
+        "event_id": "event:thread:t-delete:command:s-t-delete:247e5f92-1a51-43e8-ae8a-246565b0fa1d",
+        "aggregate_kind": "thread",
+        "stream_id": "t-delete",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.329Z",
+        "command_id": "s-t-delete",
+        "causation_event_id": null,
+        "correlation_id": "s-t-delete",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-delete\",\"projectId\":\"p-main\",\"title\":\"Thread t-delete\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-delete\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.329Z\",\"updatedAt\":\"2026-12-02T08:23:14.329Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 13,
+        "event_id": "event:thread:t-unused:command:s-t-unused:b02f9b2f-1407-4dbb-bb49-2d83dbd93fdf",
+        "aggregate_kind": "thread",
+        "stream_id": "t-unused",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.333Z",
+        "command_id": "s-t-unused",
+        "causation_event_id": null,
+        "correlation_id": "s-t-unused",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-unused\",\"projectId\":\"p-main\",\"title\":\"Thread t-unused\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-unused\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.333Z\",\"updatedAt\":\"2026-12-02T08:23:14.333Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 14,
+        "event_id": "event:thread:t-used:command:s-t-used:64072ef7-bd7f-4058-b4bd-2c9dc2693608",
+        "aggregate_kind": "thread",
+        "stream_id": "t-used",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.337Z",
+        "command_id": "s-t-used",
+        "causation_event_id": null,
+        "correlation_id": "s-t-used",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-used\",\"projectId\":\"p-main\",\"title\":\"Thread t-used\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-used\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.337Z\",\"updatedAt\":\"2026-12-02T08:23:14.337Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 15,
+        "event_id": "event:thread:t-gone-1:command:s-t-gone-1:0dfe9fb4-ea91-4fe3-b7ba-f4ba4258ec4b",
+        "aggregate_kind": "thread",
+        "stream_id": "t-gone-1",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.342Z",
+        "command_id": "s-t-gone-1",
+        "causation_event_id": null,
+        "correlation_id": "s-t-gone-1",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-gone-1\",\"projectId\":\"p-gone\",\"title\":\"Thread t-gone-1\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-gone-1\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.342Z\",\"updatedAt\":\"2026-12-02T08:23:14.342Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 16,
+        "event_id": "event:thread:t-gone-2:command:s-t-gone-2:b5d74924-0e19-4ce9-a011-1f8e72b4db5e",
+        "aggregate_kind": "thread",
+        "stream_id": "t-gone-2",
+        "stream_version": 0,
+        "event_type": "thread.created",
+        "occurred_at": "2026-12-02T08:23:14.347Z",
+        "command_id": "s-t-gone-2",
+        "causation_event_id": null,
+        "correlation_id": "s-t-gone-2",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-gone-2\",\"projectId\":\"p-gone\",\"title\":\"Thread t-gone-2\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-gone-2\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.347Z\",\"updatedAt\":\"2026-12-02T08:23:14.347Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      },
+      {
+        "sequence": 17,
+        "event_id": "event:thread:t-gone-2:command:s-archive-gone-2:293c9a62-6a82-49cf-b20e-5231d904d96d",
+        "aggregate_kind": "thread",
+        "stream_id": "t-gone-2",
+        "stream_version": 1,
+        "event_type": "thread.archived",
+        "occurred_at": "2026-12-02T08:23:14.359Z",
+        "command_id": "s-archive-gone-2",
+        "causation_event_id": null,
+        "correlation_id": "s-archive-gone-2",
+        "actor_kind": "server",
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-gone-2\",\"projectId\":\"p-gone\",\"title\":\"Thread t-gone-2\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-gone-2\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.347Z\",\"updatedAt\":\"2026-12-02T08:23:14.359Z\",\"archivedAt\":\"2026-12-02T08:23:14.359Z\",\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"guestShare\":null,\"lastVisitedAt\":null,\"titleRegeneration\":null,\"deletedAt\":null}",
+        "metadata_json": "{\"providerInstanceId\":\"codex\"}",
+        "application_event_version": 2
+      }
+    ],
+    "orchestration_v2_effect_outbox": [
+      {
+        "effect_id": "effect:s-archive-gone-2:terminal.cleanup",
+        "command_id": "s-archive-gone-2",
+        "thread_id": "t-gone-2",
+        "effect_type": "terminal.cleanup",
+        "payload_json": "{\"type\":\"terminal.cleanup\"}",
+        "status": "succeeded",
+        "attempt_count": 1,
+        "available_at": "2026-12-02T08:23:14.366Z",
+        "lease_owner": null,
+        "lease_expires_at": null,
+        "created_at": "2026-12-02T08:23:14.366Z",
+        "updated_at": "2026-12-02T08:23:14.371Z",
+        "completed_at": "2026-12-02T08:23:14.371Z",
+        "last_error": null
+      }
+    ],
+    "orchestration_v2_projection_metadata": [
+      {
+        "projection_name": "thread-projections",
+        "schema_version": 2,
+        "last_sequence": 17,
+        "updated_at": "2026-12-02T08:23:14.366Z"
+      }
+    ],
+    "orchestration_v2_projection_runs": [
+      {
+        "run_id": "run-t-unread",
+        "thread_id": "t-unread",
+        "ordinal": 1,
+        "provider": "codex",
+        "provider_thread_id": null,
+        "status": "completed",
+        "requested_at": "2026-12-01T09:00:00.123Z",
+        "completed_at": "2026-12-01T09:01:00.123Z",
+        "payload_json": "{\"id\":\"run-t-unread\",\"threadId\":\"t-unread\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"providerThreadId\":null,\"userMessageId\":\"message-run-t-unread\",\"rootNodeId\":\"node-run-t-unread\",\"activeAttemptId\":null,\"status\":\"completed\",\"requestedAt\":\"2026-12-01T09:00:00.123Z\",\"startedAt\":\"2026-12-01T09:00:00.123Z\",\"completedAt\":\"2026-12-01T09:01:00.123Z\",\"checkpointId\":null,\"contextHandoffId\":null}",
+        "provider_instance_id": "codex"
+      },
+      {
+        "run_id": "run-t-settle",
+        "thread_id": "t-settle",
+        "ordinal": 1,
+        "provider": "codex",
+        "provider_thread_id": null,
+        "status": "completed",
+        "requested_at": "2026-12-01T09:00:00.123Z",
+        "completed_at": "2026-12-01T09:02:00.123Z",
+        "payload_json": "{\"id\":\"run-t-settle\",\"threadId\":\"t-settle\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"providerThreadId\":null,\"userMessageId\":\"message-run-t-settle\",\"rootNodeId\":\"node-run-t-settle\",\"activeAttemptId\":null,\"status\":\"completed\",\"requestedAt\":\"2026-12-01T09:00:00.123Z\",\"startedAt\":\"2026-12-01T09:00:00.123Z\",\"completedAt\":\"2026-12-01T09:02:00.123Z\",\"checkpointId\":null,\"contextHandoffId\":null}",
+        "provider_instance_id": "codex"
+      },
+      {
+        "run_id": "run-t-used",
+        "thread_id": "t-used",
+        "ordinal": 1,
+        "provider": "codex",
+        "provider_thread_id": null,
+        "status": "completed",
+        "requested_at": "2026-12-01T09:00:00.123Z",
+        "completed_at": "2026-12-01T09:03:00.123Z",
+        "payload_json": "{\"id\":\"run-t-used\",\"threadId\":\"t-used\",\"ordinal\":1,\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"providerThreadId\":null,\"userMessageId\":\"message-run-t-used\",\"rootNodeId\":\"node-run-t-used\",\"activeAttemptId\":null,\"status\":\"completed\",\"requestedAt\":\"2026-12-01T09:00:00.123Z\",\"startedAt\":\"2026-12-01T09:00:00.123Z\",\"completedAt\":\"2026-12-01T09:03:00.123Z\",\"checkpointId\":null,\"contextHandoffId\":null}",
+        "provider_instance_id": "codex"
+      }
+    ],
+    "orchestration_v2_projection_threads": [
+      {
+        "thread_id": "t-rename",
+        "project_id": "p-main",
+        "title": "Thread t-rename",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.206Z",
+        "updated_at": "2026-12-02T08:23:14.206Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-rename\",\"projectId\":\"p-main\",\"title\":\"Thread t-rename\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-rename\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.206Z\",\"updatedAt\":\"2026-12-02T08:23:14.206Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-archive",
+        "project_id": "p-main",
+        "title": "Thread t-archive",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.240Z",
+        "updated_at": "2026-12-02T08:23:14.240Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-archive\",\"projectId\":\"p-main\",\"title\":\"Thread t-archive\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-archive\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.240Z\",\"updatedAt\":\"2026-12-02T08:23:14.240Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-pin-1",
+        "project_id": "p-main",
+        "title": "Thread t-pin-1",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.255Z",
+        "updated_at": "2026-12-02T08:23:14.255Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-pin-1\",\"projectId\":\"p-main\",\"title\":\"Thread t-pin-1\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-pin-1\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.255Z\",\"updatedAt\":\"2026-12-02T08:23:14.255Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-pin-2",
+        "project_id": "p-main",
+        "title": "Thread t-pin-2",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.297Z",
+        "updated_at": "2026-12-02T08:23:14.297Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-pin-2\",\"projectId\":\"p-main\",\"title\":\"Thread t-pin-2\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-pin-2\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.297Z\",\"updatedAt\":\"2026-12-02T08:23:14.297Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-visit",
+        "project_id": "p-main",
+        "title": "Thread t-visit",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.302Z",
+        "updated_at": "2026-12-02T08:23:14.302Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-visit\",\"projectId\":\"p-main\",\"title\":\"Thread t-visit\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-visit\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.302Z\",\"updatedAt\":\"2026-12-02T08:23:14.302Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-unread",
+        "project_id": "p-main",
+        "title": "Thread t-unread",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.307Z",
+        "updated_at": "2026-12-02T08:23:14.307Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-unread\",\"projectId\":\"p-main\",\"title\":\"Thread t-unread\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-unread\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.307Z\",\"updatedAt\":\"2026-12-02T08:23:14.307Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-modes",
+        "project_id": "p-main",
+        "title": "Thread t-modes",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.313Z",
+        "updated_at": "2026-12-02T08:23:14.313Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-modes\",\"projectId\":\"p-main\",\"title\":\"Thread t-modes\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-modes\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.313Z\",\"updatedAt\":\"2026-12-02T08:23:14.313Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-settle",
+        "project_id": "p-main",
+        "title": "Thread t-settle",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.318Z",
+        "updated_at": "2026-12-02T08:23:14.318Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-settle\",\"projectId\":\"p-main\",\"title\":\"Thread t-settle\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-settle\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.318Z\",\"updatedAt\":\"2026-12-02T08:23:14.318Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-snooze",
+        "project_id": "p-main",
+        "title": "Thread t-snooze",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.325Z",
+        "updated_at": "2026-12-02T08:23:14.325Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-snooze\",\"projectId\":\"p-main\",\"title\":\"Thread t-snooze\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-snooze\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.325Z\",\"updatedAt\":\"2026-12-02T08:23:14.325Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-delete",
+        "project_id": "p-main",
+        "title": "Thread t-delete",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.329Z",
+        "updated_at": "2026-12-02T08:23:14.329Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-delete\",\"projectId\":\"p-main\",\"title\":\"Thread t-delete\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-delete\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.329Z\",\"updatedAt\":\"2026-12-02T08:23:14.329Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-unused",
+        "project_id": "p-main",
+        "title": "Thread t-unused",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.333Z",
+        "updated_at": "2026-12-02T08:23:14.333Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-unused\",\"projectId\":\"p-main\",\"title\":\"Thread t-unused\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-unused\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.333Z\",\"updatedAt\":\"2026-12-02T08:23:14.333Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-used",
+        "project_id": "p-main",
+        "title": "Thread t-used",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.337Z",
+        "updated_at": "2026-12-02T08:23:14.337Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-used\",\"projectId\":\"p-main\",\"title\":\"Thread t-used\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-used\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.337Z\",\"updatedAt\":\"2026-12-02T08:23:14.337Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-gone-1",
+        "project_id": "p-gone",
+        "title": "Thread t-gone-1",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.342Z",
+        "updated_at": "2026-12-02T08:23:14.342Z",
+        "archived_at": null,
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-gone-1\",\"projectId\":\"p-gone\",\"title\":\"Thread t-gone-1\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-gone-1\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.342Z\",\"updatedAt\":\"2026-12-02T08:23:14.342Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      },
+      {
+        "thread_id": "t-gone-2",
+        "project_id": "p-gone",
+        "title": "Thread t-gone-2",
+        "default_provider": "codex",
+        "runtime_mode": "full-access",
+        "interaction_mode": "default",
+        "active_provider_thread_id": null,
+        "created_at": "2026-12-02T08:23:14.347Z",
+        "updated_at": "2026-12-02T08:23:14.359Z",
+        "archived_at": "2026-12-02T08:23:14.359Z",
+        "deleted_at": null,
+        "payload_json": "{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"t-gone-2\",\"projectId\":\"p-gone\",\"title\":\"Thread t-gone-2\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5.5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"pullRequests\":[],\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"t-gone-2\"},\"forkedFrom\":null,\"createdAt\":\"2026-12-02T08:23:14.347Z\",\"updatedAt\":\"2026-12-02T08:23:14.359Z\",\"archivedAt\":\"2026-12-02T08:23:14.359Z\",\"settledOverride\":null,\"settledAt\":null,\"snoozedUntil\":null,\"snoozedAt\":null,\"guestShare\":null,\"lastVisitedAt\":null,\"titleRegeneration\":null,\"deletedAt\":null}",
+        "provider_instance_id": "codex",
+        "fork_run_ids_json": null
+      }
+    ],
+    "projection_projects": [
+      {
+        "project_id": "p-main",
+        "title": "Main",
+        "workspace_root": "/W/main",
+        "scripts_json": "[]",
+        "created_at": "2026-12-02T08:23:14.166Z",
+        "updated_at": "2026-12-02T08:23:14.166Z",
+        "deleted_at": null,
+        "default_model_selection_json": null,
+        "default_thread_env_mode": null,
+        "favicon_path": null,
+        "auto_pull": 0,
+        "project_icon_json": null,
+        "pinned_at": null,
+        "archived_at": null,
+        "has_custom_title": 0,
+        "tracked_folders_json": "[]"
+      },
+      {
+        "project_id": "p-gone",
+        "title": "Gone",
+        "workspace_root": "/W/gone",
+        "scripts_json": "[]",
+        "created_at": "2026-12-02T08:23:14.192Z",
+        "updated_at": "2026-12-02T08:23:14.192Z",
+        "deleted_at": null,
+        "default_model_selection_json": null,
+        "default_thread_env_mode": null,
+        "favicon_path": null,
+        "auto_pull": 0,
+        "project_icon_json": null,
+        "pinned_at": null,
+        "archived_at": null,
+        "has_custom_title": 0,
+        "tracked_folders_json": "[]"
+      }
+    ]
+  },
+  "tables": {
+    "orchestration_command_receipts": [
+      "{\"command_id\":\"c-active-reorder\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-2\",\"accepted_at\":\"<time>\",\"result_sequence\":27,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.active.reorder\"}",
+      "{\"command_id\":\"c-archive\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-archive\",\"accepted_at\":\"<time>\",\"result_sequence\":20,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.archive\"}",
+      "{\"command_id\":\"c-archive-again\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-archive\",\"accepted_at\":\"<time>\",\"result_sequence\":20,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.archive (c-archive-again).\",\"command_type\":\"thread.archive\"}",
+      "{\"command_id\":\"c-archive-missing\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-nowhere\",\"accepted_at\":\"<time>\",\"result_sequence\":0,\"status\":\"rejected\",\"error\":\"Failed to load orchestration projection for thread t-nowhere.\",\"command_type\":\"thread.archive\"}",
+      "{\"command_id\":\"c-delete\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-delete\",\"accepted_at\":\"<time>\",\"result_sequence\":41,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-delete-again\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-delete\",\"accepted_at\":\"<time>\",\"result_sequence\":42,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-delete-unused\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-unused\",\"accepted_at\":\"<time>\",\"result_sequence\":39,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-delete-used\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-used\",\"accepted_at\":\"<time>\",\"result_sequence\":14,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-delete-used-now\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-used\",\"accepted_at\":\"<time>\",\"result_sequence\":40,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-gone-force\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-gone\",\"accepted_at\":\"<time>\",\"result_sequence\":45,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.delete\"}",
+      "{\"command_id\":\"c-gone-force:delete-thread:t-gone-1\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-gone-1\",\"accepted_at\":\"<time>\",\"result_sequence\":44,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-gone-force:delete-thread:t-gone-2\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-gone-2\",\"accepted_at\":\"<time>\",\"result_sequence\":43,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.delete\"}",
+      "{\"command_id\":\"c-interaction\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-modes\",\"accepted_at\":\"<time>\",\"result_sequence\":33,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.interaction-mode.set\"}",
+      "{\"command_id\":\"c-pin-1\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-1\",\"accepted_at\":\"<time>\",\"result_sequence\":22,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.pin\"}",
+      "{\"command_id\":\"c-pin-2\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-2\",\"accepted_at\":\"<time>\",\"result_sequence\":23,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.pin\"}",
+      "{\"command_id\":\"c-pin-deleted\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-delete\",\"accepted_at\":\"<time>\",\"result_sequence\":42,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.pin (c-pin-deleted).\",\"command_type\":\"thread.pin\"}",
+      "{\"command_id\":\"c-pin-reorder\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-1\",\"accepted_at\":\"<time>\",\"result_sequence\":24,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.pin.reorder\"}",
+      "{\"command_id\":\"c-rename\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-rename\",\"accepted_at\":\"<time>\",\"result_sequence\":18,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.metadata.update\"}",
+      "{\"command_id\":\"c-rename-same\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-rename\",\"accepted_at\":\"<time>\",\"result_sequence\":19,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.metadata.update\"}",
+      "{\"command_id\":\"c-runtime\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-modes\",\"accepted_at\":\"<time>\",\"result_sequence\":31,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.runtime-mode.set\"}",
+      "{\"command_id\":\"c-runtime-same\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-modes\",\"accepted_at\":\"<time>\",\"result_sequence\":32,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.runtime-mode.set\"}",
+      "{\"command_id\":\"c-settle\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-settle\",\"accepted_at\":\"<time>\",\"result_sequence\":34,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.settle\"}",
+      "{\"command_id\":\"c-settle-again\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-settle\",\"accepted_at\":\"<time>\",\"result_sequence\":35,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.settle\"}",
+      "{\"command_id\":\"c-settle-stale\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-settle\",\"accepted_at\":\"<time>\",\"result_sequence\":36,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.settle (c-settle-stale).\",\"command_type\":\"thread.settle\"}",
+      "{\"command_id\":\"c-snooze\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-snooze\",\"accepted_at\":\"<time>\",\"result_sequence\":37,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.snooze\"}",
+      "{\"command_id\":\"c-snooze-past\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-snooze\",\"accepted_at\":\"<time>\",\"result_sequence\":38,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.snooze (c-snooze-past).\",\"command_type\":\"thread.snooze\"}",
+      "{\"command_id\":\"c-unarchive\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-archive\",\"accepted_at\":\"<time>\",\"result_sequence\":21,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.unarchive\"}",
+      "{\"command_id\":\"c-unpin\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-2\",\"accepted_at\":\"<time>\",\"result_sequence\":25,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.unpin\"}",
+      "{\"command_id\":\"c-unpin-again\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-2\",\"accepted_at\":\"<time>\",\"result_sequence\":26,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.unpin\"}",
+      "{\"command_id\":\"c-unread\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-unread\",\"accepted_at\":\"<time>\",\"result_sequence\":30,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.mark-unread\"}",
+      "{\"command_id\":\"c-unread-no-run\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":29,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.mark-unread (c-unread-no-run).\",\"command_type\":\"thread.mark-unread\"}",
+      "{\"command_id\":\"c-unsettle\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-settle\",\"accepted_at\":\"<time>\",\"result_sequence\":36,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.unsettle\"}",
+      "{\"command_id\":\"c-unsnooze\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-snooze\",\"accepted_at\":\"<time>\",\"result_sequence\":38,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.unsnooze\"}",
+      "{\"command_id\":\"c-visit\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":28,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.visit\"}",
+      "{\"command_id\":\"c-visit-again\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":29,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.visit\"}",
+      "{\"command_id\":\"c-visit-garbage\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":29,\"status\":\"rejected\",\"error\":\"Failed to dispatch orchestration command thread.visit (c-visit-garbage).\",\"command_type\":\"thread.visit\"}",
+      "{\"command_id\":\"c-visit-stale\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":29,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.visit\"}",
+      "{\"command_id\":\"s-archive-gone-2\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-gone-2\",\"accepted_at\":\"<time>\",\"result_sequence\":17,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.archive\"}",
+      "{\"command_id\":\"s-p-gone\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-gone\",\"accepted_at\":\"<time>\",\"result_sequence\":2,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"s-p-main\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-main\",\"accepted_at\":\"<time>\",\"result_sequence\":1,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"s-t-archive\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-archive\",\"accepted_at\":\"<time>\",\"result_sequence\":4,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-delete\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-delete\",\"accepted_at\":\"<time>\",\"result_sequence\":12,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-gone-1\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-gone-1\",\"accepted_at\":\"<time>\",\"result_sequence\":15,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-gone-2\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-gone-2\",\"accepted_at\":\"<time>\",\"result_sequence\":16,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-modes\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-modes\",\"accepted_at\":\"<time>\",\"result_sequence\":9,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-pin-1\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-1\",\"accepted_at\":\"<time>\",\"result_sequence\":5,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-pin-2\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-pin-2\",\"accepted_at\":\"<time>\",\"result_sequence\":6,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-rename\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-rename\",\"accepted_at\":\"<time>\",\"result_sequence\":3,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-settle\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-settle\",\"accepted_at\":\"<time>\",\"result_sequence\":10,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-snooze\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-snooze\",\"accepted_at\":\"<time>\",\"result_sequence\":11,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-unread\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-unread\",\"accepted_at\":\"<time>\",\"result_sequence\":8,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-unused\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-unused\",\"accepted_at\":\"<time>\",\"result_sequence\":13,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-used\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-used\",\"accepted_at\":\"<time>\",\"result_sequence\":14,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}",
+      "{\"command_id\":\"s-t-visit\",\"aggregate_kind\":\"thread\",\"aggregate_id\":\"t-visit\",\"accepted_at\":\"<time>\",\"result_sequence\":7,\"status\":\"accepted\",\"error\":null,\"command_type\":\"thread.create\"}"
+    ],
+    "orchestration_events": [
+      "{\"sequence\":1,\"event_id\":\"event:command:s-p-main:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-main\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-p-main\",\"causation_event_id\":null,\"correlation_id\":\"s-p-main\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Main\\\",\\\"workspaceRoot\\\":\\\"/W/main\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":10,\"event_id\":\"event:thread:t-settle:command:s-t-settle:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-settle\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-settle\",\"causation_event_id\":null,\"correlation_id\":\"s-t-settle\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-settle\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-settle\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-settle\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":11,\"event_id\":\"event:thread:t-snooze:command:s-t-snooze:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-snooze\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-snooze\",\"causation_event_id\":null,\"correlation_id\":\"s-t-snooze\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-snooze\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-snooze\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-snooze\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":12,\"event_id\":\"event:thread:t-delete:command:s-t-delete:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-delete\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-delete\",\"causation_event_id\":null,\"correlation_id\":\"s-t-delete\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-delete\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-delete\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":13,\"event_id\":\"event:thread:t-unused:command:s-t-unused:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-unused\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-unused\",\"causation_event_id\":null,\"correlation_id\":\"s-t-unused\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unused\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unused\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":14,\"event_id\":\"event:thread:t-used:command:s-t-used:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-used\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-used\",\"causation_event_id\":null,\"correlation_id\":\"s-t-used\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-used\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-used\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":15,\"event_id\":\"event:thread:t-gone-1:command:s-t-gone-1:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-gone-1\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-gone-1\",\"causation_event_id\":null,\"correlation_id\":\"s-t-gone-1\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-1\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":16,\"event_id\":\"event:thread:t-gone-2:command:s-t-gone-2:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-gone-2\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-gone-2\",\"causation_event_id\":null,\"correlation_id\":\"s-t-gone-2\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-2\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":18,\"event_id\":\"event:thread:t-rename:command:c-rename:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-rename\",\"stream_version\":1,\"event_type\":\"thread.metadata-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-rename\",\"causation_event_id\":null,\"correlation_id\":\"c-rename\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-rename\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Renamed\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-rename\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"titleRenamed\\\":true,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":19,\"event_id\":\"event:thread:t-rename:command:c-rename-same:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-rename\",\"stream_version\":2,\"event_type\":\"thread.metadata-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-rename-same\",\"causation_event_id\":null,\"correlation_id\":\"c-rename-same\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-rename\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Renamed\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-rename\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"titleRenamed\\\":true,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":2,\"event_id\":\"event:command:s-p-gone:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-gone\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-p-gone\",\"causation_event_id\":null,\"correlation_id\":\"s-p-gone\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Gone\\\",\\\"workspaceRoot\\\":\\\"/W/gone\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":20,\"event_id\":\"event:thread:t-archive:command:c-archive:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-archive\",\"stream_version\":1,\"event_type\":\"thread.archived\",\"occurred_at\":\"<time>\",\"command_id\":\"c-archive\",\"causation_event_id\":null,\"correlation_id\":\"c-archive\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-archive\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-archive\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-archive\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":\\\"<time>\\\",\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"guestShare\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":21,\"event_id\":\"event:thread:t-archive:command:c-unarchive:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-archive\",\"stream_version\":2,\"event_type\":\"thread.unarchived\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unarchive\",\"causation_event_id\":null,\"correlation_id\":\"c-unarchive\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-archive\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-archive\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-archive\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"guestShare\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":22,\"event_id\":\"event:thread:t-pin-1:command:c-pin-1:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-1\",\"stream_version\":1,\"event_type\":\"thread.pinned\",\"occurred_at\":\"<time>\",\"command_id\":\"c-pin-1\",\"causation_event_id\":null,\"correlation_id\":\"c-pin-1\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-1\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-1\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":\\\"<time>\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":23,\"event_id\":\"event:thread:t-pin-2:command:c-pin-2:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-2\",\"stream_version\":1,\"event_type\":\"thread.pinned\",\"occurred_at\":\"<time>\",\"command_id\":\"c-pin-2\",\"causation_event_id\":null,\"correlation_id\":\"c-pin-2\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":\\\"<time>\\\",\\\"pinOrderKey\\\":\\\"a1\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":24,\"event_id\":\"event:thread:t-pin-1:command:c-pin-reorder:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-1\",\"stream_version\":2,\"event_type\":\"thread.pin-reordered\",\"occurred_at\":\"<time>\",\"command_id\":\"c-pin-reorder\",\"causation_event_id\":null,\"correlation_id\":\"c-pin-reorder\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-1\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-1\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":\\\"<time>\\\",\\\"pinOrderKey\\\":\\\"a2\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":25,\"event_id\":\"event:thread:t-pin-2:command:c-unpin:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-2\",\"stream_version\":2,\"event_type\":\"thread.unpinned\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unpin\",\"causation_event_id\":null,\"correlation_id\":\"c-unpin\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":26,\"event_id\":\"event:thread:t-pin-2:command:c-unpin-again:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-2\",\"stream_version\":3,\"event_type\":\"thread.unpinned\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unpin-again\",\"causation_event_id\":null,\"correlation_id\":\"c-unpin-again\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":27,\"event_id\":\"event:thread:t-pin-2:command:c-active-reorder:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-2\",\"stream_version\":4,\"event_type\":\"thread.active-reordered\",\"occurred_at\":\"<time>\",\"command_id\":\"c-active-reorder\",\"causation_event_id\":null,\"correlation_id\":\"c-active-reorder\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":\\\"b0\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":28,\"event_id\":\"event:thread:t-visit:command:c-visit:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-visit\",\"stream_version\":1,\"event_type\":\"thread.visit-recorded\",\"occurred_at\":\"<time>\",\"command_id\":\"c-visit\",\"causation_event_id\":null,\"correlation_id\":\"c-visit\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"lastVisitedAt\\\":\\\"<time>\\\",\\\"opens\\\":{\\\"openedAt\\\":<millis>,\\\"score\\\":1,\\\"picks\\\":[{\\\"query\\\":\\\"cafe” menu\\\",\\\"at\\\":<millis>}]}}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":29,\"event_id\":\"event:thread:t-visit:command:c-visit-again:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-visit\",\"stream_version\":2,\"event_type\":\"thread.visit-recorded\",\"occurred_at\":\"<time>\",\"command_id\":\"c-visit-again\",\"causation_event_id\":null,\"correlation_id\":\"c-visit-again\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"lastVisitedAt\\\":\\\"<time>\\\",\\\"opens\\\":{\\\"openedAt\\\":<millis>,\\\"score\\\":1,\\\"picks\\\":[{\\\"query\\\":\\\"cafe\\\",\\\"at\\\":<millis>},{\\\"query\\\":\\\"cafe” menu\\\",\\\"at\\\":<millis>}]}}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":3,\"event_id\":\"event:thread:t-rename:command:s-t-rename:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-rename\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-rename\",\"causation_event_id\":null,\"correlation_id\":\"s-t-rename\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-rename\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-rename\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-rename\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":30,\"event_id\":\"event:thread:t-unread:command:c-unread:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-unread\",\"stream_version\":1,\"event_type\":\"thread.marked-unread\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unread\",\"causation_event_id\":null,\"correlation_id\":\"c-unread\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unread\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-unread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unread\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":\\\"<time>\\\",\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":31,\"event_id\":\"event:thread:t-modes:command:c-runtime:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-modes\",\"stream_version\":1,\"event_type\":\"thread.runtime-mode-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-runtime\",\"causation_event_id\":null,\"correlation_id\":\"c-runtime\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-modes\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-modes\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"approval-required\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-modes\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":32,\"event_id\":\"event:thread:t-modes:command:c-runtime-same:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-modes\",\"stream_version\":2,\"event_type\":\"thread.runtime-mode-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-runtime-same\",\"causation_event_id\":null,\"correlation_id\":\"c-runtime-same\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-modes\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-modes\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"approval-required\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-modes\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":33,\"event_id\":\"event:thread:t-modes:command:c-interaction:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-modes\",\"stream_version\":3,\"event_type\":\"thread.interaction-mode-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-interaction\",\"causation_event_id\":null,\"correlation_id\":\"c-interaction\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-modes\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-modes\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"approval-required\\\",\\\"interactionMode\\\":\\\"plan\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-modes\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":34,\"event_id\":\"event:thread:t-settle:command:c-settle:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-settle\",\"stream_version\":1,\"event_type\":\"thread.settled\",\"occurred_at\":\"<time>\",\"command_id\":\"c-settle\",\"causation_event_id\":null,\"correlation_id\":\"c-settle\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-settle\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-settle\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-settle\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":\\\"settled\\\",\\\"settledAt\\\":\\\"<time>\\\",\\\"unsettledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":35,\"event_id\":\"event:thread:t-settle:command:c-settle-again:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-settle\",\"stream_version\":2,\"event_type\":\"thread.settled\",\"occurred_at\":\"<time>\",\"command_id\":\"c-settle-again\",\"causation_event_id\":null,\"correlation_id\":\"c-settle-again\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-settle\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-settle\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-settle\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":\\\"settled\\\",\\\"settledAt\\\":\\\"<time>\\\",\\\"unsettledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":36,\"event_id\":\"event:thread:t-settle:command:c-unsettle:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-settle\",\"stream_version\":3,\"event_type\":\"thread.unsettled\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unsettle\",\"causation_event_id\":null,\"correlation_id\":\"c-unsettle\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-settle\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-settle\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-settle\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":\\\"active\\\",\\\"settledAt\\\":null,\\\"unsettledAt\\\":\\\"<time>\\\",\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":37,\"event_id\":\"event:thread:t-snooze:command:c-snooze:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-snooze\",\"stream_version\":1,\"event_type\":\"thread.snoozed\",\"occurred_at\":\"<time>\",\"command_id\":\"c-snooze\",\"causation_event_id\":null,\"correlation_id\":\"c-snooze\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-snooze\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-snooze\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-snooze\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":\\\"<time>\\\",\\\"snoozedAt\\\":\\\"<time>\\\",\\\"limitRecovery\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":38,\"event_id\":\"event:thread:t-snooze:command:c-unsnooze:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-snooze\",\"stream_version\":2,\"event_type\":\"thread.unsnoozed\",\"occurred_at\":\"<time>\",\"command_id\":\"c-unsnooze\",\"causation_event_id\":null,\"correlation_id\":\"c-unsnooze\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-snooze\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-snooze\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-snooze\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastSnoozeWakeAt\\\":\\\"<time>\\\",\\\"limitRecovery\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":39,\"event_id\":\"event:thread:t-unused:command:c-delete-unused:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-unused\",\"stream_version\":1,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-delete-unused\",\"causation_event_id\":null,\"correlation_id\":\"c-delete-unused\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unused\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unused\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":4,\"event_id\":\"event:thread:t-archive:command:s-t-archive:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-archive\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-archive\",\"causation_event_id\":null,\"correlation_id\":\"s-t-archive\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-archive\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-archive\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-archive\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":40,\"event_id\":\"event:thread:t-used:command:c-delete-used-now:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-used\",\"stream_version\":1,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-delete-used-now\",\"causation_event_id\":null,\"correlation_id\":\"c-delete-used-now\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-used\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-used\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":41,\"event_id\":\"event:thread:t-delete:command:c-delete:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-delete\",\"stream_version\":1,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-delete\",\"causation_event_id\":null,\"correlation_id\":\"c-delete\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-delete\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-delete\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":42,\"event_id\":\"event:thread:t-delete:command:c-delete-again:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-delete\",\"stream_version\":2,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-delete-again\",\"causation_event_id\":null,\"correlation_id\":\"c-delete-again\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-delete\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-delete\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":43,\"event_id\":\"event:thread:t-gone-2:command:c-gone-force%3Adelete-thread%3At-gone-2:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-gone-2\",\"stream_version\":2,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-gone-force:delete-thread:t-gone-2\",\"causation_event_id\":null,\"correlation_id\":\"c-gone-force:delete-thread:t-gone-2\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-2\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":\\\"<time>\\\",\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":44,\"event_id\":\"event:thread:t-gone-1:command:c-gone-force%3Adelete-thread%3At-gone-1:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-gone-1\",\"stream_version\":1,\"event_type\":\"thread.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-gone-force:delete-thread:t-gone-1\",\"causation_event_id\":null,\"correlation_id\":\"c-gone-force:delete-thread:t-gone-1\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-1\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":45,\"event_id\":\"event:command:c-gone-force:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-gone\",\"stream_version\":1,\"event_type\":\"project.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-gone-force\",\"causation_event_id\":null,\"correlation_id\":\"c-gone-force\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-gone\\\",\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":5,\"event_id\":\"event:thread:t-pin-1:command:s-t-pin-1:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-1\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-pin-1\",\"causation_event_id\":null,\"correlation_id\":\"s-t-pin-1\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-1\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-1\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":6,\"event_id\":\"event:thread:t-pin-2:command:s-t-pin-2:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-pin-2\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-pin-2\",\"causation_event_id\":null,\"correlation_id\":\"s-t-pin-2\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":7,\"event_id\":\"event:thread:t-visit:command:s-t-visit:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-visit\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-visit\",\"causation_event_id\":null,\"correlation_id\":\"s-t-visit\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-visit\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-visit\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-visit\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":8,\"event_id\":\"event:thread:t-unread:command:s-t-unread:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-unread\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-unread\",\"causation_event_id\":null,\"correlation_id\":\"s-t-unread\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unread\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-unread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unread\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}",
+      "{\"sequence\":9,\"event_id\":\"event:thread:t-modes:command:s-t-modes:<uuid>\",\"aggregate_kind\":\"thread\",\"stream_id\":\"t-modes\",\"stream_version\":0,\"event_type\":\"thread.created\",\"occurred_at\":\"<time>\",\"command_id\":\"s-t-modes\",\"causation_event_id\":null,\"correlation_id\":\"s-t-modes\",\"actor_kind\":\"server\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-modes\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-modes\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-modes\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"metadata_json\":\"{\\\"providerInstanceId\\\":\\\"codex\\\"}\",\"application_event_version\":2}"
+    ],
+    "orchestration_v2_effect_outbox": [
+      "{\"effect_id\":\"effect:c-archive:terminal.cleanup\",\"command_id\":\"c-archive\",\"thread_id\":\"t-archive\",\"effect_type\":\"terminal.cleanup\",\"payload_json\":\"{\\\"type\\\":\\\"terminal.cleanup\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-delete-again:thread-content.purge\",\"command_id\":\"c-delete-again\",\"thread_id\":\"t-delete\",\"effect_type\":\"thread-content.purge\",\"payload_json\":\"{\\\"type\\\":\\\"thread-content.purge\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-delete-unused:thread-content.purge\",\"command_id\":\"c-delete-unused\",\"thread_id\":\"t-unused\",\"effect_type\":\"thread-content.purge\",\"payload_json\":\"{\\\"type\\\":\\\"thread-content.purge\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-delete-used-now:thread-content.purge\",\"command_id\":\"c-delete-used-now\",\"thread_id\":\"t-used\",\"effect_type\":\"thread-content.purge\",\"payload_json\":\"{\\\"type\\\":\\\"thread-content.purge\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-gone-force:delete-thread:t-gone-1:thread-content.purge\",\"command_id\":\"c-gone-force:delete-thread:t-gone-1\",\"thread_id\":\"t-gone-1\",\"effect_type\":\"thread-content.purge\",\"payload_json\":\"{\\\"type\\\":\\\"thread-content.purge\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-gone-force:delete-thread:t-gone-2:thread-content.purge\",\"command_id\":\"c-gone-force:delete-thread:t-gone-2\",\"thread_id\":\"t-gone-2\",\"effect_type\":\"thread-content.purge\",\"payload_json\":\"{\\\"type\\\":\\\"thread-content.purge\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}",
+      "{\"effect_id\":\"effect:c-rename:provider-session.apply-thread-title\",\"command_id\":\"c-rename\",\"thread_id\":\"t-rename\",\"effect_type\":\"provider-session.apply-thread-title\",\"payload_json\":\"{\\\"type\\\":\\\"provider-session.apply-thread-title\\\",\\\"title\\\":\\\"Renamed\\\"}\",\"status\":\"succeeded\",\"attempt_count\":1,\"available_at\":\"<time>\",\"lease_owner\":null,\"lease_expires_at\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"completed_at\":\"<time>\",\"last_error\":null}"
+    ],
+    "orchestration_v2_projection_metadata": [
+      "{\"projection_name\":\"thread-projections\",\"schema_version\":2,\"last_sequence\":44,\"updated_at\":\"<time>\"}"
+    ],
+    "orchestration_v2_projection_runs": [
+      "{\"run_id\":\"run-t-settle\",\"thread_id\":\"t-settle\",\"ordinal\":1,\"provider\":\"codex\",\"provider_thread_id\":null,\"status\":\"completed\",\"requested_at\":\"<time>\",\"completed_at\":\"<time>\",\"payload_json\":\"{\\\"id\\\":\\\"run-t-settle\\\",\\\"threadId\\\":\\\"t-settle\\\",\\\"ordinal\\\":1,\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"providerThreadId\\\":null,\\\"userMessageId\\\":\\\"message-run-t-settle\\\",\\\"rootNodeId\\\":\\\"node-run-t-settle\\\",\\\"activeAttemptId\\\":null,\\\"status\\\":\\\"completed\\\",\\\"requestedAt\\\":\\\"<time>\\\",\\\"startedAt\\\":\\\"<time>\\\",\\\"completedAt\\\":\\\"<time>\\\",\\\"checkpointId\\\":null,\\\"contextHandoffId\\\":null}\",\"provider_instance_id\":\"codex\"}",
+      "{\"run_id\":\"run-t-unread\",\"thread_id\":\"t-unread\",\"ordinal\":1,\"provider\":\"codex\",\"provider_thread_id\":null,\"status\":\"completed\",\"requested_at\":\"<time>\",\"completed_at\":\"<time>\",\"payload_json\":\"{\\\"id\\\":\\\"run-t-unread\\\",\\\"threadId\\\":\\\"t-unread\\\",\\\"ordinal\\\":1,\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"providerThreadId\\\":null,\\\"userMessageId\\\":\\\"message-run-t-unread\\\",\\\"rootNodeId\\\":\\\"node-run-t-unread\\\",\\\"activeAttemptId\\\":null,\\\"status\\\":\\\"completed\\\",\\\"requestedAt\\\":\\\"<time>\\\",\\\"startedAt\\\":\\\"<time>\\\",\\\"completedAt\\\":\\\"<time>\\\",\\\"checkpointId\\\":null,\\\"contextHandoffId\\\":null}\",\"provider_instance_id\":\"codex\"}"
+    ],
+    "orchestration_v2_projection_threads": [
+      "{\"thread_id\":\"t-archive\",\"project_id\":\"p-main\",\"title\":\"Thread t-archive\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-archive\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-archive\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-archive\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"guestShare\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-delete\",\"project_id\":\"p-main\",\"title\":\"Deleted thread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":\"<time>\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-delete\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-delete\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-gone-1\",\"project_id\":\"p-gone\",\"title\":\"Deleted thread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":\"<time>\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-1\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-gone-2\",\"project_id\":\"p-gone\",\"title\":\"Deleted thread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":\"<time>\",\"deleted_at\":\"<time>\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-gone-2\\\",\\\"projectId\\\":\\\"p-gone\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-gone-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":\\\"<time>\\\",\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-modes\",\"project_id\":\"p-main\",\"title\":\"Thread t-modes\",\"default_provider\":\"codex\",\"runtime_mode\":\"approval-required\",\"interaction_mode\":\"plan\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-modes\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-modes\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"approval-required\\\",\\\"interactionMode\\\":\\\"plan\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-modes\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-pin-1\",\"project_id\":\"p-main\",\"title\":\"Thread t-pin-1\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-1\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-1\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-1\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":\\\"<time>\\\",\\\"pinOrderKey\\\":\\\"a2\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-pin-2\",\"project_id\":\"p-main\",\"title\":\"Thread t-pin-2\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-pin-2\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-pin-2\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-pin-2\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":\\\"b0\\\",\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-rename\",\"project_id\":\"p-main\",\"title\":\"Renamed\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-rename\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Renamed\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-rename\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"titleRenamed\\\":true,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-settle\",\"project_id\":\"p-main\",\"title\":\"Thread t-settle\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-settle\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-settle\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-settle\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":\\\"active\\\",\\\"settledAt\\\":null,\\\"unsettledAt\\\":\\\"<time>\\\",\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"pinnedAt\\\":null,\\\"pinOrderKey\\\":null,\\\"activeOrderKey\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-snooze\",\"project_id\":\"p-main\",\"title\":\"Thread t-snooze\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-snooze\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-snooze\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-snooze\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastSnoozeWakeAt\\\":\\\"<time>\\\",\\\"limitRecovery\\\":null,\\\"lastVisitedAt\\\":null,\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-unread\",\"project_id\":\"p-main\",\"title\":\"Thread t-unread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unread\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-unread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unread\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":\\\"<time>\\\",\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-unused\",\"project_id\":\"p-main\",\"title\":\"Deleted thread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":\"<time>\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-unused\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-unused\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-used\",\"project_id\":\"p-main\",\"title\":\"Deleted thread\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":\"<time>\",\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-used\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Deleted thread\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-used\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":null,\\\"titleRegeneration\\\":null,\\\"deletedAt\\\":\\\"<time>\\\"}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}",
+      "{\"thread_id\":\"t-visit\",\"project_id\":\"p-main\",\"title\":\"Thread t-visit\",\"default_provider\":\"codex\",\"runtime_mode\":\"full-access\",\"interaction_mode\":\"default\",\"active_provider_thread_id\":null,\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"archived_at\":null,\"deleted_at\":null,\"payload_json\":\"{\\\"createdBy\\\":\\\"user\\\",\\\"creationSource\\\":\\\"web\\\",\\\"id\\\":\\\"t-visit\\\",\\\"projectId\\\":\\\"p-main\\\",\\\"title\\\":\\\"Thread t-visit\\\",\\\"providerInstanceId\\\":\\\"codex\\\",\\\"modelSelection\\\":{\\\"instanceId\\\":\\\"codex\\\",\\\"model\\\":\\\"gpt-5.5\\\"},\\\"runtimeMode\\\":\\\"full-access\\\",\\\"interactionMode\\\":\\\"default\\\",\\\"branch\\\":null,\\\"worktreePath\\\":null,\\\"pullRequests\\\":[],\\\"activeProviderThreadId\\\":null,\\\"lineage\\\":{\\\"parentThreadId\\\":null,\\\"relationshipToParent\\\":null,\\\"rootThreadId\\\":\\\"t-visit\\\"},\\\"forkedFrom\\\":null,\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\",\\\"archivedAt\\\":null,\\\"settledOverride\\\":null,\\\"settledAt\\\":null,\\\"snoozedUntil\\\":null,\\\"snoozedAt\\\":null,\\\"lastVisitedAt\\\":\\\"<time>\\\",\\\"opens\\\":{\\\"openedAt\\\":<millis>,\\\"score\\\":1,\\\"picks\\\":[{\\\"query\\\":\\\"cafe\\\",\\\"at\\\":<millis>},{\\\"query\\\":\\\"cafe” menu\\\",\\\"at\\\":<millis>}]},\\\"deletedAt\\\":null}\",\"provider_instance_id\":\"codex\",\"fork_run_ids_json\":null}"
+    ],
+    "projection_projects": [
+      "{\"project_id\":\"p-gone\",\"title\":\"Gone\",\"workspace_root\":\"/W/gone\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":\"<time>\",\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":0,\"tracked_folders_json\":\"[]\"}",
+      "{\"project_id\":\"p-main\",\"title\":\"Main\",\"workspace_root\":\"/W/main\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":null,\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":0,\"tracked_folders_json\":\"[]\"}"
+    ]
+  },
+  "replies": [
+    {
+      "step": "c-rename",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 18
+        }
+      }
+    },
+    {
+      "step": "c-rename-same",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 19
+        }
+      }
+    },
+    {
+      "step": "c-archive",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 20
+        }
+      }
+    },
+    {
+      "step": "c-archive-again",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-archive-again",
+              "commandType": "thread.archive",
+              "message": "Thread t-archive is already archived.",
+              "detail": "Thread t-archive is already archived.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.archive (c-archive-again).",
+                "cause": "Thread t-archive is already archived."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-archive-again",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-archive-again",
+              "commandType": "thread.archive",
+              "message": "Command c-archive-again was previously rejected: Failed to dispatch orchestration command thread.archive (c-archive-again).",
+              "detail": "Command c-archive-again was previously rejected: Failed to dispatch orchestration command thread.archive (c-archive-again).",
+              "cause": {
+                "name": "OrchestratorCommandPreviouslyRejectedError",
+                "message": "Command c-archive-again was previously rejected: Failed to dispatch orchestration command thread.archive (c-archive-again)."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-unarchive",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 21
+        }
+      }
+    },
+    {
+      "step": "c-archive",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 20
+        }
+      }
+    },
+    {
+      "step": "c-archive",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-archive",
+              "commandType": "thread.archive",
+              "message": "Command c-archive was already handled for thread t-archive and cannot be replayed for t-pin-1.",
+              "detail": "Command c-archive was already handled for thread t-archive and cannot be replayed for t-pin-1.",
+              "cause": {
+                "name": "OrchestratorCommandIdConflictError",
+                "message": "Command c-archive was already handled for thread t-archive and cannot be replayed for t-pin-1."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-pin-1",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 22
+        }
+      }
+    },
+    {
+      "step": "c-pin-2",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 23
+        }
+      }
+    },
+    {
+      "step": "c-pin-reorder",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 24
+        }
+      }
+    },
+    {
+      "step": "c-unpin",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 25
+        }
+      }
+    },
+    {
+      "step": "c-unpin-again",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 26
+        }
+      }
+    },
+    {
+      "step": "c-active-reorder",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 27
+        }
+      }
+    },
+    {
+      "step": "c-visit",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 28
+        }
+      }
+    },
+    {
+      "step": "c-visit-again",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 29
+        }
+      }
+    },
+    {
+      "step": "c-visit-stale",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 29
+        }
+      }
+    },
+    {
+      "step": "c-visit-garbage",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-visit-garbage",
+              "commandType": "thread.visit",
+              "message": "Thread t-visit visit time garbage is not a valid timestamp.",
+              "detail": "Thread t-visit visit time garbage is not a valid timestamp.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.visit (c-visit-garbage).",
+                "cause": "Thread t-visit visit time garbage is not a valid timestamp."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-unread",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 30
+        }
+      }
+    },
+    {
+      "step": "c-unread-no-run",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-unread-no-run",
+              "commandType": "thread.mark-unread",
+              "message": "Thread t-visit has no completed run to mark unread.",
+              "detail": "Thread t-visit has no completed run to mark unread.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.mark-unread (c-unread-no-run).",
+                "cause": "Thread t-visit has no completed run to mark unread."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-runtime",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 31
+        }
+      }
+    },
+    {
+      "step": "c-runtime-same",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 32
+        }
+      }
+    },
+    {
+      "step": "c-interaction",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 33
+        }
+      }
+    },
+    {
+      "step": "c-settle",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 34
+        }
+      }
+    },
+    {
+      "step": "c-settle-again",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 35
+        }
+      }
+    },
+    {
+      "step": "c-unsettle",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 36
+        }
+      }
+    },
+    {
+      "step": "c-settle-stale",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-settle-stale",
+              "commandType": "thread.settle",
+              "message": "The thread received another run before settlement.",
+              "detail": "The thread received another run before settlement.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.settle (c-settle-stale).",
+                "cause": "The thread received another run before settlement."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-snooze",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 37
+        }
+      }
+    },
+    {
+      "step": "c-unsnooze",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 38
+        }
+      }
+    },
+    {
+      "step": "c-snooze-past",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-snooze-past",
+              "commandType": "thread.snooze",
+              "message": "Thread t-snooze snooze wake time <time> is not in the future.",
+              "detail": "Thread t-snooze snooze wake time <time> is not in the future.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.snooze (c-snooze-past).",
+                "cause": "Thread t-snooze snooze wake time <time> is not in the future."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-delete-unused",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 39
+        }
+      }
+    },
+    {
+      "step": "c-delete-used",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 14
+        }
+      }
+    },
+    {
+      "step": "c-delete-used-now",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 40
+        }
+      }
+    },
+    {
+      "step": "c-delete",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 41
+        }
+      }
+    },
+    {
+      "step": "c-delete-again",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "sequence": 42
+        }
+      }
+    },
+    {
+      "step": "c-pin-deleted",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-pin-deleted",
+              "commandType": "thread.pin",
+              "message": "Thread t-delete is deleted.",
+              "detail": "Thread t-delete is deleted.",
+              "cause": {
+                "name": "OrchestratorDispatchError",
+                "message": "Failed to dispatch orchestration command thread.pin (c-pin-deleted).",
+                "cause": "Thread t-delete is deleted."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-archive-missing",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "OrchestrationV2DispatchCommandError",
+              "commandId": "c-archive-missing",
+              "commandType": "thread.archive",
+              "message": "No orchestration projection exists for thread t-nowhere.",
+              "detail": "No orchestration projection exists for thread t-nowhere.",
+              "cause": {
+                "name": "OrchestratorProjectionError",
+                "message": "Failed to load orchestration projection for thread t-nowhere.",
+                "cause": {
+                  "name": "ProjectionStoreThreadNotFoundError",
+                  "message": "No orchestration projection exists for thread t-nowhere."
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-gone",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-gone",
+              "message": "Project p-gone is not empty.",
+              "cause": {
+                "name": "ProjectNotEmptyError",
+                "message": "Project p-gone is not empty."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-gone-force",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-gone",
+          "title": "Gone",
+          "workspaceRoot": "/W/gone",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": "<time>"
+        }
+      }
+    }
+  ]
+}
