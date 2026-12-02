@@ -2,9 +2,10 @@
 //! (`dispatchThreadCreate`, `dispatchMessage`): the events a command commits and the
 //! `provider-turn.start` effect that starts its run.
 //!
-//! Own mode applies the message a user sends to an idle thread, the one tern's composer sends
-//! with nothing attached. Everything else the decider handles (queued and steered turns,
-//! continuations, wakes, attachments, model and provider switches, settled or snoozed threads,
+//! Own mode applies the message a user sends to an idle thread, the one tern's composer sends,
+//! with the attachments claiming gave it (`crate::own::assets::claims`). Everything else the
+//! decider handles (queued and steered turns, continuations, wakes, model and provider
+//! switches, settled or snoozed threads,
 //! slash commands, worktrees) is refused with an answer that names it, before anything is
 //! written.
 
@@ -38,6 +39,8 @@ pub struct Create {
 pub struct Message {
     pub message_id: String,
     pub text: String,
+    /// As `ChatAttachment` decodes them; claiming gives pending uploads the thread's ids.
+    pub attachments: Vec<Value>,
     pub created_by: String,
     pub creation_source: String,
 }
@@ -167,13 +170,20 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
     {
         return Err(Some(format!("`{key}` of `message.dispatch`")));
     }
-    let Some(Value::Array(attachments)) = object.get("attachments") else {
+    let Some(Value::Array(sent)) = object.get("attachments") else {
         return Err(None);
     };
-    if !attachments.is_empty() {
-        return Err(Some(
-            "a message with attachments (PR 9a, attachments)".to_owned(),
-        ));
+    let mut attachments = Vec::with_capacity(sent.len());
+    for attachment in sent {
+        match crate::own::legacy::attachment(attachment) {
+            crate::own::legacy::Decoded::Value(value) => attachments.push(value),
+            crate::own::legacy::Decoded::Refused => return Err(None),
+            crate::own::legacy::Decoded::Unported => {
+                return Err(Some(
+                    "an attachment with a capture source (PR 13)".to_owned(),
+                ));
+            }
+        }
     }
     match object
         .get("dispatchMode")
@@ -206,6 +216,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
     Ok(Message {
         message_id: trimmed(object, "messageId").ok_or(None)?,
         text: text.clone(),
+        attachments,
         created_by,
         creation_source: literal(object, "creationSource", SOURCES)?,
     })
@@ -655,7 +666,7 @@ pub fn message(
             ("nodeId", json!(root_node_id)),
             ("role", json!("user")),
             ("text", json!(text)),
-            ("attachments", json!([])),
+            ("attachments", json!(message.attachments)),
             ("streaming", json!(false)),
             ("createdAt", json!(now)),
             ("updatedAt", json!(now)),
@@ -685,7 +696,7 @@ pub fn message(
             ("messageId", json!(message.message_id)),
             ("inputIntent", json!("turn_start")),
             ("text", json!(text)),
-            ("attachments", json!([])),
+            ("attachments", json!(message.attachments)),
         ]),
     ));
     Ok(Ok(Plan {

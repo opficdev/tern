@@ -127,8 +127,13 @@ impl Own {
         let reads = reads::Reads::new(db.clone(), legacy.clone());
         let turns = turns::Turns::new(db.clone(), settings.clone(), reads.viewers.clone());
         let assets = assets::Assets::new(&base_dir, &state);
-        let threads =
-            threads::Threads::new(db.clone(), legacy.clone(), state.clone(), turns.clone());
+        let threads = threads::Threads::new(
+            db.clone(),
+            legacy.clone(),
+            state.clone(),
+            turns.clone(),
+            assets.clone(),
+        );
         let enrichment = Enrichment::new(enrich::Settled(tools));
         let projects = projects::Projects::new(
             db.clone(),

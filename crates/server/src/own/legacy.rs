@@ -421,7 +421,7 @@ fn context(json: Option<&str>) -> Result<(), ImportError> {
     }
 }
 
-enum Decoded {
+pub(crate) enum Decoded {
     Value(Value),
     /// The schema refuses it.
     Refused,
@@ -430,7 +430,7 @@ enum Decoded {
 }
 
 /// `ChatAttachment`: an image, a file or an attachment of another type, tried in that order.
-fn attachment(value: &Value) -> Decoded {
+pub(crate) fn attachment(value: &Value) -> Decoded {
     let Some(object) = value.as_object() else {
         return if value.is_array() {
             Decoded::Unported

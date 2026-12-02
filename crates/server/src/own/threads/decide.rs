@@ -846,13 +846,14 @@ pub fn plan_deletion(
     if work.unstopped_sessions > 0 {
         return Ok(Err(not_applied(
             "deleting a thread with provider sessions to detach",
-            "PR 9a",
+            "PR 9a-3",
         )));
     }
     if records::may_hold_attachments(transaction, thread.id())? {
         return Ok(Err(not_applied(
             "deleting a thread's attachment files",
-            "PR 9a, with attachments",
+            // A thread whose messages carry files has run, so its sessions come first.
+            "PR 9a-3, with detaching sessions",
         )));
     }
     let now_iso = iso(now);

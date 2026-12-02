@@ -30,6 +30,7 @@ use serde_json::{Map, Value, json};
 use self::command::{Command, Kind, Refused};
 use self::decide::{Event, Plan, Refusal};
 use self::thread::iso;
+use super::assets::claims;
 use super::db::Database;
 use super::turns::write::{self, Domain, Writer};
 use super::turns::{Turns, intake};
@@ -46,6 +47,8 @@ pub struct Threads {
     state_dir: PathBuf,
     /// What runs the turns a message starts.
     turns: Arc<Turns>,
+    /// Where a message's uploads are claimed.
+    assets: Arc<super::assets::Assets>,
 }
 
 /// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
@@ -470,12 +473,14 @@ impl Threads {
         legacy: Arc<super::legacy::Legacy>,
         state_dir: PathBuf,
         turns: Arc<Turns>,
+        assets: Arc<super::assets::Assets>,
     ) -> Arc<Self> {
         let threads = Arc::new(Self {
             db,
             legacy,
             state_dir,
             turns: turns.clone(),
+            assets,
         });
         let weak = Arc::downgrade(&threads);
         turns.set_effects_runner(Box::new(move |thread_id| {
@@ -505,6 +510,27 @@ impl Threads {
                 ));
             }
         };
+        // `ThreadMessageIntake`: a message's uploads are claimed for its thread before the
+        // command is decided, and released again unless the stored message carries them.
+        let mut command = command;
+        let mut claimed_paths = Vec::new();
+        if let Kind::Message(message) = &mut command.kind
+            && !message.attachments.is_empty()
+        {
+            match claims::claim(&self.assets, &command.thread_id, &message.attachments).await {
+                Ok(claimed) => {
+                    message.attachments = claimed.attachments;
+                    claimed_paths = claimed.paths;
+                }
+                Err(error) => {
+                    return Answer::Exit(Err(dispatch_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &error.to_json(),
+                    )));
+                }
+            }
+        }
         let this = self.clone();
         let blocking = command.clone();
         let outcome = tokio::task::spawn_blocking(move || this.run(&blocking))
@@ -515,6 +541,17 @@ impl Threads {
                 )))
             });
         let (id, kind) = (&command.command_id, command.kind_name());
+        if !claimed_paths.is_empty() {
+            match &outcome {
+                Ok(Outcome::Accepted(_)) => {
+                    let stored = self.stored_attachments(id);
+                    claims::release_unused(&self.assets, &claimed_paths, &stored);
+                }
+                // A failure that may follow a commit keeps the files, as upstream's does.
+                Ok(Outcome::Failed(cause)) if cause.name == "OrchestratorDispatchError" => {}
+                _ => claims::release(&claimed_paths),
+            }
+        }
         Answer::Exit(match outcome {
             Ok(Outcome::Accepted(sequence)) => {
                 self.run_effects_later(&command.thread_id);
@@ -528,6 +565,31 @@ impl Threads {
                 Err(dispatch_error(id, kind, &cause.to_json()))
             }
         })
+    }
+
+    /// The attachments of the messages a command stored, from its events.
+    fn stored_attachments(&self, command_id: &str) -> Vec<Value> {
+        self.db
+            .read::<_, rusqlite::Error>(|connection| {
+                connection
+                    .prepare_cached(
+                        "SELECT payload_json FROM orchestration_events \
+                         WHERE command_id = ?1 AND event_type = 'message.updated'",
+                    )?
+                    .query_map([command_id], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|payload| serde_json::from_str::<Value>(payload).ok())
+            .filter_map(|payload| {
+                payload
+                    .get("attachments")
+                    .and_then(Value::as_array)
+                    .cloned()
+            })
+            .flatten()
+            .collect()
     }
 
     fn run(&self, command: &Command) -> rusqlite::Result<Outcome> {

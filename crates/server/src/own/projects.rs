@@ -1232,7 +1232,14 @@ mod tests {
         let legacy = crate::own::legacy::Legacy::new(db.clone());
         let viewers = Arc::default();
         let turns = crate::own::turns::Turns::new(db.clone(), settings.clone(), viewers);
-        let threads = Threads::new(db.clone(), legacy, dir.path().join("userdata"), turns);
+        let assets = crate::own::assets::Assets::new(dir.path(), &dir.path().join("userdata"));
+        let threads = Threads::new(
+            db.clone(),
+            legacy,
+            dir.path().join("userdata"),
+            turns,
+            assets,
+        );
         let enrichment = Enrichment::new(crate::shadow::enrich::Settled(
             crate::shadow::identity::Tools::system(),
         ));
