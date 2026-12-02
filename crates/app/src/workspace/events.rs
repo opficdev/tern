@@ -348,6 +348,19 @@ impl Workspace {
             | Event::Entries { .. } => {
                 return;
             }
+            Event::SendFailed(message, reason) => {
+                // The thread view takes back a message it showed; any other,
+                // such as a move's, fails as any command does.
+                let shown = self.thread_view.update(cx, |view, cx| {
+                    view.send_failed(&message, reason.clone(), cx)
+                });
+                if !shown {
+                    self.moving_from = None;
+                    self.error = Some(reason.clone().into());
+                    cx.notify();
+                }
+                return;
+            }
             Event::CommandFailed(reason) => {
                 // A move whose new thread failed to start leaves the old one as it was.
                 self.moving_from = None;

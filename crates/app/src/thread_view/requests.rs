@@ -97,10 +97,75 @@ impl ThreadView {
             return;
         }
         self.command_error = None;
-        cx.emit(ThreadViewEvent::Dispatch(command::answer_questions(
-            thread, request, answers,
-        )));
+        // The files attached to each answer go with it, as upstream's
+        // `attachmentsByQuestionId`: the question on screen has the
+        // composer's, the others those put away with them.
+        let active = self
+            .active_question()
+            .filter(|active| active.request == request)
+            .map(|active| active.question.id);
+        let attached: Vec<(String, Vec<Outgoing>)> = answers
+            .keys()
+            .filter_map(|question| {
+                let items = if active.as_ref() == Some(question) {
+                    self.attachments.items().to_vec()
+                } else {
+                    self.question_attachments
+                        .get(&(request.clone(), question.clone()))?
+                        .clone()
+                };
+                let (_, outgoing) = attach::Attachments::from_items(items).outgoing("");
+                (!outgoing.is_empty()).then(|| (question.clone(), outgoing))
+            })
+            .collect();
+        // They leave the composer with the answer, and come back should it
+        // fail.
+        if let Some(active) = active {
+            self.put_away_question_attachments(&request, &active);
+        }
+        cx.emit(ThreadViewEvent::Answer(
+            command::answer_questions(thread, request, answers),
+            attached,
+        ));
         cx.notify();
+    }
+
+    /// Keeps the composer's attachments with the answer to `question` of
+    /// `request`, as upstream keeps a draft for each question.
+    fn put_away_question_attachments(&mut self, request: &RuntimeRequestId, question: &str) {
+        let items = self.attachments.take();
+        let key = (request.clone(), question.to_owned());
+        if items.is_empty() {
+            self.question_attachments.remove(&key);
+        } else {
+            self.question_attachments.insert(key, items);
+        }
+    }
+
+    /// Brings the attachments of the answer to `question` of `request` into
+    /// the composer.
+    pub(super) fn show_question_attachments(&mut self, request: &RuntimeRequestId, question: &str) {
+        let items = self
+            .question_attachments
+            .remove(&(request.clone(), question.to_owned()))
+            .unwrap_or_default();
+        self.attachments = attach::Attachments::from_items(items);
+    }
+
+    /// Notes on the question shown whether the composer holds files for
+    /// its answer, which answer it on their own.
+    fn sync_attached(&mut self) {
+        let Some(active) = self.active_question() else {
+            return;
+        };
+        let attached = self.attachments.any_ready();
+        let draft = self
+            .question_drafts
+            .entry(active.request)
+            .or_default()
+            .entry(active.question.id)
+            .or_default();
+        draft.attached = attached;
     }
 
     /// Gives each pending question its starting draft.
@@ -116,6 +181,7 @@ impl ThreadView {
                     .or_insert_with(|| questions::initial_draft(question));
             }
         }
+        self.sync_attached();
     }
 
     /// The question shown: of the oldest request waiting on answers, the one
@@ -198,6 +264,7 @@ impl ThreadView {
     /// Moves on from the question shown: to the next one, or, after the
     /// last, sends the answers.
     pub(super) fn advance_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_attached();
         let Some(active) = self.active_question() else {
             return;
         };
@@ -213,18 +280,19 @@ impl ThreadView {
         let drafts = self.question_drafts.get(&active.request).unwrap_or(&empty);
         let next = match questions::advance(pending.questions, drafts, active.index) {
             questions::Advance::Next(next) => {
-                let typed = pending.questions.get(next).and_then(|question| {
-                    drafts
-                        .get(&question.id)
-                        .and_then(|draft| draft.custom.clone())
-                });
-                Some((next, typed.unwrap_or_default()))
+                let question = &pending.questions[next];
+                let typed = drafts
+                    .get(&question.id)
+                    .and_then(|draft| draft.custom.clone());
+                Some((next, question.id.clone(), typed.unwrap_or_default()))
             }
             questions::Advance::Submit => None,
             questions::Advance::Stay => return,
         };
         match next {
-            Some((next, typed)) => {
+            Some((next, question, typed)) => {
+                self.put_away_question_attachments(&active.request, &active.question.id);
+                self.show_question_attachments(&active.request, &question);
                 self.question_index.insert(active.request, next);
                 self.composer
                     .update(cx, |composer, cx| composer.set_value(typed, window, cx));
@@ -239,7 +307,7 @@ impl ThreadView {
     }
 
     /// What was typed for the question at `index` of `request`.
-    fn typed_answer(&self, request: &RuntimeRequestId, index: usize) -> String {
+    pub(super) fn typed_answer(&self, request: &RuntimeRequestId, index: usize) -> String {
         let question = self
             .thread
             .pending_questions()
@@ -272,6 +340,17 @@ impl ThreadView {
         };
         self._question_advance = None;
         let typed = self.typed_answer(&active.request, previous);
+        let question = self
+            .thread
+            .pending_questions()
+            .into_iter()
+            .find(|pending| pending.request_id == &active.request)
+            .and_then(|pending| pending.questions.get(previous))
+            .map(|question| question.id.clone());
+        self.put_away_question_attachments(&active.request, &active.question.id);
+        if let Some(question) = question {
+            self.show_question_attachments(&active.request, &question);
+        }
         self.question_index.insert(active.request, previous);
         self.composer
             .update(cx, |composer, cx| composer.set_value(typed, window, cx));

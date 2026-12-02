@@ -18,9 +18,9 @@ use super::*;
 
 impl ThreadView {
     /// Sends what the composer holds and empties it, during a run the way
-    /// the setting says. The message shows once the server echoes it back,
-    /// which is a moment later. Nothing goes while an attachment is still on
-    /// its way in.
+    /// the setting says. The message shows at once, and the server's copy
+    /// takes its place once it echoes it back. Nothing goes while an
+    /// attachment is still on its way in.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send_with(false, window, cx);
     }
@@ -67,15 +67,22 @@ impl ThreadView {
             return;
         }
         let mut declines = Vec::new();
-        let event = match &self.open {
+        // What the composer held, to give back should the message not go.
+        let items = self.attachments.items().to_vec();
+        let (event, sent) = match &self.open {
             Some(thread) => {
                 let thread = thread.clone();
                 let (text, outgoing) = self.attachments.outgoing(&typed);
                 let Some(command) =
                     command::send_message(thread.clone(), &text, !outgoing.is_empty(), mode)
                 else {
+                    self.attachments = attach::Attachments::from_items(items);
                     return;
                 };
+                let Command::MessageDispatch { message_id, .. } = &command else {
+                    unreachable!("a message goes as a message dispatch");
+                };
+                let sent = (thread.clone(), message_id.clone(), text);
                 for approval in self.thread.pending_approvals(self.locale) {
                     // One the provider can no longer answer has nothing to decline.
                     if approval.can_respond && self.responding.insert(approval.request_id.clone()) {
@@ -86,11 +93,27 @@ impl ThreadView {
                         ));
                     }
                 }
-                ThreadViewEvent::Send(command, outgoing, std::mem::take(&mut declines))
+                (
+                    ThreadViewEvent::Send(command, outgoing, std::mem::take(&mut declines)),
+                    sent,
+                )
             }
             None if self.draft.is_some() => {
                 let (text, outgoing) = self.attachments.outgoing(&typed);
-                ThreadViewEvent::StartThread(text, outgoing)
+                // The view names the new thread and its message, so the
+                // message shows before the server starts the thread.
+                let thread = ThreadId(tern_core::command::new_id().0);
+                let message = tern_protocol::ids::MessageId(tern_core::command::new_id().0);
+                self.launching = Some(thread.clone());
+                (
+                    ThreadViewEvent::StartThread(
+                        text.clone(),
+                        outgoing,
+                        thread.clone(),
+                        message.clone(),
+                    ),
+                    (thread, message, text),
+                )
             }
             None => return,
         };
@@ -98,6 +121,16 @@ impl ThreadView {
             .update(cx, |composer, cx| composer.set_value("", window, cx));
         self.command_error = None;
         self.attach_error = None;
+        let (thread, message, text) = sent;
+        self.show_sent(
+            thread,
+            message,
+            text,
+            typed,
+            items,
+            sending::intent(mode),
+            cx,
+        );
         cx.emit(event);
         cx.notify();
     }

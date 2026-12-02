@@ -23,7 +23,7 @@ use tern_git::changes::Scope;
 use tern_notifications::Notifier;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
-use tern_protocol::ids::{CommandId, ProjectId, RunId, ThreadId};
+use tern_protocol::ids::{CommandId, MessageId, ProjectId, RunId, ThreadId};
 use tern_protocol::project::ProjectMutation;
 use tern_protocol::search::ThreadSearchMatch;
 use tern_protocol::server::{OptionDescriptor, OptionKind};
@@ -389,8 +389,13 @@ impl Workspace {
                         backend.dispatch_after(before.clone(), command.clone(), images.clone());
                     }
                 }
-                ThreadViewEvent::StartThread(text, images) => {
-                    this.start_thread(text, images.clone(), cx)
+                ThreadViewEvent::StartThread(text, images, thread, message) => {
+                    this.start_thread(text, images.clone(), thread.clone(), message.clone(), cx)
+                }
+                ThreadViewEvent::Answer(command, attached) => {
+                    if let Some(backend) = this.backend() {
+                        backend.answer(command.clone(), attached.clone());
+                    }
                 }
                 ThreadViewEvent::LoadAttachment(id) => {
                     if let Some(backend) = this.backend() {

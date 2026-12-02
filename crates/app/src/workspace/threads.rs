@@ -211,19 +211,30 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Starts a thread from the draft on screen with its first message,
+    /// under the ids the thread view showed the message with.
     pub(super) fn start_thread(
         &mut self,
         text: &str,
         images: Vec<Outgoing>,
+        thread: ThreadId,
+        message: MessageId,
         cx: &mut Context<Self>,
     ) {
         let (Some(project), Some(backend)) = (self.draft.clone(), self.backend()) else {
+            self.thread_view.update(cx, |view, cx| {
+                view.send_failed(&message, t(cx).not_connected.into(), cx)
+            });
             return;
         };
         let has_images = !images.is_empty();
         let Some(workspace) = branches::strategy(&self.git.choice, self.git.refs()) else {
             self.thread_view.update(cx, |view, cx| {
-                view.command_failed(tern_git_view::text::t(cx).no_base_branch.into(), cx)
+                view.send_failed(
+                    &message,
+                    tern_git_view::text::t(cx).no_base_branch.into(),
+                    cx,
+                )
             });
             return;
         };
@@ -236,9 +247,13 @@ impl Workspace {
             text,
             has_images,
         ) {
-            Some(launch) => backend.launch(launch, images),
+            Some(mut launch) => {
+                launch.thread_id = thread;
+                launch.initial_message.message_id = message;
+                backend.launch(launch, images)
+            }
             None => self.thread_view.update(cx, |view, cx| {
-                view.command_failed(t(cx).no_model_to_start_with.into(), cx)
+                view.send_failed(&message, t(cx).no_model_to_start_with.into(), cx);
             }),
         }
     }

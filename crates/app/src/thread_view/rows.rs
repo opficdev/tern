@@ -13,6 +13,7 @@ impl ThreadView {
     pub(super) fn set_rows(&mut self, cx: &mut Context<Self>) {
         let _span = crate::perf::span("rows");
         self.rows_stale = false;
+        self.settle_outbox();
         self.context = self.thread.context_usage();
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let summaries = self
@@ -25,9 +26,16 @@ impl ThreadView {
             })
             .unwrap_or_default();
         let mut rows: Vec<Row> = Vec::new();
-        let entries = self
-            .thread
-            .timeline_with(&self.fetched, self.folder.as_deref(), self.locale);
+        let mut entries =
+            self.thread
+                .timeline_with(&self.fetched, self.folder.as_deref(), self.locale);
+        // What was just sent shows after the conversation until the
+        // server's copy takes its place, as upstream's optimistic rows.
+        entries.extend(
+            self.outbox
+                .shown(self.shown_thread())
+                .map(|sent| tern_conversation::timeline::Entry::Message(sent.as_message())),
+        );
         #[cfg(debug_assertions)]
         let entries = entries
             .into_iter()
@@ -44,7 +52,7 @@ impl ThreadView {
             entries,
             work_log::Context {
                 runs,
-                working: self.thread.is_working(),
+                working: self.working(),
                 open_turns: &self.open_turns,
                 open_groups: &self.open_groups,
                 locale: self.locale,
@@ -170,7 +178,7 @@ impl ThreadView {
     /// Keeps a clock running while a run is under way, so the working time
     /// counts up, and stops it after.
     pub(super) fn tick_while_working(&mut self, cx: &mut Context<Self>) {
-        match (self.thread.is_working(), self.clock.is_some()) {
+        match (self.working(), self.clock.is_some()) {
             (true, false) => {
                 self.clock = Some(cx.spawn(async move |this, cx| {
                     loop {

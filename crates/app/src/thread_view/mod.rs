@@ -67,6 +67,7 @@ mod rail;
 mod requests;
 mod rewind;
 mod rows;
+mod sending;
 
 /// One entry of the conversation as the list draws it. Texts are shared
 /// strings, so drawing a frame copies none, and a row that did not change is
@@ -341,6 +342,13 @@ pub struct ThreadView {
     drafts: Drafts<Place, Staged<attach::Preview>>,
     /// The images sent messages carry, as fetched.
     sent_images: attach::SentImages,
+    /// The messages sent that the server has not echoed yet, of any thread.
+    outbox: tern_conversation::outbox::Outbox<sending::Restore>,
+    /// The new thread the draft on screen sent its first message to.
+    launching: Option<ThreadId>,
+    /// The files attached to the answers of questions not on screen, by
+    /// request and question id. The question on screen has the composer's.
+    question_attachments: HashMap<(RuntimeRequestId, String), Vec<Staged<attach::Preview>>>,
     /// Where the composer's draft belongs.
     place: Option<Place>,
     /// The provider's guess at the next prompt for the open thread.
@@ -456,8 +464,17 @@ pub enum ThreadViewEvent {
     /// commands that go before it, such as declining the approvals it
     /// redirects.
     Send(Command, Vec<Outgoing>, Vec<Command>),
-    /// The first message of a new thread.
-    StartThread(String, Vec<Outgoing>),
+    /// The first message of a new thread, with the ids the thread and the
+    /// message go by.
+    StartThread(
+        String,
+        Vec<Outgoing>,
+        ThreadId,
+        tern_protocol::ids::MessageId,
+    ),
+    /// Answers to questions, with the files attached to each answer by
+    /// question id, stored first.
+    Answer(Command, Vec<(String, Vec<Outgoing>)>),
     /// A stored attachment whose bytes to fetch, to show a sent image.
     LoadAttachment(String),
     /// A turn item to fetch whole, for what the stream left out.
@@ -582,6 +599,9 @@ impl ThreadView {
             attach_error: None,
             attachments: attach::Attachments::default(),
             sent_images: attach::SentImages::default(),
+            outbox: Default::default(),
+            launching: None,
+            question_attachments: HashMap::new(),
             responding: HashSet::new(),
             stopping: false,
             question_drafts: HashMap::new(),
@@ -624,6 +644,7 @@ impl ThreadView {
     pub fn start_draft(&mut self, project: SharedString, cx: &mut Context<Self>) {
         self.open(None, cx);
         self.reset_menu();
+        self.launching = None;
         self.draft = Some(project);
         self.move_draft(cx);
         cx.notify();
@@ -657,8 +678,18 @@ impl ThreadView {
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
         self.stopping = false;
-        // The failed command may be an answer, so let the user answer again.
+        // The failed command may be an answer, so let the user answer again,
+        // with the files attached to it back in the composer.
         self.responding.clear();
+        if let Some(active) = self.active_question()
+            && self.attachments.is_empty()
+        {
+            self.show_question_attachments(&active.request, &active.question.id);
+            let typed = self.typed_answer(&active.request, active.index);
+            if !typed.is_empty() && self.composer.read(cx).value().is_empty() {
+                self.restore = Some(typed);
+            }
+        }
         cx.notify();
     }
 
@@ -686,6 +717,7 @@ impl ThreadView {
         self.stopping = false;
         self.question_drafts.clear();
         self.question_index.clear();
+        self.question_attachments.clear();
         self.question_folded = None;
         self.expanded = Rc::default();
         self.open_turns.clear();
@@ -725,6 +757,8 @@ impl ThreadView {
             .retain(|request, _| pending.contains(request));
         self.question_index
             .retain(|request, _| pending.contains(request));
+        self.question_attachments
+            .retain(|(request, _), _| pending.contains(request));
         if snapshot {
             self.set_rows(cx);
             crate::perf::mark_with(|| format!("thread snapshot, {} rows", self.rows.len()));
@@ -773,7 +807,11 @@ impl Render for ThreadView {
         self.sync_placeholder(window, cx);
         self.prepare_questions();
         let t = t(cx);
-        let body = if let (None, Some(project)) = (&self.open, &self.draft) {
+        // A message just sent shows at once, before the thread has loaded
+        // or, for a new thread, before it exists.
+        let body = if self.sending_here() {
+            self.render_conversation(cx)
+        } else if let (None, Some(project)) = (&self.open, &self.draft) {
             self.render_placeholder(Lucide::MessagesSquare, (t.start_thread_in)(project), cx)
         } else if self.thread.projection.is_none() {
             // The stream's first item is the snapshot, so this lasts a moment.

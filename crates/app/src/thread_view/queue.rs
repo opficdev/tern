@@ -119,7 +119,10 @@ impl ThreadView {
     /// The messages sent during the run, which wait for it to end.
     pub(super) fn render_queued(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let queued = self.thread.queued_messages();
-        if queued.is_empty() {
+        // Those just sent show at once, without their actions until the
+        // server has them, as upstream's pending queued rows.
+        let sending: Vec<_> = self.outbox.queued(self.shown_thread()).collect();
+        if queued.is_empty() && sending.is_empty() {
             return None;
         }
         let held = self.thread.queue_held();
@@ -160,7 +163,8 @@ impl ThreadView {
                 )
                 .children(queued.into_iter().map(|message| {
                     let run = message.run.clone();
-                    let thumbnails = self.render_queued_images(&message, cx);
+                    let thumbnails =
+                        self.render_queued_images(run.as_str(), &message.attachments, cx);
                     h_flex()
                         .gap_2()
                         .children(thumbnails)
@@ -169,13 +173,7 @@ impl ThreadView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(SharedString::from(
-                                    message
-                                        .text
-                                        .split_whitespace()
-                                        .collect::<Vec<_>>()
-                                        .join(" "),
-                                )),
+                                .child(one_line(message.text)),
                         )
                         .when(message.steer_into.is_some(), |this| {
                             let run = run.clone();
@@ -211,6 +209,19 @@ impl ThreadView {
                                     this.cancel_queued(run.clone(), cx)
                                 })),
                         )
+                }))
+                .children(sending.into_iter().map(|sent| {
+                    let attachments = sent.sent_attachments();
+                    h_flex()
+                        .gap_2()
+                        .children(self.render_queued_images(&sent.message.0, &attachments, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(one_line(&sent.text)),
+                        )
                 })),
         )
     }
@@ -219,11 +230,11 @@ impl ThreadView {
     /// squares that open in the viewer, among the message's images.
     fn render_queued_images(
         &self,
-        message: &tern_conversation::QueuedMessage<'_>,
+        key: &str,
+        attachments: &[tern_conversation::SentAttachment<'_>],
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let refs: Vec<attach::SentImageRef> = message
-            .attachments
+        let refs: Vec<attach::SentImageRef> = attachments
             .iter()
             .filter(|sent| sent.image)
             .map(|sent| attach::SentImageRef {
@@ -250,7 +261,7 @@ impl ThreadView {
             .iter()
             .map(|&index| images::ViewerItem::sent(&refs[index].id, &refs[index].name))
             .collect();
-        let run = message.run.as_str().to_owned();
+        let run = key.to_owned();
         Some(
             h_flex()
                 .flex_none()
@@ -288,4 +299,9 @@ impl ThreadView {
                 })),
         )
     }
+}
+
+/// A message's text on one line, as the queue shows it.
+fn one_line(text: &str) -> SharedString {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").into()
 }
