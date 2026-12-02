@@ -453,7 +453,7 @@ async fn stream_shell(
         started: Instant::now(),
     };
     if !shared.may_call(method).await {
-        return stream::Link::hand_off(&link, None).await;
+        return stream::Link::hand_off(&link, stream::Handoff::Store, None).await;
     }
     let reads = shared.session.reads.clone();
     let sources = tokio::task::spawn_blocking(move || {
@@ -464,7 +464,7 @@ async fn stream_shell(
     .flatten();
     let payload = payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
     let (Some((store, enrichment)), Some(payload)) = (sources, payload) else {
-        return stream::Link::hand_off(&link, None).await;
+        return stream::Link::hand_off(&link, stream::Handoff::Store, None).await;
     };
     tracing::debug!(method = %method.tag, id = %link.id, route = "rust", "rpc stream");
     stream::run(link, acks, store, enrichment, payload).await;
@@ -495,7 +495,8 @@ impl stream::Link for ShellLink {
         }
     }
 
-    async fn hand_off(&self, payload: Option<Value>) {
+    async fn hand_off(&self, why: stream::Handoff, payload: Option<Value>) {
+        tracing::debug!(?why, id = %self.id, "shell stream goes upstream");
         let mut local = self.shared.local.lock().await;
         if local.remove(&self.id).is_none() {
             return;

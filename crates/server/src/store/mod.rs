@@ -135,6 +135,15 @@ pub trait Source: Send + Sync + 'static {
     ) -> Result<T, ReadError>;
 }
 
+impl<T: Source> Source for Arc<T> {
+    fn view<U>(
+        &self,
+        read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<U>,
+    ) -> Result<U, ReadError> {
+        T::view(self, read)
+    }
+}
+
 impl Source for Store {
     fn view<T>(
         &self,

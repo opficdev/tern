@@ -736,7 +736,7 @@ impl stream::Link for Link {
         let _ = self.0.send(Sent::Finish);
     }
 
-    async fn hand_off(&self, payload: Option<Value>) {
+    async fn hand_off(&self, _why: stream::Handoff, payload: Option<Value>) {
         let _ = self.0.send(Sent::HandOff(payload));
     }
 }

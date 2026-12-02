@@ -6,6 +6,9 @@
 //! forwarded as it came. After it, Rust hands the call over as a resume from the last event
 //! its sent items cover (`afterSequence`), which is what a client that reconnects asks: upstream
 //! replays the rest, or sends a snapshot when it cannot.
+//!
+//! The stream reads a [`Feed`]: the proxy's store of upstream's file, or own mode's database,
+//! whose [`Link`] has no upstream and ends the call with upstream's error for the reason.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -19,7 +22,7 @@ use super::project::{self, Project};
 use super::rows::{self, Filter, Location};
 use super::thread::Unported;
 use crate::shadow::enrich::{Available, Change, Enrichment};
-use crate::store::{ReadError, Snapshot, Status, Store};
+use crate::store::{ReadError, Snapshot, Source, Status, Store};
 
 /// `SHELL_RESUME_MAX_GAP`.
 const RESUME_MAX_GAP: i64 = 1_000;
@@ -85,6 +88,8 @@ impl Input {
 /// Why upstream takes the call.
 #[derive(Debug)]
 pub enum Handoff {
+    /// A payload Rust does not read: one upstream refuses, or a trim Rust does not port.
+    Input,
     /// A row needs a feature Rust does not port.
     Row(Unported),
     /// An identity upstream's source control providers could refine.
@@ -108,6 +113,34 @@ impl From<ReadError> for Handoff {
 }
 
 type Read<T> = Result<T, Handoff>;
+
+/// What the stream reads and follows.
+pub trait Feed: Source + Clone {
+    type Commits: Commits;
+
+    /// Commits from now on.
+    fn commits(&self) -> Self::Commits;
+}
+
+/// Learns of commits.
+pub trait Commits: Send + 'static {
+    /// Waits for the next commit: `false` once the feed stops reading.
+    fn next(&mut self) -> impl Future<Output = bool> + Send;
+}
+
+impl Feed for Store {
+    type Commits = tokio::sync::watch::Receiver<Status>;
+
+    fn commits(&self) -> Self::Commits {
+        self.changes()
+    }
+}
+
+impl Commits for tokio::sync::watch::Receiver<Status> {
+    async fn next(&mut self) -> bool {
+        self.changed().await.is_ok() && matches!(*self.borrow_and_update(), Status::Open { .. })
+    }
+}
 
 /// How the stream begins.
 #[derive(Debug)]
@@ -427,29 +460,34 @@ pub trait Link: Send + Sync + 'static {
     fn chunk(&self, values: Vec<Value>) -> impl Future<Output = ()> + Send;
     /// Ends the call with success.
     fn finish(&self) -> impl Future<Output = ()> + Send;
-    /// Sends the call upstream, with `payload` in place of the client's when given. Rust sends
-    /// nothing more for it.
-    fn hand_off(&self, payload: Option<Value>) -> impl Future<Output = ()> + Send;
+    /// Sends the call upstream for `why`, with `payload` in place of the client's when given,
+    /// which it is once a chunk was sent. Rust sends nothing more for it.
+    fn hand_off(&self, why: Handoff, payload: Option<Value>) -> impl Future<Output = ()> + Send;
+    /// Whether enrichment changes the stream missed end Rust's part of it. Upstream's own
+    /// subscription drops them unseen; the proxy hands over so upstream sends what it has.
+    fn hands_off_missed_lookups(&self) -> bool {
+        true
+    }
 }
 
 /// Runs the stream until the client interrupts it, the socket closes, or upstream takes it.
-pub async fn run(
+pub async fn run<F: Feed>(
     link: impl Link,
     mut acks: mpsc::UnboundedReceiver<()>,
-    store: Store,
+    store: F,
     enrichment: Enrichment,
     payload: Value,
 ) {
     let Some(input) = Input::read(&payload) else {
-        return link.hand_off(None).await;
+        return link.hand_off(Handoff::Input, None).await;
     };
     // Subscribed before the snapshot is read, so no lookup that finishes meanwhile is missed.
     let mut changes = enrichment.changes();
-    let mut commits = store.changes();
+    let mut commits = store.commits();
     let begun = {
         let (store, enrichment, input) = (store.clone(), enrichment.clone(), input.clone());
         tokio::task::spawn_blocking(move || {
-            match store.read(|snapshot| start(snapshot, &enrichment, &input)) {
+            match store.view(|snapshot| start(snapshot, &enrichment, &input)) {
                 Ok(read) => read,
                 Err(error) => Err(error.into()),
             }
@@ -471,9 +509,9 @@ pub async fn run(
         }
         Ok(Err(why)) => {
             tracing::debug!(?why, "shell stream forwarded");
-            return link.hand_off(None).await;
+            return link.hand_off(why, None).await;
         }
-        Err(_) => return link.hand_off(None).await,
+        Err(_) => return link.hand_off(Handoff::Store, None).await,
     };
 
     let mut dedupe = Dedupe::default();
@@ -507,7 +545,7 @@ pub async fn run(
             if let Some(why) = stop.take() {
                 tracing::debug!(?why, after = delivered, "shell stream handed upstream");
                 return link
-                    .hand_off(Some(resume_payload(&payload, delivered)))
+                    .hand_off(why, Some(resume_payload(&payload, delivered)))
                     .await;
             }
             if !buffer.is_empty() {
@@ -525,7 +563,7 @@ pub async fn run(
             let mut current = follow.take().expect("the tail is kept between reads");
             let (store, enrichment) = (store.clone(), enrichment.clone());
             let (current, read) = tokio::task::spawn_blocking(move || {
-                let read = store.read(|snapshot| current.next(snapshot, &enrichment));
+                let read = store.view(|snapshot| current.next(snapshot, &enrichment));
                 (current, read)
             })
             .await
@@ -557,9 +595,7 @@ pub async fn run(
                 awaiting = false;
                 buffer.acknowledged();
             }
-            changed = commits.changed(), if stop.is_none() => {
-                let open = changed.is_ok()
-                    && matches!(*commits.borrow_and_update(), Status::Open { .. });
+            open = commits.next(), if stop.is_none() => {
                 if open {
                     catch_up = true;
                 } else {
@@ -572,8 +608,10 @@ pub async fn run(
                     Ok(change) => vec![change],
                     // Missed lookups: upstream's resume sends the identities it has.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        stop = Some(Handoff::Enrichment);
-                        buffer = Buffer::default();
+                        if link.hands_off_missed_lookups() {
+                            stop = Some(Handoff::Enrichment);
+                            buffer = Buffer::default();
+                        }
                         continue;
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
@@ -591,7 +629,7 @@ pub async fn run(
                 }
                 let store = store.clone();
                 let read = tokio::task::spawn_blocking(move || {
-                    store.read(|snapshot| refresh(snapshot, &group))
+                    store.view(|snapshot| refresh(snapshot, &group))
                 })
                 .await
                 .expect("the read does not panic");
