@@ -100,7 +100,8 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 ### Phase 1: shadow reads
 
 1. **Read-only store.** A store module in `crates/server` on `rusqlite` opens `statev2.sqlite` read-only (`query_only`, short transactions), checks the ledger and projection version against `UPSTREAM_REF`, follows upstream restarts, and runs the `data_version` poller. `scripts/record-store-baseline.py` records the ledger and the schema at the baseline from a scratch upstream, and the tests build their databases from that schema. Visible: nothing. Rollback: nothing routes to it yet.
-2. **Auth verification (first half of step 4).** Rust checks bearer tokens and WebSocket tickets itself, from `secrets/server-signing-key.bin` and the `auth_sessions` row, instead of asking `GET /api/auth/session`. See [Auth](#auth-step-4). Visible: methods served in Rust (file search, host resources, refs) also answer on sockets opened with a ticket or DPoP, which upstream's client runtime uses for remote sockets (`packages/client-runtime/src/connection`); the first Rust call on a socket saves an HTTP round trip. Rollback: one switch back to the lookup.
+2. **Auth verification (first half of step 4).** Rust checks bearer tokens and WebSocket tickets itself, from `secrets/server-signing-key.bin` and the `auth_sessions` row, instead of asking `GET /api/auth/session`. See [Auth](#auth-step-4). Visible: methods served in Rust (file search, host resources, refs) also answer on sockets opened with a ticket or DPoP, which upstream's client runtime uses for remote sockets (`packages/client-runtime/src/connection`); the first Rust call on a socket saves an HTTP round trip. Rollback: one switch back to the lookup (`scopes::VERIFY`).
+	- **Done.** Rust's verdict matches a scratch upstream's on 40 recorded upgrades (`crates/server/tests/fixtures/auth.json`, `record-auth.ts` beside it), all but a replayed proof, which only upstream can see. Measured on 2026-12-02 with release builds against a scratch upstream, 30 fresh sockets each, from the socket opening to the answer of its first `filesystem.getMetadata`: bearer 5.3 ms before and 1.3 ms after (median), a ticket 3.1 and 1.2 ms, a DPoP token 2.8 and 1.6 ms; tickets and DPoP were forwarded before and answer in Rust now. Verifying takes about 0.2 ms once the store is open. A revoked session's socket through the proxy closed 2 ms after the revocation returned.
 3. **Shadow unary reads.** `getArchivedShellSnapshot` and `getTurnItem`, the unary reads tern calls; each moves only after its handler is checked for writes. Visible: the archived list and expanded turn items open faster (measured in the PR). Rollback: one row each.
 4. **Shadow shell.** `orchestration.subscribeShell` from Rust: snapshot rows, project enrichment, an update per committed event, resume from `afterSequence`, `snapshot-required` past the pruned history, and the same stream shape. It may split into the read model and the route. Visible: the thread list on connect and reconnect, against the baseline of about 100 ms idle and up to 470 ms busy for 1,000 threads; upstream stops building a 1.5 MB snapshot for each client, which is where its memory peaks. Rollback: one row.
 5. **Shadow thread search.** `searchThreads` from the FTS5 table (`persistence/Migrations/069_ThreadMessageSearch.ts`), after the same check. Visible: faster search. Rollback: one row each.
@@ -223,7 +224,8 @@ What needs no SDK moves to Rust instead of the bridge: `claude --version`, the t
 ### What the RPC socket checks
 
 - Upstream captures a socket's scopes once, at the upgrade (`ws.ts:3923-3949`), as the proxy does.
-- WebSocket tickets are signed five-minute claims and are not used up (`SessionStore.ts:1086-1150`). The "one-time `wsTicket`" in `crates/server/src/scopes.rs` is therefore wrong; the PR in item 2 corrects it.
+- WebSocket tickets are signed five-minute claims and are not used up (`SessionStore.ts:1086-1150`).
+- Only a ticket minted on `/api/auth/websocket-ticket/rpc` carries the session's DPoP key and needs a proof at the upgrade. A DPoP session's ticket from `/api/auth/websocket-ticket` binds no key and opens a socket without one (`issueWebSocketTicket` in `EnvironmentAuth.ts`).
 
 ### Orchestration and auth
 
@@ -231,7 +233,7 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 
 ### Verdict
 
-- **Verifying can move now (PR 2).** Rust reads the signing key file and the session row, both read-only, and checks the token or ticket signature, expiry and revocation. The upgrade itself is still forwarded, so upstream still validates and consumes a DPoP proof. Once upstream answers 101, Rust needs only the session the credential names. Nothing gains a second owner: Rust writes nothing, and upstream still closes a revoked socket, which the proxy passes on to the client.
+- **Verifying can move now (PR 2).** Rust reads the signing key file and the session row, both read-only, and checks the token or ticket signature, expiry and revocation. The upgrade itself is still forwarded, so upstream still validates a DPoP proof and records it against replay. Once upstream answers 101, Rust needs only the session the credential names; it checks the proof as well, but records nothing. Nothing gains a second owner: Rust writes nothing, and upstream still closes a revoked socket, which the proxy passes on to the client.
 - **Issuing cannot move before the cutover.**
 	- If Rust issued sessions, MCP OAuth, Connect, startup pairing and the CLI would keep writing the same table.
 	- A revocation written by Rust would not wake upstream's streams, which would stay open until the session expires (30 days by default, `SessionStore.ts:485`).
