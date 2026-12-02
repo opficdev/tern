@@ -1,11 +1,12 @@
 //! The providers' usage limits: reading them again, at a reset and when
-//! the user asks, and the details of each provider, which the thread
-//! panel's limits section shows. Right-clicking the section chooses which
-//! providers show.
+//! the user asks, the thread panel's limits section, which shows the
+//! agent the thread sends to, and the details of each agent, which open
+//! from it. Right-clicking the details chooses which agents show.
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::popover::Popover;
 
 use tern_protocol::server::ServerProvider;
 use tern_protocol::usage_limits::{ResetCredits, ResetOutcome, UsageLimits};
@@ -33,33 +34,149 @@ impl Workspace {
             .collect()
     }
 
-    /// The details of each provider shown, one under another, and a
-    /// summary of the busiest window for the section's folded line.
+    /// The limits section: the windows of the agent the thread sends to,
+    /// one line each, and the busiest of them for the section's folded
+    /// line. The other agents and each one's details open from the
+    /// heading's "Show all".
     pub(super) fn render_limits(&self, cx: &mut Context<Self>) -> Option<(AnyElement, String)> {
-        let shown = self.shown_limits(cx);
-        if shown.is_empty() {
+        let config = self.servers.active()?.config.as_ref()?;
+        let items = usage_limits::providers(&config.providers);
+        if items.is_empty() {
             return None;
         }
-        let summary = self.limits_summary(&shown);
+        let instance = self.composer_instance();
+        let item = instance.as_deref().and_then(|instance| {
+            items
+                .iter()
+                .find(|item| item.instance_id == instance || is_debug_stand_in(item, instance))
+        });
+        let locale = text::locale(cx);
+        let t = t(cx);
+        let muted = cx.theme().muted_foreground;
+        let note = |text: String| {
+            div()
+                .px(px(10.))
+                .py_1()
+                .text_xs()
+                .text_color(muted)
+                .child(text)
+                .into_any_element()
+        };
+        let Some(item) = item else {
+            return Some((note(t.limits_not_reported.into()), String::new()));
+        };
+        let summary = self.limits_summary(&[item.instance_id.to_owned()]);
+        let lines = match &item.state {
+            LimitsState::Windows(windows) => windows
+                .iter()
+                .map(|window| {
+                    h_flex()
+                        .min_h(px(26.))
+                        .px(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(window_row(window, locale, cx)),
+                        )
+                        .into_any_element()
+                })
+                .collect(),
+            LimitsState::NeedsAccess => vec![note(t.usage_needs_access.into())],
+            LimitsState::Unavailable(message) => vec![note(
+                message
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| t.usage_unavailable.into()),
+            )],
+            LimitsState::Empty => vec![note(t.usage_not_checked.into())],
+        };
+        let name = SharedString::from(item.name.to_owned());
+        let heading = super::thread_panel::row_with(
+            div()
+                .size_4()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(provider_icon(item.driver, 14., cx))
+                .into_any_element(),
+            name,
+            cx,
+        );
+        let body = v_flex()
+            .pb_1()
+            .child(heading)
+            .children(lines)
+            .into_any_element();
+        Some((body, summary))
+    }
+
+    /// The provider instance the composer sends to.
+    fn composer_instance(&self) -> Option<String> {
+        let target = self.settings_target()?;
+        let (selection, _, _) = self.current_settings(&target)?;
+        selection.0.get("instanceId")?.as_str().map(str::to_owned)
+    }
+
+    /// The limits heading's "Show all": every agent's details in a popover,
+    /// with their resets, usage pages and accounts.
+    pub(super) fn render_all_limits_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = t(cx);
+        let workspace = cx.weak_entity();
+        let changed = workspace.clone();
+        let button = Button::new("all-limits-button")
+            .ghost()
+            .xsmall()
+            .label(t.all_limits)
+            .selected(self.all_limits_open);
+        Popover::new("all-limits")
+            .anchor(Anchor::TopRight)
+            .open(self.all_limits_open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                let _ = changed.update(cx, |this, cx| this.set_all_limits_open(open, cx));
+            })
+            .trigger(button)
+            .p_0()
+            .rounded(px(look::RADIUS_XL))
+            .content(move |_, window, cx| {
+                workspace
+                    .update(cx, |this, cx| this.render_all_limits(window, cx))
+                    .unwrap_or_else(|_| div().into_any_element())
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn set_all_limits_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open && !self.all_limits_open {
+            self.limits_shown();
+        }
+        self.all_limits_open = open;
+        cx.notify();
+    }
+
+    /// Each shown agent's details, one under another. Right-clicking them
+    /// chooses which agents show.
+    fn render_all_limits(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let shown = self.shown_limits(cx);
         let workspace = cx.weak_entity();
         let border = cx.theme().border;
         let cards = shown.iter().enumerate().map(|(index, instance)| {
             div()
                 .id(ElementId::Name(format!("limits-{instance}").into()))
-                .px(px(10.))
-                .py_2()
+                .px_3()
+                .py(px(10.))
                 .when(index > 0, |this| this.border_t_1().border_color(border))
                 .child(card(self, &workspace, instance, cx))
         });
-        let body = v_flex()
-            .id("thread-panel-limits")
+        v_flex()
+            .id("all-limits")
+            .w(px(super::thread_panel::CARD_WIDTH))
+            .max_h(px(f32::from(window.viewport_size().height) - 104.))
+            .overflow_y_scroll()
             .children(cards.collect::<Vec<_>>())
-            .context_menu({
-                let workspace = workspace.clone();
-                move |menu, _, cx| providers_menu(menu, &workspace, cx)
-            })
-            .into_any_element();
-        Some((body, summary))
+            .context_menu(move |menu, _, cx| providers_menu(menu, &workspace, cx))
+            .into_any_element()
     }
 
     /// The busiest window among `shown`, as "Claude 42%".
@@ -335,7 +452,10 @@ fn card(
     let close = {
         let workspace = workspace.clone();
         move |cx: &mut App| {
-            let _ = workspace.update(cx, |this, cx| this.close_thread_popover(cx));
+            let _ = workspace.update(cx, |this, cx| {
+                this.set_all_limits_open(false, cx);
+                this.close_thread_popover(cx);
+            });
         }
     };
 
@@ -440,7 +560,7 @@ fn card(
                 .xsmall()
                 .compact()
                 .icon(IconName::ExternalLink)
-                .label(external.label)
+                .label(t.usage_page)
                 .on_click(move |_, _, cx| cx.open_url(&external.url))
         });
 
@@ -680,6 +800,16 @@ pub(super) fn watch_claude_sign_in(cx: &mut Context<Workspace>) -> Task<()> {
             }
         }
     })
+}
+
+/// Whether `item` holds the made-up limits `add_debug_limits` put in the
+/// place of the provider `instance`, under an id of their own.
+fn is_debug_stand_in(item: &usage_limits::ProviderLimits<'_>, instance: &str) -> bool {
+    cfg!(debug_assertions)
+        && item
+            .instance_id
+            .strip_prefix("debug-")
+            .is_some_and(|stood_in| stood_in == instance)
 }
 
 /// For a debug build run with `TERN_DEBUG_USAGE_LIMITS` set: providers with

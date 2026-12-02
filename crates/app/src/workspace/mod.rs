@@ -242,6 +242,8 @@ pub struct Workspace {
     /// Whether the thread panel is open, pinned beside the conversation or
     /// as a popover under the top bar's button.
     thread_panel_open: bool,
+    /// Whether the thread panel's limits show every agent's details.
+    all_limits_open: bool,
     /// Where the conversation and the pinned card beside it were last laid
     /// out, in window coordinates, to tell whether the card fits.
     thread_panel_area: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -530,6 +532,7 @@ impl Workspace {
             sidebar_hidden: false,
             providers_refreshing: false,
             thread_panel_open: prefs::get(cx).thread_panel_pinned,
+            all_limits_open: false,
             thread_panel_area: std::rc::Rc::default(),
             settings: None,
             focus_before_settings: None,

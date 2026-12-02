@@ -69,6 +69,9 @@ impl Workspace {
         if open && !self.thread_panel_open {
             self.limits_shown();
         }
+        if !open {
+            self.all_limits_open = false;
+        }
         self.thread_panel_open = open;
         cx.notify();
     }
@@ -326,6 +329,9 @@ impl Workspace {
                         this.child(summary)
                     }),
             )
+            .when(section == Section::Limits, |this| {
+                this.child(self.render_all_limits_button(cx))
+            })
             .on_click(move |_, _, cx| {
                 prefs::update_thread_sections(cx, |sections| sections.set_folded(section, !folded))
             });
@@ -496,9 +502,7 @@ impl Workspace {
             )
         })
         .on_click(cx.listener(|this, _, _, cx| this.open_changes(None, cx)));
-        let actions = self
-            .render_git_actions(cx)
-            .map(|actions| div().px(px(4.)).py_0p5().child(actions));
+        let actions = self.render_git_actions(cx);
         let body = v_flex()
             .child(branch_row)
             .children(pull_request)
@@ -629,8 +633,18 @@ impl Workspace {
 /// A row of the card, upstream's panel row: 32px, its 16px icon in muted
 /// text, then its label in 13px medium text at 80%. Whatever follows sits
 /// at its end.
-fn row(icon: Icon, label: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
+pub(super) fn row(icon: Icon, label: impl IntoElement, cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    let icon = icon
+        .size_4()
+        .flex_none()
+        .text_color(muted)
+        .into_any_element();
+    row_with(icon, label, cx)
+}
+
+/// A row with something other than an icon in the icon's 16px column.
+pub(super) fn row_with(lead: AnyElement, label: impl IntoElement, cx: &App) -> Div {
     h_flex()
         .min_h(px(ROW))
         .px(px(10.))
@@ -638,8 +652,8 @@ fn row(icon: Icon, label: impl IntoElement, cx: &App) -> Div {
         .rounded(px(look::RADIUS_LG))
         .text_size(px(13.))
         .font_medium()
-        .text_color(theme.foreground.opacity(0.8))
-        .child(icon.size_4().flex_none().text_color(theme.muted_foreground))
+        .text_color(cx.theme().foreground.opacity(0.8))
+        .child(lead)
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 

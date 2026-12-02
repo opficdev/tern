@@ -1,7 +1,7 @@
 //! Committing the thread's work, pushing it and opening a pull request, from
-//! a control in the top bar, as upstream's Git actions control does.
+//! a row of the thread panel's Git section, as upstream's Git actions
+//! control does.
 
-use gpui_kit::component::button::DropdownButton;
 use tern_git::git_actions::{self, Outcome, Progress, Request, Summary};
 use tern_git_view::git_actions::{
     RunAction, action_icon, action_label, commit_dialog, menu_label, progress_label,
@@ -264,43 +264,34 @@ impl Workspace {
             .running
             .as_ref()
             .filter(|running| running.cwd == folder);
+        let theme = cx.theme();
+        let (muted, hover) = (theme.muted_foreground, theme.accent);
         if let Some(running) = running {
             let progress = &running.progress;
             let label = progress_label(progress, cx);
-            // A spinner in the button's place, saying what runs.
+            // A spinner in the icon's place, saying what runs.
             let tooltip = match &progress.output {
                 Some(output) => format!("{label}: {output}"),
                 None => label.clone(),
             };
-            let button = Button::new("git-action")
-                .ghost()
-                .small()
-                .loading(true)
-                .icon(Lucide::GitCommitHorizontal)
-                .label(label)
-                .tooltip(tooltip);
-            return Some(button.into_any_element());
+            let spinner = div()
+                .size_4()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(muted)
+                .child(Spinner::new().small())
+                .into_any_element();
+            let line = super::thread_panel::row_with(spinner, SharedString::from(label), cx)
+                .id("git-action")
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+            return Some(line.into_any_element());
         }
         let busy = self.thread_git.running.is_some();
         let quick = git_actions::quick_action(Some(status), busy);
         let label = action_label(quick.label, cx);
         let reason = quick.reason.map(|reason| reason_text(reason, cx));
-        // The action named beside its icon, with why it cannot run in its
-        // tooltip.
-        let button = Button::new("git-action")
-            .ghost()
-            .small()
-            .icon(action_icon(quick.label))
-            .label(label)
-            .when_some(reason, |this, reason| this.tooltip(reason))
-            .on_click(cx.listener(move |this, _, window, cx| match quick.action {
-                Some(action) => this.start_git_action(action, label, window, cx),
-                // Nothing to run says why, as upstream's hint does.
-                None => {
-                    this.notice = reason.map(SharedString::from);
-                    cx.notify();
-                }
-            }));
         let items = git_actions::menu(Some(status), busy);
         // Stashing runs the local git, so it shows only for a server on this
         // Mac.
@@ -308,10 +299,12 @@ impl Workspace {
             .offers_stashes()
             .then(|| self.stash_push_blocked(cx).is_none());
         let workspace = cx.weak_entity();
-        let control = DropdownButton::new("git-actions")
-            .button(button)
-            .menu_accessibility_label(t.git_more_actions)
-            .dropdown_menu(move |menu, _, cx| {
+        let more = Button::new("git-actions-menu")
+            .ghost()
+            .xsmall()
+            .icon(IconName::ChevronDown)
+            .tooltip(t.git_more_actions)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let menu = items.iter().fold(menu, |menu, (item, enabled)| {
                     let (item, workspace) = (*item, workspace.clone());
                     let label = menu_label(item, cx);
@@ -342,24 +335,46 @@ impl Workspace {
                         }),
                     )
             });
+        // The action as a row of the panel, with why it cannot run in its
+        // tooltip and the other actions behind the chevron at its end.
+        let tip = reason;
+        let line = super::thread_panel::row(action_icon(quick.label).into(), label, cx)
+            .id("git-action")
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .when_some(tip, |this, reason| {
+                this.tooltip(move |window, cx| Tooltip::new(reason).build(window, cx))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| match quick.action {
+                Some(action) => this.start_git_action(action, label, window, cx),
+                // Nothing to run says why, as upstream's hint does.
+                None => {
+                    this.notice = reason.map(SharedString::from);
+                    cx.notify();
+                }
+            }))
+            .child(more);
         let report = self
             .thread_git
             .report
             .as_ref()
             .filter(|(cwd, _)| *cwd == folder)
             .map(|(_, summary)| {
+                // Under the label, past the icon's column.
                 div()
+                    .pl(px(36.))
+                    .pr(px(10.))
+                    .pb_1()
                     .min_w_0()
                     .truncate()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(muted)
                     .child((t.git_report)(summary))
             });
         Some(
             v_flex()
                 .min_w_0()
-                .gap_1()
-                .child(h_flex().child(control))
+                .child(line)
                 .children(report)
                 .into_any_element(),
         )
