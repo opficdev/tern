@@ -43,7 +43,7 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 | PR | Command types |
 | :-- | :-- |
 | 7b (done) | `thread.metadata.update` (a title), `thread.archive`, `thread.unarchive`, `thread.pin`, `thread.unpin`, `thread.pin.reorder`, `thread.active.reorder`, `thread.visit`, `thread.mark-unread`, `thread.delete`, `thread.runtime-mode.set`, `thread.interaction-mode.set`, `thread.settle`, `thread.unsettle`, `thread.snooze`, `thread.unsnooze` |
-| 9a | `message.dispatch` (9a-1 done: a user's message to an idle thread; 9a-2: attachments), `thread.model-selection.set` (9a-3: it checks the model against the provider registry) |
+| 9a | `message.dispatch` (9a-1 done: a user's message to an idle thread; 9a-2 done: with attachments), `thread.model-selection.set` (9a-3: it checks the model against the provider registry) |
 | 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.edit`, `queued-run.cancel`, `queued-message.promote-to-steer` |
 | 10 | `checkpoint.rollback`, `thread.fork` |
 
@@ -65,8 +65,8 @@ Besides `/ws`, tern reaches the server over HTTP and through the `t3` CLI.
 | `GET /.well-known/t3/environment` | tern (servers), web, `t3` CLI | The environment's id and label in the base folder | Cutover | 14 |
 | `POST /oauth/token` | tern (servers) | Consumes a pairing link and writes an auth session | Cutover | 14 |
 | `GET /api/orchestration/threads/:threadId/history` | tern (backend), web | Reads thread projections for an older page | Cutover | 7b (own mode, done) |
-| `POST /api/attachments/upload/*` | tern (backend), web | Writes the attachment file named by `attachments.createUploadUrl` | Cutover | 9a |
-| `GET /api/assets/*` | tern (backend), web | Checks the asset signature; reads attachments, workspace files and app icons | Cutover | 9a |
+| `POST /api/attachments/upload/*` | tern (backend), web | Writes the attachment file named by `attachments.createUploadUrl` | Cutover | 9a-2 (own mode, done) |
+| `GET /api/assets/*` | tern (backend), web | Checks the asset signature; reads attachments, workspace files and app icons | Cutover | 9a-2 (own mode: attachments and media files, done) |
 | `/api/device-hub/*`, HTTP and WebSocket | tern (devices), web | Proxies to the device hub's tool processes (streams, screenshots, accessibility, event log) | Cutover | 13 |
 | `t3 serve`, `t3 auth pairing create` | tern (servers) | Starts the upstream server; writes a pairing link row directly | Cutover | 14, 16 |
 
@@ -87,7 +87,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 5** shadows only `searchThreads`, without `olderSettledBefore`, which tern does not send. tern calls neither `searchThread` nor `searchThreadStream`. Agents' `t3_thread_search` is not this RPC: it runs `ThreadSearch.searchThreads` in process behind `/mcp`, so it moves with the MCP tool server in PR 13.
 - **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
-- **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP (9a-2), and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream (9a-3). 9a-1 also applies `thread.create`, which tern does not send but the harness and agents do.
+- **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP (9a-2, done in own mode), and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream (9a-3). 9a-1 also applies `thread.create`, which tern does not send but the harness and agents do.
 - **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential.
 - **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
 - **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
@@ -135,8 +135,8 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | `projects.readFile` | unary | `filesystem:read` | tern (backend), web | Reads a file under `cwd`; refuses upstream's databases and secrets | Rust | 2 (done) |
 | `projects.searchContents` | unary | `filesystem:read` | tern (backend), web | Reads files under `cwd` | Rust | 2 (done) |
 | `projects.searchEntries` | unary | `filesystem:read` | tern (app, backend), web | Reads the disk under `cwd`; own fff index | Rust | 2 (done) |
-| `assets.createUrl` | unary | `orchestration:read` † | tern (backend), web | Reads the asset signing key and, by resource, attachments, workspace files or app icons; signs a URL for `GET /api/assets/*` | Cutover | 9a |
-| `attachments.createUploadUrl` | unary | `orchestration:operate` | tern (backend), web, MCP: attachment (`t3_attachment_prepare_upload`) | Writes a pending attachment and signs a URL for `POST /api/attachments/upload/*` | Cutover | 9a |
+| `assets.createUrl` | unary | `orchestration:read` † | tern (backend), web | Reads the asset signing key and, by resource, attachments, workspace files or app icons; signs a URL for `GET /api/assets/*` | Cutover | 9a-2 (own mode: attachments and media files by absolute path, done) |
+| `attachments.createUploadUrl` | unary | `orchestration:operate` | tern (backend), web, MCP: attachment (`t3_attachment_prepare_upload`) | Writes a pending attachment and signs a URL for `POST /api/attachments/upload/*` | Cutover | 9a-2 (own mode, done) |
 | `projects.mutate` | unary | `orchestration:operate` † | tern (backend), web, MCP: project | Writes project events and `projection_projects` (`ProjectStore`) | Cutover | 7a (own mode: create, rename and delete as tern sends them) |
 | `agentSessions.import` | unary | `orchestration:operate` | web | Writes imported threads | Not ported | — |
 | `agentSessions.scan` | unary | `orchestration:read` | web | Reads other agents' session files on disk | Not ported | — |
