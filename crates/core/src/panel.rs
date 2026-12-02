@@ -6,6 +6,8 @@
 //! user can hide one. An item is something opened from the conversation,
 //! such as a file, and comes and goes.
 
+pub mod launcher;
+
 /// A fixed view the panel can show, at most once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolTab {
@@ -174,17 +176,18 @@ fn slot(tool: ToolTab) -> usize {
         .unwrap_or_default()
 }
 
-/// The open tabs and the one that shows. Tools come first, in the layout's
-/// order, then items in the order they opened. A tab shows whenever any is
-/// open, unless the user put the panel away.
+/// The open tabs, the one that shows, and whether the panel shows. Tools
+/// come first, in the layout's order, then items in the order they opened.
+/// Showing a tab shows the panel, and closing the last one hides it, as
+/// upstream's right panel does. The user can show the panel with no tab,
+/// to pick what to open, or put it away with its tabs kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tabs {
     open: Vec<PanelTab>,
     /// Where the current tab is in `open`. `None` only when it is empty.
     active: Option<usize>,
-    /// The user put the panel away, keeping its tabs. Showing a tab brings
-    /// it back.
-    collapsed: bool,
+    /// The panel shows.
+    shown: bool,
 }
 
 impl Tabs {
@@ -199,21 +202,26 @@ impl Tabs {
 
     /// The tab that shows, none while the panel is put away.
     pub fn active(&self) -> Option<&PanelTab> {
-        if self.collapsed {
+        if !self.shown {
             return None;
         }
         self.current()
     }
 
+    /// Whether the panel shows, with a tab or with none to pick one.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     /// Whether the panel is put away with tabs kept in it.
     pub fn is_collapsed(&self) -> bool {
-        self.collapsed && !self.open.is_empty()
+        !self.shown && !self.open.is_empty()
     }
 
     /// Puts the panel away, keeping its tabs, or brings it back as it was.
-    /// With no tab open there is nothing to put away.
+    /// With no tab open it comes back empty, to pick what to open.
     pub fn toggle_collapsed(&mut self) {
-        self.collapsed = !self.collapsed && !self.open.is_empty();
+        self.shown = !self.shown;
     }
 
     /// The tab that shows once the panel does.
@@ -235,7 +243,7 @@ impl Tabs {
     pub fn open(&mut self, tab: PanelTab, layout: &ToolLayout) -> bool {
         if let Some(index) = self.position(&tab) {
             self.active = Some(index);
-            self.collapsed = false;
+            self.shown = true;
             return false;
         }
         let index = match &tab {
@@ -254,7 +262,7 @@ impl Tabs {
         };
         self.open.insert(index, tab);
         self.active = Some(index);
-        self.collapsed = false;
+        self.shown = true;
         true
     }
 
@@ -264,7 +272,7 @@ impl Tabs {
             return false;
         };
         self.active = Some(index);
-        self.collapsed = false;
+        self.shown = true;
         true
     }
 
@@ -296,8 +304,8 @@ impl Tabs {
     /// still open.
     pub fn arrange(&mut self, layout: &ToolLayout) {
         self.close_where(|tab| matches!(tab, PanelTab::Tool(tool) if layout.is_hidden(*tool)));
-        let shown = self.current().cloned();
-        let collapsed = self.collapsed;
+        let current = self.current().cloned();
+        let shown = self.shown;
         let tools = self
             .open
             .iter()
@@ -307,10 +315,10 @@ impl Tabs {
             PanelTab::Tool(tool) => layout.place(*tool),
             _ => usize::MAX,
         });
-        if let Some(shown) = shown {
-            self.activate(&shown);
+        if let Some(current) = current {
+            self.activate(&current);
         }
-        self.collapsed = collapsed;
+        self.shown = shown;
     }
 
     fn position(&self, tab: &PanelTab) -> Option<usize> {
@@ -319,6 +327,9 @@ impl Tabs {
 
     fn close_at(&mut self, index: usize) {
         self.open.remove(index);
+        if self.open.is_empty() {
+            self.shown = false;
+        }
         self.active = match self.active {
             _ if self.open.is_empty() => None,
             Some(active) if active > index => Some(active - 1),
@@ -393,12 +404,34 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_panel_cannot_be_put_away() {
+    fn an_empty_panel_shows_to_pick_what_to_open() {
         let mut tabs = Tabs::default();
+        assert!(!tabs.is_shown());
         tabs.toggle_collapsed();
+        assert!(tabs.is_shown());
         assert!(!tabs.is_collapsed());
+        assert_eq!(tabs.active(), None);
+        tabs.toggle_collapsed();
+        assert!(!tabs.is_shown());
+        tabs.toggle_collapsed();
         assert!(tabs.open(file("a.rs"), &ToolLayout::default()));
         assert_eq!(tabs.active(), Some(&file("a.rs")));
+    }
+
+    #[test]
+    fn closing_the_last_tab_hides_the_panel() {
+        let mut two = tabs(&[file("a.rs"), tool(ToolTab::Device)]);
+        two.close(&file("a.rs"));
+        assert!(two.is_shown());
+        two.close(&tool(ToolTab::Device));
+        assert!(!two.is_shown());
+        // Hiding a tool the panel showed alone hides it too.
+        let mut alone = tabs(&[tool(ToolTab::Device)]);
+        let mut layout = ToolLayout::default();
+        layout.hide(ToolTab::Device);
+        alone.arrange(&layout);
+        assert!(alone.is_empty());
+        assert!(!alone.is_shown());
     }
 
     #[test]
