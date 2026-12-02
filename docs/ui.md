@@ -137,6 +137,8 @@ The text size setting sets the rem, so every size above follows it.
 
 A command named in help or a notice, such as `t3 pair`, is written in backticks in its text table and drawn with `look::with_code`: monospaced on the `muted` fill, with no backticks shown.
 
+The name of an on-screen option or button in help, wrapped in ‘ ’, is drawn by the same `look::with_code` as emphasis: `foreground` at medium weight, in the text's own font, with no quotes shown. A quote left unpaired, or an apostrophe such as Claude’s, stays as written.
+
 ### Icons
 
 Lucide, from gpui-component (`look::Lucide`), stroke 2. Icons in rows and buttons are 14px (`size_3p5`), small status marks 12px (`size_3`), standalone icons 16px (`size_4`). A Lucide icon tern draws that gpui-component does not already draw goes in `crates/ui/src/assets.rs`.
