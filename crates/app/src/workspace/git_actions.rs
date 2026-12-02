@@ -252,9 +252,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The Git control of the thread on screen: the action its folder's
-    /// state suggests, with the others in its menu, or how the one running
-    /// is going.
+    /// The Git control of the thread on screen, a row of the thread
+    /// panel's Git section: the action its folder's state suggests, with
+    /// the others in its menu, or how the one running is going.
     pub(super) fn render_git_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (_, _, folder) = self.git_target()?;
         let status = self.git_status().filter(|status| status.is_repo)?;
@@ -270,13 +270,14 @@ impl Workspace {
             // A spinner in the button's place, saying what runs.
             let tooltip = match &progress.output {
                 Some(output) => format!("{label}: {output}"),
-                None => label,
+                None => label.clone(),
             };
             let button = Button::new("git-action")
                 .ghost()
                 .small()
                 .loading(true)
                 .icon(Lucide::GitCommitHorizontal)
+                .label(label)
                 .tooltip(tooltip);
             return Some(button.into_any_element());
         }
@@ -284,17 +285,14 @@ impl Workspace {
         let quick = git_actions::quick_action(Some(status), busy);
         let label = action_label(quick.label, cx);
         let reason = quick.reason.map(|reason| reason_text(reason, cx));
-        // An icon, as the top bar's other buttons, naming the action and
-        // why it cannot run in its tooltip.
-        let tooltip = match reason {
-            Some(reason) => format!("{label}: {reason}"),
-            None => label.to_owned(),
-        };
+        // The action named beside its icon, with why it cannot run in its
+        // tooltip.
         let button = Button::new("git-action")
             .ghost()
             .small()
             .icon(action_icon(quick.label))
-            .tooltip(tooltip)
+            .label(label)
+            .when_some(reason, |this, reason| this.tooltip(reason))
             .on_click(cx.listener(move |this, _, window, cx| match quick.action {
                 Some(action) => this.start_git_action(action, label, window, cx),
                 // Nothing to run says why, as upstream's hint does.
@@ -358,11 +356,11 @@ impl Workspace {
                     .child((t.git_report)(summary))
             });
         Some(
-            h_flex()
+            v_flex()
                 .min_w_0()
-                .gap_2()
+                .gap_1()
+                .child(h_flex().child(control))
                 .children(report)
-                .child(control)
                 .into_any_element(),
         )
     }

@@ -638,6 +638,24 @@ impl ThreadView {
         )
     }
 
+    /// How full the model's context is, for the thread panel: the details
+    /// the ring shows on hover, and the share used for the folded line.
+    pub(crate) fn context_section(&self, cx: &App) -> Option<(AnyElement, String)> {
+        let usage = self.context_usage()?;
+        let used = context::format_tokens(usage.used);
+        let window = context::format_tokens(usage.window);
+        let summary = format!("{}%", usage.rounded_percent());
+        let details = context_details(&usage, &used, &window, cx).into_any_element();
+        Some((details, summary))
+    }
+
+    /// The agent's newest task list in the open thread, for the thread
+    /// panel.
+    pub(crate) fn task_list(&self) -> Option<Vec<tern_protocol::thread::PlanStep>> {
+        self.open.as_ref()?;
+        self.thread.task_list().map(<[_]>::to_vec)
+    }
+
     /// The thread's context usage, or in a debug build the one
     /// `TERN_CONTEXT_PERCENT` asks for, such as `75`, so the meter can be
     /// seen without spending a provider's tokens. The figure goes through

@@ -1,4 +1,4 @@
-//! The Claude accounts tern keeps, as the settings, the status bar and a
+//! The Claude accounts tern keeps, as the settings, the thread panel and a
 //! usage limit notice reach them, and switching on a limit by itself. What
 //! to switch to and when is decided in `tern_providers::claude_accounts` and
 //! `tern_providers::claude_switch`.
@@ -193,7 +193,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows the accounts where the settings, the status bar and the
+    /// Shows the accounts where the settings, the thread panel and the
     /// thread read them.
     pub(super) fn show_accounts(&mut self, cx: &mut Context<Self>) {
         // With no server yet, the sign-in is still this Mac's.

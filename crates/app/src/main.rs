@@ -7,6 +7,7 @@ mod l10n;
 mod perf;
 mod prefs;
 mod settings_page;
+mod thread_sections;
 mod thread_view;
 mod window_state;
 mod workspace;
@@ -125,8 +126,8 @@ gpui_kit::actions!(
         LanguageKorean,
         /// Turns notifications of threads that finish or need the user on or off.
         ToggleNotifications,
-        /// Shows or hides the status bar with the providers' usage limits.
-        ToggleStatusBar,
+        /// Opens or closes the thread panel, with the thread's session in one place.
+        ToggleThreadPanel,
     ]
 );
 
@@ -158,7 +159,6 @@ pub(crate) fn set_menus(cx: &mut App) {
         appearance,
         language,
         notification_mode,
-        status_bar,
         ..
     } = prefs::get(cx);
     let t = l10n::t(cx);
@@ -217,13 +217,7 @@ pub(crate) fn set_menus(cx: &mut App) {
             MenuItem::action(tern_docker_view::text::t(cx).docker, ToggleDocker),
             MenuItem::action(tern_devices_view::text::t(cx).devices.menu, ToggleDevices),
             MenuItem::action(tern_terminal_view::text::t(cx).terminal, ToggleTerminal),
-            MenuItem::Action {
-                name: t.show_status_bar.into(),
-                action: Box::new(ToggleStatusBar),
-                os_action: None,
-                checked: status_bar,
-                disabled: false,
-            },
+            MenuItem::action(t.thread_panel, ToggleThreadPanel),
             MenuItem::separator(),
             MenuItem::submenu(Menu::new(t.menu_appearance).items([
                 look(
@@ -428,10 +422,6 @@ fn main() {
                 let mode = prefs::get(cx).notification_mode;
                 let mode = mode.with_notifications(!mode.has_notifications());
                 prefs::set_notification_mode(mode, cx);
-                set_menus(cx);
-            });
-            cx.on_action(|_: &ToggleStatusBar, cx| {
-                prefs::set_status_bar(!prefs::get(cx).status_bar, cx);
                 set_menus(cx);
             });
             tern_notifications_view::notify::refresh_permission(cx);

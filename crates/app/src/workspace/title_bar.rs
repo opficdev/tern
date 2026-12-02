@@ -222,7 +222,6 @@ impl Workspace {
                                 h_flex()
                                     .flex_none()
                                     .gap_1()
-                                    .children(self.render_git_actions(cx))
                                     .children(settings)
                                     .children(middle_toggles),
                             ),
@@ -252,6 +251,7 @@ impl Workspace {
         h_flex()
             .flex_none()
             .gap_1()
+            .child(self.render_thread_panel_button(cx))
             .child(
                 Button::new("toggle-terminal")
                     .ghost()

@@ -12,7 +12,7 @@ use crate::{
     AppearanceDark, AppearanceLight, AppearanceSystem, LanguageEnglish, LanguageKorean,
     LanguageSystem, NewScheduledTask, OpenFilesInBrowser, OpenFilesInFinder, OpenFilesInTern,
     OpenFilesWithDefaultApp, OpenScheduledTasks, OpenSettings, Quit, ToggleNotifications,
-    ToggleStatusBar,
+    ToggleThreadPanel,
 };
 
 /// The commands that do something for what is on screen, in the menu bar's
@@ -101,10 +101,11 @@ fn commands(workspace: &Workspace, cx: &App) -> Vec<PaletteCommand> {
             tern_terminal_view::text::t(cx).terminal,
             Box::new(NewTerminal),
         ),
-        PaletteCommand {
-            checked: prefs.status_bar,
-            ..command(t.show_status_bar, t.menu_view, Box::new(ToggleStatusBar))
-        },
+        command(
+            t.toggle_thread_panel,
+            t.menu_view,
+            Box::new(ToggleThreadPanel),
+        ),
     ];
     if workspace.floatable(cx).is_some() {
         commands.push(command(

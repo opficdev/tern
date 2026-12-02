@@ -59,8 +59,8 @@ use crate::{
     OpenPullRequestInNewThread, PreviousThread, RegenerateTitle, StashChanges, SteerQueued,
     ToggleBranchPicker, ToggleChanges, ToggleDevices, ToggleDocker, ToggleModePicker,
     ToggleModelPicker, TogglePin, ToggleProjectSearch, TogglePullRequest, ToggleSettle,
-    ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleWorkspacePicker, UndoThreadAction,
-    UsePreviousWorktree,
+    ToggleSidebar, ToggleSourceControl, ToggleSuggestions, ToggleThreadPanel,
+    ToggleWorkspacePicker, UndoThreadAction, UsePreviousWorktree,
 };
 use tern_backend::{Backend, ConnectionStatus, Event};
 use tern_conversation_view::file_panel::{self, FilePanel};
@@ -110,6 +110,7 @@ mod settings;
 mod sidebar;
 mod stash;
 mod terminals;
+mod thread_panel;
 mod threads;
 mod title_bar;
 pub use title_bar::TRAFFIC_LIGHT_POSITION;
@@ -238,8 +239,12 @@ pub struct Workspace {
     /// Whether the active server is checking its providers again, from the
     /// composer's provider notice.
     providers_refreshing: bool,
-    /// The details of a provider's usage over the status bar.
-    usage_card: limits::UsageCard,
+    /// Whether the thread panel is open, pinned beside the conversation or
+    /// as a popover under the top bar's button.
+    thread_panel_open: bool,
+    /// Where the conversation and the pinned card beside it were last laid
+    /// out, in window coordinates, to tell whether the card fits.
+    thread_panel_area: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The settings, while they show in place of the sidebar and the thread.
     settings: Option<(Entity<SettingsPage>, Subscription)>,
     /// Where focus was before the settings opened, to go back to.
@@ -397,7 +402,7 @@ impl Workspace {
             this.relocalize(window, cx);
             local_settings_changed(this, window, cx);
             tern_connections_view::front::front_settings_changed(this, cx);
-            // Such as the status bar turned on or off.
+            // Such as the thread panel pinned or unpinned.
             cx.notify();
         });
         let search_changes = cx.subscribe(&search, |this, _, event, cx| {
@@ -524,7 +529,8 @@ impl Workspace {
             thread_view,
             sidebar_hidden: false,
             providers_refreshing: false,
-            usage_card: limits::UsageCard::default(),
+            thread_panel_open: prefs::get(cx).thread_panel_pinned,
+            thread_panel_area: std::rc::Rc::default(),
             settings: None,
             focus_before_settings: None,
             shelves: Shelves::default(),
@@ -584,9 +590,10 @@ impl Workspace {
                                 .iter()
                                 .any(|thread| thread.status.is_live())
                         });
-                        // Each second too while a provider's details show
-                        // when its limits were checked.
-                        let checking = this.usage_card.is_open();
+                        // Each second too while the thread panel counts
+                        // the seconds since the providers' limits were
+                        // checked.
+                        let checking = this.thread_panel_shows() && this.limits_checked_lately();
                         if working || checking || ticks.is_multiple_of(30) {
                             cx.notify();
                         }
@@ -1161,7 +1168,6 @@ impl Workspace {
         if self.selected_thread().is_some() {
             return main
                 .child(div().flex_1().min_h_0().child(self.thread_view.clone()))
-                .children(self.render_git_line(cx).map(|line| in_column(line, cx)))
                 .children(drawer);
         }
         let t = t(cx);
@@ -1191,7 +1197,6 @@ impl Render for Workspace {
             None => self.render_terminal_drawer(window, cx),
         };
         let title_bar = self.render_title_bar(right_panel.is_some(), window, cx);
-        let status_bar = self.render_status_bar(window, cx);
         let sidebar = (self.settings.is_none() && !self.sidebar_hidden)
             .then(|| self.render_sidebar(window, cx));
         // A separate window opens on the main window's display.
@@ -1201,11 +1206,43 @@ impl Render for Workspace {
         let main = (self.settings.is_none() && self.archive.is_none()).then(|| {
             let drawer = drawer.filter(|_| self.selected_thread().is_some());
             let main = self.render_main(None, cx).into_any_element();
+            let conversation = self.with_player(main, cx);
+            // The pinned thread card sits in the conversation's top right
+            // corner, and the conversation keeps room for it.
+            let card = self.render_pinned_thread_card(window, cx);
+            let (area, workspace) = (self.thread_panel_area.clone(), cx.entity_id());
+            let conversation = div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .pr(self.pinned_card_room(cx))
+                        .child(conversation),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, cx| {
+                            if area.replace(bounds).size != bounds.size {
+                                cx.notify(workspace);
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .children(card);
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.with_player(main, cx))
+                .child(conversation)
                 .children(drawer)
         });
         v_flex()
@@ -1253,6 +1290,9 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleChanges, _, cx| this.toggle_changes(cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleThreadPanel, _, cx| this.toggle_thread_panel(cx)),
+            )
             .on_action(cx.listener(|this, _: &FloatScreen, _, cx| this.float_screen(cx)))
             .map(|this| {
                 #[cfg(target_os = "macos")]
@@ -1411,8 +1451,6 @@ impl Render for Workspace {
                         )),
                 ),
             })
-            // Under the workspace only: the settings page has none, as in Orca.
-            .when(self.settings.is_none(), |this| this.children(status_bar))
             .children(self.render_file_notice(cx))
             .children(crate::perf::frame_probe())
     }

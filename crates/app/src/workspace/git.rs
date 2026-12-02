@@ -252,81 +252,13 @@ impl Workspace {
         self.list_draft_refs();
     }
 
-    /// The line under the composer: for a new thread its workspace and
-    /// branch controls, for a thread where it works and on which branch.
+    /// The line under the composer for a new thread: its workspace and
+    /// branch controls. A started thread's machine, folder and branch are
+    /// in the thread panel.
     pub(super) fn render_git_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.draft.is_some() {
-            return self
-                .draft_offers_git()
-                .then(|| self.render_draft_git(cx).into_any_element());
-        }
-        let thread = self.selected_thread()?;
-        let t = t(cx);
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let mono = theme.mono_font_family.clone();
-        // The machine the thread runs on, its folder, and its branch, under
-        // the composer.
-        let machine = self
-            .servers
-            .active_key()
-            .and_then(|active| {
-                self.server_names()
-                    .into_iter()
-                    .find(|(key, _)| key == active)
-                    .map(|(_, name)| name)
-            })
-            .filter(|name| !name.is_empty());
-        let folder = match &thread.worktree_path {
-            Some(path) => Some((
-                SharedString::from(branches::folder_name(path).to_owned()),
-                true,
-            )),
-            None => self.thread_folder().map(|path| {
-                (
-                    SharedString::from(branches::folder_name(&path).to_owned()),
-                    false,
-                )
-            }),
-        };
-        let item = |icon: Icon, label: SharedString| {
-            h_flex()
-                .gap_1p5()
-                .min_w_0()
-                .child(icon.size_3p5().flex_none())
-                .child(div().min_w_0().truncate().child(label))
-        };
-        let tooltip = thread.worktree_path.clone();
-        Some(
-            git_line()
-                .gap_4()
-                .text_color(muted)
-                .children(machine.map(|machine| item(Lucide::Server.into(), machine.into())))
-                .children(folder.map(|(name, worktree)| {
-                    div()
-                        .id("thread-workspace")
-                        .min_w_0()
-                        .child(item(Lucide::Folder.into(), name).when(worktree, |this| {
-                            this.child(
-                                div()
-                                    .flex_none()
-                                    .child(SharedString::from(format!("· {}", t.worktree))),
-                            )
-                        }))
-                        .when_some(tooltip.clone(), |this, path| {
-                            this.tooltip(move |window, cx| {
-                                Tooltip::new(path.clone()).build(window, cx)
-                            })
-                        })
-                }))
-                .when_some(thread.branch.clone(), |this, branch| {
-                    this.child(
-                        item(Icon::empty().path("icons/git-branch.svg"), branch.into())
-                            .font_family(mono.clone()),
-                    )
-                })
-                .into_any_element(),
-        )
+        self.draft.as_ref()?;
+        self.draft_offers_git()
+            .then(|| self.render_draft_git(cx).into_any_element())
     }
 
     fn render_draft_git(&self, cx: &mut Context<Self>) -> impl IntoElement {

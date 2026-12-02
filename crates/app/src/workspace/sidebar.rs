@@ -701,19 +701,6 @@ impl Workspace {
                     .disabled(!connected)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_archive(window, cx))),
             )
-            .child(
-                icon(
-                    "sidebar-usage",
-                    Icon::empty().path("icons/gauge.svg"),
-                    t.usage_limits,
-                )
-                .selected(prefs::get(cx).status_bar)
-                .on_click(|_, _, cx| {
-                    let on = prefs::get(cx).status_bar;
-                    prefs::set_status_bar(!on, cx);
-                    crate::set_menus(cx);
-                }),
-            )
             .child(div().flex_1())
             .child(
                 icon(

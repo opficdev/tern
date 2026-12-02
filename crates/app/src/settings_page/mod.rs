@@ -68,7 +68,6 @@ enum Item {
     Language,
     ChatWidth,
     TextSize,
-    StatusBar,
     WorkingShelf,
     Grouping,
     ProjectOrder,
@@ -181,13 +180,7 @@ impl Section {
     fn items(self) -> Vec<Item> {
         match self {
             Section::Appearance => {
-                vec![
-                    Item::Theme,
-                    Item::Language,
-                    Item::ChatWidth,
-                    Item::TextSize,
-                    Item::StatusBar,
-                ]
+                vec![Item::Theme, Item::Language, Item::ChatWidth, Item::TextSize]
             }
             Section::Sidebar => [
                 Item::WorkingShelf,
@@ -280,11 +273,6 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.setting_text_size,
             t.setting_text_size_help,
             t.setting_text_size_keywords,
-        ],
-        Item::StatusBar => [
-            t.setting_status_bar,
-            t.setting_status_bar_help,
-            t.setting_status_bar_keywords,
         ],
         Item::WorkingShelf => [
             sidebar_text(cx).setting_working_shelf,
@@ -1229,13 +1217,6 @@ impl SettingsPage {
                     crate::set_menus(cx);
                 },
             ),
-            Item::StatusBar => Switch::new("status-bar")
-                .checked(prefs.status_bar)
-                .on_change(|on, _, cx| {
-                    prefs::set_status_bar(*on, cx);
-                    crate::set_menus(cx);
-                })
-                .into_any_element(),
             // The frame comes from Xcode, so it waits for one with frames.
             Item::DeviceFrame => Switch::new("device-frame")
                 .checked(prefs.device_frame)

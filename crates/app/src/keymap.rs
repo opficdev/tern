@@ -438,8 +438,14 @@ pub static SHORTCUTS: [Shortcut; 61] = [
         ToggleTerminal,
         |locale l| tern_terminal_view::text::text(l).toggle_terminal
     ),
-    shortcut!(View, "statusBar.toggle", None, None, ToggleStatusBar, |t| t
-        .show_status_bar),
+    shortcut!(
+        View,
+        "threadPanel.toggle",
+        Some("cmd-shift-b"),
+        None,
+        ToggleThreadPanel,
+        |t| t.toggle_thread_panel
+    ),
     shortcut!(
         View,
         "appearance.system",

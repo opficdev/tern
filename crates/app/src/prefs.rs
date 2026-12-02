@@ -21,6 +21,8 @@ use tern_providers::usage_limits::ProviderChoices;
 use tern_sidebar::{SidebarSettings, width};
 use tern_ui::text;
 
+use crate::thread_sections::SectionChoices;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
     /// Where files named in the conversation open.
@@ -40,11 +42,13 @@ pub struct Prefs {
     pub panel_width: PanelWidth,
     /// The order of the panel's tools, and which the user hid.
     pub panel_tools: ToolLayout,
-    /// Whether the bar along the bottom of the window shows, with the
-    /// providers' usage limits.
-    pub status_bar: bool,
-    /// The providers the user chose to show in the status bar or hide from
-    /// it.
+    /// Whether the thread panel stays beside the conversation, where there
+    /// is room, instead of opening as a popover.
+    pub thread_panel_pinned: bool,
+    /// The thread panel's sections the user showed, hid or folded.
+    pub thread_sections: SectionChoices,
+    /// The providers the user chose to show in the thread panel's limits or
+    /// hide from them.
     pub usage_providers: ProviderChoices,
     /// Whether tern switches to another Claude account on its own when the
     /// one signed in hits a usage limit.
@@ -117,7 +121,8 @@ impl Default for Prefs {
             text_size: TextSize::default(),
             panel_width: PanelWidth::default(),
             panel_tools: ToolLayout::default(),
-            status_bar: true,
+            thread_panel_pinned: false,
+            thread_sections: SectionChoices::default(),
             usage_providers: ProviderChoices::default(),
             auto_switch_claude: false,
             claude_strategy: Strategy::default(),
@@ -381,10 +386,15 @@ fn parse(text: &str) -> Prefs {
             strings(value.get("panelToolOrder")),
             strings(value.get("panelToolsHidden")),
         ),
-        status_bar: value
-            .get("statusBar")
+        thread_panel_pinned: value
+            .get("threadPanelPinned")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
+            .unwrap_or(false),
+        thread_sections: SectionChoices::from_keys(
+            strings(value.get("threadPanelShown")),
+            strings(value.get("threadPanelHidden")),
+            strings(value.get("threadPanelFolded")),
+        ),
         auto_switch_claude: value
             .get("autoSwitchClaudeAccount")
             .and_then(serde_json::Value::as_bool)
@@ -528,7 +538,19 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
                     .collect::<Vec<_>>()
             ),
         ),
-        ("statusBar", json!(prefs.status_bar)),
+        ("threadPanelPinned", json!(prefs.thread_panel_pinned)),
+        (
+            "threadPanelShown",
+            json!(prefs.thread_sections.shown().collect::<Vec<_>>()),
+        ),
+        (
+            "threadPanelHidden",
+            json!(prefs.thread_sections.hidden().collect::<Vec<_>>()),
+        ),
+        (
+            "threadPanelFolded",
+            json!(prefs.thread_sections.folded().collect::<Vec<_>>()),
+        ),
         ("autoSwitchClaudeAccount", json!(prefs.auto_switch_claude)),
         ("claudeSwitchStrategy", json!(prefs.claude_strategy.key())),
         ("claudeSwitchWhen", json!(prefs.claude_switch_when.key())),
@@ -614,9 +636,15 @@ pub fn set_notification_mode(mode: NotificationMode, cx: &mut App) {
     update(cx, |prefs| prefs.notification_mode = mode);
 }
 
-/// Shows or hides the status bar, and keeps it for the next launch.
-pub fn set_status_bar(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.status_bar = on);
+/// Keeps the thread panel beside the conversation or lets it open as a
+/// popover, and keeps that for the next launch.
+pub fn set_thread_panel_pinned(pinned: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.thread_panel_pinned = pinned);
+}
+
+/// Changes the thread panel's sections, and keeps them for the next launch.
+pub fn update_thread_sections(cx: &mut App, change: impl FnOnce(&mut SectionChoices)) {
+    update(cx, |prefs| change(&mut prefs.thread_sections));
 }
 
 /// Opens or folds the work board, and keeps it for the next launch.
@@ -678,7 +706,7 @@ pub fn set_xcode_path(path: Option<String>, cx: &mut App) {
     update(cx, |prefs| prefs.xcode_path = path);
 }
 
-/// Shows or hides a provider's usage in the status bar, and keeps it for the
+/// Shows or hides a provider's usage in the thread panel, and keeps it for the
 /// next launch.
 pub fn set_usage_provider(instance: &str, visible: bool, cx: &mut App) {
     update(cx, |prefs| prefs.usage_providers.set(instance, visible));
@@ -948,7 +976,7 @@ mod tests {
         let prefs = parse(
             r#"{"openFilesWith": "vim", "appearance": "sepia", "language": "fr",
                 "notifications": "yes", "chatWidth": "huge", "textSize": 40,
-                "panelWidth": 20, "statusBar": "no", "deviceFrame": 1,
+                "panelWidth": 20, "threadPanelPinned": "no", "deviceFrame": 1,
                 "xcodePath": ""}"#,
         );
         assert_eq!(prefs, Prefs::default());
@@ -981,7 +1009,8 @@ mod tests {
             notification_mode: NotificationMode::Sound,
             panel_width: PanelWidth::clamped(640.),
             panel_tools: ToolLayout::from_keys(["device"], ["explorer"]),
-            status_bar: false,
+            thread_panel_pinned: true,
+            thread_sections: SectionChoices::from_keys(["tasks"], ["git"], ["limits"]),
             usage_providers: ProviderChoices::from_keys(["grok"], ["codex"]),
             auto_switch_claude: true,
             claude_strategy: Strategy::InOrder,
