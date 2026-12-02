@@ -29,6 +29,7 @@ use tern_core::{Endpoint, Shell, command, is_settled};
 use tern_git::changes::Scope;
 use tern_l10n::Locale;
 use tern_notifications::Notifier;
+use tern_notifications::present::Focus;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
 use tern_protocol::ids::{CommandId, MessageId, ProjectId, RunId, ThreadId};
@@ -477,7 +478,10 @@ impl Workspace {
                 this.end_player_drag(cx);
             }
             if this.window_active {
-                tern_notifications_view::notify::clear();
+                // Back in tern, the user sees for themselves, and may have
+                // changed in System Settings whether tern may notify.
+                tern_notifications_view::notify::seen(cx);
+                tern_notifications_view::notify::refresh_permission(cx);
                 // Work outside tern, such as a commit in a terminal, shows on return.
                 this.refresh_git();
                 cx.notify();
@@ -870,6 +874,8 @@ impl Workspace {
         }
         // Dropping the backend and its events stops its thread.
         self.servers.remove(key);
+        let threads = format!("{}#", key.0);
+        tern_notifications_view::notify::forget(|counted| counted.starts_with(&threads), cx);
         self.sidebar_epoch += 1;
         if active {
             if let Some(next) = self.servers.active_key() {
@@ -1094,6 +1100,27 @@ impl Workspace {
             OpenWith::DefaultApp => cx.open_with_system(path),
             OpenWith::Finder => cx.reveal_path(path),
             OpenWith::Browser => file_panel::open_in_browser(path),
+        }
+    }
+
+    /// Where the user is as it bears on a thread of a server, the active one
+    /// when `active`: a notification's sound and banner follow it.
+    fn focus_on(&self, active: bool) -> impl Fn(&ThreadId) -> Focus + use<> {
+        let window_active = self.window_active;
+        // The thread on screen: not one behind the settings, the archive or
+        // a new thread's draft.
+        let on_screen =
+            (active && self.settings.is_none() && self.archive.is_none() && self.draft.is_none())
+                .then(|| self.selected.clone())
+                .flatten();
+        move |thread| {
+            if !window_active {
+                Focus::Away
+            } else if on_screen.as_ref() == Some(thread) {
+                Focus::OnThread
+            } else {
+                Focus::Elsewhere
+            }
         }
     }
 

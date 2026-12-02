@@ -434,6 +434,7 @@ fn main() {
                 prefs::set_status_bar(!prefs::get(cx).status_bar, cx);
                 set_menus(cx);
             });
+            tern_notifications_view::notify::refresh_permission(cx);
             // Set while the app launches, so the click that launched it is heard.
             if let Some(mut clicks) = tern_notifications_view::notify::start() {
                 cx.spawn(async move |cx| {

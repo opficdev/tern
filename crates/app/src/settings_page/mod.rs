@@ -33,6 +33,7 @@ use tern_devices_view::text::t as devices_text;
 use tern_devices_view::xcode::XcodeCheck;
 use tern_docker_view::text::t as docker_text;
 use tern_git_view::text::t as git_text;
+use tern_notifications_view::notify::{self, NotificationPermission, Permission};
 use tern_notifications_view::text::t as notifications_text;
 use tern_providers_view::provider_settings::ProvidersView;
 use tern_providers_view::text::t as providers_text;
@@ -579,8 +580,9 @@ impl SettingsPage {
             cx.notify();
         });
         let server = cx.observe_global::<ServerSettingsShown>(|_, cx| cx.notify());
-        cx.set_global(NotificationsAsk::default());
-        let asking = cx.observe_global::<NotificationsAsk>(|_, cx| cx.notify());
+        // Whether macOS lets tern notify, which the user may have changed.
+        tern_notifications_view::notify::refresh_permission(cx);
+        let asking = cx.observe_global::<NotificationPermission>(|_, cx| cx.notify());
         let xcode = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(devices_text(cx).xcode_automatic)
@@ -1252,12 +1254,8 @@ impl SettingsPage {
             Item::Xcode => return self.render_xcode(label, help, cx),
             Item::Notifications => {
                 let n = notifications_text(cx);
-                let asking = cx.try_global::<NotificationsAsk>().cloned();
-                let help = if asking.as_ref().is_some_and(|ask| ask.declined) {
-                    n.notifications_declined
-                } else {
-                    help
-                };
+                let denied = notify::permission(cx) == Some(Permission::Denied);
+                let help = if denied { n.notifications_denied } else { help };
                 let control = picker(
                     "notifications",
                     NotificationMode::ALL
@@ -1276,6 +1274,19 @@ impl SettingsPage {
                     prefs.notification_mode,
                     choose_notification_mode,
                 );
+                let control = h_flex()
+                    .gap_2()
+                    .when(denied, |this| {
+                        this.child(
+                            Button::new("notification-settings")
+                                .outline()
+                                .small()
+                                .label(n.open_system_settings)
+                                .on_click(|_, _, cx| notify::open_settings(cx)),
+                        )
+                    })
+                    .child(control)
+                    .into_any_element();
                 return row(label, Some(help), control, cx);
             }
             Item::Suggestions => {
@@ -1763,25 +1774,14 @@ fn line_picker(
         .into_any_element()
 }
 
-/// A dropdown of `options`, showing `current`, that calls `choose` with the
-/// one the user picks.
-/// Asking macOS whether tern may show notifications, for the mode the user
-/// picked, and whether it said no.
-#[derive(Clone, Default)]
-struct NotificationsAsk {
-    declined: bool,
-}
-
-impl Global for NotificationsAsk {}
-
 /// Sets the notification mode the user picked. A mode that shows
 /// notifications first asks whether tern may, as upstream asks the browser,
-/// and stays as it was when the user declined.
+/// and stays as it was when the user declined, which the setting's help then
+/// says.
 fn choose_notification_mode(mode: NotificationMode, cx: &mut App) {
-    cx.set_global(NotificationsAsk::default());
     let asked = mode
         .has_notifications()
-        .then(tern_notifications_view::notify::request_permission)
+        .then(notify::request_permission)
         .flatten();
     let Some(answer) = asked else {
         prefs::set_notification_mode(mode, cx);
@@ -1794,14 +1794,15 @@ fn choose_notification_mode(mode: NotificationMode, cx: &mut App) {
             if granted {
                 prefs::set_notification_mode(mode, cx);
                 crate::set_menus(cx);
-            } else {
-                cx.set_global(NotificationsAsk { declined: true });
             }
+            notify::refresh_permission(cx);
         });
     })
     .detach();
 }
 
+/// A dropdown of `options`, showing `current`, that calls `choose` with the
+/// one the user picks.
 fn picker<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: Vec<(T, SharedString)>,
