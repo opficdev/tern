@@ -17,6 +17,9 @@ pub const TERMINAL_WRITE: &str = "terminal.write";
 pub const TERMINAL_RESIZE: &str = "terminal.resize";
 /// Ends a terminal's shell. Takes a [`CloseInput`].
 pub const TERMINAL_CLOSE: &str = "terminal.close";
+/// Empties a terminal's history and screen, leaving its shell running; every
+/// viewer gets [`AttachEvent::Cleared`]. Takes a [`ClearInput`].
+pub const TERMINAL_CLEAR: &str = "terminal.clear";
 /// Every terminal the server runs, as a stream of [`MetadataEvent`]s that
 /// starts with a snapshot. Takes an empty object.
 pub const SUBSCRIBE_TERMINAL_METADATA: &str = "subscribeTerminalMetadata";
@@ -86,6 +89,13 @@ pub struct CloseInput {
     pub terminal_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delete_history: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearInput {
+    pub thread_id: ThreadId,
+    pub terminal_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

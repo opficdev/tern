@@ -10,9 +10,9 @@ use tern_backend::{Backend, Events};
 use tern_core::{Connection, RpcError, Subscription};
 use tern_protocol::ids::ThreadId;
 use tern_protocol::terminal::{
-    AttachEvent, AttachInput, CloseInput, MAX_HISTORY_BYTES, MetadataEvent, ResizeInput,
-    SUBSCRIBE_TERMINAL_METADATA, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_RESIZE, TERMINAL_WRITE,
-    WRITE_MAX_LENGTH, WriteInput,
+    AttachEvent, AttachInput, ClearInput, CloseInput, MAX_HISTORY_BYTES, MetadataEvent,
+    ResizeInput, SUBSCRIBE_TERMINAL_METADATA, TERMINAL_ATTACH, TERMINAL_CLEAR, TERMINAL_CLOSE,
+    TERMINAL_RESIZE, TERMINAL_WRITE, WRITE_MAX_LENGTH, WriteInput,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -65,6 +65,11 @@ pub fn resize(backend: &Backend, input: ResizeInput) {
     backend.with_connection(move |terminals: &mut Terminals, _, _| terminals.resize(input));
 }
 
+/// Empties a terminal's history and screen, after the keys typed before it.
+pub fn clear(backend: &Backend, input: ClearInput) {
+    backend.with_connection(move |terminals: &mut Terminals, _, _| terminals.clear(input));
+}
+
 /// Ends a terminal's shell and stops following it.
 pub fn close(backend: &Backend, thread: ThreadId, terminal: String) {
     backend.with_connection(move |terminals: &mut Terminals, connection, _| {
@@ -74,12 +79,13 @@ pub fn close(backend: &Backend, thread: ThreadId, terminal: String) {
 
 type Key = (ThreadId, String);
 
-/// A write or a resize, sent one at a time so a terminal gets them in the
-/// order they were made.
+/// A write, a resize or a clear, sent one at a time so a terminal gets them
+/// in the order they were made.
 #[derive(Debug)]
 enum Op {
     Write(WriteInput),
     Resize(ResizeInput),
+    Clear(ClearInput),
 }
 
 /// The terminals the UI follows, kept on the backend's thread.
@@ -153,6 +159,12 @@ impl Terminals {
     fn write(&self, input: WriteInput) {
         if let Some(ops) = &self.ops {
             let _ = ops.send(Op::Write(input));
+        }
+    }
+
+    fn clear(&self, input: ClearInput) {
+        if let Some(ops) = &self.ops {
+            let _ = ops.send(Op::Clear(input));
         }
     }
 
@@ -352,6 +364,11 @@ async fn write_in_order(connection: Connection, mut ops: mpsc::UnboundedReceiver
                 }
                 connection
                     .call::<serde_json::Value>(TERMINAL_RESIZE, input)
+                    .await
+            }
+            Op::Clear(input) => {
+                connection
+                    .call::<serde_json::Value>(TERMINAL_CLEAR, input)
                     .await
             }
         };
