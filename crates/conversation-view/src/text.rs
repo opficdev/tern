@@ -45,6 +45,11 @@ pub struct Text {
     pub open_with_default_app: &'static str,
     /// Other features show this word too, from the app's `l10n`.
     pub select_all: &'static str,
+    pub show_source: &'static str,
+    pub show_preview: &'static str,
+    pub picture_cut_short: &'static str,
+    pub picture_too_large: &'static str,
+    pub picture_broken: &'static str,
 
     // The conversation.
     pub start_thread_in: fn(&str) -> String,
@@ -186,6 +191,11 @@ pub static EN: Text = Text {
     copy_path_with_line: "Copy Path with Line",
     open_with_default_app: "Open with Default App",
     select_all: "Select All",
+    show_source: "Show source",
+    show_preview: "Show preview",
+    picture_cut_short: "The server cut this SVG short. Its code shows instead.",
+    picture_too_large: "This SVG is too large to preview. Its code shows instead.",
+    picture_broken: "This SVG can't be drawn. Its code shows instead.",
 
     start_thread_in: |project| format!("Send a message to start a thread in {project}."),
     thread_not_loaded: "This thread could not be loaded.",
@@ -308,6 +318,11 @@ pub static KO: Text = Text {
     copy_path_with_line: "줄 번호와 함께 경로 복사",
     open_with_default_app: "기본 앱으로 열기",
     select_all: "모두 선택",
+    show_source: "코드 보기",
+    show_preview: "미리 보기",
+    picture_cut_short: "서버에서 잘린 SVG라 코드로 보여요.",
+    picture_too_large: "SVG가 너무 커서 코드로 보여요.",
+    picture_broken: "그릴 수 없는 SVG라 코드로 보여요.",
 
     start_thread_in: |project| format!("메시지를 보내면 {project}에서 새 스레드가 시작돼요."),
     thread_not_loaded: "이 스레드를 불러오지 못했어요.",

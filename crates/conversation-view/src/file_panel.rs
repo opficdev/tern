@@ -1,12 +1,16 @@
 //! A file named in the conversation, shown in a tab of the panel beside it.
+//! An SVG shows as the picture it draws, with its code a toggle away.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::process::Command as Process;
+use std::sync::Arc;
 
 use gpui_kit::component::input::{self, Editor, EditorState, Position};
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::*;
 use gpui_kit::*;
+use tern_conversation::file_preview::{self, Preview, Unavailable};
 
 gpui_kit::actions!(
     file_panel,
@@ -21,6 +25,8 @@ gpui_kit::actions!(
         RevealFile,
         /// Opens the file in the app macOS opens it with.
         OpenFileWithDefaultApp,
+        /// Switches a picture between how it looks and its code.
+        ToggleFilePreview,
     ]
 );
 
@@ -41,16 +47,35 @@ pub struct FilePanel {
     pub truncated: bool,
     contents: Option<String>,
     editor: Option<Entity<EditorState>>,
+    /// How the file shows when it opens.
+    preview: Preview,
+    /// The SVG to draw, when the file is one the panel can draw.
+    picture: Option<SvgSource>,
+    /// Whether the picture shows rather than its code.
+    showing_picture: bool,
 }
 
 impl FilePanel {
     pub fn new(path: String, line: Option<u32>, contents: String, truncated: bool) -> Self {
+        let preview = file_preview::preview(&path, contents.len(), truncated);
+        let picture = (preview == Preview::Picture).then(|| SvgSource::new(&contents));
         Self {
             path: path.into(),
             line,
             truncated,
             contents: Some(contents),
             editor: None,
+            preview,
+            picture,
+            // A link to a line opens on that line of the code.
+            showing_picture: line.is_none(),
+        }
+    }
+
+    /// Switches a picture between how it looks and its code.
+    pub fn toggle_preview(&mut self) {
+        if self.picture.is_some() {
+            self.showing_picture = !self.showing_picture;
         }
     }
 
@@ -93,47 +118,192 @@ impl FilePanel {
     }
 
     pub fn render(&mut self, file_menu: FileMenu, window: &mut Window, cx: &mut App) -> AnyElement {
-        let editor = self.editor(window, cx);
-        let menu_editor = editor.clone();
-        let (theme, t) = (cx.theme(), crate::text::t(cx));
+        let t = crate::text::t(cx);
         let detail = match (self.line, self.truncated) {
             (Some(line), true) => (t.file_line_cut_short)(line),
             (Some(line), false) => (t.file_line)(line),
             (None, true) => t.cut_short.into(),
             (None, false) => String::new(),
         };
-        // The tab names the file. Its whole path and line show here.
+        // The picture as drawn, `None` while it is drawn, or why it cannot be.
+        let drawn = match &self.picture {
+            Some(source) if self.showing_picture => window
+                .use_asset::<SvgPicture>(source, cx)
+                .map(|drawn| drawn.ok_or(Unavailable::Broken)),
+            _ => None,
+        };
+        let (muted, border) = (cx.theme().muted_foreground, cx.theme().border);
+        let unavailable = match (self.preview, &drawn) {
+            (Preview::Unavailable(why), _) => Some(why),
+            (_, Some(Err(why))) => Some(*why),
+            _ => None,
+        };
+        let picture = self.showing_picture && self.picture.is_some() && unavailable.is_none();
+        let toggle = (self.picture.is_some() && unavailable.is_none()).then(|| {
+            let (icon, tooltip) = if picture {
+                ("icons/code-xml.svg", t.show_source)
+            } else {
+                ("icons/eye.svg", t.show_preview)
+            };
+            tern_ui::look::icon_button("file-preview-toggle", Icon::empty().path(icon), tooltip)
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleFilePreview), cx))
+        });
+        let size = match &drawn {
+            Some(Ok(drawn)) if picture => {
+                let (width, height) = drawn.natural;
+                Some(format!("{} × {}", width.round(), height.round()))
+            }
+            _ => None,
+        };
+        let header = tern_ui::look::panel_header(cx)
+            .child(
+                // The tab names the file. Its whole path and line show here.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if detail.is_empty() {
+                        self.path.to_string()
+                    } else {
+                        format!("{}, {detail}", self.path)
+                    }),
+            )
+            .children(size.map(|size| div().flex_none().text_xs().text_color(muted).child(size)))
+            .children(toggle);
+        let notice = unavailable.map(|why| {
+            div()
+                .flex_none()
+                .px_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(border)
+                .text_xs()
+                .text_color(muted)
+                .child(match why {
+                    Unavailable::CutShort => t.picture_cut_short,
+                    Unavailable::TooLarge => t.picture_too_large,
+                    Unavailable::Broken => t.picture_broken,
+                })
+        });
+        let body = if picture {
+            match drawn {
+                Some(Ok(drawn)) => picture_view(drawn),
+                _ => tern_ui::look::loading_state(t.loading, cx).into_any_element(),
+            }
+        } else {
+            let editor = self.editor(window, cx);
+            let menu_editor = editor.clone();
+            Editor::new(&editor)
+                .readonly(true)
+                .bordered(false)
+                .h_full()
+                .context_menu(move |menu, _, cx| {
+                    let selected = !menu_editor.read(cx).selected_range().is_empty();
+                    file_menu_items(menu, selected, file_menu, cx)
+                })
+                .into_any_element()
+        };
         v_flex()
             .size_full()
-            .child(
-                tern_ui::look::panel_header(cx).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(if detail.is_empty() {
-                            self.path.to_string()
-                        } else {
-                            format!("{}, {detail}", self.path)
-                        }),
-                ),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
-                    Editor::new(&editor)
-                        .readonly(true)
-                        .bordered(false)
-                        .h_full()
-                        .context_menu(move |menu, _, cx| {
-                            let selected = !menu_editor.read(cx).selected_range().is_empty();
-                            file_menu_items(menu, selected, file_menu, cx)
-                        }),
-                ),
-            )
+            .child(header)
+            .children(notice)
+            .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
+}
+
+/// The picture centered in the panel, shrunk to fit and never grown, as
+/// upstream's image preview shows one, on the panel's own background.
+fn picture_view(drawn: Drawn) -> AnyElement {
+    let (width, height) = drawn.natural;
+    // Placed over the panel, a picture larger than the panel cannot widen it.
+    div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(file_preview::FIT_MARGIN))
+                .child(
+                    img(ImageSource::Render(drawn.image))
+                        .w(px(width))
+                        .h(px(height))
+                        .max_w_full()
+                        .max_h_full()
+                        .object_fit(ObjectFit::Contain),
+                ),
+        )
+        .into_any_element()
+}
+
+/// An SVG's text, known by its hash so GPUI keeps one drawing of it.
+#[derive(Clone)]
+struct SvgSource {
+    id: u64,
+    bytes: Arc<[u8]>,
+}
+
+impl SvgSource {
+    fn new(text: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            id: hasher.finish(),
+            bytes: text.as_bytes().into(),
+        }
+    }
+}
+
+impl Hash for SvgSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+/// An SVG drawn for the panel, and its size in points.
+#[derive(Clone)]
+struct Drawn {
+    image: Arc<RenderImage>,
+    natural: (f32, f32),
+}
+
+/// Draws an SVG off the UI thread, so a large or broken one never holds up
+/// the window. `None` when it cannot be drawn.
+struct SvgPicture;
+
+impl Asset for SvgPicture {
+    type Source = SvgSource;
+    type Output = Option<Drawn>;
+
+    fn load(
+        source: SvgSource,
+        cx: &mut App,
+    ) -> impl Future<Output = Option<Drawn>> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move { draw(&renderer, &source.bytes) }
+    }
+}
+
+fn draw(renderer: &SvgRenderer, bytes: &[u8]) -> Option<Drawn> {
+    // GPUI's parsed SVG keeps its size to itself, so it is read here.
+    let size = usvg::Tree::from_data(bytes, &usvg::Options::default())
+        .ok()?
+        .size();
+    let natural = (size.width(), size.height());
+    let (width, height) = file_preview::raster_size(natural)?;
+    let pixels = gpui_kit::size(DevicePixels(width as i32), DevicePixels(height as i32));
+    let parsed = renderer.parse_svg(bytes).ok()?;
+    let image = renderer
+        .render_parsed(&parsed, SvgSize::ExactSize(pixels))
+        .ok()?;
+    Some(Drawn { image, natural })
 }
 
 fn file_menu_items(menu: NativeMenu, selected: bool, file: FileMenu, cx: &App) -> NativeMenu {

@@ -21,6 +21,7 @@ gpui_kit::assets::icon_assets!(
         CircleDot,
         CircleSlash,
         CloudUpload,
+        CodeXml,
         Container,
         CornerUpRight,
         ExternalLink,

@@ -20,6 +20,7 @@ tern-core.workspace = true
 tern-text.workspace = true
 tern-ui.workspace = true
 ureq.workspace = true
+usvg.workspace = true
 
 [dev-dependencies]
 # The example's code block and file are colored as the app colors them.

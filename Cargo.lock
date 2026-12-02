@@ -7210,6 +7210,7 @@ dependencies = [
  "tern-text",
  "tern-ui",
  "ureq",
+ "usvg 0.46.0",
 ]
 
 [[package]]

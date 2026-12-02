@@ -1,7 +1,8 @@
 //! The conversation's images, a code block and the file panel, with no
 //! server: `cargo run -p tern-conversation-view --example images`. A click
 //! on an image opens the viewer among the others, and a right click opens
-//! the image's menu, as in a thread.
+//! the image's menu, as in a thread. The second file is an SVG, drawn with
+//! its code a toggle away.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
 use gpui_kit::*;
 use tern_conversation::image_viewer::{self as logic, ImageFacts};
-use tern_conversation_view::file_panel::{FileMenu, FilePanel};
+use tern_conversation_view::file_panel::{FileMenu, FilePanel, ToggleFilePreview};
 use tern_conversation_view::images::{self, ImageHost, Items, SentImages, Source, ViewerItem};
 use tern_conversation_view::{code_block, viewer};
 use tern_ui::text;
@@ -23,11 +24,26 @@ const ANSWER: &str = "The loop reads each line and prints it:\n\n\
 /// The file the panel shows, as the server reads one.
 const FILE: &str = "fn main() {\n    let input = std::io::read_to_string(std::io::stdin()).unwrap();\n    for line in input.lines() {\n        println!(\"{line}\");\n    }\n}\n";
 
-/// The window's content: three images, a code block, and a file.
+/// An SVG the panel draws, as an agent might write a logo.
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="224" height="144" rx="24" fill="url(#sky)"/>
+  <circle cx="80" cy="80" r="36" fill="#fff" fill-opacity="0.9"/>
+  <path d="M140 112 L172 48 L204 112 Z" fill="#fde047"/>
+</svg>
+"##;
+
+/// The window's content: three images, a code block, and two files.
 struct Example {
     items: Items,
     sent: SentImages,
     file: FilePanel,
+    svg: FilePanel,
     viewer: Option<(Entity<viewer::ImageViewer<Example>>, Subscription)>,
     menu: Option<(Entity<PopupMenu>, Point<Pixels>, Subscription)>,
 }
@@ -48,6 +64,7 @@ impl Example {
             items: items.into(),
             sent: SentImages::default(),
             file: FilePanel::new("/w/tern/src/main.rs".into(), Some(3), FILE.into(), false),
+            svg: FilePanel::new("/w/tern/assets/logo.svg".into(), None, SVG.into(), false),
             viewer: None,
             menu: None,
         }
@@ -156,8 +173,13 @@ impl Render for Example {
                 code_block::render(&message, node, window, cx)
             });
         let file = self.file.render(FileMenu::default(), window, cx);
+        let svg = self.svg.render(FileMenu::default(), window, cx);
         h_flex()
             .size_full()
+            .on_action(cx.listener(|this, _: &ToggleFilePreview, _, cx| {
+                this.svg.toggle_preview();
+                cx.notify();
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(
@@ -176,6 +198,14 @@ impl Render for Example {
                     .border_l_1()
                     .border_color(cx.theme().border)
                     .child(file),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .border_l_1()
+                    .border_color(cx.theme().border)
+                    .child(svg),
             )
             .children(
                 self.viewer
@@ -205,7 +235,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(900.), px(520.)),
+                    size(px(1200.), px(520.)),
                     cx,
                 ))),
                 ..Default::default()
