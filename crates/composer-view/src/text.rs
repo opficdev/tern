@@ -178,7 +178,7 @@ static EN: Text = Text {
     setting_skills_in_slash_menu_help: "Also list skills in the / command menu. Skills always show when you type $.",
     setting_skills_in_slash_menu_keywords: "skill slash command composer",
     setting_follow_up: "Follow-up behavior",
-    setting_follow_up_help: "What a message sent while a run goes does: wait for the run to end, or go into it now. ⌘-click the send button, or use the Send the Other Way shortcut, to do the other for one message.",
+    setting_follow_up_help: "What a message sent while a run goes does: wait for the run to end, or go into it now. Hold ⌘ while you click the send button, or press ⌘ + Enter, to do the other for one message.",
     setting_follow_up_keywords: "follow-up queue steer send run composer",
     follow_up_queue: "Queue",
     follow_up_steer: "Steer",
@@ -225,15 +225,19 @@ static KO: Text = Text {
     },
     click_to_steer: |shortcut| match shortcut {
         Some(shortcut) => {
-            format!("클릭하면 지금 보내요. ⌘-클릭이나 {shortcut}는 실행이 끝난 뒤 보내요")
+            format!(
+                "클릭하면 지금 보내요. ⌘ 키를 누른 채 클릭하거나 {shortcut} 키를 누르면 실행이 끝난 뒤 보내요"
+            )
         }
-        None => "클릭하면 지금 보내요. ⌘-클릭은 실행이 끝난 뒤 보내요".into(),
+        None => "클릭하면 지금 보내요. ⌘ 키를 누른 채 클릭하면 실행이 끝난 뒤 보내요".into(),
     },
     click_to_queue: |shortcut| match shortcut {
         Some(shortcut) => {
-            format!("클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭이나 {shortcut}는 지금 보내요")
+            format!(
+                "클릭하면 실행이 끝난 뒤 보내요. ⌘ 키를 누른 채 클릭하거나 {shortcut} 키를 누르면 지금 보내요"
+            )
         }
-        None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
+        None => "클릭하면 실행이 끝난 뒤 보내요. ⌘ 키를 누른 채 클릭하면 지금 보내요".into(),
     },
 
     send_now: "지금 보내기",
@@ -275,7 +279,7 @@ static KO: Text = Text {
     setting_skills_in_slash_menu_help: "/ 명령 메뉴에 스킬도 함께 보여요. $를 입력하면 스킬이 항상 보여요.",
     setting_skills_in_slash_menu_keywords: "skill 스킬 슬래시 명령 입력창",
     setting_follow_up: "실행 중에 보낸 메시지",
-    setting_follow_up_help: "실행 중에 보낸 메시지를 실행이 끝난 뒤 보낼지, 지금 실행에 보낼지 정해요. 보내기 버튼을 ⌘-클릭하거나 '반대로 보내기' 단축키를 누르면 그 메시지만 반대로 보내요.",
+    setting_follow_up_help: "실행 중에 보낸 메시지를 실행이 끝난 뒤 보낼지, 지금 실행에 보낼지 정해요. ⌘ 키를 누른 채 보내기 버튼을 누르거나 ⌘ + Enter를 누르면 그 메시지만 반대로 보내요.",
     setting_follow_up_keywords: "follow-up queue steer 대기 지금 보내기 실행 입력창",
     follow_up_queue: "끝나면 보내기",
     follow_up_steer: "지금 보내기",
