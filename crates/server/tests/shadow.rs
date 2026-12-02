@@ -93,7 +93,14 @@ impl Upstream {
 
 fn answer(store: &Store, payload: &str) -> Result<serde_json::Value, Forward> {
     let payload = RawValue::from_string(payload.to_owned()).unwrap();
-    shadow::answer(Shadow::TurnItem, Some(&payload), Some(store))
+    shadow::answer(
+        Shadow::TurnItem,
+        Some(&payload),
+        shadow::Sources {
+            store: Some(store),
+            enrichment: None,
+        },
+    )
 }
 
 /// The recorded calls: each request and the frame upstream answered it with.
@@ -194,7 +201,7 @@ fn reads_go_upstream_while_the_store_does_not_read() {
     assert_eq!(answer(&store, payload), Err(Forward::Store));
     let none = RawValue::from_string(payload.to_owned()).unwrap();
     assert_eq!(
-        shadow::answer(Shadow::TurnItem, Some(&none), None),
+        shadow::answer(Shadow::TurnItem, Some(&none), shadow::Sources::default()),
         Err(Forward::Store)
     );
 }

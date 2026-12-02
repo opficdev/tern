@@ -54,7 +54,14 @@ pub async fn answer(
         Handler::Shadow(shadow) => {
             let (reads, payload) = (reads.clone(), payload.map(ToOwned::to_owned));
             let answered = tokio::task::spawn_blocking(move || {
-                shadow::answer(shadow, payload.as_deref(), reads.store())
+                shadow::answer(
+                    shadow,
+                    payload.as_deref(),
+                    shadow::Sources {
+                        store: reads.store(),
+                        enrichment: reads.enrichment(),
+                    },
+                )
             })
             .await;
             match answered {

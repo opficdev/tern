@@ -26,6 +26,8 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
+use crate::shadow::enrich::Enrichment;
+use crate::shadow::identity;
 use crate::store::{Store, Timing};
 
 /// What Rust does with a read it was routed.
@@ -72,6 +74,8 @@ struct LazyStore {
     base_dir: Option<PathBuf>,
     upstream_port: u16,
     store: OnceLock<Store>,
+    /// Repository identities for the shell, kept as upstream keeps them.
+    enrichment: OnceLock<Enrichment>,
 }
 
 impl Reads {
@@ -80,6 +84,7 @@ impl Reads {
             base_dir: base_dir.clone(),
             upstream_port,
             store: OnceLock::new(),
+            enrichment: OnceLock::new(),
         };
         Arc::new(Self {
             home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
@@ -115,6 +120,16 @@ impl Reads {
         Some(lazy.store.get_or_init(|| {
             Store::follow(lazy.base_dir.clone(), lazy.upstream_port, Timing::default())
         }))
+    }
+
+    /// The project enrichment the shell reads, started with the store. `None` in tests built with
+    /// fixed paths.
+    pub fn enrichment(&self) -> Option<&Enrichment> {
+        let lazy = self.store.as_ref()?;
+        Some(
+            lazy.enrichment
+                .get_or_init(|| Enrichment::new(identity::Tools::system())),
+        )
     }
 
     fn home(&self) -> Option<&str> {

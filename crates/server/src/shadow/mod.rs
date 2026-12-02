@@ -24,12 +24,22 @@ pub mod turn_item;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use self::enrich::{Available, Enrichment};
 use crate::store::Store;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shadow {
     /// `orchestration.getTurnItem`.
     TurnItem,
+    /// `orchestration.getArchivedShellSnapshot`.
+    ArchivedShell,
+}
+
+/// What shadow reads read from.
+#[derive(Clone, Copy, Default)]
+pub struct Sources<'a> {
+    pub store: Option<&'a Store>,
+    pub enrichment: Option<&'a Enrichment>,
 }
 
 /// Why a shadow read went upstream, for the log.
@@ -43,6 +53,8 @@ pub enum Forward {
     Writes,
     /// A row Rust does not encode exactly.
     Row,
+    /// A repository identity upstream's source control providers could refine.
+    Enrichment,
 }
 
 /// Answers `shadow` from the store. It blocks, so call it off the async
@@ -50,16 +62,16 @@ pub enum Forward {
 pub fn answer(
     shadow: Shadow,
     payload: Option<&RawValue>,
-    store: Option<&Store>,
+    sources: Sources<'_>,
 ) -> Result<Value, Forward> {
     let payload: Value = payload
         .and_then(|payload| serde_json::from_str(payload.get()).ok())
         .ok_or(Forward::Payload)?;
+    let store = sources.store.ok_or(Forward::Store);
     match shadow {
         Shadow::TurnItem => {
             let input = turn_item::Input::read(&payload).ok_or(Forward::Payload)?;
-            let row = store
-                .ok_or(Forward::Store)?
+            let row = store?
                 .read(|snapshot| turn_item::read(snapshot, &input))
                 .map_err(|_| Forward::Store)?;
             match row {
@@ -67,5 +79,40 @@ pub fn answer(
                 row => turn_item::answer(&row).ok_or(Forward::Row),
             }
         }
+        Shadow::ArchivedShell => {
+            // `Schema.Struct({})` takes any object.
+            if !payload.is_object() {
+                return Err(Forward::Payload);
+            }
+            let enrichment = sources.enrichment.ok_or(Forward::Store)?;
+            let archived = store?
+                .read(shell::archived)
+                .map_err(|_| Forward::Store)?
+                .map_err(|why| {
+                    tracing::debug!(?why, "archived shell row not ported");
+                    Forward::Row
+                })?;
+            let identities = identities(enrichment, &archived.projects)?;
+            Ok(shell::archived_answer(&archived, &identities))
+        }
     }
+}
+
+/// Each project's repository identity as `enrichProjectShells` adds it.
+fn identities(
+    enrichment: &Enrichment,
+    projects: &[shell::project::Project],
+) -> Result<Vec<Value>, Forward> {
+    // Every root is asked for, as upstream asks, before any answer decides the read.
+    let available: Vec<Available> = projects
+        .iter()
+        .map(|project| enrichment.get_available(&project.workspace_root))
+        .collect();
+    available
+        .into_iter()
+        .map(|available| match available {
+            Available::Known { identity, .. } => Ok(identity),
+            Available::Unsure => Err(Forward::Enrichment),
+        })
+        .collect()
 }
