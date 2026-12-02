@@ -94,6 +94,7 @@ mod files;
 mod git;
 mod git_actions;
 mod launcher;
+mod limits;
 mod mcp_sign_in;
 mod menus;
 mod mini_player;
@@ -108,7 +109,6 @@ mod scheduled;
 mod settings;
 mod sidebar;
 mod stash;
-mod status_bar;
 mod terminals;
 mod threads;
 mod title_bar;
@@ -239,7 +239,7 @@ pub struct Workspace {
     /// composer's provider notice.
     providers_refreshing: bool,
     /// The details of a provider's usage over the status bar.
-    usage_card: status_bar::UsageCard,
+    usage_card: limits::UsageCard,
     /// The settings, while they show in place of the sidebar and the thread.
     settings: Option<(Entity<SettingsPage>, Subscription)>,
     /// Where focus was before the settings opened, to go back to.
@@ -524,7 +524,7 @@ impl Workspace {
             thread_view,
             sidebar_hidden: false,
             providers_refreshing: false,
-            usage_card: status_bar::UsageCard::default(),
+            usage_card: limits::UsageCard::default(),
             settings: None,
             focus_before_settings: None,
             shelves: Shelves::default(),
@@ -563,7 +563,7 @@ impl Workspace {
             folder_browser: WeakEntity::new_invalid(),
             file_picker: WeakEntity::new_invalid(),
             visit_query: None,
-            _claude_sign_in: status_bar::watch_claude_sign_in(cx),
+            _claude_sign_in: limits::watch_claude_sign_in(cx),
             work_queue: Default::default(),
             _work_queue: sidebar::watch_work_queue(cx),
             claude: Default::default(),

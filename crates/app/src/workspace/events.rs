@@ -113,7 +113,7 @@ impl Workspace {
             #[cfg_attr(not(debug_assertions), allow(unused_mut))]
             Event::Config(mut config) => {
                 #[cfg(debug_assertions)]
-                status_bar::add_debug_limits(&mut config.providers);
+                limits::add_debug_limits(&mut config.providers);
                 server.config = Some(config);
                 self.limits_arrived(from, cx);
                 self.sidebar_epoch += 1;
@@ -127,7 +127,7 @@ impl Workspace {
             #[cfg_attr(not(debug_assertions), allow(unused_mut))]
             Event::Providers(mut providers) => {
                 #[cfg(debug_assertions)]
-                status_bar::add_debug_limits(&mut providers);
+                limits::add_debug_limits(&mut providers);
                 if let Some(config) = &mut server.config {
                     config.providers = providers;
                     self.limits_arrived(from, cx);
