@@ -263,8 +263,8 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | `server.getHostResources` | unary | `orchestration:read` | web | Reads host load and the disk where upstream keeps its data | Rust | 2 (done) |
 | `server.probe` | unary | `orchestration:read` | web | Nothing; answers the server time | Rust | 1 (server.md, done) |
 | `server.reportClientActivity` | unary | `orchestration:read` | tern (backend), web, mobile | Writes in-memory client activity leases (`BackgroundPolicy`) that gate background work | Cutover | 15 |
-| `server.updateSettings` | unary | `settings:write` † | tern (backend), web, MCP: environment (`t3_environment_preferences_update`) | Writes `settings.json`; providers, devices and background work read it again | Cutover | 8 |
-| `subscribeServerConfig` | stream | `orchestration:read` | tern (backend), web, MCP: environment, theme | Reads `settings.json`, `keybindings.json`, provider statuses, usage limit sources, themes and host pressure | Cutover | 8, 15 |
+| `server.updateSettings` | unary | `settings:write` † | tern (backend), web, MCP: environment (`t3_environment_preferences_update`) | Writes `settings.json`; providers, devices and background work read it again | Cutover | 8 (own mode: the changes tern sends) |
+| `subscribeServerConfig` | stream | `orchestration:read` | tern (backend), web, MCP: environment, theme | Reads `settings.json`, `keybindings.json`, provider statuses, usage limit sources, themes and host pressure | Cutover | 8 (own mode: snapshot and settings), 14, 15 |
 | `cloud.getRelayClientStatus` | unary | `relay:read` | web | Reads the relay client install | Not ported | — |
 | `cloud.installRelayClient` | stream | `relay:write` | web | Installs the relay client | Not ported | — |
 | `server.checkOtlpEndpoint` | unary | `settings:write` | web | Calls an OTLP endpoint | Not ported | — |

@@ -11,6 +11,7 @@ Crates follow four layers as µFeatures, and dependencies point down only. What 
 - **Core**, `crates/core`, `backend` and `command-output`: the connection to a server and the state kept from it, ported from `upstream/packages/client-runtime`, and the small types several features share.
 - **Foundation**, `crates/protocol`, `text` and `ui`: wire types ported from `upstream/packages/contracts`, the languages tern speaks, and the design system.
 - `crates/server`: the Rust port of `upstream/apps/server`. It starts as a proxy in front of the upstream server and takes features over one at a time; the plan is in `docs/server.md`.
+- `bridge/`: the provider bridge, a Node program `tern-server` runs that hosts upstream's provider adapters. How it runs and ships is in `docs/server-orchestration.md` ("Provider bridge").
 - `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
 - `upstream/`: gitignored shallow checkout of that commit. Fetch it with `./scripts/fetch-upstream.sh`. It is not a submodule, because upstream carries gitlinks without `.gitmodules` entries and a recursive submodule clone fails.
 

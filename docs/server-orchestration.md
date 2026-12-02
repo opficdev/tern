@@ -85,6 +85,28 @@ Two tools come with it:
 - **The differential harness.** It runs one command script against a scratch upstream and against own mode, then compares every table row by row, leaving out ids and times. The projections cannot be rebuilt from events, so a Rust write that differs from upstream's would stay in the file for good. Every write PR adds its commands to the harness.
 - **The provider bridge** ([below](#provider-bridge)), so turns run without the upstream server.
 
+### What own mode serves so far
+
+PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out as upstream does and serves `/ws` itself. 7a adds the owner lock and the database.
+
+- **Sockets.** Sessions are not issued until PR 14, so own mode makes a random token at start, prints it to the terminal only (`TERN_SERVER=… TERN_TOKEN=…`, never logged or written to disk), and accepts a socket only with `Authorization: Bearer <token>`. The socket gets every scope. Other HTTP paths answer 404.
+- **The RPC protocol** is upstream's: a stream sends a chunk and waits for the client's `Ack` before the next, with what queued meanwhile in one chunk; `Interrupt` ends a call with an interrupt exit; `Ping` gets `Pong`; and a method own mode does not have ends with the defect `Unknown request tag: <tag>`, as [the inventory](server-inventory.md#methods-tern-does-not-port) says.
+- **Methods:** `server.probe`, `server.updateSettings` and `subscribeServerConfig`.
+
+### Settings and keybindings in own mode
+
+Own mode owns `userdata/settings.json`. Clients see the defaults recorded from upstream with the file laid over them, objects key by key. It writes only what differs from the defaults, two-space JSON through a rename, and follows edits on disk (after 100 ms of quiet, as upstream). The bridge starts with the current settings and gets each change.
+
+It applies exactly the changes tern sends, as upstream's `applyServerSettingsPatch` and settings service do: `promptSuggestionsEnabled`, `setModelFavorites`, and a `providerInstanceMutation` (create, upsert, remove, with upstream's folding of `config.enabled`). Any other patch key is refused with a `ServerSettingsError` and nothing is written. What is left out, and when it comes:
+
+- **Other patch keys**, with their special cases (background activity profiles, worktree cleanup rules, source control hosts, project overrides): when tern sends them. Own mode serves tern only, and at the cutover it owns a copy of the data ([decided](#decided-own-mode-takes-a-copy)), so no other client needs them.
+- **Secrets**: moving inline secrets to the secret store, secret references and their redaction for clients, secret providers. With the secret store in PR 15. Until then own mode serves settings unredacted, which is safe only on scratch folders.
+- **Normalization** upstream applies on every read and write besides the folding above (idle compaction, legacy project overrides, the text generation provider check), the lenient JSON reader (comments and trailing commas), and a schema check of the file. PR 15, with the provider registry. A file that is not plain JSON reads as the defaults and refuses writes, as upstream does for a file it cannot parse.
+- **Records with non-empty defaults** merge key by key rather than replace, a difference from upstream's decoding that no default at the baseline triggers. The bump PR checks it when it records the defaults again.
+- **Managed policy files** are not ported.
+- **Keybindings.** tern does not read them, so own mode serves upstream's resolved defaults and does not read `keybindings.json`, watch it, or serve `server.upsertKeybinding`. They move when a client of own mode needs them.
+- **The config snapshot** has no environment or auth descriptor (PR 14), no providers (PR 15), no editors, and no capability flag for a feature own mode does not serve yet; each PR that serves a feature adds its flag.
+
 ## Phase 3: cutover
 
 tern starts `tern-server` in own mode instead of the upstream server and the proxy. The bridge runs the providers. Rollback is the launch mode: start the upstream server and the proxy again. Upstream at the same baseline opens the file Rust wrote, because Rust writes upstream's schema and never migrates it. If the ledger in the file does not match tern's baseline, own mode does not start and tern falls back to the proxy by itself.
@@ -112,7 +134,7 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 7. **Own mode and the write path.** Splits in two:
 	- **7a.** The owner lock, the writer with upstream's pragmas, event append, projection apply and receipts in one transaction, project commands, and the differential harness.
 	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell from the owned store.
-8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge). The settings and keybindings files move here too, with `server.updateSettings` and `subscribeServerConfig` (provider statuses and usage limits join it in PR 15), since the bridge takes each instance's settings from Rust.
+8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge). Own mode starts here, since 7a had not landed: `tern-server --own <dir>` with its own `/ws` server and a token printed at start. The settings file moves here too, with `server.updateSettings` and `subscribeServerConfig` (provider statuses and usage limits join it in PR 15), since the bridge takes each instance's settings from Rust. What own mode leaves out of settings is listed under [Phase 2](#settings-and-keybindings-in-own-mode).
 9. **Turns.** Splits in two:
 	- **9a.** Message intake, run execution, turn start, event ingest and commit batching, for one provider through the bridge. Attachment upload and asset URLs (`attachments.createUploadUrl`, `assets.createUrl` and their HTTP routes), `subscribeCommandOutput` and `subscribePromptSuggestion`.
 	- **9b.** Runtime requests (approvals and questions), steering, interrupts, queued turns.
@@ -125,7 +147,7 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 
 ### Phase 3: cutover
 
-16. **Cutover.** tern launches own mode on the chosen file when the ledger matches, with the bridge, and no upstream server. Visible: memory (one Node bridge instead of a 490 to 680 MB server), start time (3.6 s to a synchronized shell today), and every latency above. Rollback: the launch mode, back to the upstream server and the proxy.
+16. **Cutover.** tern launches own mode on the chosen file when the ledger matches, with the bridge, and no upstream server. Visible: memory (one Node bridge instead of a 490 to 680 MB server), start time (3.6 s to a synchronized shell today), and every latency above. Run from source, the bridge alone holds about 420 MB after a turn ([cost](#where-it-lives-and-how-it-ships)), so the gain depends on the bundle and on loading only the drivers in use, which this PR measures. Rollback: the launch mode, back to the upstream server and the proxy.
 17. **Retire the proxy mode** once the cutover has held for a while. Step 7 then moves Codex and the ACP agents from the bridge into Rust, one row each in the adapter registry.
 
 ## Storage
@@ -167,42 +189,55 @@ The bridge must call back into the server in only a few places:
 
 ### Shape of the bridge
 
-- **One Node process** started and supervised by `tern-server`. It hosts upstream's own `ProviderAdapterV2` implementations unchanged (Claude, and at first Codex and the ACP family too, since tern's provider settings list them), behind a small JSON-RPC wrapper.
-- **Built from upstream at `UPSTREAM_REF`** into one bundled file shipped inside `tern.app`. Upstream stays a read-only reference: the wrapper lives in tern (`bridge/`) and imports upstream's packages at build time. The bundle carries upstream's MIT license notice, and the app shows none of T3 Code's names or marks.
-- **Node is found** the way other tools are ([integrations](integrations.md)), and its path can be set.
-- **The bridge reads no settings, secrets or database.** Rust sends what an adapter needs: the instance's settings and environment, the Claude home, the attachments folder, the MCP endpoint and token, and the user's MCP servers with their secrets filled in. The SDK still reads Claude Code's own files, as it does today.
+- **One Node process** started and supervised by `tern-server` (`crates/server/src/bridge`). It hosts upstream's own provider drivers unchanged, through upstream's own `ProviderInstanceRegistry`, behind a small JSON-RPC wrapper. Each driver's `ProviderAdapterV2` is the instance's `orchestrationAdapter`.
+- **Which drivers.** Every built-in driver (`provider/builtInDrivers.ts`) except Codex and Antigravity: Codex's managed token broker reads upstream's secret store and Antigravity's installation writes settings, so both wait for the secret store and settings writes in Rust (PR 15); Codex moves to Rust in step 7 anyway. Settings that name them show their instances as unavailable.
+- **The bridge reads no settings, secrets or database.** Rust sends the base folder, the effective settings (as `server.getSettings` encodes them) and their changes; upstream's registry derives the instances from them (`deriveProviderInstanceConfigMap`) and rebuilds them on each change, as upstream's settings watcher does. Credentials are asked of Rust. The legacy subagent thread ids upstream reads from its database at startup (`layerIdAllocator` in `provider/ProviderOrchestrationAdapterInfrastructure.ts`) come in `initialize`. The SDK still reads Claude Code's own files, as it does today.
+- **What the bridge leaves out for now**, each with the PR that brings it: client activity leases gate no background work (PR 15); port discovery tracks no agents (PR 11); the model manifest is the bundled one, not refreshed from the network (PR 15); secret references and secret providers resolve to nothing (PR 15); provider event logs are off.
+
+### Where it lives and how it ships
+
+- **Source.** `bridge/` at the repository root: `src/main.ts` (the methods), `src/host.ts` (the services the drivers run on), `src/protocol.ts` (the framing). It is TypeScript that Node 26 runs as is, with no install of its own: `src/dev.mjs` resolves bare imports as upstream's server package would, from an upstream checkout that has its packages installed, and `#upstream/<path>` names a file in it.
+- **Running it from source.** `TERN_UPSTREAM_DIR=<installed checkout> node --import ./src/dev.mjs src/main.ts`, with Node 26.13.1, the version upstream pins. The bridge reports the commit of that checkout as its baseline (`git rev-parse HEAD`), so a checkout at another commit is refused. `cargo run -p tern-server --example bridge -- <scratch dir>` runs one Replay turn through it.
+- **Shipping it (later, with the cutover).** A bundle built from upstream at `UPSTREAM_REF` with upstream's own packer settings (`apps/server/vite.config.ts`, which keeps the packages `scripts/lib/cli-external-packages.ts` lists outside the bundle), stamped with `TERN_BRIDGE_BASELINE`, and copied with those packages and upstream's MIT license notice to `tern.app/Contents/Resources/bridge/`. `scripts/bundle-macos.sh` gains that step in PR 16. Node is found the way other tools are ([integrations](integrations.md)), and its path can be set. The app shows none of T3 Code's names or marks.
+- **Cost, measured from source** on an M-series Mac with the packages warm on disk: about 2 s to answer `initialize` (10 to 20 s on the first run after a reboot, while Node strips upstream's TypeScript) and about 420 MB resident after a Replay turn. A bundle should start faster; PR 16 measures it.
+- **Recording what own mode serves.** `bridge/scripts/record-own-baseline.ts` writes the settings defaults and default keybindings own mode serves (`crates/server/src/own/baseline/`) from upstream's code. The baseline bump PR runs it again.
 
 ### Transport
 
-Newline-delimited JSON-RPC 2.0 on the bridge's stdin and stdout, with requests in both directions. Logs go to stderr.
+Newline-delimited JSON-RPC 2.0 on the bridge's stdin and stdout, with requests in both directions. Logs go to stderr, which `tern-server` logs at info.
 
 - Codex's app-server speaks the same framing (`packages/effect-codex-app-server/src/protocol.ts:111`), so one codec serves both.
 - No port and no token are needed.
 - The pipe closing is how either side learns the other died.
-- Payloads are the contract types encoded with their schemas, so Rust decodes them with the types `tern-protocol` already ports.
+- **Cancellation.** Either side cancels a request it sent with the notification `$/cancelRequest {id}`, as LSP does; the other side interrupts the call and answers it with error `-32800` unless it already answered. In Rust, dropping a request's future cancels it.
+- **Errors.** `-32601` unknown method, `-32602` params that do not decode, `-32603` an unexpected failure, `-32000` a failure of the method itself with the error encoded with its schema as `data` (`ProviderAdapterV2Error` for adapter calls), and `-32001` an operation the session's runtime does not have, since adapters leave optional ones out.
+- **Payloads** are the contract types encoded with upstream's JSON codecs (`Schema.toCodecJson`), as upstream's RPC encodes them, so dates and defaults read as the adapters expect and Rust decodes them with the types `tern-protocol` already ports. `PROTOCOL_VERSION` in `crates/server/src/bridge/mod.rs` and `bridge/src/protocol.ts` changes with any method.
 
 ### Messages
 
+Rust sends a session's methods as `{sessionId, input}`, with `input` shaped as the matching `ProviderAdapterV2SessionRuntime` method takes it (`packages/provider-core/src/server/ProviderAdapter.ts`).
+
 - **Server to bridge requests:**
-	- `initialize` (protocol version, the bridge's baseline, instances), `shutdown`
-	- `provider.capabilities`, `provider.probe` (account, models, commands and usage, which need the SDK's `initializationResult()`, `provider/ClaudeProvider.ts:523-603`)
-	- `session.open`, `session.close`
-	- `thread.ensure`, `.resume`, `.injectHistory`, `.compact`, `.readSnapshot`, `.rollback`, `.fork`, `.applyModelSelection`, `.applyTitle`, `.unload`
+	- `initialize {protocolVersion, baseline, paths: {cwd, baseDir}, settings, legacySubagentThreadIds?, environment?}`, answered with `{protocolVersion, baseline, pid}`; `shutdown`, which closes every session
+	- `provider.list` (every instance's `ServerProvider` snapshot, the unavailable ones included), `provider.capabilities {instanceId}`, `provider.planSelectionTransition {instanceId, input}`
+	- `session.open {instanceId, input}`, answered with the session id, its `providerSession`, `canResumeAfterRestart`, `backgroundTasksEndWithProcess`, and the operations its runtime has; `session.close {sessionId}`
+	- `thread.ensure`, `.resume`, `.injectHistory`, `.compact`, `.readSnapshot`, `.rollback`, `.fork`, `.applyModelSelection`, `.applyTitle`, `.unload`, `.nativeTurnKept`
 	- `turn.start`, `.resume`, `.steer`, `.interrupt`
 	- `runtimeRequest.respond`
-	- `task.stop`, `tasks.await`, `subagent.stop`
-	- `mcpApps.*`, `mcpSignIn.*`, `feedback.upload`
+	- `task.stop`, `tasks.await`, `subagent.stop`, `feedback.upload`
+	- Not yet: `mcpApps.*` and `mcpSignIn.*` (PR 13), and the background work probes (`hasPendingBackgroundWork…`, PR 10).
 - **Bridge to server notifications:**
-	- `session.event` (one `ProviderAdapterV2Event`), `session.ended` (with the error, if any)
-	- `usageLimits.updated`, `continuation.offer`
-- **Bridge to server requests**, the only ones that wait on Rust: `mcpApproval.find`, `mcpApproval.answer`, `thread.hasPendingWake`.
-- **Server to bridge notifications:** `continuation.clear`, `continuation.endedWithoutStart`.
+	- `session.event {sessionId, event}` (one `ProviderAdapterV2Event`), `session.ended {sessionId, error?}`
+	- `continuation.offer {offerId, request}`; its callbacks stay in the bridge under `offerId`
+	- Not yet: `usageLimits.updated` (PR 15).
+- **Bridge to server requests**, the only ones that wait on Rust: `credentials.get`, `.set`, `.remove {namespace, bindingId, value?}` (base64), for the provider credentials upstream keeps in its secret store. Not yet: `mcpApproval.find`, `mcpApproval.answer` (PR 13) and `thread.hasPendingWake` (PR 9b); until then the bridge serves upstream's in-process versions.
+- **Server to bridge notifications:** `settings.changed {settings}`, `continuation.clear {offerId}`, `continuation.endedWithoutStart {offerId}`.
 
 ### Lifecycle
 
-- Rust starts the bridge when a provider is first needed and checks the protocol version and the bridge's baseline in `initialize`.
-- When the bridge exits, every open session counts as lost. Rust recovers them as upstream does after its own restart: unfinished runs are reconciled (`orchestration-v2/ProviderRuntimeRecoveryService.ts:80-89`), and threads resume from the stored native thread ref and conversation head (`ClaudeAdapterV2.ts:2650`, `orchestration-v2/RestartContinuation.ts:39`).
-- On shutdown, Rust sends `shutdown`, waits, then closes stdin.
+- Rust starts the bridge when something first asks for it (`Bridge::client`) and checks the protocol version and the bridge's baseline in `initialize`. A bridge that answers with another version or baseline, or not within a minute, is stopped and the call fails.
+- When the bridge exits, every open session counts as lost: Rust gets `Event::Exited` after the last notification the bridge sent, and requests still waiting end as closed. The next ask starts a new bridge, at most once a second, with the settings as they are then. Rust recovers sessions as upstream does after its own restart: unfinished runs are reconciled (`orchestration-v2/ProviderRuntimeRecoveryService.ts:80-89`), and threads resume from the stored native thread ref and conversation head (`ClaudeAdapterV2.ts:2650`, `orchestration-v2/RestartContinuation.ts:39`). That recovery is PR 10.
+- On shutdown, Rust sends `shutdown`, closes stdin, and kills the bridge if it has not exited within five seconds.
 
 What needs no SDK moves to Rust instead of the bridge: `claude --version`, the transcript usage reader (`provider/Drivers/claudeUsage.ts`), Claude home detection, and the usage limit mapping (`provider/claudeUsageLimits.ts`, which only maps types). Codex runs `codex app-server` over stdio JSON-RPC (`orchestration-v2/Adapters/CodexAdapterV2.ts:1857-1867`), so step 7 can drive it from Rust directly.
 
@@ -247,7 +282,7 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 - **The shadow reader and upstream's maintenance.** Short transactions, closing when upstream stops, and reopening by file identity (see [Phase 1](#what-the-shadow-reader-must-respect)).
 - **Lag in phase 1.** A shell update can trail upstream's commit by up to one poll interval (20 ms).
 - **Stream exactness.** The shell's double snapshot, enrichment, and the `omitIdleSubagents` and `omitOlderSettled` flags must match. Recorded fixtures are the reference.
-- **The bridge.** It ties tern to Node and to upstream's adapters at the baseline. A bridge crash is handled like an upstream restart today: sessions resume.
+- **The bridge.** It ties tern to Node and to upstream's adapters at the baseline. A bridge crash is handled like an upstream restart today: sessions resume. Loading every hosted driver costs about 420 MB from source, close to what the upstream server costs now.
 - **Cutover scope.** Everything tern uses that touches orchestration must be in Rust at once. The [inventory](server-inventory.md) (PR 6) bounds it: 55 methods and seven HTTP routes, none of them stateless.
 - **Live data.** Development and tests never open `~/.t3/userdata`, only scratch folders. Only the cutover touches a user's file, and only as decided below.
 
