@@ -239,6 +239,7 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **Colors:** the page's `background` and `foreground`, the cursor in `caret`, the selection in `selection`. The 16 ANSI colors are the `terminal` object of each theme in `tern.json`; programs can still set 256 and true colors.
 - **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
 - **Keys:** everything goes to the shell, Control and Option included, except Command shortcuts, which stay the app's. A focused terminal keeps Cmd-C, Cmd-V and Cmd-A for copy, paste and select all, Cmd-T, Cmd-W, Ctrl-Tab and Ctrl-Shift-Tab for its tabs, and Cmd-Left, Cmd-Right and Cmd-Backspace as line editing. Option-Left and Option-Right move by word.
+- **Clearing:** Cmd-K, which the keyboard settings can change, clears the focused terminal as Terminal does: tern asks the server to empty the terminal's history (`terminal.clear`, so a viewer that attaches later starts empty too, and every viewer's screen empties), then sends Ctrl-L after it so the shell draws its prompt, and what was typed on it, at the top again. Cmd-K opens the command palette everywhere else; the keyboard settings do not count the two as a conflict, since a focused terminal keeps the keys it binds (`keybindings::overlaps`). Upstream has the request but binds no key to it.
 
 ### Thread panel
 
