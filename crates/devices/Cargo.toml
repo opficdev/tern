@@ -22,6 +22,8 @@ serde_json.workspace = true
 tern-backend.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
+# The hub's streams the tools read reach the view on channels.
+tokio.workspace = true
 
 # The device stream follows the hub over its own WebSocket and decodes H.264
 # with VideoToolbox into CoreVideo surfaces.
@@ -31,7 +33,6 @@ objc2-core-foundation = "0.3"
 objc2-core-media = { version = "0.3", features = ["CMFormatDescription", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange", "CMSync", "objc2-core-video"] }
 objc2-core-video = "0.3"
 objc2-video-toolbox = { version = "0.3", features = ["VTDecompressionSession", "VTDecompressionProperties", "VTPixelRotationSession", "VTPixelRotationProperties", "VTSession", "VTErrors", "objc2-core-media", "objc2-core-video"] }
-tokio.workspace = true
 tokio-tungstenite.workspace = true
 ureq.workspace = true
 

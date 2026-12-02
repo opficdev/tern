@@ -19,11 +19,13 @@ pub mod device_frame;
 pub mod device_stream;
 #[cfg(target_os = "macos")]
 pub mod device_video;
+pub mod hub;
 pub mod mac_app;
 pub mod mini_player;
 pub mod server;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod tools;
 pub mod xcode;
 
 use tern_protocol::device::{

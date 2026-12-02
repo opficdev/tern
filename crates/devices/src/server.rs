@@ -200,6 +200,186 @@ fn post_screenshot(url: &str, token: &str) -> Result<Vec<u8>, ScreenshotError> {
         .ok_or(ScreenshotError::Incomplete)
 }
 
+/// What the tools read from the hub while they show. Dropping it stops
+/// the reading.
+pub type HubFeed<T> = tokio::sync::mpsc::UnboundedReceiver<T>;
+
+/// Follows the app in front of a simulator, as the hub tells it: `None`
+/// when none is. An emulator's comes with its settings instead, so its
+/// feed is empty.
+pub fn follow_foreground(
+    backend: &Backend,
+    device: &str,
+    platform: DevicePlatform,
+) -> HubFeed<Option<String>> {
+    follow_events(
+        backend,
+        platform,
+        (platform == DevicePlatform::Ios).then(|| crate::hub::foreground_path(device)),
+        crate::hub::foreground_message,
+    )
+}
+
+/// Follows a simulator's event log: entries, and whether they replace the
+/// log. Only a simulator's hub keeps one.
+pub fn follow_event_log(
+    backend: &Backend,
+    device: &str,
+    platform: DevicePlatform,
+) -> HubFeed<(Vec<crate::hub::EventLogEntry>, bool)> {
+    follow_events(
+        backend,
+        platform,
+        (platform == DevicePlatform::Ios).then(|| crate::hub::event_log_path(device)),
+        crate::hub::event_log_message,
+    )
+}
+
+/// Reads the frames of `device`'s accessibility elements every two
+/// seconds. A failed read sends nothing, so the last frames stay.
+pub fn follow_ax(
+    backend: &Backend,
+    device: &str,
+    platform: DevicePlatform,
+) -> HubFeed<Vec<crate::hub::AxElement>> {
+    let (feed, read) = tokio::sync::mpsc::unbounded_channel();
+    #[cfg(target_os = "macos")]
+    {
+        let path = crate::hub::ax_path(device, platform);
+        backend.with(move |watched: &mut Watched, endpoint, _| {
+            let url =
+                crate::hub::vendor_url(&endpoint.origin, &watched.hub_base_path, platform, &path);
+            let token = endpoint.bearer_token.clone();
+            // ureq blocks; the backend's thread must not wait on it.
+            std::thread::spawn(move || hub::poll_ax(&url, &token, platform, &feed));
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (backend, device, platform, feed);
+    read
+}
+
+/// Follows the hub's server-sent events at `path`, each message read by
+/// `read`. No path follows nothing.
+fn follow_events<T: Send + 'static>(
+    backend: &Backend,
+    platform: DevicePlatform,
+    path: Option<String>,
+    read: fn(&str) -> Option<T>,
+) -> HubFeed<T> {
+    let (feed, received) = tokio::sync::mpsc::unbounded_channel();
+    #[cfg(target_os = "macos")]
+    if let Some(path) = path {
+        backend.with(move |watched: &mut Watched, endpoint, _| {
+            let url =
+                crate::hub::vendor_url(&endpoint.origin, &watched.hub_base_path, platform, &path);
+            let token = endpoint.bearer_token.clone();
+            std::thread::spawn(move || hub::follow_events(&url, &token, &feed, read));
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (backend, platform, path, read, feed);
+    received
+}
+
+/// The hub's streams on threads of their own. Each stops once its feed is
+/// dropped.
+#[cfg(target_os = "macos")]
+mod hub {
+    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::time::Duration;
+
+    use tern_protocol::device::DevicePlatform;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    const RETRY_DELAY: Duration = Duration::from_secs(1);
+    /// A stream is read again this often, so one whose feed was dropped
+    /// while the hub was quiet ends in time.
+    const STREAM_SPAN: Duration = Duration::from_secs(60);
+    const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+    fn agent(body: Duration) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(READ_TIMEOUT))
+            .timeout_recv_response(Some(READ_TIMEOUT))
+            .timeout_recv_body(Some(body))
+            .build()
+            .into()
+    }
+
+    pub(super) fn follow_events<T>(
+        url: &str,
+        token: &str,
+        feed: &UnboundedSender<T>,
+        read: fn(&str) -> Option<T>,
+    ) {
+        let agent = agent(STREAM_SPAN);
+        while !feed.is_closed() {
+            let response = agent
+                .get(url)
+                .header("authorization", &format!("Bearer {token}"))
+                .header("accept", "text/event-stream")
+                .call();
+            if let Ok(response) = response
+                && response.status().is_success()
+            {
+                let mut events = crate::hub::EventStream::default();
+                for line in BufReader::new(response.into_body().into_reader()).lines() {
+                    let Ok(line) = line else {
+                        break;
+                    };
+                    if feed.is_closed() {
+                        return;
+                    }
+                    let Some(message) = events.line(&line).as_deref().and_then(read) else {
+                        continue;
+                    };
+                    if feed.send(message).is_err() {
+                        return;
+                    }
+                }
+            }
+            // The stream ran its span, ended or failed: read it again soon,
+            // as an `EventSource` reconnects.
+            std::thread::sleep(RETRY_DELAY);
+        }
+    }
+
+    pub(super) fn poll_ax(
+        url: &str,
+        token: &str,
+        platform: DevicePlatform,
+        feed: &UnboundedSender<Vec<crate::hub::AxElement>>,
+    ) {
+        let agent = agent(READ_TIMEOUT);
+        let every = Duration::from_secs(crate::hub::AX_POLL_SECONDS);
+        while !feed.is_closed() {
+            let tree = agent
+                .get(url)
+                .header("authorization", &format!("Bearer {token}"))
+                .call()
+                .ok()
+                .filter(|response| response.status().is_success())
+                .and_then(|response| {
+                    let mut text = String::new();
+                    response
+                        .into_body()
+                        .into_reader()
+                        .read_to_string(&mut text)
+                        .ok()?;
+                    serde_json::from_str::<serde_json::Value>(&text).ok()
+                });
+            if let Some(tree) = tree
+                && feed.send(crate::hub::ax_elements(platform, &tree)).is_err()
+            {
+                return;
+            }
+            std::thread::sleep(every);
+        }
+    }
+}
+
 /// Follows `device` through the hub, in place of any other, or stops
 /// following. Its pictures arrive as [`DeviceEvent::Frame`] and its screen
 /// changes as [`DeviceEvent::Screen`].
