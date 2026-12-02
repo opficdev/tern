@@ -1,6 +1,7 @@
 //! The panel beside the conversation: a tab per tool, such as the device,
 //! and per item opened there, such as a file.
 
+use tern_core::panel::launcher::{self, Offer, Place, Surface};
 use tern_core::panel::{PanelTab, ToolTab};
 
 use super::*;
@@ -225,7 +226,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let active = self.panel_tabs.active()?.clone();
+        if !self.panel_tabs.is_shown() {
+            return None;
+        }
+        let Some(active) = self.panel_tabs.active().cloned() else {
+            // No tab open: pick what to open.
+            let offers = self.launcher_offers(cx);
+            self.panel_launcher
+                .update(cx, |launcher, _| launcher.set_offers(offers));
+            return Some(self.panel_column(self.panel_launcher.clone().into_any_element(), cx));
+        };
         let content = match &active {
             PanelTab::File(path) => {
                 let menu = self.file_menu();
@@ -251,32 +261,71 @@ impl Workspace {
             // Later PRs fill the other tools.
             _ => return None,
         };
-        // The panel's tabs are in the top bar, over it.
+        Some(self.panel_column(content, cx))
+    }
+
+    /// The panel around what it shows, with its edge to resize it. Its tabs
+    /// are in the top bar, over it.
+    fn panel_column(&self, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        Some(
-            v_flex()
-                .relative()
-                .w(self.panel_width(cx))
-                .flex_none()
-                .h_full()
-                .border_l_1()
-                .border_color(theme.border)
-                .child(div().flex_1().min_h_0().child(content))
-                .child(
-                    // The panel's left edge, dragged to resize it.
-                    resize_edge("panel-edge", self.dragged_panel_width.is_some(), cx)
-                        .left(px(-3.))
-                        .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| NoDragImage))
-                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                            if event.click_count() == 2 {
-                                this.dragged_panel_width = None;
-                                prefs::set_panel_width(prefs::PanelWidth::DEFAULT, cx);
-                                cx.notify();
-                            }
-                        })),
-                )
-                .into_any_element(),
-        )
+        v_flex()
+            .relative()
+            .w(self.panel_width(cx))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(theme.border)
+            .child(div().flex_1().min_h_0().child(content))
+            .child(
+                // The panel's left edge, dragged to resize it.
+                resize_edge("panel-edge", self.dragged_panel_width.is_some(), cx)
+                    .left(px(-3.))
+                    .on_drag(PanelResize, |_, _, _, cx| cx.new(|_| NoDragImage))
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.dragged_panel_width = None;
+                            prefs::set_panel_width(prefs::PanelWidth::DEFAULT, cx);
+                            cx.notify();
+                        }
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Puts the panel away with its tabs, or brings it back. With no tab
+    /// open it comes back to pick what to open, with the keys on its list.
+    pub(super) fn toggle_right_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let launcher = self.panel_launcher.focus_handle(cx);
+        let had_focus = launcher.contains_focused(window, cx);
+        self.panel_tabs.toggle_collapsed();
+        // Putting the panel away keeps a live device in view.
+        if self.panel_tabs.is_collapsed() {
+            self.float_on_put_away(cx);
+        }
+        if self.panel_tabs.is_shown() && self.panel_tabs.is_empty() {
+            self.panel_launcher
+                .update(cx, |launcher, _| launcher.reset());
+            window.focus(&launcher, cx);
+        } else if had_focus {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// What the screen on view has, which decides what the launcher opens.
+    fn launcher_place(&self) -> Place {
+        Place {
+            thread: self.draft.is_none() && self.selected_thread().is_some(),
+            folder: self.thread_folder().is_some(),
+            git_repo: self.git_status().map(|status| status.is_repo),
+            pull_request: self.thread_pull_request().is_some(),
+            this_mac: self.on_this_mac(),
+        }
+    }
+
+    /// What the launcher lists here.
+    fn launcher_offers(&self, cx: &App) -> Vec<Offer> {
+        launcher::offers(&self.launcher_place(), &prefs::get(cx).panel_tools)
     }
 
     /// The panel's tabs, then upstream's "+" with the tools the panel can
@@ -299,76 +348,69 @@ impl Workspace {
             .gap_1()
             .overflow_x_scroll()
             .children(tabs)
-            .child(self.render_add_tool(cx))
+            .children(self.render_add_tool(cx))
             .into_any_element()
     }
 
-    /// Upstream's "+" after the panel's tabs: a menu of the tools the panel
-    /// can show here, each opened, or brought forward when it is open.
-    fn render_add_tool(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = t(cx);
-        let tools: Vec<(ToolTab, Icon, &'static str)> = [
-            (
-                ToolTab::Changes,
-                IconName::FileText.into(),
-                git_text(cx).changes,
-            ),
-            (
-                ToolTab::Search,
-                IconName::Search.into(),
-                tern_search_view::text::t(cx).search,
-            ),
-            (
-                ToolTab::SourceControl,
-                Icon::empty().path("icons/git-branch.svg"),
-                git_text(cx).source_control,
-            ),
-            (
-                ToolTab::PullRequest,
-                Icon::empty().path("icons/git-pull-request.svg"),
-                git_text(cx).pull_request,
-            ),
-            (
-                ToolTab::Docker,
-                gpui_kit::assets::IconName::Container.into(),
-                tern_docker_view::text::t(cx).docker,
-            ),
-        ]
-        .into_iter()
-        .filter(|(tool, _, _)| match tool {
-            ToolTab::PullRequest => self.thread_pull_request().is_some(),
-            ToolTab::Docker => self.on_this_mac(),
-            _ => true,
-        })
-        .collect();
-        let view = cx.entity().downgrade();
-        Button::new("add-panel-tool")
-            .ghost()
-            .xsmall()
-            .flex_none()
-            .icon(Icon::new(IconName::Plus).size_3p5())
-            .tooltip(t.add_panel_tool)
-            .dropdown_menu(move |menu, _, _| {
-                tools.iter().fold(menu, |menu, (tool, icon, label)| {
-                    let (view, tool) = (view.clone(), *tool);
-                    menu.item(PopupMenuItem::new(*label).icon(icon.clone()).on_click(
-                        move |_, window, cx| {
-                            // The view outlives its menus.
-                            let _ = view.update(cx, |this, cx| this.add_tool(tool, window, cx));
-                        },
-                    ))
+    /// Upstream's "+" after the panel's tabs: the launcher as a menu, shown
+    /// while anything in it can open.
+    fn render_add_tool(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offers = self.launcher_offers(cx);
+        if !launcher::any_available(&offers) {
+            return None;
+        }
+        self.add_menu.update(cx, |menu, _| menu.set_offers(offers));
+        let (menu, workspace) = (self.add_menu.clone(), cx.weak_entity());
+        Some(
+            Popover::new("add-panel-surface")
+                .anchor(Anchor::TopLeft)
+                .p_1()
+                .open(self.add_menu_open)
+                .track_focus(&self.add_menu.focus_handle(cx))
+                .on_open_change(move |open, _, cx| {
+                    // The view outlives its menus.
+                    let _ = workspace.update(cx, |this, cx| {
+                        this.add_menu_open = *open;
+                        if *open {
+                            this.add_menu.update(cx, |menu, _| menu.reset());
+                        }
+                        cx.notify();
+                    });
                 })
-            })
+                .trigger(
+                    Button::new("add-panel-tool")
+                        .ghost()
+                        .xsmall()
+                        .flex_none()
+                        .icon(Icon::new(IconName::Plus).size_3p5())
+                        .tooltip(t(cx).add_panel_tool),
+                )
+                .content(move |_, _, _| menu.clone())
+                .into_any_element(),
+        )
     }
 
-    /// Shows `tool` in the panel: opens it, or brings its tab forward.
-    fn add_tool(&mut self, tool: ToolTab, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows `surface` in the panel: opens it, or brings its tab forward.
+    pub(super) fn open_surface(
+        &mut self,
+        surface: Surface,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_menu_open = false;
+        // The launcher goes away, so its focus comes back to the workspace,
+        // unless what opens takes it.
+        let launchers = [&self.panel_launcher, &self.add_menu];
+        if launchers
+            .iter()
+            .any(|launcher| launcher.focus_handle(cx).contains_focused(window, cx))
+        {
+            window.focus(&self.focus_handle, cx);
+        }
+        let Surface::Tool(tool) = surface;
         let tab = PanelTab::Tool(tool);
         if self.panel_tabs.contains(&tab) {
             self.panel_tabs.activate(&tab);
-            if self.panel_tabs.is_collapsed() {
-                self.panel_tabs.toggle_collapsed();
-            }
             cx.notify();
             return;
         }
@@ -377,9 +419,12 @@ impl Workspace {
             ToolTab::Search => self.toggle_project_search(window, cx),
             ToolTab::SourceControl => self.open_source_control(cx),
             ToolTab::PullRequest => self.open_pull_request(window, cx),
+            ToolTab::Device => self.open_devices(window, cx),
             ToolTab::Docker => self.toggle_docker(cx),
-            ToolTab::Explorer | ToolTab::Device => {}
+            // The launcher offers it once the Explorer draws.
+            ToolTab::Explorer => {}
         }
+        cx.notify();
     }
 
     fn render_panel_tab(

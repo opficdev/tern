@@ -70,6 +70,12 @@ impl Workspace {
             self.close_panel_tab(&tab, cx);
             return;
         }
+        self.open_devices(window, cx);
+    }
+
+    /// Shows the device tab. A server whose devices are not set up opens
+    /// the setup first.
+    pub(super) fn open_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loaded_device_state().is_some_and(devices::needs_setup) {
             self.open_device_setup(window, cx);
             return;

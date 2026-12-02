@@ -237,8 +237,7 @@ impl Workspace {
     fn render_panel_toggles(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = t(cx);
         let changes = PanelTab::Tool(ToolTab::Changes);
-        let collapsed = self.panel_tabs.is_collapsed();
-        let (icon, tooltip) = if collapsed {
+        let (icon, tooltip) = if !self.panel_tabs.is_shown() {
             (Lucide::PanelRightOpen, t.show_right_panel)
         } else {
             (Lucide::PanelRightClose, t.hide_right_panel)
@@ -281,15 +280,9 @@ impl Workspace {
             .child(
                 look::icon_button("toggle-right-panel", icon, tooltip)
                     .size(px(BAR_BUTTON))
-                    .disabled(self.panel_tabs.is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.panel_tabs.toggle_collapsed();
-                        // Putting the panel away keeps a live device in view.
-                        if this.panel_tabs.is_collapsed() {
-                            this.float_on_put_away(cx);
-                        }
-                        cx.notify();
-                    })),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.toggle_right_panel(window, cx)),
+                    ),
             )
     }
 }

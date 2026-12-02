@@ -91,6 +91,7 @@ mod docker;
 mod events;
 mod git;
 mod git_actions;
+mod launcher;
 mod mcp_sign_in;
 mod menus;
 mod mini_player;
@@ -241,6 +242,12 @@ pub struct Workspace {
     dragged_sidebar_width: Option<f32>,
     /// The tabs of the panel beside the conversation.
     panel_tabs: tern_core::panel::Tabs,
+    /// What the panel shows with no tab open, to pick what to open.
+    panel_launcher: Entity<launcher::Launcher>,
+    /// The menu of the "+" after the panel's tabs, and whether it is open.
+    add_menu: Entity<launcher::Launcher>,
+    add_menu_open: bool,
+    _launcher_events: [Subscription; 2],
     /// The files open in the panel, by the path the server read them at.
     files: std::collections::HashMap<String, FilePanel>,
     /// The terminal drawer's height.
@@ -349,6 +356,15 @@ impl Workspace {
         let model_picker = model_picker::ModelPicker::new(window, cx);
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        let panel_launcher = cx.new(|cx| launcher::Launcher::new(launcher::Style::Empty, cx));
+        let add_menu = cx.new(|cx| launcher::Launcher::new(launcher::Style::Menu, cx));
+        let launcher_events = [&panel_launcher, &add_menu].map(|launcher| {
+            cx.subscribe_in(
+                launcher,
+                window,
+                |this, _, open: &launcher::Open, window, cx| this.open_surface(open.0, window, cx),
+            )
+        });
         let search = cx
             .new(|cx| InputState::new(window, cx).placeholder(sidebar_text(cx).search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
@@ -467,6 +483,10 @@ impl Workspace {
             dragged_sidebar_width: None,
             message_search: None,
             panel_tabs: Default::default(),
+            panel_launcher,
+            add_menu,
+            add_menu_open: false,
+            _launcher_events: launcher_events,
             files: Default::default(),
             terminal_height: Default::default(),
             refocus_after_terminal: false,
