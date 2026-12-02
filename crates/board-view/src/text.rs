@@ -102,7 +102,7 @@ static KO: Text = Text {
     no_slot: "기타",
     needs_input: "입력 필요",
     failed: "실패",
-    usage_limit: "사용량 한도 도달",
+    usage_limit: "한도 도달",
     waiting_for_review: "리뷰 대기",
     working: "작업 중",
     waiting_on_ci: "CI 대기",
