@@ -12,6 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+pub mod replay;
+
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
 use rusqlite::types::ValueRef;
