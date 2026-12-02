@@ -1,6 +1,6 @@
 //! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -11,10 +11,14 @@ use tracing_subscriber::EnvFilter;
 
 const USAGE: &str =
     "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
+                   [--exit-with-stdin]
 
-  --listen    where to accept clients (default 127.0.0.1:3780)
-  --upstream  the upstream server to forward to
-  --base-dir  the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
+  --listen           where to accept clients (default 127.0.0.1:3780; port 0 picks a free one)
+  --upstream         the upstream server to forward to
+  --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
+  --exit-with-stdin  stop when standard input closes, as when the app that started it quits
+
+Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
 Set RUST_LOG=tern_server=debug to log each RPC and how long it took.";
 
@@ -22,12 +26,17 @@ struct Args {
     listen: String,
     upstream: String,
     base_dir: Option<PathBuf>,
+    exit_with_stdin: bool,
 }
+
+/// The line printed once the listener is bound, which tern waits for.
+const LISTENING: &str = "tern-server listening on http://";
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut listen = "127.0.0.1:3780".to_owned();
     let mut upstream = None;
     let mut base_dir = None;
+    let mut exit_with_stdin = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
@@ -37,6 +46,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                     args.next().ok_or("--base-dir needs a value")?,
                 ));
             }
+            "--exit-with-stdin" => exit_with_stdin = true,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -45,6 +55,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         listen,
         upstream: upstream.ok_or("--upstream is required")?,
         base_dir: base_dir.or_else(default_base_dir),
+        exit_with_stdin,
     })
 }
 
@@ -64,6 +75,18 @@ fn default_base_dir() -> Option<PathBuf> {
             None => Some(PathBuf::from(dir)),
         },
     }
+}
+
+/// Stops the process once standard input closes. The app that started it
+/// holds the other end, so the proxy goes with it even when it crashes.
+fn exit_when_stdin_closes() {
+    std::thread::spawn(|| {
+        let mut buffer = [0; 64];
+        let mut stdin = std::io::stdin();
+        while matches!(stdin.read(&mut buffer), Ok(read) if read > 0) {}
+        tracing::info!("standard input closed; stopping");
+        std::process::exit(0);
+    });
 }
 
 fn main() -> ExitCode {
@@ -104,7 +127,17 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        tracing::info!(listen = %args.listen, upstream = %args.upstream, "forwarding");
+        let listen = listener
+            .local_addr()
+            .map_or_else(|_| args.listen.clone(), |address| address.to_string());
+        tracing::info!(%listen, upstream = %args.upstream, "forwarding");
+        // The app that started it reads where it listens from here.
+        let mut stdout = std::io::stdout();
+        let _ = writeln!(stdout, "{LISTENING}{listen}");
+        let _ = stdout.flush();
+        if args.exit_with_stdin {
+            exit_when_stdin_closes();
+        }
         let reads = Reads::new(args.base_dir, upstream.port());
         tokio::select! {
             result = proxy::serve(listener, upstream, reads) => {
