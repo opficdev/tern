@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use tern_protocol::command::ContextRecord;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 
 use crate::timeline::{self, Entry};
@@ -59,6 +60,9 @@ pub struct Message<'a> {
     pub streaming: bool,
     /// What came with it, such as images.
     pub attachments: Vec<SentAttachment<'a>>,
+    /// For a user message, the records its context links name, such as its
+    /// images' chips.
+    pub context: &'a [ContextRecord],
     /// For a finished answer, the thread and run a fork from it starts at.
     pub fork: Option<(&'a ThreadId, &'a RunId)>,
     /// For an answer, its status when it did not complete, such as

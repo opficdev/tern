@@ -32,7 +32,8 @@ pub struct ChipRecord {
 }
 
 impl ChipRecord {
-    fn record(self, attachment_id: String) -> ContextRecord {
+    /// The record, naming the attachment by `attachment_id`.
+    pub fn record(self, attachment_id: String) -> ContextRecord {
         let Self {
             image,
             context_id,

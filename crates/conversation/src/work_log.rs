@@ -916,6 +916,7 @@ mod tests {
             steer: None,
             streaming: false,
             attachments: Vec::new(),
+            context: &[],
             fork: None,
             unfinished: None,
             updated_at: Some(at),

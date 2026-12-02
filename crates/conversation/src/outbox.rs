@@ -8,6 +8,7 @@
 //! run under way, until the server's copy takes its place. One that fails
 //! leaves, and gives back what it held so the composer can take it again.
 
+use tern_protocol::command::ContextRecord;
 use tern_protocol::ids::{MessageId, ThreadId, TurnItemId};
 use tern_protocol::thread::{MessageRole, ThreadProjection, TurnItemContent};
 
@@ -45,6 +46,8 @@ pub struct Sent<R> {
     row: TurnItemId,
     pub text: String,
     pub attachments: Vec<LocalAttachment>,
+    /// The records its chips name, by the local ids of what it carries.
+    pub context: Vec<ContextRecord>,
     pub intent: Intent,
     /// ISO 8601: when it was sent, which the working time counts from.
     pub sent_at: String,
@@ -67,10 +70,17 @@ impl<R> Sent<R> {
             message,
             text,
             attachments,
+            context: Vec::new(),
             intent,
             sent_at,
             restore,
         }
+    }
+
+    /// With the records its chips name.
+    pub fn with_context(mut self, context: Vec<ContextRecord>) -> Self {
+        self.context = context;
+        self
     }
 
     /// The message as the conversation shows it until the server's copy
@@ -88,6 +98,7 @@ impl<R> Sent<R> {
             }),
             streaming: false,
             attachments: self.sent_attachments(),
+            context: &self.context,
             fork: None,
             unfinished: None,
             updated_at: Some(&self.sent_at),

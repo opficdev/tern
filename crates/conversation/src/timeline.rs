@@ -216,7 +216,7 @@ pub fn entries<'a>(
                 text,
                 input_intent,
                 attachments,
-                context: _,
+                context,
                 scheduled_task_id,
                 sender_thread_id,
                 linked_sender,
@@ -254,6 +254,10 @@ pub fn entries<'a>(
                         .iter()
                         .filter_map(SentAttachment::from_value)
                         .collect(),
+                    context: context
+                        .as_ref()
+                        .map(|context| context.records.as_slice())
+                        .unwrap_or_default(),
                     fork: None,
                     unfinished: None,
                     updated_at: item.updated_at.as_deref(),
@@ -273,6 +277,7 @@ pub fn entries<'a>(
                 steer: None,
                 streaming: *streaming,
                 attachments: Vec::new(),
+                context: &[],
                 // As `canForkProjectedAssistantItem` in
                 // `upstream/packages/client-runtime/src/state/threadWorkflows.ts`,
                 // short of provider capabilities, which tern does not follow:
