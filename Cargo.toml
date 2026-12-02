@@ -92,3 +92,6 @@ codegen-units = 1
 # (vendor/markdown/TERN.md). It replaces the crate for gpui-kit's text view too.
 [patch.crates-io]
 markdown = { path = "vendor/markdown" }
+# gpui-component 0.11.0 with tooltips that move without a transition
+# (vendor/gpui-component/TERN.md).
+gpui-component = { path = "vendor/gpui-component" }
