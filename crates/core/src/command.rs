@@ -41,6 +41,7 @@ pub fn respond_to_approval(
         request_id: request,
         decision: Some(decision),
         answers: None,
+        attachments_by_question_id: None,
     }
 }
 
@@ -82,6 +83,7 @@ pub fn answer_questions(
         request_id: request,
         decision: None,
         answers: Some(answers),
+        attachments_by_question_id: None,
     }
 }
 

@@ -256,6 +256,10 @@ pub enum Command {
         /// Keyed by question id. A skipped optional question has no entry.
         #[serde(skip_serializing_if = "Option::is_none")]
         answers: Option<BTreeMap<String, UserInputAnswer>>,
+        /// The files attached to the answers, keyed by question id, as the
+        /// server stored them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attachments_by_question_id: Option<BTreeMap<String, Vec<Value>>>,
     },
 }
 
