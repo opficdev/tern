@@ -25,6 +25,9 @@ const USAGE: &str =
 
 Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
+In own mode, set TERN_NODE (Node 26.13.1) and TERN_UPSTREAM_DIR (an installed upstream checkout)
+to run turns through the provider bridge.
+
 Set RUST_LOG=tern_server=debug to log each RPC and how long it took.";
 
 struct Args {
@@ -225,6 +228,13 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode 
         return ExitCode::FAILURE;
     };
     tracing::info!(%listen, base_dir = %dir.display(), "serving the base folder itself");
+    // Turns run through the provider bridge, from source until it ships (PR 16).
+    if let (Some(node), Some(upstream)) = (
+        std::env::var_os("TERN_NODE"),
+        std::env::var_os("TERN_UPSTREAM_DIR"),
+    ) {
+        own.attach_bridge(own::source_bridge(node.as_ref(), upstream.as_ref()));
+    }
     own.import_legacy_transcripts_later();
     // Printed to the terminal only, never logged or written to disk.
     eprintln!("TERN_SERVER=ws://{listen} TERN_TOKEN={token}");

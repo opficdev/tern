@@ -13,11 +13,11 @@
 //! for upstream's per-thread locks.
 
 mod command;
-mod decide;
-mod effects;
+pub(crate) mod decide;
+pub(crate) mod effects;
 mod opens;
 pub mod purge;
-mod records;
+pub(crate) mod records;
 pub(crate) mod thread;
 
 use std::path::PathBuf;
@@ -32,6 +32,7 @@ use self::decide::{Event, Plan, Refusal};
 use self::thread::iso;
 use super::db::Database;
 use super::turns::write::{self, Domain, Writer};
+use super::turns::{Turns, intake};
 
 pub use self::decide::plan_deletion;
 
@@ -43,6 +44,8 @@ pub struct Threads {
     legacy: Arc<super::legacy::Legacy>,
     /// `userdata`, where attachments and the database live.
     state_dir: PathBuf,
+    /// What runs the turns a message starts.
+    turns: Arc<Turns>,
 }
 
 /// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
@@ -430,6 +433,9 @@ pub fn delete_project_threads(
             Err(Refusal::NotApplied(what)) => return Ok(Err(CascadeRefusal::NotApplied(what))),
             Err(Refusal::Dispatch(cause)) => return Ok(Err(CascadeRefusal::Failed(cause))),
             Err(Refusal::Missing) => continue,
+            Err(Refusal::Failed { message, .. }) => {
+                return Ok(Err(CascadeRefusal::Failed(message)));
+            }
         };
         let committed = commit(transaction, &child, thread_id, "thread.delete", &plan)?;
         if !committed.replayed {
@@ -463,12 +469,21 @@ impl Threads {
         db: Arc<Database>,
         legacy: Arc<super::legacy::Legacy>,
         state_dir: PathBuf,
+        turns: Arc<Turns>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let threads = Arc::new(Self {
             db,
             legacy,
             state_dir,
-        })
+            turns: turns.clone(),
+        });
+        let weak = Arc::downgrade(&threads);
+        turns.set_effects_runner(Box::new(move |thread_id| {
+            if let Some(threads) = weak.upgrade() {
+                threads.run_effects_later(thread_id);
+            }
+        }));
+        threads
     }
 
     /// `orchestration.dispatchCommand`: `{ sequence }`, or the error upstream answers.
@@ -538,7 +553,21 @@ impl Threads {
                 return Ok(replay(command, &receipt));
             }
             let now = Timestamp::now().as_millisecond();
-            let refused = match decide::decide(transaction, command, now)? {
+            let decided = match &command.kind {
+                Kind::Create(create) => {
+                    intake::create(transaction, &command.thread_id, create, now)?
+                }
+                Kind::Message(message) => intake::message(
+                    transaction,
+                    &command.thread_id,
+                    &command.command_id,
+                    message,
+                    self.turns.as_ref(),
+                    now,
+                )?,
+                _ => decide::decide(transaction, command, now)?,
+            };
+            let refused = match decided {
                 Ok(plan) => {
                     if plan.events.is_empty() && plan.effects.is_empty() {
                         // A visit that changes nothing, or a delete of a used thread with
@@ -583,6 +612,11 @@ impl Threads {
                 Err(Refusal::NotApplied(what)) => return Ok(Outcome::NotApplied(what)),
                 Err(Refusal::Dispatch(cause)) => Cause::dispatch(command, Some(cause)),
                 Err(Refusal::Missing) => Cause::missing(&command.thread_id),
+                Err(Refusal::Failed { name, message }) => Cause {
+                    name,
+                    message,
+                    cause: None,
+                },
             };
             // `commitRejectedCommand`, with the error's own message.
             let sequence = records::latest_sequence(transaction, &command.thread_id)?;
@@ -619,7 +653,7 @@ impl Threads {
 
     /// Runs the thread's pending effects now, one at a time in the order they were queued.
     pub fn run_effects(&self, thread_id: &str) -> rusqlite::Result<()> {
-        effects::run(&self.db, &self.state_dir, thread_id)
+        effects::run(&self.db, &self.state_dir, thread_id, &self.turns)
     }
 
     pub fn db(&self) -> &Arc<Database> {

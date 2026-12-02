@@ -69,6 +69,7 @@ pub struct Own {
     pub db: Arc<db::Database>,
     pub projects: Arc<projects::Projects>,
     pub threads: Arc<threads::Threads>,
+    pub turns: Arc<turns::Turns>,
     pub reads: Arc<reads::Reads>,
     pub shell: Arc<shell::Shell>,
     pub legacy: Arc<legacy::Legacy>,
@@ -120,7 +121,10 @@ impl Own {
         let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
         let settings = Settings::open(state.join("settings.json"));
         let legacy = legacy::Legacy::new(db.clone());
-        let threads = threads::Threads::new(db.clone(), legacy.clone(), state.clone());
+        let reads = reads::Reads::new(db.clone(), legacy.clone());
+        let turns = turns::Turns::new(db.clone(), settings.clone(), reads.viewers.clone());
+        let threads =
+            threads::Threads::new(db.clone(), legacy.clone(), state.clone(), turns.clone());
         let enrichment = Enrichment::new(enrich::Settled(tools));
         let projects = projects::Projects::new(
             db.clone(),
@@ -128,7 +132,6 @@ impl Own {
             threads.clone(),
             enrichment.clone(),
         );
-        let reads = reads::Reads::new(db.clone(), legacy.clone());
         let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
         Ok(Arc::new(Self {
             base_dir,
@@ -138,6 +141,7 @@ impl Own {
             db,
             projects,
             threads,
+            turns,
             reads,
             shell,
             legacy,
@@ -178,6 +182,21 @@ impl Own {
         options
     }
 
+    /// Runs turns through a provider bridge started with `command`, which gets each settings
+    /// change. It starts now, as upstream loads its adapters when it starts, so the first turn
+    /// does not wait for it.
+    pub fn attach_bridge(self: &Arc<Self>, command: bridge::Command) {
+        let options = self.bridge_options(command, Arc::new(turns::Questions));
+        let (bridge, events) = bridge::Bridge::new(options);
+        self.turns.attach(bridge.clone(), events);
+        self.follow_settings(bridge.clone());
+        tokio::spawn(async move {
+            if let Err(error) = bridge.client().await {
+                tracing::warn!(%error, "the provider bridge did not start");
+            }
+        });
+    }
+
     /// Sends each settings change to the bridge while it runs. A bridge that
     /// is not running gets the settings when it starts.
     pub fn follow_settings(self: &Arc<Self>, bridge: Arc<bridge::Bridge>) {
@@ -199,6 +218,18 @@ impl Own {
             }
         });
     }
+}
+
+/// The provider bridge run from source (`bridge/` in this repository) with `node`, hosting the
+/// adapters of the installed upstream checkout `upstream`. The bridge ships as a bundle later
+/// (PR 16).
+pub fn source_bridge(node: &Path, upstream: &Path) -> bridge::Command {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bridge/src");
+    bridge::Command::new(node)
+        .arg("--import")
+        .arg(source.join("dev.mjs"))
+        .arg(source.join("main.ts"))
+        .env("TERN_UPSTREAM_DIR", upstream)
 }
 
 /// Upstream's state folder for a base folder given on the command line.

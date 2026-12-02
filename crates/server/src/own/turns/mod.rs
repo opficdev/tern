@@ -1,7 +1,219 @@
-//! Turns in own mode (`docs/server-orchestration.md`, "Turns in own mode"). So far: the ids a
-//! turn's events and records take (`ids`), the defaults decoding adds to what a turn writes
-//! (`schemas`), and storing a thread's domain events as upstream's event sink does (`write`).
+//! Turns in own mode (`docs/server-orchestration.md`, "Turns in own mode"): a user's message
+//! starts a run (`intake`), the `provider-turn.start` effect opens a provider session through the
+//! bridge and starts the turn (`start`), the session's events are ingested as the run's events
+//! (`run`, `ingest`, `stream`, `batch`) until the turn ends and the run is settled, and the
+//! `checkpoint.capture` effect records the run's checkpoint (`checkpoint`).
+//!
+//! Ported from `Orchestrator.ts` (`dispatchMessage`), `ProviderTurnStartService.ts`,
+//! `RunExecutionService.ts`, `ProviderEventIngestor.ts`, `ProviderCommitBatch.ts`,
+//! `assistantStreaming.ts`, `CheckpointCaptureService.ts` and the parts of `EventSink.ts` and
+//! `ProjectionStore.ts` these write through (`write`).
 
+pub mod batch;
+mod checkpoint;
 pub mod ids;
+mod ingest;
+pub mod intake;
+mod run;
 pub mod schemas;
+mod start;
+pub mod stream;
 pub mod write;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use futures_util::future::BoxFuture;
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use self::batch::Batcher;
+use crate::bridge::{self, Bridge, RpcError};
+use crate::own::db::Database;
+use crate::own::reads::Viewers;
+use crate::own::settings::Settings;
+
+/// A provider session the bridge holds for one thread (`ProviderSessionManager`'s record).
+pub(crate) struct Session {
+    /// The provider session's id, which is also the bridge's.
+    pub id: String,
+    pub instance_id: String,
+    pub driver: String,
+    /// What the adapter reported when the session opened.
+    pub provider_session: Map<String, Value>,
+    /// The provider threads this session has loaded.
+    pub loaded: Mutex<HashSet<String>>,
+    /// The session's events, which the run under way takes.
+    pub events: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
+}
+
+/// Runs a thread's pending effects.
+pub type EffectsRunner = Box<dyn Fn(&str) + Send + Sync>;
+
+/// What runs turns: the bridge, the sessions it holds and the commit batcher.
+pub struct Turns {
+    db: Arc<Database>,
+    settings: Arc<Settings>,
+    batcher: Arc<Batcher>,
+    bridge: OnceLock<Arc<Bridge>>,
+    /// The live session of each thread.
+    sessions: tokio::sync::Mutex<HashMap<String, Arc<Session>>>,
+    /// Where each session's events go, by session id.
+    routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
+    /// Runs a thread's pending effects, once something queued one.
+    run_effects: OnceLock<EffectsRunner>,
+}
+
+impl Turns {
+    pub fn new(db: Arc<Database>, settings: Arc<Settings>, viewers: Arc<Viewers>) -> Arc<Self> {
+        Arc::new(Self {
+            batcher: Batcher::new(db.clone(), viewers),
+            db,
+            settings,
+            bridge: OnceLock::new(),
+            sessions: tokio::sync::Mutex::default(),
+            routes: Arc::default(),
+            run_effects: OnceLock::new(),
+        })
+    }
+
+    /// Hands the effects runner over, which `Threads` provides.
+    pub fn set_effects_runner(&self, run: EffectsRunner) {
+        let _ = self.run_effects.set(run);
+    }
+
+    fn run_effects_later(&self, thread_id: &str) {
+        if let Some(run) = self.run_effects.get() {
+            run(thread_id);
+        }
+    }
+
+    /// Uses `bridge` to run turns and routes its events to sessions. A bridge that exits ends
+    /// every session it held.
+    pub fn attach(
+        self: &Arc<Self>,
+        bridge: Arc<Bridge>,
+        mut events: mpsc::Receiver<bridge::Event>,
+    ) {
+        if self.bridge.set(bridge).is_err() {
+            return;
+        }
+        let turns = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let Some(turns) = turns.upgrade() else { return };
+                match event {
+                    bridge::Event::Notification { method, params, .. } => {
+                        turns.route(&method, params).await;
+                    }
+                    bridge::Event::Exited { .. } => {
+                        tracing::warn!("the provider bridge exited; its sessions ended");
+                        turns
+                            .routes
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clear();
+                        turns.sessions.lock().await.clear();
+                    }
+                }
+            }
+        });
+    }
+
+    async fn route(&self, method: &str, params: Value) {
+        let Some(session_id) = params["sessionId"].as_str() else {
+            return;
+        };
+        match method {
+            "session.event" => {
+                let routes = self
+                    .routes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(route) = routes.get(session_id) {
+                    let _ = route.send(params["event"].clone());
+                }
+            }
+            "session.ended" => {
+                if let Some(error) = params.get("error") {
+                    tracing::warn!(session = session_id, %error, "a provider session failed");
+                }
+                self.routes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(session_id);
+                self.sessions
+                    .lock()
+                    .await
+                    .retain(|_, session| session.id != session_id);
+            }
+            _ => {}
+        }
+    }
+
+    /// The `checkpoint.capture` effect.
+    pub fn capture_checkpoint(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        scope_id: &str,
+    ) -> rusqlite::Result<()> {
+        checkpoint::capture(&self.db, thread_id, run_id, scope_id)
+    }
+
+    /// The bridge, once one is attached.
+    fn bridge(&self) -> Option<&Arc<Bridge>> {
+        self.bridge.get()
+    }
+
+    /// The streaming mode of a thread's project (`responseStreamingMode`).
+    fn streaming_mode(&self, project_id: &str) -> stream::Mode {
+        let settings = self.settings.current();
+        let mode = settings["projectSettingsOverrides"][project_id]["responseStreamingMode"]
+            .as_str()
+            .or_else(|| settings["responseStreamingMode"].as_str());
+        match mode {
+            Some("turn") => stream::Mode::Turn,
+            _ => stream::Mode::Paragraph,
+        }
+    }
+}
+
+impl intake::Providers for Turns {
+    fn driver(&self, instance_id: &str) -> Result<String, String> {
+        if self.bridge().is_none() {
+            return Err(
+                "a turn without the provider bridge (set TERN_NODE and TERN_UPSTREAM_DIR)".into(),
+            );
+        }
+        let settings = self.settings.current();
+        let instance = &settings["providerInstances"][instance_id];
+        if instance["enabled"] == false {
+            return Err(format!("a turn on the disabled provider {instance_id}"));
+        }
+        match instance["driver"].as_str() {
+            Some("acpRegistry") => Ok("acpRegistry".to_owned()),
+            Some(driver) => Err(format!(
+                "a turn on {driver}: own mode runs only the Replay provider so far"
+            )),
+            None => Err(format!(
+                "a turn on {instance_id}, which the settings do not list"
+            )),
+        }
+    }
+}
+
+/// Answers the bridge's questions: own mode stores no credentials and holds no wakes yet.
+pub struct Questions;
+
+impl bridge::Handler for Questions {
+    fn request(&self, method: String, _: Value) -> BoxFuture<'static, Result<Value, RpcError>> {
+        Box::pin(async move {
+            match method.as_str() {
+                "credentials.get" => Ok(json!({ "value": null })),
+                "thread.hasPendingWake" => Ok(json!(false)),
+                _ => Err(RpcError::method_not_found(&method)),
+            }
+        })
+    }
+}

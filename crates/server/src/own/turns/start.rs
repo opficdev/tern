@@ -1,0 +1,707 @@
+//! `ProviderTurnStartService.start` for a run own mode starts: a user's message on an idle
+//! thread. It opens the thread's provider session when none is live and records it
+//! (`provider-session.attached`), loads the provider thread (`ensureThread` the first time,
+//! `resumeThread` once the session lost it), writes the running transition in one transaction
+//! guarded by the run still starting, starts ingesting the session's events, then starts the turn.
+//! The effect succeeds once the bridge accepted the turn.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Transaction};
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use super::batch::Batch;
+use super::ids;
+use super::run::{self, Run};
+use super::schemas::{self, PROVIDER_THREAD};
+use super::write::{self, Domain, Writer};
+use super::{Session, Turns};
+use crate::own::threads::thread::{self, iso};
+
+/// What the start reads of a starting run.
+pub(super) struct Context {
+    pub thread: Map<String, Value>,
+    pub run: Map<String, Value>,
+    pub attempt: Map<String, Value>,
+    pub root_node: Map<String, Value>,
+    /// The stored provider thread, decoded with its defaults.
+    pub provider_thread: Map<String, Value>,
+    pub scope_id: String,
+    pub cwd: String,
+    pub message: Map<String, Value>,
+    pub provider_turn_ordinal: i64,
+}
+
+fn payload(
+    transaction: &Transaction<'_>,
+    table: &str,
+    key: &str,
+    id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    let stored: Option<String> = transaction
+        .prepare_cached(&format!(
+            "SELECT payload_json FROM orchestration_v2_projection_{table} WHERE {key} = ?1"
+        ))?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(stored.and_then(|stored| serde_json::from_str(&stored).ok()))
+}
+
+fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> &'a str {
+    payload.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The run's records, when it is still starting.
+fn read(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<Option<Context>> {
+    let Some(run) = payload(transaction, "runs", "run_id", run_id)? else {
+        return Ok(None);
+    };
+    if text(&run, "status") != "starting" || text(&run, "threadId") != thread_id {
+        return Ok(None);
+    }
+    let Some(Ok(thread)) = thread::read(transaction, thread_id)? else {
+        return Ok(None);
+    };
+    let Some(attempt) = payload(
+        transaction,
+        "run_attempts",
+        "attempt_id",
+        text(&run, "activeAttemptId"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(root_node) = payload(transaction, "nodes", "node_id", text(&run, "rootNodeId"))?
+    else {
+        return Ok(None);
+    };
+    let provider_thread_id = text(&run, "providerThreadId").to_owned();
+    let Some(provider_thread) = payload(
+        transaction,
+        "provider_threads",
+        "provider_thread_id",
+        &provider_thread_id,
+    )?
+    else {
+        return Ok(None);
+    };
+    let provider_thread = schemas::provider_thread(&provider_thread).unwrap_or(provider_thread);
+    let scope_id = text(&root_node, "checkpointScopeId").to_owned();
+    let Some(scope) = payload(transaction, "checkpoint_scopes", "scope_id", &scope_id)? else {
+        return Ok(None);
+    };
+    let Some(message) = payload(
+        transaction,
+        "messages",
+        "message_id",
+        text(&run, "userMessageId"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let provider_turn_ordinal: i64 = transaction
+        .prepare_cached(
+            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM orchestration_v2_projection_provider_turns \
+             WHERE provider_thread_id = ?1",
+        )?
+        .query_row([&provider_thread_id], |row| row.get(0))?;
+    Ok(Some(Context {
+        thread: thread.0,
+        cwd: text(&scope, "cwd").to_owned(),
+        run,
+        attempt,
+        root_node,
+        provider_thread,
+        scope_id,
+        message,
+        provider_turn_ordinal,
+    }))
+}
+
+/// `nativeThreadHasTurns`: whether an earlier run's input already reached this native thread.
+fn native_thread_has_turns(
+    transaction: &Transaction<'_>,
+    provider_thread_id: &str,
+    native_thread_id: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let Some(native) = native_thread_id else {
+        return Ok(false);
+    };
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts \
+             WHERE json_extract(payload_json, '$.providerThreadId') = ?1 \
+               AND json_extract(payload_json, '$.nativeThreadId') = ?2 \
+               AND status IN ('completed', 'interrupted', 'failed'))",
+        )?
+        .query_row([provider_thread_id, native], |row| row.get(0))
+}
+
+/// Whether the run is current: in `status` with this attempt (`writeIfRunCurrent`).
+pub(super) fn run_current(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+    attempt_id: &str,
+    status: &str,
+) -> rusqlite::Result<bool> {
+    let current: Option<(String, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT status, json_extract(payload_json, '$.activeAttemptId') \
+             FROM orchestration_v2_projection_runs WHERE run_id = ?1 AND thread_id = ?2 LIMIT 1",
+        )?
+        .query_row([run_id, thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(current.is_some_and(|(stored, attempt)| {
+        stored == status && attempt.as_deref() == Some(attempt_id)
+    }))
+}
+
+/// Writes `events` as one write: positions, rows, then the touches and projected sequence.
+pub(super) fn write_events(
+    transaction: &Transaction<'_>,
+    batch: &mut Batch,
+    events: &mut [Domain],
+    writers: &[Writer<'_>],
+) -> rusqlite::Result<()> {
+    write::normalize(transaction, events)?;
+    for (event, writer) in events.iter().zip(writers) {
+        let sequence = write::store(transaction, event, *writer, Some(&mut batch.touches))?;
+        batch.projected = Some(sequence);
+    }
+    Ok(())
+}
+
+/// The provider thread a running turn writes: the loaded one with the stored one's identity,
+/// in schema order. Fields neither has stay absent.
+fn running_provider_thread(
+    loaded: &Map<String, Value>,
+    stored: &Map<String, Value>,
+    session: &Session,
+    run: &Map<String, Value>,
+    app_thread_id: &str,
+    now: &str,
+) -> Map<String, Value> {
+    let first = stored
+        .get("firstRunOrdinal")
+        .filter(|ordinal| !ordinal.is_null())
+        .cloned()
+        .unwrap_or_else(|| run["ordinal"].clone());
+    let overrides: [(&str, Value); 14] = [
+        ("contextUsage", Value::Null),
+        ("id", stored["id"].clone()),
+        ("driver", json!(session.driver)),
+        ("providerInstanceId", run["providerInstanceId"].clone()),
+        ("providerSessionId", json!(session.id)),
+        ("appThreadId", json!(app_thread_id)),
+        ("ownerNodeId", stored["ownerNodeId"].clone()),
+        ("firstRunOrdinal", first),
+        ("lastRunOrdinal", run["ordinal"].clone()),
+        ("handoffIds", stored["handoffIds"].clone()),
+        ("forkedFrom", stored["forkedFrom"].clone()),
+        ("status", json!("active")),
+        ("createdAt", stored["createdAt"].clone()),
+        ("updatedAt", json!(now)),
+    ];
+    let mut out = Map::new();
+    for (key, _) in PROVIDER_THREAD {
+        if let Some((_, value)) = overrides.iter().find(|(field, _)| field == key) {
+            out.insert((*key).to_owned(), value.clone());
+        } else if let Some(value) = loaded.get(*key) {
+            out.insert((*key).to_owned(), value.clone());
+        }
+    }
+    out
+}
+
+impl Turns {
+    /// The `provider-turn.start` effect. `Err` says why the turn did not start; the run is then
+    /// settled as failed.
+    pub async fn start(self: &Arc<Self>, thread_id: &str, run_id: &str) -> Result<(), String> {
+        let db = self.db.clone();
+        let (thread, run) = (thread_id.to_owned(), run_id.to_owned());
+        let context = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| read(transaction, &thread, &run))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        let Some(context) = context else {
+            return Ok(());
+        };
+        match self.start_run(context).await {
+            Ok(()) => Ok(()),
+            Err(Failure::BeforeRunning(message)) => {
+                self.settle_start_failure(thread_id, run_id, &message).await;
+                Err(message)
+            }
+            Err(Failure::Running(message)) => Err(message),
+        }
+    }
+
+    async fn start_run(self: &Arc<Self>, context: Context) -> Result<(), Failure> {
+        let Some(bridge) = self.bridge().cloned() else {
+            return Err(Failure::BeforeRunning(
+                "The provider bridge is not running.".into(),
+            ));
+        };
+        let thread_id = text(&context.thread, "id").to_owned();
+        let instance_id = text(&context.run, "providerInstanceId").to_owned();
+        let runtime_policy = json!({
+            "runtimeMode": context.thread["runtimeMode"],
+            "interactionMode": context.thread["interactionMode"],
+            "cwd": context.cwd,
+        });
+        let model_selection = context.run["modelSelection"].clone();
+        let session = self
+            .session(
+                &bridge,
+                &context,
+                &instance_id,
+                &model_selection,
+                &runtime_policy,
+            )
+            .await
+            .map_err(Failure::BeforeRunning)?;
+
+        // Load the provider thread into the session.
+        let provider_thread_id = text(&context.provider_thread, "id").to_owned();
+        let already_loaded = session
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&provider_thread_id);
+        let loaded = if already_loaded {
+            context.provider_thread.clone()
+        } else if context.provider_thread["nativeThreadRef"].is_null() {
+            let mut input = json!({
+                "threadId": thread_id,
+                "title": context.thread["title"],
+                "modelSelection": model_selection,
+                "runtimePolicy": runtime_policy,
+                "providerSessionId": session.id,
+                "existingProviderThread": context.provider_thread,
+            });
+            if input["title"].is_null() {
+                input
+                    .as_object_mut()
+                    .expect("an object")
+                    .shift_remove("title");
+            }
+            bridge
+                .request(
+                    "thread.ensure",
+                    json!({ "sessionId": session.id, "input": input }),
+                )
+                .await
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            bridge
+                .request(
+                    "thread.resume",
+                    json!({
+                        "sessionId": session.id,
+                        "input": {
+                            "providerThread": context.provider_thread,
+                            "threadId": thread_id,
+                            "modelSelection": model_selection,
+                            "runtimePolicy": runtime_policy,
+                        },
+                    }),
+                )
+                .await
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        session
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(provider_thread_id.clone());
+
+        // The running transition.
+        let now = iso(Timestamp::now().as_millisecond());
+        let running_thread = running_provider_thread(
+            &loaded,
+            &context.provider_thread,
+            &session,
+            &context.run,
+            &thread_id,
+            &now,
+        );
+        let mut running_run = context.run.clone();
+        running_run.insert("status".into(), json!("running"));
+        if running_run.get("startedAt").is_none_or(Value::is_null) {
+            running_run.insert("startedAt".into(), json!(now));
+        }
+        let native_thread_id = running_thread
+            .get("nativeThreadRef")
+            .and_then(|reference| reference["nativeId"].as_str())
+            .map(str::to_owned);
+        let mut running_attempt = Map::new();
+        for (key, value) in &context.attempt {
+            running_attempt.insert(key.clone(), value.clone());
+            if key == "id"
+                && let Some(native) = &native_thread_id
+            {
+                running_attempt.insert("nativeThreadId".into(), json!(native));
+            }
+        }
+        running_attempt.insert("status".into(), json!("running"));
+        running_attempt.insert("startedAt".into(), json!(now));
+        running_attempt.insert(
+            "startedModes".into(),
+            json!({
+                "runtimeMode": context.thread["runtimeMode"],
+                "interactionMode": context.thread["interactionMode"],
+            }),
+        );
+        let mut running_root = context.root_node.clone();
+        running_root.insert("status".into(), json!("running"));
+        running_root.insert("startedAt".into(), json!(now));
+
+        let run_id = text(&context.run, "id").to_owned();
+        let attempt_id = text(&context.attempt, "id").to_owned();
+        let root_id = text(&context.root_node, "id").to_owned();
+        let run_scoped = |kind: &'static str, payload: &Map<String, Value>| Domain {
+            kind,
+            thread_id: thread_id.clone(),
+            run_id: Some(run_id.clone()),
+            node_id: Some(root_id.clone()),
+            provider_instance_id: Some(instance_id.clone()),
+            occurred_at: now.clone(),
+            payload: payload.clone(),
+            ..Domain::default()
+        };
+        let mut events = vec![
+            Domain {
+                kind: "provider-session.updated",
+                thread_id: thread_id.clone(),
+                driver: Some(session.driver.clone()),
+                provider_instance_id: Some(instance_id.clone()),
+                occurred_at: now.clone(),
+                payload: session.provider_session.clone(),
+                ..Domain::default()
+            },
+            Domain {
+                kind: "provider-thread.updated",
+                thread_id: thread_id.clone(),
+                driver: Some(session.driver.clone()),
+                provider_instance_id: Some(instance_id.clone()),
+                occurred_at: now.clone(),
+                payload: running_thread.clone(),
+                ..Domain::default()
+            },
+            run_scoped("run.updated", &running_run),
+            run_scoped("run-attempt.updated", &running_attempt),
+            run_scoped("node.updated", &running_root),
+        ];
+        let session_writer = Writer {
+            command_id: None,
+            provider_session_id: Some(&session.id),
+        };
+        let writers = [
+            session_writer,
+            Writer::default(),
+            Writer::default(),
+            Writer::default(),
+            Writer::default(),
+        ];
+        let db = self.db.clone();
+        let (guard_thread, guard_run, guard_attempt) =
+            (thread_id.clone(), run_id.clone(), attempt_id.clone());
+        let provider_thread_for_turns = provider_thread_id.clone();
+        let native_for_turns = native_thread_id.clone();
+        // Effects run on a blocking thread, so the writes here block it.
+        let written = db
+            .write(|transaction| {
+                if !run_current(
+                    transaction,
+                    &guard_thread,
+                    &guard_run,
+                    &guard_attempt,
+                    "starting",
+                )? {
+                    return Ok::<_, rusqlite::Error>(None);
+                }
+                let has_turns = native_thread_has_turns(
+                    transaction,
+                    &provider_thread_for_turns,
+                    native_for_turns.as_deref(),
+                )?;
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut events, &writers)?;
+                batch.finish(transaction)?;
+                // The thread as the turn sees it, with the running provider thread active.
+                let app_thread = thread::read(transaction, &guard_thread)?
+                    .and_then(Result::ok)
+                    .map(|thread| thread.0);
+                Ok(Some((has_turns, app_thread)))
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        let Some((native_thread_has_turns, app_thread)) = written else {
+            return Ok(());
+        };
+
+        // Ingest the session's events, then start the turn.
+        let project_id = text(&context.thread, "projectId").to_owned();
+        let run = Run {
+            thread_id: thread_id.clone(),
+            run: running_run,
+            attempt: running_attempt,
+            root_node: running_root,
+            scope_id: context.scope_id.clone(),
+            provider_thread_id: provider_thread_id.clone(),
+            provider_thread: running_thread.clone(),
+            instance_id: instance_id.clone(),
+            session_id: session.id.clone(),
+            delegated: false,
+        };
+        run::execute(
+            self.clone(),
+            session.clone(),
+            run,
+            self.streaming_mode(&project_id),
+        );
+
+        let message = &context.message;
+        let input = json!({
+            "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
+            "threadId": thread_id,
+            "runId": run_id,
+            "runOrdinal": context.run["ordinal"],
+            "providerTurnOrdinal": context.provider_turn_ordinal,
+            "nativeThreadHasTurns": native_thread_has_turns,
+            "attemptId": attempt_id,
+            "rootNodeId": root_id,
+            "providerThread": running_thread,
+            "message": {
+                "messageId": message["id"],
+                "text": message["text"],
+                "attachments": message["attachments"],
+                "createdBy": message["createdBy"],
+                "creationSource": message["creationSource"],
+            },
+            "modelSelection": model_selection,
+            "runtimePolicy": runtime_policy,
+        });
+        if let Err(error) = bridge
+            .request(
+                "turn.start",
+                json!({ "sessionId": session.id, "input": input }),
+            )
+            .await
+        {
+            // The run is running: end it through its stream, as a turn that failed.
+            let message = error.to_string();
+            let terminal = json!({
+                "type": "turn.terminal",
+                "driver": session.driver,
+                "status": "failed",
+                "providerThreadId": provider_thread_id,
+                "providerTurnId": format!("start-failure:{run_id}"),
+                "failureItemOrdinal": context.provider_turn_ordinal * 100 + 1,
+                "threadDisposition": "reusable",
+                "failure": {
+                    "class": "provider_error",
+                    "message": message,
+                    "code": null,
+                    "retryable": null,
+                },
+            });
+            if let Some(route) = self
+                .routes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&session.id)
+            {
+                let _ = route.send(terminal);
+            }
+            return Err(Failure::Running(message));
+        }
+        Ok(())
+    }
+
+    /// The thread's live session, or a new one: `session.open`, then `provider-session.attached`.
+    async fn session(
+        &self,
+        bridge: &Arc<crate::bridge::Bridge>,
+        context: &Context,
+        instance_id: &str,
+        model_selection: &Value,
+        runtime_policy: &Value,
+    ) -> Result<Arc<Session>, String> {
+        let thread_id = text(&context.thread, "id").to_owned();
+        let mut sessions = self.sessions.lock().await;
+        if let Some(session) = sessions.get(&thread_id)
+            && session.instance_id == instance_id
+        {
+            return Ok(session.clone());
+        }
+        let session_id = context.provider_thread["providerSessionId"]
+            .as_str()
+            .map_or_else(
+                || ids::provider_session(instance_id, &thread_id),
+                str::to_owned,
+            );
+        let (route, events) = mpsc::unbounded_channel();
+        self.routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.clone(), route);
+        let opened = bridge
+            .request(
+                "session.open",
+                json!({
+                    "instanceId": instance_id,
+                    "input": {
+                        "threadId": thread_id,
+                        "providerSessionId": session_id,
+                        "modelSelection": model_selection,
+                        "runtimePolicy": runtime_policy,
+                    },
+                }),
+            )
+            .await;
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.routes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&session_id);
+                return Err(error.to_string());
+            }
+        };
+        let provider_session = opened["providerSession"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let driver = provider_session
+            .get("driver")
+            .and_then(Value::as_str)
+            .unwrap_or("acpRegistry")
+            .to_owned();
+        let session = Arc::new(Session {
+            id: session_id.clone(),
+            instance_id: instance_id.to_owned(),
+            driver: driver.clone(),
+            provider_session: provider_session.clone(),
+            loaded: Default::default(),
+            events: tokio::sync::Mutex::new(events),
+        });
+        let now = iso(Timestamp::now().as_millisecond());
+        let mut attached = [Domain {
+            kind: "provider-session.attached",
+            thread_id: thread_id.clone(),
+            driver: Some(driver),
+            provider_instance_id: Some(instance_id.to_owned()),
+            occurred_at: now,
+            payload: provider_session,
+            ..Domain::default()
+        }];
+        let writer = [Writer {
+            command_id: None,
+            provider_session_id: Some(&session_id),
+        }];
+        self.db
+            .write(|transaction| {
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut attached, &writer)?;
+                batch.finish(transaction)
+            })
+            .map_err(|error: rusqlite::Error| error.to_string())?;
+        sessions.insert(thread_id, session.clone());
+        Ok(session)
+    }
+
+    /// `settleRunBeforeStart` for a turn that could not start: an error item, then the run, its
+    /// attempt and its root node failed, if the run is still starting.
+    async fn settle_start_failure(&self, thread_id: &str, run_id: &str, message: &str) {
+        let db = self.db.clone();
+        let (thread_id, run_id, message) =
+            (thread_id.to_owned(), run_id.to_owned(), message.to_owned());
+        let settled = tokio::task::spawn_blocking(move || {
+            db.write(|transaction| {
+                let Some(context) = read(transaction, &thread_id, &run_id)? else {
+                    return Ok::<_, rusqlite::Error>(());
+                };
+                let now = iso(Timestamp::now().as_millisecond());
+                let ordinal: i64 = transaction
+                    .prepare_cached(
+                        "SELECT COALESCE(MAX(json_extract(payload_json, '$.ordinal')), 0) + 1 \
+                         FROM orchestration_v2_projection_turn_items WHERE run_id = ?1",
+                    )?
+                    .query_row([&run_id], |row| row.get(0))?;
+                let root_id = text(&context.root_node, "id").to_owned();
+                let item = schemas::ordered(&[
+                    ("id", json!(ids::run_signal_item(&run_id, "provider-turn-start-failure"))),
+                    ("threadId", json!(thread_id)),
+                    ("runId", json!(run_id)),
+                    ("nodeId", json!(root_id)),
+                    ("providerThreadId", context.run["providerThreadId"].clone()),
+                    ("providerTurnId", Value::Null),
+                    ("nativeItemRef", Value::Null),
+                    ("parentItemId", Value::Null),
+                    ("ordinal", json!(ordinal)),
+                    ("status", json!("failed")),
+                    ("title", json!("Turn failed to start")),
+                    ("startedAt", json!(now)),
+                    ("completedAt", json!(now)),
+                    ("updatedAt", json!(now)),
+                    ("type", json!("error")),
+                    (
+                        "failure",
+                        json!({ "class": "unknown", "message": message, "code": null, "retryable": null }),
+                    ),
+                ]);
+                let failed = |mut payload: Map<String, Value>| {
+                    payload.insert("status".into(), json!("failed"));
+                    payload.insert("completedAt".into(), json!(now));
+                    payload
+                };
+                let event = |kind: &'static str, payload: Map<String, Value>| Domain {
+                    kind,
+                    thread_id: thread_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    node_id: Some(root_id.clone()),
+                    provider_instance_id: context.run["providerInstanceId"].as_str().map(str::to_owned),
+                    occurred_at: now.clone(),
+                    payload,
+                    ..Domain::default()
+                };
+                let mut events = [
+                    event("turn-item.updated", item),
+                    event("run.updated", failed(context.run.clone())),
+                    event("run-attempt.updated", failed(context.attempt.clone())),
+                    event("node.updated", failed(context.root_node.clone())),
+                ];
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut events, &[Writer::default(); 4])?;
+                batch.finish(transaction)
+            })
+        })
+        .await;
+        if !matches!(settled, Ok(Ok(()))) {
+            tracing::warn!("a run that could not start was not settled");
+        }
+    }
+}
+
+/// How a start failed: before the running transition, which settles the run here, or after,
+/// which its stream settles.
+enum Failure {
+    BeforeRunning(String),
+    Running(String),
+}

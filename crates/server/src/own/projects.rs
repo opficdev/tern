@@ -1230,7 +1230,9 @@ mod tests {
         let settings = Settings::open(dir.path().join("userdata/settings.json"));
         std::fs::create_dir(dir.path().join("work")).unwrap();
         let legacy = crate::own::legacy::Legacy::new(db.clone());
-        let threads = Threads::new(db.clone(), legacy, dir.path().join("userdata"));
+        let viewers = Arc::default();
+        let turns = crate::own::turns::Turns::new(db.clone(), settings.clone(), viewers);
+        let threads = Threads::new(db.clone(), legacy, dir.path().join("userdata"), turns);
         let enrichment = Enrichment::new(crate::shadow::enrich::Settled(
             crate::shadow::identity::Tools::system(),
         ));

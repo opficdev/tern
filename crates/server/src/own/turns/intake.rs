@@ -1,0 +1,699 @@
+//! `thread.create` and `message.dispatch` as `Orchestrator.ts` decides them
+//! (`dispatchThreadCreate`, `dispatchMessage`): the events a command commits and the
+//! `provider-turn.start` effect that starts its run.
+//!
+//! Own mode applies the message a user sends to an idle thread, the one tern's composer sends
+//! with nothing attached. Everything else the decider handles (queued and steered turns,
+//! continuations, wakes, attachments, model and provider switches, settled or snoozed threads,
+//! slash commands, worktrees) is refused with an answer that names it, before anything is
+//! written.
+
+use rusqlite::{OptionalExtension, Transaction};
+use serde_json::{Map, Value, json};
+
+use super::ids;
+use super::schemas::{self, ordered};
+use crate::own::threads::decide::{Effect, Event, Plan, Refusal};
+use crate::own::threads::records::is_terminal;
+use crate::own::threads::thread::{self, Thread, iso};
+use crate::shadow::schema::js_trim;
+
+/// `thread.create`, with the fields own mode applies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Create {
+    pub project_id: String,
+    pub title: String,
+    pub title_renamed: Option<bool>,
+    pub model_selection: Value,
+    pub runtime_mode: String,
+    pub interaction_mode: String,
+    pub branch: Value,
+    pub worktree_path: Value,
+    pub created_by: String,
+    pub creation_source: String,
+}
+
+/// `message.dispatch`, with the fields own mode applies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub message_id: String,
+    pub text: String,
+    pub created_by: String,
+    pub creation_source: String,
+}
+
+/// Why a command's input is not applied: `None` for one the schema refuses, else what own mode
+/// does not apply.
+pub type Undecoded = Option<String>;
+
+const ACTORS: &[&str] = &["user", "agent", "system"];
+const SOURCES: &[&str] = &["web", "mobile", "mcp", "provider", "server"];
+const RUNTIME_MODES: &[&str] = &[
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+];
+const INTERACTION_MODES: &[&str] = &["default", "plan"];
+
+/// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
+const MAX_INPUT_CHARS: usize = 120_000;
+
+fn trimmed(object: &Map<String, Value>, key: &str) -> Option<String> {
+    let text = js_trim(object.get(key)?.as_str()?);
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn literal(object: &Map<String, Value>, key: &str, allowed: &[&str]) -> Result<String, Undecoded> {
+    match object.get(key).and_then(Value::as_str) {
+        Some(value) if allowed.contains(&value) => Ok(value.to_owned()),
+        _ => Err(None),
+    }
+}
+
+/// A model selection own mode writes back as it came: an instance and a model, no options.
+fn model_selection(value: Option<&Value>) -> Result<Value, Undecoded> {
+    let Some(Value::Object(selection)) = value else {
+        return Err(None);
+    };
+    if selection
+        .keys()
+        .any(|key| key != "instanceId" && key != "model")
+    {
+        return Err(Some("a model selection with options".to_owned()));
+    }
+    let (Some(instance), Some(model)) = (
+        trimmed(selection, "instanceId"),
+        trimmed(selection, "model"),
+    ) else {
+        return Err(None);
+    };
+    Ok(json!({ "instanceId": instance, "model": model }))
+}
+
+/// The fields of `thread.create` own mode applies; any other is refused.
+const CREATE_FIELDS: &[&str] = &[
+    "type",
+    "commandId",
+    "threadId",
+    "projectId",
+    "title",
+    "titleRenamed",
+    "modelSelection",
+    "runtimeMode",
+    "interactionMode",
+    "branch",
+    "worktreePath",
+    "createdBy",
+    "creationSource",
+];
+
+pub fn decode_create(object: &Map<String, Value>) -> Result<Create, Undecoded> {
+    if let Some(key) = object
+        .keys()
+        .find(|key| !CREATE_FIELDS.contains(&key.as_str()))
+    {
+        return Err(Some(format!("`{key}` of `thread.create`")));
+    }
+    let nullable_trimmed = |key: &str| match object.get(key) {
+        Some(Value::Null) => Ok(Value::Null),
+        Some(Value::String(_)) => trimmed(object, key).map(Value::String).ok_or(None),
+        _ => Err(None),
+    };
+    let branch = nullable_trimmed("branch")?;
+    if !branch.is_null() {
+        return Err(Some("a thread on a branch (PR 11)".to_owned()));
+    }
+    let worktree_path = nullable_trimmed("worktreePath")?;
+    if !worktree_path.is_null() {
+        return Err(Some("a thread in a worktree (PR 11)".to_owned()));
+    }
+    Ok(Create {
+        project_id: trimmed(object, "projectId").ok_or(None)?,
+        title: trimmed(object, "title").ok_or(None)?,
+        title_renamed: match object.get("titleRenamed") {
+            None => None,
+            Some(Value::Bool(renamed)) => Some(*renamed),
+            Some(_) => return Err(None),
+        },
+        model_selection: model_selection(object.get("modelSelection"))?,
+        runtime_mode: literal(object, "runtimeMode", RUNTIME_MODES)?,
+        interaction_mode: literal(object, "interactionMode", INTERACTION_MODES)?,
+        branch,
+        worktree_path,
+        created_by: literal(object, "createdBy", ACTORS)?,
+        creation_source: literal(object, "creationSource", SOURCES)?,
+    })
+}
+
+/// The fields of `message.dispatch` own mode applies; any other is refused.
+const MESSAGE_FIELDS: &[&str] = &[
+    "type",
+    "commandId",
+    "threadId",
+    "messageId",
+    "text",
+    "attachments",
+    "createdBy",
+    "creationSource",
+    "dispatchMode",
+    "deliveryIntent",
+];
+
+pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded> {
+    if let Some(key) = object
+        .keys()
+        .find(|key| !MESSAGE_FIELDS.contains(&key.as_str()))
+    {
+        return Err(Some(format!("`{key}` of `message.dispatch`")));
+    }
+    let Some(Value::Array(attachments)) = object.get("attachments") else {
+        return Err(None);
+    };
+    if !attachments.is_empty() {
+        return Err(Some(
+            "a message with attachments (PR 9a, attachments)".to_owned(),
+        ));
+    }
+    match object
+        .get("dispatchMode")
+        .and_then(|mode| mode.get("type"))
+        .and_then(Value::as_str)
+    {
+        Some("start_immediately") => {}
+        Some("queue_after_active" | "steer_active" | "restart_active" | "defer_start") => {
+            return Err(Some(
+                "a queued, steered or deferred message (PR 9b)".to_owned(),
+            ));
+        }
+        _ => return Err(None),
+    }
+    match object.get("deliveryIntent") {
+        None => {}
+        Some(Value::String(intent)) if intent == "auto" => {}
+        Some(Value::String(intent)) if intent == "steer" || intent == "restart" => {
+            return Err(Some("a message that steers a run (PR 9b)".to_owned()));
+        }
+        Some(_) => return Err(None),
+    }
+    let created_by = literal(object, "createdBy", ACTORS)?;
+    if created_by != "user" {
+        return Err(Some(format!("a message from an {created_by}")));
+    }
+    let Some(Value::String(text)) = object.get("text") else {
+        return Err(None);
+    };
+    Ok(Message {
+        message_id: trimmed(object, "messageId").ok_or(None)?,
+        text: text.clone(),
+        created_by,
+        creation_source: literal(object, "creationSource", SOURCES)?,
+    })
+}
+
+/// What intake needs to know of the providers: each instance's driver, from the settings, and
+/// whether a bridge can run turns.
+pub trait Providers {
+    /// The driver of an instance the bridge hosts, or why own mode does not run it.
+    fn driver(&self, instance_id: &str) -> Result<String, String>;
+}
+
+fn not_applied(what: impl Into<String>) -> Refusal {
+    Refusal::NotApplied(what.into())
+}
+
+/// `dispatchThreadCreate`.
+pub fn create(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    create: &Create,
+    now: i64,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    // Tombstones reserve their ids too.
+    let exists = transaction
+        .prepare_cached("SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1")?
+        .query_row([thread_id], |_| Ok(()))
+        .optional()?
+        .is_some();
+    if exists {
+        return Ok(Err(Refusal::Failed {
+            name: "OrchestratorThreadAlreadyExistsError",
+            message: format!("Thread {thread_id} already exists. Use a new thread id."),
+        }));
+    }
+    let now = iso(now);
+    let instance = create.model_selection["instanceId"].clone();
+    let mut fields = vec![
+        ("createdBy", json!(create.created_by)),
+        ("creationSource", json!(create.creation_source)),
+        ("id", json!(thread_id)),
+        ("projectId", json!(create.project_id)),
+        ("title", json!(create.title)),
+    ];
+    if create.title_renamed == Some(true) {
+        fields.push(("titleRenamed", json!(true)));
+    }
+    fields.extend([
+        ("providerInstanceId", instance.clone()),
+        ("modelSelection", create.model_selection.clone()),
+        ("runtimeMode", json!(create.runtime_mode)),
+        ("interactionMode", json!(create.interaction_mode)),
+        ("branch", create.branch.clone()),
+        ("worktreePath", create.worktree_path.clone()),
+        ("activeProviderThreadId", Value::Null),
+        ("pullRequests", json!([])),
+        (
+            "lineage",
+            json!({ "parentThreadId": null, "relationshipToParent": null, "rootThreadId": thread_id }),
+        ),
+        ("forkedFrom", Value::Null),
+        ("createdAt", json!(now)),
+        ("updatedAt", json!(now)),
+        ("archivedAt", Value::Null),
+        ("settledOverride", Value::Null),
+        ("settledAt", Value::Null),
+        ("snoozedUntil", Value::Null),
+        ("snoozedAt", Value::Null),
+        ("lastVisitedAt", Value::Null),
+        ("deletedAt", Value::Null),
+    ]);
+    let Ok(payload) = Thread(ordered(&fields)).encode() else {
+        return Ok(Err(not_applied("a thread Rust cannot write exactly")));
+    };
+    Ok(Ok(Plan {
+        events: vec![Event {
+            kind: "thread.created",
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: instance.as_str().map(str::to_owned),
+            occurred_at: now,
+            thread: Some(payload.clone()),
+            payload,
+            ..Event::default()
+        }],
+        ..Plan::default()
+    }))
+}
+
+/// A run, as much as intake reads of it.
+struct Run {
+    status: String,
+    ordinal: i64,
+    model_selection: Option<String>,
+    fresh_context: bool,
+}
+
+/// The thread's project folder, as `RuntimePolicy.resolve` finds it for a thread with no
+/// worktree, and whether the project tracks other folders, whose turns own mode does not run yet.
+fn workspace(
+    transaction: &Transaction<'_>,
+    thread: &Thread,
+) -> rusqlite::Result<Option<(String, bool)>> {
+    transaction
+        .prepare_cached(
+            "SELECT workspace_root, tracked_folders_json != '[]' FROM projection_projects \
+             WHERE project_id = ?1 AND deleted_at IS NULL",
+        )?
+        .query_row([thread.text("projectId").unwrap_or_default()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+}
+
+/// Whether `cwd` is in a Git repository, where a turn's checkpoints write refs (PR 10).
+pub fn in_repository(cwd: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["-C", cwd, "rev-parse", "--git-dir"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_or(true, |status| status.success())
+}
+
+/// `dispatchMessage` for a user's message to an idle thread.
+pub fn message(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    command_id: &str,
+    message: &Message,
+    providers: &dyn Providers,
+    now: i64,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    let mut thread = match thread::read(transaction, thread_id)? {
+        None => return Ok(Err(Refusal::Missing)),
+        Some(Err(_)) => {
+            return Ok(Err(not_applied(
+                "a thread whose stored payload Rust cannot write back exactly",
+            )));
+        }
+        Some(Ok(thread)) => thread,
+    };
+    if thread.deleted() || thread.archived() {
+        return Ok(Err(not_applied(
+            "a message to a deleted or archived thread",
+        )));
+    }
+    if thread.has("settledOverride") || thread.has("snoozedUntil") {
+        return Ok(Err(not_applied(
+            "a message to a settled or snoozed thread (PR 10)",
+        )));
+    }
+    if thread.has("worktreePath") || thread.has("branch") {
+        return Ok(Err(not_applied(
+            "a thread in a worktree or on a branch (PR 11)",
+        )));
+    }
+    if thread.has("historyOrigin")
+        || thread
+            .get("lineage")
+            .and_then(|lineage| lineage.get("relationshipToParent"))
+            .is_some_and(|parent| !parent.is_null())
+        || thread.has("forkedFrom")
+    {
+        return Ok(Err(not_applied(
+            "a message to an imported, forked or child thread (PR 10)",
+        )));
+    }
+    let text = message.text.as_str();
+    let command_text = js_trim(text);
+    if command_text.starts_with('/') {
+        return Ok(Err(not_applied("a slash command (PR 10)")));
+    }
+    if text.encode_utf16().count() > MAX_INPUT_CHARS {
+        return Ok(Err(not_applied("a message longer than a turn takes")));
+    }
+
+    let runs = transaction
+        .prepare_cached(
+            "SELECT status, ordinal, json_extract(payload_json, '$.modelSelection'), \
+             json_extract(payload_json, '$.freshContext') IS 1 \
+             FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal",
+        )?
+        .query_map([thread_id], |row| {
+            Ok(Run {
+                status: row.get(0)?,
+                ordinal: row.get(1)?,
+                model_selection: row.get(2)?,
+                fresh_context: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if runs.iter().any(|run| !is_terminal(&run.status)) {
+        return Ok(Err(not_applied(
+            "a message while a run is queued or under way (PR 9b)",
+        )));
+    }
+    if runs
+        .iter()
+        .any(|run| run.fresh_context || run.status == "rolled_back")
+    {
+        return Ok(Err(not_applied(
+            "a thread with a fresh context or a rolled back run (PR 10)",
+        )));
+    }
+    let blocked = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests \
+               WHERE thread_id = ?1 AND status = 'pending') \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
+               WHERE target_thread_id = ?1 OR source_thread_id = ?1) \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ?1) \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
+        )?
+        .query_row([thread_id], |row| row.get::<_, bool>(0))?;
+    if blocked {
+        return Ok(Err(not_applied(
+            "a thread with pending requests, handoffs or subagents (PR 9b and 10)",
+        )));
+    }
+    let model_selection = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
+    let Some(instance) = model_selection["instanceId"].as_str().map(str::to_owned) else {
+        return Ok(Err(not_applied("a thread without a model selection")));
+    };
+    // `modelSwitchSince`: the latest run ran another model.
+    let selection_text = model_selection.to_string();
+    if let Some(previous) = runs
+        .iter()
+        .rev()
+        .find_map(|run| run.model_selection.as_ref())
+        && *previous != selection_text
+    {
+        return Ok(Err(not_applied(
+            "a message after a model switch (PR 9a, model selection)",
+        )));
+    }
+    let driver = match providers.driver(&instance) {
+        Ok(driver) => driver,
+        Err(what) => return Ok(Err(not_applied(what))),
+    };
+    let Some((cwd, tracks_folders)) = workspace(transaction, &thread)? else {
+        return Ok(Err(not_applied("a thread whose project is gone")));
+    };
+    if tracks_folders {
+        return Ok(Err(not_applied(
+            "a turn in a project that tracks other folders (PR 11)",
+        )));
+    }
+    if in_repository(&cwd) {
+        return Ok(Err(not_applied(
+            "a turn in a Git repository, whose checkpoints write refs (PR 10)",
+        )));
+    }
+
+    // The thread's active provider thread is reused, with the defaults decoding adds.
+    let active = match thread.text("activeProviderThreadId") {
+        None => None,
+        Some(id) => {
+            let stored: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+                     WHERE provider_thread_id = ?1",
+                )?
+                .query_row([id], |row| row.get(0))
+                .optional()?;
+            let decoded = stored
+                .and_then(|stored| serde_json::from_str::<Map<String, Value>>(&stored).ok())
+                .and_then(|stored| schemas::provider_thread(&stored));
+            match decoded {
+                Some(decoded) if decoded["providerInstanceId"].as_str() == Some(&instance) => {
+                    Some(decoded)
+                }
+                Some(_) => {
+                    return Ok(Err(not_applied(
+                        "a message after a provider switch (PR 10)",
+                    )));
+                }
+                None => {
+                    return Ok(Err(not_applied(
+                        "a provider thread Rust cannot write back exactly",
+                    )));
+                }
+            }
+        }
+    };
+
+    let mut events = Vec::new();
+    let instance_value = Some(instance.clone());
+    if !thread.has("lastVisitedAt") {
+        // Offset so a completion in the same millisecond is still unread.
+        let visited = iso(now - 1);
+        thread.set("lastVisitedAt", json!(visited));
+        let Ok(payload) = thread.encode() else {
+            return Ok(Err(not_applied("a thread Rust cannot write exactly")));
+        };
+        events.push(Event {
+            kind: "thread.metadata-updated",
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
+            occurred_at: iso(now),
+            thread: Some(payload.clone()),
+            payload,
+            ..Event::default()
+        });
+    }
+    let at = jiff::Timestamp::now().as_millisecond().max(now);
+    let now = iso(at);
+    let ordinal = runs.iter().map(|run| run.ordinal).max().unwrap_or(0) + 1;
+    let run_id = ids::run(thread_id, ordinal);
+    let (provider_thread_id, provider_thread) = match active {
+        Some(mut reused) => {
+            reused.insert("lastRunOrdinal".into(), json!(ordinal));
+            reused.insert("updatedAt".into(), json!(now));
+            (reused["id"].as_str().unwrap_or_default().to_owned(), reused)
+        }
+        None => {
+            let id = ids::provider_thread(&driver, &format!("pending:{run_id}"));
+            let payload = ordered(&[
+                ("id", json!(id)),
+                ("driver", json!(driver)),
+                ("providerInstanceId", json!(instance)),
+                (
+                    "providerSessionId",
+                    json!(ids::provider_session(&instance, thread_id)),
+                ),
+                ("appThreadId", json!(thread_id)),
+                ("ownerNodeId", Value::Null),
+                ("nativeThreadRef", Value::Null),
+                ("nativeConversationHeadRef", Value::Null),
+                ("status", json!("not_loaded")),
+                ("firstRunOrdinal", json!(ordinal)),
+                ("lastRunOrdinal", json!(ordinal)),
+                ("handoffIds", json!([])),
+                ("forkedFrom", Value::Null),
+                ("createdAt", json!(now)),
+                ("updatedAt", json!(now)),
+            ]);
+            (id, payload)
+        }
+    };
+    if provider_thread["providerSessionId"].is_null() {
+        return Ok(Err(not_applied("a provider thread without a session")));
+    }
+    let attempt_id = ids::run_attempt(&run_id, 1);
+    let root_node_id = ids::root_node(&run_id);
+    let scope_id = ids::root_scope(thread_id);
+    let run_scoped = |kind: &'static str, payload: Map<String, Value>| Event {
+        kind,
+        thread_id: thread_id.to_owned(),
+        run_id: Some(run_id.clone()),
+        node_id: Some(root_node_id.clone()),
+        provider_instance_id: instance_value.clone(),
+        occurred_at: now.clone(),
+        thread: None,
+        payload,
+        ..Event::default()
+    };
+    events.push(Event {
+        kind: "provider-thread.updated",
+        thread_id: thread_id.to_owned(),
+        driver: Some(driver.clone()),
+        provider_instance_id: instance_value.clone(),
+        occurred_at: now.clone(),
+        payload: provider_thread,
+        ..Event::default()
+    });
+    events.push(run_scoped(
+        "run.created",
+        ordered(&[
+            ("id", json!(run_id)),
+            ("threadId", json!(thread_id)),
+            ("ordinal", json!(ordinal)),
+            ("providerInstanceId", json!(instance)),
+            ("modelSelection", model_selection.clone()),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("userMessageId", json!(message.message_id)),
+            ("rootNodeId", json!(root_node_id)),
+            ("activeAttemptId", json!(attempt_id)),
+            ("status", json!("starting")),
+            ("queuePosition", Value::Null),
+            ("requestedAt", json!(now)),
+            ("startedAt", Value::Null),
+            ("completedAt", Value::Null),
+            ("checkpointId", Value::Null),
+            ("contextHandoffId", Value::Null),
+        ]),
+    ));
+    events.push(run_scoped(
+        "run-attempt.created",
+        ordered(&[
+            ("id", json!(attempt_id)),
+            ("runId", json!(run_id)),
+            ("attemptOrdinal", json!(1)),
+            ("rootNodeId", json!(root_node_id)),
+            ("providerInstanceId", json!(instance)),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("providerTurnId", Value::Null),
+            ("reason", json!("initial")),
+            ("status", json!("pending")),
+            ("startedAt", Value::Null),
+            ("completedAt", Value::Null),
+        ]),
+    ));
+    events.push(run_scoped(
+        "node.updated",
+        ordered(&[
+            ("id", json!(root_node_id)),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("parentNodeId", Value::Null),
+            ("rootNodeId", json!(root_node_id)),
+            ("kind", json!("root_turn")),
+            ("status", json!("pending")),
+            ("countsForRun", json!(true)),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("providerTurnId", Value::Null),
+            ("nativeItemRef", Value::Null),
+            ("runtimeRequestId", Value::Null),
+            ("checkpointScopeId", json!(scope_id)),
+            ("startedAt", Value::Null),
+            ("completedAt", Value::Null),
+        ]),
+    ));
+    events.push(run_scoped(
+        "checkpoint-scope.created",
+        ordered(&[
+            ("id", json!(scope_id)),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("nodeId", json!(root_node_id)),
+            ("parentScopeId", Value::Null),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("kind", json!("root_run")),
+            ("ordinalWithinParent", json!(0)),
+            ("advancesAppRunCount", json!(true)),
+            ("cwd", json!(cwd)),
+            ("createdAt", json!(now)),
+        ]),
+    ));
+    events.push(run_scoped(
+        "message.updated",
+        ordered(&[
+            ("createdBy", json!(message.created_by)),
+            ("creationSource", json!(message.creation_source)),
+            ("id", json!(message.message_id)),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("nodeId", json!(root_node_id)),
+            ("role", json!("user")),
+            ("text", json!(text)),
+            ("attachments", json!([])),
+            ("streaming", json!(false)),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ]),
+    ));
+    events.push(run_scoped(
+        "turn-item.updated",
+        ordered(&[
+            ("id", json!(ids::message_item(&message.message_id))),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("nodeId", json!(root_node_id)),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("providerTurnId", Value::Null),
+            ("nativeItemRef", Value::Null),
+            ("parentItemId", Value::Null),
+            // `normalizeEvents` gives it its place in the run's range.
+            ("ordinal", json!(0)),
+            ("status", json!("completed")),
+            ("title", Value::Null),
+            ("startedAt", json!(now)),
+            ("completedAt", json!(now)),
+            ("updatedAt", json!(now)),
+            ("createdBy", json!(message.created_by)),
+            ("creationSource", json!(message.creation_source)),
+            ("type", json!("user_message")),
+            ("messageId", json!(message.message_id)),
+            ("inputIntent", json!("turn_start")),
+            ("text", json!(text)),
+            ("attachments", json!([])),
+        ]),
+    ));
+    Ok(Ok(Plan {
+        events,
+        effects: vec![Effect {
+            id: format!("effect:{command_id}:provider-turn.start:{run_id}"),
+            request: json!({ "type": "provider-turn.start", "runId": run_id }),
+        }],
+        ..Plan::default()
+    }))
+}

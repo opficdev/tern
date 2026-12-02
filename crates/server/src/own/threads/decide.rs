@@ -82,6 +82,8 @@ pub enum Refusal {
     Missing,
     /// Own mode does not apply this yet; nothing is written.
     NotApplied(String),
+    /// Another of the orchestrator's errors, by name, with its message.
+    Failed { name: &'static str, message: String },
 }
 
 type Decided = Result<Plan, Refusal>;
@@ -599,7 +601,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             updated.set("updatedAt", now_value.clone());
             "thread.interaction-mode-updated"
         }
-        Kind::Visit { .. } | Kind::Delete { .. } => {
+        Kind::Visit { .. } | Kind::Delete { .. } | Kind::Create(_) | Kind::Message(_) => {
             unreachable!("decided elsewhere")
         }
     };

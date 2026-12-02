@@ -10,11 +10,15 @@
 //! sessions yet:
 //!
 //! - `terminal.cleanup` and `preview.cleanup`: nothing to close (PR 11 and 13 bring them).
-//! - `provider-session.apply-thread-title`: no live session holds the thread (PR 9a).
+//! - `provider-session.apply-thread-title`: a live session keeps its title (PR 9a, titles).
+//! - `provider-turn.start`: starts the run's turn through the bridge (`turns`). A turn that
+//!   cannot start settles its run as failed, and the effect fails with why.
+//! - `checkpoint.capture`: records the run's checkpoint (`turns`).
 //! - `scheduled-tasks.cleanup`: deletes the thread's scheduled tasks and their deliveries.
 //! - `thread-content.purge`: `purgeDeletedThread` (`purge`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -23,6 +27,7 @@ use super::decide::Effect;
 use super::purge;
 use super::thread::iso;
 use crate::own::db::Database;
+use crate::own::turns::Turns;
 
 /// The worker id own mode leases effects under.
 const WORKER: &str = "tern-server";
@@ -83,6 +88,7 @@ pub fn cancel_unsettled(
 struct Claimed {
     id: String,
     kind: String,
+    request: serde_json::Value,
 }
 
 /// `claimNext`, for one thread: its oldest pending effect, unless one is running.
@@ -107,12 +113,13 @@ fn claim(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<Opt
                          AND active.effect_type != 'thread-title.generate'))) \
                ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC \
                LIMIT 1) \
-             RETURNING effect_id, effect_type",
+             RETURNING effect_id, effect_type, payload_json",
         )?
         .query_row(params![thread_id, WORKER, now], |row| {
             Ok(Claimed {
                 id: row.get(0)?,
                 kind: row.get(1)?,
+                request: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
             })
         })
         .optional()
@@ -127,6 +134,18 @@ fn succeed(transaction: &Transaction<'_>, effect_id: &str) -> rusqlite::Result<(
              WHERE effect_id = ?1 AND status = 'running' AND lease_owner = ?3",
         )?
         .execute(params![effect_id, now(), WORKER])?;
+    Ok(())
+}
+
+/// `EffectOutbox.fail`, once an effect cannot finish.
+fn fail(transaction: &Transaction<'_>, effect_id: &str, error: &str) -> rusqlite::Result<()> {
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_v2_effect_outbox SET status = 'failed', lease_owner = NULL, \
+             completed_at = ?2, updated_at = ?2, last_error = ?3 \
+             WHERE effect_id = ?1 AND status = 'running' AND lease_owner = ?4",
+        )?
+        .execute(params![effect_id, now(), error, WORKER])?;
     Ok(())
 }
 
@@ -151,12 +170,20 @@ const RUNS: &[&str] = &[
     "provider-session.apply-thread-title",
     "scheduled-tasks.cleanup",
     "thread-content.purge",
+    "provider-turn.start",
+    "checkpoint.capture",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
 /// run, which only a copied database can hold, goes back to pending and holds the ones after it,
 /// as an effect upstream cannot finish does.
-pub fn run(db: &Database, _state_dir: &Path, thread_id: &str) -> rusqlite::Result<()> {
+/// It blocks, so call it off the async threads, inside the runtime.
+pub fn run(
+    db: &Database,
+    _state_dir: &Path,
+    thread_id: &str,
+    turns: &Arc<Turns>,
+) -> rusqlite::Result<()> {
     loop {
         let Some(claimed) = db.write(|transaction| claim(transaction, thread_id))? else {
             return Ok(());
@@ -175,6 +202,21 @@ pub fn run(db: &Database, _state_dir: &Path, thread_id: &str) -> rusqlite::Resul
                 )
             })?;
             return Ok(());
+        }
+        let field = |key: &str| claimed.request[key].as_str().unwrap_or_default().to_owned();
+        let outcome = match claimed.kind.as_str() {
+            "provider-turn.start" => {
+                tokio::runtime::Handle::current().block_on(turns.start(thread_id, &field("runId")))
+            }
+            "checkpoint.capture" => turns
+                .capture_checkpoint(thread_id, &field("runId"), &field("scopeId"))
+                .map_err(|error| error.to_string()),
+            _ => Ok(()),
+        };
+        if let Err(error) = outcome {
+            tracing::warn!(effect = claimed.id, %error, "an effect failed");
+            db.write(|transaction| fail(transaction, &claimed.id, &error))?;
+            continue;
         }
         db.write(|transaction| {
             match claimed.kind.as_str() {

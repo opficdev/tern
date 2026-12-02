@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::own::turns::intake::{self, Create, Message};
 use crate::shadow::schema::js_trim;
 
 /// A decoded command for one thread.
@@ -59,6 +60,10 @@ pub enum Kind {
         snoozed_until: String,
     },
     Unsnooze,
+    /// `thread.create`.
+    Create(Box<Create>),
+    /// `message.dispatch` of a user's message with nothing attached.
+    Message(Message),
 }
 
 impl Command {
@@ -81,6 +86,8 @@ impl Command {
             Kind::Unsettle { .. } => "thread.unsettle",
             Kind::Snooze { .. } => "thread.snooze",
             Kind::Unsnooze => "thread.unsnooze",
+            Kind::Create(_) => "thread.create",
+            Kind::Message(_) => "message.dispatch",
         }
     }
 }
@@ -168,6 +175,8 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             | "thread.unsettle"
             | "thread.snooze"
             | "thread.unsnooze"
+            | "thread.create"
+            | "message.dispatch"
             | "thread.project.adopt-folder" => invalid(),
             _ => not_applied(format!("`{command_type}`")),
         });
@@ -276,6 +285,16 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
         // Upstream moved it to the commands only the server sends (`ScratchThreadPromotion`), so
         // its `dispatchCommand` schema refuses it.
         "thread.project.adopt-folder" => return Err(invalid()),
+        "thread.create" => match intake::decode_create(object) {
+            Ok(create) => Kind::Create(Box::new(create)),
+            Err(None) => return Err(invalid()),
+            Err(Some(what)) => return Err(not_applied(what)),
+        },
+        "message.dispatch" => match intake::decode_message(object) {
+            Ok(message) => Kind::Message(message),
+            Err(None) => return Err(invalid()),
+            Err(Some(what)) => return Err(not_applied(what)),
+        },
         "thread.model-selection.set" => {
             return Err(not_applied(
                 "`thread.model-selection.set`, which needs the provider registry (PR 9a)"
