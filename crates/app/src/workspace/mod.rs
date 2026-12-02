@@ -1402,7 +1402,7 @@ fn in_column(content: AnyElement, cx: &App) -> Div {
 }
 
 fn dot(color: Hsla) -> impl IntoElement {
-    div().size_2().rounded_full().bg(color)
+    div().flex_none().size_2().rounded_full().bg(color)
 }
 
 /// The shell of the active server among `servers`, apart from the rest of

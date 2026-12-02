@@ -420,16 +420,19 @@ impl Workspace {
         let icon = |id: &'static str, icon: Icon, tooltip: &'static str| {
             look::icon_button(id, icon, tooltip).size(px(32.))
         };
+        // The notes start where the settled row's words do (10px margin
+        // and 8px padding), so the two lines read as one column.
         let notes = v_flex()
             .w_full()
             .min_w_0()
             .gap_1()
-            .px_2()
+            .pl(px(18.))
+            .pr_2()
             .text_xs()
             .text_color(theme.muted_foreground)
-            // The connection, with a dot in its color, and the server
-            // buttons on one line. With more servers, each server's row says
-            // how it is, so the line keeps only the buttons.
+            // The connection, followed by a dot in its color, and the
+            // server buttons on one line. With more servers, each server's
+            // row says how it is, so the line keeps only the buttons.
             .child({
                 let workspace = cx.weak_entity();
                 let active = self
@@ -442,12 +445,12 @@ impl Workspace {
                     .min_h(px(24.))
                     .gap_1p5()
                     .when(lone, |this| {
-                        this.children(
-                            self.servers
-                                .active()
-                                .map(|server| dot(status_color(server, cx)).into_any_element()),
-                        )
-                        .child(div().min_w_0().truncate().child(self.status_text(cx)))
+                        this.child(div().min_w_0().truncate().child(self.status_text(cx)))
+                            .children(
+                                self.servers
+                                    .active()
+                                    .map(|server| dot(status_color(server, cx)).into_any_element()),
+                            )
                     })
                     .child(div().flex_1())
                     .when(!self.servers.is_empty(), |this| {
