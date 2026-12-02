@@ -573,11 +573,17 @@ pub struct AccountStrings {
     pub strategy_help: &'static str,
     pub strategy_most_room: &'static str,
     pub strategy_in_order: &'static str,
+    pub switch_when: &'static str,
+    pub switch_when_help: &'static str,
+    pub switch_when_at_limit: &'static str,
+    pub switch_when_before_warning: &'static str,
+    pub switch_when_keywords: &'static str,
     pub return_to_higher: &'static str,
     pub return_to_higher_help: &'static str,
     pub order_keywords: &'static str,
     pub drag_to_reorder: &'static str,
     pub waiting_to_go_back: fn(&str, &str) -> String,
+    pub waiting_to_move_on: fn(&str, &str) -> String,
     pub current: &'static str,
     pub current_not_kept: &'static str,
     pub signed_out: &'static str,
@@ -610,6 +616,7 @@ pub struct AccountStrings {
     pub switched_resuming: fn(&str) -> String,
     pub switched_while_running: fn(&str) -> String,
     pub went_back: fn(&str) -> String,
+    pub switched_ahead: fn(&str) -> String,
     pub all_limited: fn(Option<&str>) -> String,
     pub limit_reset: fn(bool) -> String,
     pub error_signed_out: &'static str,
@@ -626,12 +633,17 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
     section: "Claude accounts",
     section_help: "Keep several Claude accounts and switch the Claude Code CLI on this Mac between them. Its sessions carry on as they are.",
     keywords: "claude account accounts switch sign in login limit usage",
-    auto_switch: "Switch accounts on a limit",
-    auto_switch_help: "When Claude hits a usage limit, switch to another account at once and resume the stopped turns.",
+    auto_switch: "Switch accounts automatically",
+    auto_switch_help: "When Claude hits a usage limit, switch to another account at once and resume the stopped turns. When to switch, below, can move on sooner.",
     strategy: "Account to switch to",
     strategy_help: "Most room picks the account with the most room left. In order picks the first account in the list that has room. A change applies from the next switch.",
     strategy_most_room: "Most room",
     strategy_in_order: "In order",
+    switch_when: "When to switch",
+    switch_when_help: "Before the warning moves on to the next account once the one in use nears the point where Claude Code warns about its limit. tern waits up to 10 minutes for the Claude turns running to end. At the limit switches only when the limit is reached. An account you pick yourself is not switched early for an hour.",
+    switch_when_at_limit: "At the limit",
+    switch_when_before_warning: "Before the warning",
+    switch_when_keywords: "claude account switch when warning limit threshold before ahead early",
     return_to_higher: "Go back to a higher account when its limit resets",
     return_to_higher_help: "When an account above the one in use has room again, switch to the highest of them. tern waits up to 10 minutes for the Claude turns running to end.",
     order_keywords: "claude account order priority first higher strategy most room reset drag",
@@ -639,6 +651,11 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
     waiting_to_go_back: |name, when| {
         format!(
             "{name}'s limit reset. tern switches back to it once the Claude turns running now end, or {when} at the latest."
+        )
+    },
+    waiting_to_move_on: |name, when| {
+        format!(
+            "The account in use is close to its limit warning. tern switches to {name} once the Claude turns running now end, or {when} at the latest."
         )
     },
     current: "Signed in now",
@@ -679,6 +696,7 @@ static EN_ACCOUNTS: AccountStrings = AccountStrings {
         )
     },
     went_back: |name| format!("Went back to {name}, whose limit reset."),
+    switched_ahead: |name| format!("Switched Claude to {name} before the limit warning."),
     all_limited: |when| match when {
         Some(when) => format!("Every Claude account is at its limit. tern carries on {when}."),
         None => "Every Claude account is at its limit. tern carries on once one resets.".to_owned(),
@@ -704,12 +722,17 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
     section: "Claude 계정",
     section_help: "여러 Claude 계정을 저장하고 이 Mac의 Claude Code CLI 계정을 바꿔요. 세션은 그대로 이어져요.",
     keywords: "계정 전환 로그인 한도 사용량 claude account switch",
-    auto_switch: "한도에 도달하면 계정 전환",
-    auto_switch_help: "Claude가 사용량 한도에 도달하면 바로 다른 계정으로 바꾸고 멈춘 실행을 이어서 해요.",
+    auto_switch: "계정 자동 전환",
+    auto_switch_help: "Claude가 사용량 한도에 도달하면 바로 다른 계정으로 바꾸고 멈춘 실행을 이어서 해요. 아래 언제 바꿀지에서 더 일찍 바꾸게 할 수 있어요.",
     strategy: "전환할 계정",
     strategy_help: "여유 많은 순은 한도가 가장 많이 남은 계정을 골라요. 순서대로는 목록에서 한도가 남은 첫 계정을 골라요. 바꾸면 다음 전환부터 적용돼요.",
     strategy_most_room: "여유 많은 순",
     strategy_in_order: "순서대로",
+    switch_when: "언제 바꿀지",
+    switch_when_help: "‘경고 전에 미리’는 쓰는 계정이 Claude Code의 한도 경고에 가까워지면 다음 계정으로 넘어가요. 실행 중인 Claude가 끝나기를 최대 10분 기다려요. ‘한도에 걸리면’은 한도에 도달했을 때만 바꿔요. 직접 고른 계정은 1시간 동안 미리 바꾸지 않아요.",
+    switch_when_at_limit: "한도에 걸리면",
+    switch_when_before_warning: "경고 전에 미리",
+    switch_when_keywords: "언제 전환 경고 한도 미리 문턱 claude account switch when warning threshold",
     return_to_higher: "더 높은 순위 계정의 한도가 풀리면 돌아가기",
     return_to_higher_help: "지금 쓰는 계정보다 위에 있는 계정에 한도가 다시 생기면 그중 가장 위 계정으로 돌아가요. 실행 중인 Claude가 끝나기를 최대 10분 기다려요.",
     order_keywords: "계정 순서 우선순위 1순위 상위 전환 여유 한도 드래그 claude account order priority",
@@ -717,6 +740,11 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
     waiting_to_go_back: |name, when| {
         format!(
             "{name} 계정의 한도가 풀렸어요. 실행 중인 Claude가 끝나면 이 계정으로 돌아가요. 늦어도 {when}에는 바꿔요."
+        )
+    },
+    waiting_to_move_on: |name, when| {
+        format!(
+            "지금 계정이 한도 경고에 가까워요. 실행 중인 Claude가 끝나면 {name} 계정으로 바꿔요. 늦어도 {when}에는 바꿔요."
         )
     },
     current: "현재 계정",
@@ -757,6 +785,7 @@ static KO_ACCOUNTS: AccountStrings = AccountStrings {
         )
     },
     went_back: |name| format!("{name} 계정의 한도가 풀려서 다시 이 계정으로 바꿨어요."),
+    switched_ahead: |name| format!("한도 경고 전에 {name} 계정으로 미리 바꿨어요."),
     all_limited: |when| match when {
         Some(when) => format!("모든 Claude 계정이 한도에 도달했어요. {when}에 이어서 해요."),
         None => "모든 Claude 계정이 한도에 도달했어요. 한도가 풀리면 이어서 해요.".to_owned(),
