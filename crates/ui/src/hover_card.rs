@@ -267,7 +267,7 @@ impl RenderOnce for HoverCard {
                     .min_w_0()
                     .when(!self.title_wraps, |this| this.truncate())
                     .line_height(rems(1.25))
-                    .font_medium()
+                    .font_semibold()
                     .text_color(theme.foreground)
                     .child(self.title),
             )
