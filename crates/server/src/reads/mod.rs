@@ -10,7 +10,7 @@
 //! when that folder's runtime file names the upstream it forwards to.
 
 pub mod browse;
-mod collation;
+pub(crate) mod collation;
 mod git;
 pub mod host;
 pub mod index;

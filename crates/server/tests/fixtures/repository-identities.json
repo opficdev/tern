@@ -1,0 +1,3751 @@
+[
+  {
+    "name": "github-https",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-https/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-https/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-scp",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-scp/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-scp/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-ssh-url",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@github.com/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-ssh-url/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-ssh-url/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-ssh-port",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@github.com:2222/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@github.com:2222/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-ssh-port/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@github.com:2222/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-ssh-port/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-userless-scp",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "github.com:T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-userless-scp/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/github-userless-scp/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-credentials",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://me:secret@github.com/me/t3code.git?token=abc"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/me/t3code.git"
+      },
+      "rootPath": "<root>/github-credentials/repo",
+      "displayName": "me/t3code",
+      "provider": "github",
+      "owner": "me",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/me/t3code.git"
+      },
+      "rootPath": "<root>/github-credentials/repo",
+      "displayName": "me/t3code",
+      "provider": "github",
+      "owner": "me",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "github-enterprise-port",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.example.com:8443/Team/App.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.example.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.example.com:8443/Team/App.git"
+      },
+      "rootPath": "<root>/github-enterprise-port/repo",
+      "displayName": "Team/App",
+      "provider": "github",
+      "owner": "Team",
+      "name": "App"
+    },
+    "refined": {
+      "canonicalKey": "github.example.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.example.com:8443/Team/App.git"
+      },
+      "rootPath": "<root>/github-enterprise-port/repo",
+      "displayName": "Team/App",
+      "provider": "github",
+      "owner": "Team",
+      "name": "App"
+    }
+  },
+  {
+    "name": "github-ghe-com",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@acme.ghe.com:team/app.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "acme.ghe.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@acme.ghe.com:team/app.git"
+      },
+      "rootPath": "<root>/github-ghe-com/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "acme.ghe.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@acme.ghe.com:team/app.git"
+      },
+      "rootPath": "<root>/github-ghe-com/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "github-uppercase",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "HTTPS://GitHub.COM/Owner/Repo.GIT/"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "HTTPS://GitHub.COM/Owner/Repo.GIT/"
+      },
+      "rootPath": "<root>/github-uppercase/repo",
+      "displayName": "Owner/Repo",
+      "provider": "github",
+      "owner": "Owner",
+      "name": "Repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "HTTPS://GitHub.COM/Owner/Repo.GIT/"
+      },
+      "rootPath": "<root>/github-uppercase/repo",
+      "displayName": "Owner/Repo",
+      "provider": "github",
+      "owner": "Owner",
+      "name": "Repo"
+    }
+  },
+  {
+    "name": "github-trailing-slash",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/owner/repo/"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/repo/"
+      },
+      "rootPath": "<root>/github-trailing-slash/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/repo/"
+      },
+      "rootPath": "<root>/github-trailing-slash/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "github-escaped",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/Owner/A%20(B).git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/owner/a%20(b)",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/Owner/A%20(B).git"
+      },
+      "rootPath": "<root>/github-escaped/repo",
+      "displayName": "Owner/A%20(B)",
+      "provider": "github",
+      "owner": "Owner",
+      "name": "A%20(B)"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/a%20(b)",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/Owner/A%20(B).git"
+      },
+      "rootPath": "<root>/github-escaped/repo",
+      "displayName": "Owner/A%20(B)",
+      "provider": "github",
+      "owner": "Owner",
+      "name": "A%20(B)"
+    }
+  },
+  {
+    "name": "github-space",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/owner/my repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/owner/my%20repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/my repo.git"
+      },
+      "rootPath": "<root>/github-space/repo",
+      "displayName": "owner/my%20repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "my%20repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/my%20repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/my repo.git"
+      },
+      "rootPath": "<root>/github-space/repo",
+      "displayName": "owner/my%20repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "my%20repo"
+    }
+  },
+  {
+    "name": "gitlab-subgroups",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://gitlab.com/group/sub/project.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "gitlab.com/group/sub/project",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/group/sub/project.git"
+      },
+      "rootPath": "<root>/gitlab-subgroups/repo",
+      "displayName": "group/sub/project",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "project"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/group/sub/project",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/group/sub/project.git"
+      },
+      "rootPath": "<root>/gitlab-subgroups/repo",
+      "displayName": "group/sub/project",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "project"
+    }
+  },
+  {
+    "name": "gitlab-altssh",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@altssh.gitlab.com:443/group/sub/project.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "gitlab.com/group/sub/project",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@altssh.gitlab.com:443/group/sub/project.git"
+      },
+      "rootPath": "<root>/gitlab-altssh/repo",
+      "displayName": "group/sub/project",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "project"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/group/sub/project",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@altssh.gitlab.com:443/group/sub/project.git"
+      },
+      "rootPath": "<root>/gitlab-altssh/repo",
+      "displayName": "group/sub/project",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "project"
+    }
+  },
+  {
+    "name": "gitlab-self-hosted",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@gitlab.corp.example:team/app.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "gitlab.corp.example/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@gitlab.corp.example:team/app.git"
+      },
+      "rootPath": "<root>/gitlab-self-hosted/repo",
+      "displayName": "team/app",
+      "provider": "gitlab",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.corp.example/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@gitlab.corp.example:team/app.git"
+      },
+      "rootPath": "<root>/gitlab-self-hosted/repo",
+      "displayName": "team/app",
+      "provider": "gitlab",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "bitbucket-https",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://user@bitbucket.org/team/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://bitbucket.org/team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-https/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://bitbucket.org/team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-https/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "bitbucket-scp",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@bitbucket.org:team/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@bitbucket.org:team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-scp/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@bitbucket.org:team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-scp/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "bitbucket-altssh",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@altssh.bitbucket.org:443/team/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@altssh.bitbucket.org:443/team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-altssh/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "bitbucket.org/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@altssh.bitbucket.org:443/team/repo.git"
+      },
+      "rootPath": "<root>/bitbucket-altssh/repo",
+      "displayName": "team/repo",
+      "provider": "bitbucket",
+      "owner": "team",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "azure-https",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://Acme@dev.azure.com/Acme/Platform/_git/Tool.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "dev.azure.com/acme/platform/_git/tool.git",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://dev.azure.com/Acme/Platform/_git/Tool.git"
+      },
+      "rootPath": "<root>/azure-https/repo",
+      "displayName": "Acme/Platform/_git/Tool.git",
+      "provider": "azure-devops",
+      "owner": "Acme",
+      "name": "Tool.git"
+    },
+    "refined": {
+      "canonicalKey": "dev.azure.com/acme/platform/_git/tool.git",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://dev.azure.com/Acme/Platform/_git/Tool.git"
+      },
+      "rootPath": "<root>/azure-https/repo",
+      "displayName": "Acme/Platform/_git/Tool.git",
+      "provider": "azure-devops",
+      "owner": "Acme",
+      "name": "Tool.git"
+    }
+  },
+  {
+    "name": "azure-ssh",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@ssh.dev.azure.com:v3/Acme/Platform/Tool"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "dev.azure.com/acme/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@ssh.dev.azure.com:v3/Acme/Platform/Tool"
+      },
+      "rootPath": "<root>/azure-ssh/repo",
+      "displayName": "acme/platform/_git/tool",
+      "provider": "azure-devops",
+      "owner": "acme",
+      "name": "tool"
+    },
+    "refined": {
+      "canonicalKey": "dev.azure.com/acme/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@ssh.dev.azure.com:v3/Acme/Platform/Tool"
+      },
+      "rootPath": "<root>/azure-ssh/repo",
+      "displayName": "acme/platform/_git/tool",
+      "provider": "azure-devops",
+      "owner": "acme",
+      "name": "tool"
+    }
+  },
+  {
+    "name": "azure-visualstudio",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://acme.visualstudio.com/DefaultCollection/Platform/_git/Tool"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "acme.visualstudio.com/defaultcollection/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://acme.visualstudio.com/DefaultCollection/Platform/_git/Tool"
+      },
+      "rootPath": "<root>/azure-visualstudio/repo",
+      "displayName": "DefaultCollection/Platform/_git/Tool",
+      "provider": "azure-devops",
+      "owner": "DefaultCollection",
+      "name": "Tool"
+    },
+    "refined": {
+      "canonicalKey": "acme.visualstudio.com/defaultcollection/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://acme.visualstudio.com/DefaultCollection/Platform/_git/Tool"
+      },
+      "rootPath": "<root>/azure-visualstudio/repo",
+      "displayName": "DefaultCollection/Platform/_git/Tool",
+      "provider": "azure-devops",
+      "owner": "DefaultCollection",
+      "name": "Tool"
+    }
+  },
+  {
+    "name": "azure-vs-ssh",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "acme@vs-ssh.visualstudio.com:v3/acme/Platform/Tool"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "acme.visualstudio.com/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "acme@vs-ssh.visualstudio.com:v3/acme/Platform/Tool"
+      },
+      "rootPath": "<root>/azure-vs-ssh/repo",
+      "displayName": "platform/_git/tool",
+      "provider": "azure-devops",
+      "owner": "platform",
+      "name": "tool"
+    },
+    "refined": {
+      "canonicalKey": "acme.visualstudio.com/platform/_git/tool",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "acme@vs-ssh.visualstudio.com:v3/acme/Platform/Tool"
+      },
+      "rootPath": "<root>/azure-vs-ssh/repo",
+      "displayName": "platform/_git/tool",
+      "provider": "azure-devops",
+      "owner": "platform",
+      "name": "tool"
+    }
+  },
+  {
+    "name": "codeberg-https",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://codeberg.org/forgejo/forgejo.git"
+        ]
+      }
+    ],
+    "unsure": "Forgejo's refine asks the signed-in login for the web URL",
+    "identity": {
+      "canonicalKey": "codeberg.org/forgejo/forgejo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://codeberg.org/forgejo/forgejo.git"
+      },
+      "rootPath": "<root>/codeberg-https/repo",
+      "displayName": "forgejo/forgejo",
+      "provider": "forgejo",
+      "owner": "forgejo",
+      "name": "forgejo"
+    },
+    "refined": {
+      "canonicalKey": "codeberg.org/forgejo/forgejo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://codeberg.org/forgejo/forgejo.git"
+      },
+      "rootPath": "<root>/codeberg-https/repo",
+      "displayName": "forgejo/forgejo",
+      "provider": "forgejo",
+      "owner": "forgejo",
+      "name": "forgejo"
+    }
+  },
+  {
+    "name": "codeberg-git-scheme",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git://codeberg.org/owner/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "codeberg.org/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git://codeberg.org/owner/repo.git"
+      },
+      "rootPath": "<root>/codeberg-git-scheme/repo",
+      "displayName": "owner/repo",
+      "provider": "forgejo",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "codeberg.org/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git://codeberg.org/owner/repo.git"
+      },
+      "rootPath": "<root>/codeberg-git-scheme/repo",
+      "displayName": "owner/repo",
+      "provider": "forgejo",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "gitea-self-hosted",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@gitea.example.com:team/app.git"
+        ]
+      }
+    ],
+    "unsure": "Forgejo's refine asks the signed-in login for the web URL",
+    "identity": {
+      "canonicalKey": "gitea.example.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@gitea.example.com:team/app.git"
+      },
+      "rootPath": "<root>/gitea-self-hosted/repo",
+      "displayName": "team/app",
+      "provider": "forgejo",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "gitea.example.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@gitea.example.com:team/app.git"
+      },
+      "rootPath": "<root>/gitea-self-hosted/repo",
+      "displayName": "team/app",
+      "provider": "forgejo",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "cursor-origin-https",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://origin.cursor.com/acme/app.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "origin.cursor.com/acme/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://origin.cursor.com/acme/app.git"
+      },
+      "rootPath": "<root>/cursor-origin-https/repo",
+      "displayName": "acme/app",
+      "provider": "cursor-origin",
+      "owner": "acme",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "origin.cursor.com/acme/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://origin.cursor.com/acme/app.git"
+      },
+      "webUrl": "https://cursor.com/codebase/acme/app",
+      "rootPath": "<root>/cursor-origin-https/repo",
+      "displayName": "acme/app",
+      "provider": "cursor-origin",
+      "owner": "acme",
+      "name": "app"
+    }
+  },
+  {
+    "name": "cursor-origin-scp",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@origin.cursor.com:acme/app.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "origin.cursor.com/acme/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@origin.cursor.com:acme/app.git"
+      },
+      "rootPath": "<root>/cursor-origin-scp/repo",
+      "displayName": "acme/app",
+      "provider": "cursor-origin",
+      "owner": "acme",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "origin.cursor.com/acme/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@origin.cursor.com:acme/app.git"
+      },
+      "webUrl": "https://cursor.com/codebase/acme/app",
+      "rootPath": "<root>/cursor-origin-scp/repo",
+      "displayName": "acme/app",
+      "provider": "cursor-origin",
+      "owner": "acme",
+      "name": "app"
+    }
+  },
+  {
+    "name": "gitcafe",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://git.cafe/owner/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "git.cafe/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://git.cafe/owner/repo.git"
+      },
+      "rootPath": "<root>/gitcafe/repo",
+      "displayName": "owner/repo",
+      "provider": "gitcafe",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "git.cafe/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://git.cafe/owner/repo.git"
+      },
+      "rootPath": "<root>/gitcafe/repo",
+      "displayName": "owner/repo",
+      "provider": "gitcafe",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "gitcafe-staging",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@staging.git.cafe:owner/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "staging.git.cafe/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@staging.git.cafe:owner/repo.git"
+      },
+      "rootPath": "<root>/gitcafe-staging/repo",
+      "displayName": "owner/repo",
+      "provider": "gitcafe",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "staging.git.cafe/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@staging.git.cafe:owner/repo.git"
+      },
+      "rootPath": "<root>/gitcafe-staging/repo",
+      "displayName": "owner/repo",
+      "provider": "gitcafe",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "tanstack",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://source.tanstack.com/@tanstack/router.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "source.tanstack.com/tanstack/router",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://source.tanstack.com/@tanstack/router.git"
+      },
+      "rootPath": "<root>/tanstack/repo",
+      "displayName": "tanstack/router",
+      "provider": "tanstack-source",
+      "owner": "tanstack",
+      "name": "router"
+    },
+    "refined": {
+      "canonicalKey": "source.tanstack.com/tanstack/router",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://source.tanstack.com/@tanstack/router.git"
+      },
+      "rootPath": "<root>/tanstack/repo",
+      "displayName": "tanstack/router",
+      "provider": "tanstack-source",
+      "owner": "tanstack",
+      "name": "router"
+    }
+  },
+  {
+    "name": "tanstack-scp",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@source.tanstack.com:@tanstack/router.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "source.tanstack.com/tanstack/router",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@source.tanstack.com:@tanstack/router.git"
+      },
+      "rootPath": "<root>/tanstack-scp/repo",
+      "displayName": "tanstack/router",
+      "provider": "tanstack-source",
+      "owner": "tanstack",
+      "name": "router"
+    },
+    "refined": {
+      "canonicalKey": "source.tanstack.com/tanstack/router",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@source.tanstack.com:@tanstack/router.git"
+      },
+      "rootPath": "<root>/tanstack-scp/repo",
+      "displayName": "tanstack/router",
+      "provider": "tanstack-source",
+      "owner": "tanstack",
+      "name": "router"
+    }
+  },
+  {
+    "name": "unknown-host",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://git.example.com/team/repo.git"
+        ]
+      }
+    ],
+    "unsure": "GitHub's refine asks gh whether an unknown host is GitHub Enterprise",
+    "identity": {
+      "canonicalKey": "git.example.com/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://git.example.com/team/repo.git"
+      },
+      "rootPath": "<root>/unknown-host/repo",
+      "displayName": "team/repo",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "git.example.com/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://git.example.com/team/repo.git"
+      },
+      "rootPath": "<root>/unknown-host/repo",
+      "displayName": "team/repo",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "ipv6-host",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@[::1]/team/repo.git"
+        ]
+      }
+    ],
+    "unsure": "GitHub's refine asks gh whether an unknown host is GitHub Enterprise",
+    "identity": {
+      "canonicalKey": "[::1]/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@[::1]/team/repo.git"
+      },
+      "rootPath": "<root>/ipv6-host/repo",
+      "displayName": "team/repo",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "[::1]/team/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@[::1]/team/repo.git"
+      },
+      "rootPath": "<root>/ipv6-host/repo",
+      "displayName": "team/repo",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "fork",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:me/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/fork/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/fork/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    }
+  },
+  {
+    "name": "fork-same-repository",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:t3tools/T3Code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/fork-same-repository/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/fork-same-repository/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "gh-resolved-base",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:me/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.gh-resolved",
+          "base"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:me/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-base/repo",
+      "displayName": "me/t3code",
+      "provider": "github",
+      "owner": "me",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:me/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-base/repo",
+      "displayName": "me/t3code",
+      "provider": "github",
+      "owner": "me",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "gh-resolved-owner-repo",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:me/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "parent",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.gh-resolved",
+          "t3tools/T3Code"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "parent",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-owner-repo/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "parent",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-owner-repo/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    }
+  },
+  {
+    "name": "gh-resolved-two-marks",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:me/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.gh-resolved",
+          "base"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.upstream.gh-resolved",
+          "base"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-two-marks/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-two-marks/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    }
+  },
+  {
+    "name": "gh-resolved-unfetched-repository",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:me/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.gh-resolved",
+          "Other/repo"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-unfetched-repository/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-unfetched-repository/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    }
+  },
+  {
+    "name": "gh-resolved-other-host",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://gitlab.com/me/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "mirror",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.gh-resolved",
+          "T3Tools/t3code"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "gitlab.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/me/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-other-host/repo",
+      "displayName": "me/t3code",
+      "provider": "gitlab",
+      "owner": "me",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/me/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/me/t3code.git"
+      },
+      "rootPath": "<root>/gh-resolved-other-host/repo",
+      "displayName": "me/t3code",
+      "provider": "gitlab",
+      "owner": "me",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "insteadof-proxy",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "url.https://proxy.example/.insteadOf",
+          "https://github.com/"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/insteadof-proxy/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/insteadof-proxy/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "insteadof-shorthand",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "gh:T3Tools/t3code"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "url.https://github.com/.insteadOf",
+          "gh:"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code"
+      },
+      "rootPath": "<root>/insteadof-shorthand/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code"
+      },
+      "rootPath": "<root>/insteadof-shorthand/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "local-remotes-ignored",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "gb-local",
+          "."
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "local",
+          "../other"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "file",
+          "file:///srv/git/repo.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "drive",
+          "c:/repos/x"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "zeta",
+          "https://github.com/a/b.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/a/b",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "zeta",
+        "remoteUrl": "https://github.com/a/b.git"
+      },
+      "rootPath": "<root>/local-remotes-ignored/repo",
+      "displayName": "a/b",
+      "provider": "github",
+      "owner": "a",
+      "name": "b"
+    },
+    "refined": {
+      "canonicalKey": "github.com/a/b",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "zeta",
+        "remoteUrl": "https://github.com/a/b.git"
+      },
+      "rootPath": "<root>/local-remotes-ignored/repo",
+      "displayName": "a/b",
+      "provider": "github",
+      "owner": "a",
+      "name": "b"
+    }
+  },
+  {
+    "name": "only-local-remotes",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "gb-local",
+          "."
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "file",
+          "file:///srv/git/repo.git"
+        ]
+      }
+    ],
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "sorted-fallback",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "mirror",
+          "https://gitlab.com/m/r.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "Backup",
+          "https://github.com/b/r.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "_old",
+          "https://bitbucket.org/o/r.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "a-b",
+          "https://github.com/ab/r.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "bitbucket.org/o/r",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "_old",
+        "remoteUrl": "https://bitbucket.org/o/r.git"
+      },
+      "rootPath": "<root>/sorted-fallback/repo",
+      "displayName": "o/r",
+      "provider": "bitbucket",
+      "owner": "o",
+      "name": "r"
+    },
+    "refined": {
+      "canonicalKey": "bitbucket.org/o/r",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "_old",
+        "remoteUrl": "https://bitbucket.org/o/r.git"
+      },
+      "rootPath": "<root>/sorted-fallback/repo",
+      "displayName": "o/r",
+      "provider": "bitbucket",
+      "owner": "o",
+      "name": "r"
+    }
+  },
+  {
+    "name": "sorted-fallback-case",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "Mirror",
+          "https://github.com/upper/r.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "mirror",
+          "https://github.com/lower/r.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/lower/r",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "mirror",
+        "remoteUrl": "https://github.com/lower/r.git"
+      },
+      "rootPath": "<root>/sorted-fallback-case/repo",
+      "displayName": "lower/r",
+      "provider": "github",
+      "owner": "lower",
+      "name": "r"
+    },
+    "refined": {
+      "canonicalKey": "github.com/lower/r",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "mirror",
+        "remoteUrl": "https://github.com/lower/r.git"
+      },
+      "rootPath": "<root>/sorted-fallback-case/repo",
+      "displayName": "lower/r",
+      "provider": "github",
+      "owner": "lower",
+      "name": "r"
+    }
+  },
+  {
+    "name": "no-remotes",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      }
+    ],
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "not-a-repo",
+    "steps": [
+      {
+        "mkdir": "repo"
+      }
+    ],
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "missing-folder",
+    "steps": [
+      {
+        "mkdir": "repo"
+      }
+    ],
+    "cwd": "missing",
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "a-file",
+    "steps": [
+      {
+        "write": [
+          "repo",
+          "not a folder\n"
+        ]
+      }
+    ],
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "bare",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "--bare",
+          "repo.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo.git",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "cwd": "repo.git",
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/bare/repo.git",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/bare/repo.git",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "dot-bare",
+    "steps": [
+      {
+        "mkdir": "repo"
+      },
+      {
+        "git": [
+          "init",
+          "-q",
+          "--bare",
+          "repo/.git"
+        ]
+      },
+      {
+        "git": [
+          "--git-dir=repo/.git",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/dot-bare/repo/.git",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/dot-bare/repo/.git",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "checkout-git-folder",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "cwd": "repo/.git",
+    "identity": null,
+    "refined": null
+  },
+  {
+    "name": "linked-worktree",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "worktree",
+          "add",
+          "-q",
+          "--orphan",
+          "-b",
+          "side",
+          "../wt"
+        ]
+      }
+    ],
+    "cwd": "wt",
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/linked-worktree/wt",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/linked-worktree/wt",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "gitfile",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://gitlab.com/group/app.git"
+        ]
+      },
+      {
+        "mkdir": "other"
+      },
+      {
+        "write": [
+          "other/.git",
+          "gitdir: ../repo/.git\n"
+        ]
+      }
+    ],
+    "cwd": "other",
+    "identity": {
+      "canonicalKey": "gitlab.com/group/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/group/app.git"
+      },
+      "rootPath": "<root>/gitfile/other",
+      "displayName": "group/app",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/group/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://gitlab.com/group/app.git"
+      },
+      "rootPath": "<root>/gitfile/other",
+      "displayName": "group/app",
+      "provider": "gitlab",
+      "owner": "group",
+      "name": "app"
+    }
+  },
+  {
+    "name": "nested-cwd",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "mkdir": "repo/sub/dir"
+      }
+    ],
+    "cwd": "repo/sub/dir",
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/nested-cwd/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/nested-cwd/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "symlinked-cwd",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      },
+      {
+        "symlink": [
+          "repo",
+          "link"
+        ]
+      }
+    ],
+    "cwd": "link",
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/symlinked-cwd/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/symlinked-cwd/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "ssh-alias",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-personal:owner/repo.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@github.com-personal": "user git\nhostname github.com\nport 22\n"
+    },
+    "identity": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-personal:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-personal:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "ssh-alias-dotless",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@work:team/app.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@work": "hostname gitlab.com\nport 22\n"
+    },
+    "unsure": "GitHub's refine asks gh whether an unknown host is GitHub Enterprise",
+    "identity": {
+      "canonicalKey": "gitlab.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@work:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-dotless/repo",
+      "displayName": "team/app",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@work:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-dotless/repo",
+      "displayName": "team/app",
+      "provider": "unknown",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "ssh-alias-userless",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "personal:owner/repo.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "personal": "hostname github.com\n"
+    },
+    "unsure": "GitHub's refine asks gh whether an unknown host is GitHub Enterprise",
+    "identity": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "personal:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias-userless/repo",
+      "displayName": "owner/repo",
+      "provider": "unknown",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "personal:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias-userless/repo",
+      "displayName": "owner/repo",
+      "provider": "unknown",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "ssh-alias-ip",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-ip:team/app.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@github.com-ip": "hostname 192.168.0.10\n"
+    },
+    "identity": {
+      "canonicalKey": "github.com-ip/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-ip:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-ip/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "github.com-ip/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-ip:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-ip/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "ssh-alias-private-dotted",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-work:team/app.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@github.com-work": "hostname github.corp.example\n"
+    },
+    "identity": {
+      "canonicalKey": "github.com-work/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-work:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-private-dotted/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "github.com-work/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-work:team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-private-dotted/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "ssh-alias-uppercase-hostname",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "ssh://git@gitlab.com-me/team/app.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@gitlab.com-me": "user git\nhostname  GitLab.COM \n"
+    },
+    "identity": {
+      "canonicalKey": "gitlab.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@gitlab.com-me/team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-uppercase-hostname/repo",
+      "displayName": "team/app",
+      "provider": "gitlab",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "gitlab.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "ssh://git@gitlab.com-me/team/app.git"
+      },
+      "rootPath": "<root>/ssh-alias-uppercase-hostname/repo",
+      "displayName": "team/app",
+      "provider": "gitlab",
+      "owner": "team",
+      "name": "app"
+    }
+  },
+  {
+    "name": "ssh-alias-fails",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-none:owner/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com-none/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-none:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias-fails/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com-none/owner/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com-none:owner/repo.git"
+      },
+      "rootPath": "<root>/ssh-alias-fails/repo",
+      "displayName": "owner/repo",
+      "provider": "github",
+      "owner": "owner",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "ssh-alias-fork",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "git@github.com-personal:T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-fork:me/t3code.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@github.com-personal": "hostname github.com\n",
+      "git@github.com-fork": "hostname github.com\n"
+    },
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "git@github.com-personal:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/ssh-alias-fork/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com-fork:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "git@github.com-personal:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/ssh-alias-fork/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code",
+      "origin": {
+        "canonicalKey": "github.com/me/t3code",
+        "remoteUrl": "git@github.com-fork:me/t3code.git",
+        "displayName": "me/t3code"
+      }
+    }
+  },
+  {
+    "name": "ssh-alias-same-key",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "upstream",
+          "git@github.com:T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com-alias:T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "ssh": {
+      "git@github.com-alias": "hostname github.com\n"
+    },
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/ssh-alias-same-key/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "upstream",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/ssh-alias-same-key/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "partial-clone",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.promisor",
+          "true"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "remote.origin.partialclonefilter",
+          "blob:none"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/partial-clone/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/partial-clone/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "push-url",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:T3Tools/t3code.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "set-url",
+          "--push",
+          "origin",
+          "git@github.com:me/other.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/push-url/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "git@github.com:T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/push-url/repo",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "several-urls",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/first/repo.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "--add",
+          "remote.origin.url",
+          "https://github.com/second/repo.git"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/first/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/first/repo.git"
+      },
+      "rootPath": "<root>/several-urls/repo",
+      "displayName": "first/repo",
+      "provider": "github",
+      "owner": "first",
+      "name": "repo"
+    },
+    "refined": {
+      "canonicalKey": "github.com/first/repo",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/first/repo.git"
+      },
+      "rootPath": "<root>/several-urls/repo",
+      "displayName": "first/repo",
+      "provider": "github",
+      "owner": "first",
+      "name": "repo"
+    }
+  },
+  {
+    "name": "korean-folder",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "저장소"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "저장소",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/T3Tools/t3code.git"
+        ]
+      }
+    ],
+    "cwd": "저장소",
+    "identity": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/korean-folder/저장소",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    },
+    "refined": {
+      "canonicalKey": "github.com/t3tools/t3code",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/T3Tools/t3code.git"
+      },
+      "rootPath": "<root>/korean-folder/저장소",
+      "displayName": "T3Tools/t3code",
+      "provider": "github",
+      "owner": "T3Tools",
+      "name": "t3code"
+    }
+  },
+  {
+    "name": "non-ascii-remote-name",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "원격",
+          "https://github.com/a/b.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "zeta",
+          "https://github.com/c/d.git"
+        ]
+      }
+    ],
+    "unsure": "Rust reads only ASCII remotes, where JavaScript string rules are plain",
+    "identity": {
+      "canonicalKey": "github.com/c/d",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "zeta",
+        "remoteUrl": "https://github.com/c/d.git"
+      },
+      "rootPath": "<root>/non-ascii-remote-name/repo",
+      "displayName": "c/d",
+      "provider": "github",
+      "owner": "c",
+      "name": "d"
+    },
+    "refined": {
+      "canonicalKey": "github.com/c/d",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "zeta",
+        "remoteUrl": "https://github.com/c/d.git"
+      },
+      "rootPath": "<root>/non-ascii-remote-name/repo",
+      "displayName": "c/d",
+      "provider": "github",
+      "owner": "c",
+      "name": "d"
+    }
+  },
+  {
+    "name": "non-ascii-url",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://github.com/owner/저장소.git"
+        ]
+      }
+    ],
+    "unsure": "Rust reads only ASCII remotes, where JavaScript string rules are plain",
+    "identity": {
+      "canonicalKey": "github.com/owner/%ec%a0%80%ec%9e%a5%ec%86%8c",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/저장소.git"
+      },
+      "rootPath": "<root>/non-ascii-url/repo",
+      "displayName": "owner/저장소",
+      "provider": "github",
+      "owner": "owner",
+      "name": "저장소"
+    },
+    "refined": {
+      "canonicalKey": "github.com/owner/%ec%a0%80%ec%9e%a5%ec%86%8c",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/owner/저장소.git"
+      },
+      "rootPath": "<root>/non-ascii-url/repo",
+      "displayName": "owner/저장소",
+      "provider": "github",
+      "owner": "owner",
+      "name": "저장소"
+    }
+  },
+  {
+    "name": "unknown-configured-url",
+    "steps": [
+      {
+        "git": [
+          "init",
+          "-q",
+          "repo"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "remote",
+          "add",
+          "origin",
+          "https://example.org/team/app.git"
+        ]
+      },
+      {
+        "git": [
+          "-C",
+          "repo",
+          "config",
+          "url.https://github.com/team/.insteadOf",
+          "https://example.org/team/"
+        ]
+      }
+    ],
+    "identity": {
+      "canonicalKey": "github.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/team/app.git"
+      },
+      "rootPath": "<root>/unknown-configured-url/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    },
+    "refined": {
+      "canonicalKey": "github.com/team/app",
+      "locator": {
+        "source": "git-remote",
+        "remoteName": "origin",
+        "remoteUrl": "https://github.com/team/app.git"
+      },
+      "rootPath": "<root>/unknown-configured-url/repo",
+      "displayName": "team/app",
+      "provider": "github",
+      "owner": "team",
+      "name": "app"
+    }
+  }
+]
