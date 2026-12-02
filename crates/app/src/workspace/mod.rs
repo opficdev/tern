@@ -213,6 +213,9 @@ pub struct Workspace {
     notice_email: Option<SharedString>,
     /// A file that could not open, with the timer that puts the notice away.
     file_notice: Option<(tern_conversation_view::notice::FileNotice, Task<()>)>,
+    /// The files messages carry being fetched to open, by attachment id,
+    /// with their names.
+    opening_attachments: std::collections::HashMap<String, String>,
     /// The title generations asked for and not yet ended.
     regenerating: Vec<(ThreadId, CommandId)>,
     /// The thread actions that can still be undone.
@@ -425,6 +428,12 @@ impl Workspace {
                         backend.load_attachment(id.clone());
                     }
                 }
+                ThreadViewEvent::OpenAttachment(id, name) => {
+                    if let Some(backend) = this.backend() {
+                        backend.load_attachment(id.clone());
+                        this.opening_attachments.insert(id.clone(), name.clone());
+                    }
+                }
                 ThreadViewEvent::FollowOutput(thread, item) => {
                     if let Some(backend) = this.backend() {
                         backend.follow_output(thread.clone(), item.clone());
@@ -483,6 +492,7 @@ impl Workspace {
             notice: None,
             notice_email: None,
             file_notice: None,
+            opening_attachments: std::collections::HashMap::new(),
             regenerating: Vec::new(),
             undos: Undos::default(),
             _undo_expiry: None,

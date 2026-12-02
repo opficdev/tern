@@ -5,6 +5,7 @@
 
 use tern_composer::composer_attachments::{Kind, State};
 use tern_conversation::outbox::{Intent, LocalAttachment, Sent};
+use tern_core::outgoing::ChipRecord;
 use tern_protocol::ids::MessageId;
 
 use super::*;
@@ -46,6 +47,7 @@ impl ThreadView {
         text: String,
         typed: String,
         items: Vec<Staged<attach::Preview>>,
+        chips: Vec<Option<ChipRecord>>,
         intent: Intent,
         cx: &mut Context<Self>,
     ) {
@@ -53,12 +55,15 @@ impl ThreadView {
             return;
         };
         let mut attachments = Vec::new();
+        let mut context = Vec::new();
         {
             let mut images = self.sent_images.borrow_mut();
-            for item in items
+            // The chips go in the order of the ready attachments.
+            let ready = items
                 .iter()
-                .filter(|item| matches!(item.state, State::Ready(_)))
-            {
+                .filter(|item| matches!(item.state, State::Ready(_)));
+            for (item, chip) in ready.zip(chips.into_iter().chain(std::iter::repeat(None))) {
+                context.extend(chip.map(|chip| chip.record(item.id.clone())));
                 let image = item.kind == Kind::Image;
                 // Its preview stands for the stored image until that loads.
                 // Without one it shows as loading, as it is never fetched.
@@ -86,15 +91,18 @@ impl ThreadView {
                 attachments: items,
             },
         };
-        self.outbox.push(Sent::new(
-            thread,
-            message,
-            text,
-            attachments,
-            intent,
-            jiff::Timestamp::now().to_string(),
-            restore,
-        ));
+        self.outbox.push(
+            Sent::new(
+                thread,
+                message,
+                text,
+                attachments,
+                intent,
+                jiff::Timestamp::now().to_string(),
+                restore,
+            )
+            .with_context(context),
+        );
         self.set_rows(cx);
     }
 

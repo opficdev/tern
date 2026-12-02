@@ -534,16 +534,28 @@ pub(super) fn row(
                 }
                 _ => None,
             };
+            let chips = match message.author {
+                Author::User => {
+                    chips::chip_text(message.text, message.context, &message.attachments, locale)
+                }
+                Author::Assistant => None,
+            };
             Row::Message {
                 id: share(old.map(Row::id), message.id.as_str()),
                 author: message.author,
                 text: share(old_text, &relocate::display_text(message.text)),
                 streaming: message.streaming,
                 attachments: {
+                    // A file its chip stands for shows there, as upstream's.
+                    let chipped: Vec<&str> = chips
+                        .iter()
+                        .flat_map(|chips| chips.attachments())
+                        .map(SharedString::as_ref)
+                        .collect();
                     let files: Vec<&str> = message
                         .attachments
                         .iter()
-                        .filter(|sent| !sent.image)
+                        .filter(|sent| !sent.image && !chipped.contains(&sent.id))
                         .map(|sent| sent.name)
                         .collect();
                     (!files.is_empty()).then(|| {
@@ -582,6 +594,7 @@ pub(super) fn row(
                 }),
                 steer: message.steer,
                 closing: closing.contains(message.id),
+                chips,
             }
         }
         work_log::Row::Plan { id, markdown } => {
@@ -739,6 +752,7 @@ pub(super) fn render_row(
             id,
             author,
             text,
+            chips,
             streaming,
             attachments,
             images: sent,
@@ -903,7 +917,12 @@ pub(super) fn render_row(
                                 div()
                                     .relative()
                                     .whitespace_normal()
-                                    .child(user_text(text, cx))
+                                    .child(match chips {
+                                        Some(chips) => {
+                                            chips::chip_text_view(id, chips, sent, images, view, cx)
+                                        }
+                                        None => user_text(text, cx),
+                                    })
                                     .when(fold.is_none(), |this| this.child(measure)),
                             )
                             .when(collapsed, |this| {

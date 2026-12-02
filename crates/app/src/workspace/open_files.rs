@@ -107,6 +107,25 @@ impl Workspace {
         self.show_file_notice(path, reason, cx);
     }
 
+    /// The server sent the bytes of a file a message carries, to show in
+    /// the file panel as upstream opens one in its own, or why it could not.
+    /// Its tab goes by its name, as upstream's attachment tab.
+    pub(super) fn attachment_opened(
+        &mut self,
+        path: String,
+        result: Result<Vec<u8>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        match result.map(String::from_utf8) {
+            Ok(Ok(contents)) => {
+                let panel = FilePanel::new(path.clone(), None, contents, false);
+                self.open_file(path, panel, cx);
+            }
+            Ok(Err(_)) => self.show_file_notice(path, conversation_text(cx).not_text, cx),
+            Err(error) => self.show_file_notice(path, error, cx),
+        }
+    }
+
     /// The server sent the bytes of an image the viewer shows, or why it
     /// could not.
     pub(super) fn media_bytes(

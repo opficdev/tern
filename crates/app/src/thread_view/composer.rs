@@ -128,12 +128,20 @@ impl ThreadView {
         self.command_error = None;
         self.attach_error = None;
         let (thread, message, text) = sent;
+        let chips = match &event {
+            ThreadViewEvent::Send(_, outgoing, _)
+            | ThreadViewEvent::StartThread(_, outgoing, ..) => {
+                outgoing.iter().map(|sent| sent.chip.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
         self.show_sent(
             thread,
             message,
             text,
             typed,
             items,
+            chips,
             sending::intent(mode),
             cx,
         );

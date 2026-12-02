@@ -58,6 +58,7 @@ const COMPOSER_CONTEXT: &str = "Composer";
 pub const COMPOSER_INPUT_CONTEXT: &str = "Composer > Input";
 
 mod attach;
+mod chips;
 mod composer;
 mod composer_menu;
 mod image_host;
@@ -79,8 +80,12 @@ enum Row {
         id: SharedString,
         author: Author,
         text: SharedString,
+        /// For a user message whose context links show as chips, its text
+        /// with them.
+        chips: Option<chips::ChipText>,
         streaming: bool,
-        /// The names of the files that came with it.
+        /// The names of the files that came with it, less those its chips
+        /// stand for.
         attachments: Option<SharedString>,
         /// The images that came with it.
         images: Rc<[attach::SentImageRef]>,
@@ -490,6 +495,9 @@ pub enum ThreadViewEvent {
     Answer(Command, Vec<(String, Vec<Outgoing>)>),
     /// A stored attachment whose bytes to fetch, to show a sent image.
     LoadAttachment(String),
+    /// A stored file a message carries, by its id and name, to open in the
+    /// file panel.
+    OpenAttachment(String, String),
     /// A turn item to fetch whole, for what the stream left out.
     FetchItem(ThreadId, TurnItemId),
     /// A running command whose output to stream.

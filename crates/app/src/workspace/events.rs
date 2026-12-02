@@ -311,9 +311,13 @@ impl Workspace {
                 return;
             }
             Event::AttachmentBytes(id, result) => {
-                self.thread_view
-                    .update(cx, |view, cx| view.attachment_bytes(id, result, cx));
-                return;
+                if let Some(name) = self.opening_attachments.remove(&id) {
+                    self.attachment_opened(name, result, cx);
+                } else {
+                    self.thread_view
+                        .update(cx, |view, cx| view.attachment_bytes(id, result, cx));
+                    return;
+                }
             }
             Event::TurnItem(thread, item) => {
                 self.thread_view
