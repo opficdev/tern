@@ -1,0 +1,154 @@
+//! A stand-in for the provider bridge, for tests. It speaks the bridge's
+//! framing and handshake but hosts no provider; each method exercises one
+//! thing the Rust side must handle.
+//!
+//! - `initialize` answers with `FAKE_PROTOCOL` (default the real version) and
+//!   `FAKE_BASELINE` (default the baseline it was sent). `FAKE_INIT=hang`
+//!   never answers it, `FAKE_INIT=fail` fails it.
+//! - `initialized` returns the params `initialize` came with.
+//! - `echo` returns its params; `fail` fails with them as `data`.
+//! - `slow {tag, ms}` answers `tag` after `ms` (default a minute);
+//!   `cancelled` lists the tags of slow requests cancelled before then.
+//! - `notify {method, count}` sends `count` notifications `{index}` before it
+//!   answers.
+//! - `ask {method, params}` sends that request to Rust and returns
+//!   `{ok}` or `{error}`. `ask_cancel {method, after_ms}` sends one and
+//!   drops it after `after_ms`.
+//! - `crash {code}` exits at once with `code`.
+//! - `shutdown` answers, then the process exits when its input closes, or
+//!   never with `FAKE_SHUTDOWN=hang`.
+
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use tern_server::bridge::{CallError, Handler, PROTOCOL_VERSION, Peer, RpcError};
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+struct Fake {
+    peer: OnceLock<Peer>,
+    init: Mutex<Value>,
+    cancelled: Arc<Mutex<Vec<Value>>>,
+}
+
+struct Unfinished {
+    tag: Value,
+    cancelled: Arc<Mutex<Vec<Value>>>,
+    done: bool,
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.done {
+            self.cancelled.lock().unwrap().push(self.tag.clone());
+        }
+    }
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+struct Answers(Arc<Fake>);
+
+impl Handler for Answers {
+    fn request(
+        &self,
+        method: String,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, RpcError>> {
+        let fake = self.0.clone();
+        Box::pin(async move {
+            let peer = fake.peer.get().expect("the peer is set").clone();
+            match method.as_str() {
+                "initialize" => {
+                    match env("FAKE_INIT").as_deref() {
+                        Some("hang") => std::future::pending::<()>().await,
+                        Some("fail") => return Err(RpcError::new(RpcError::FAILED, "no")),
+                        _ => {}
+                    }
+                    *fake.init.lock().unwrap() = params.clone();
+                    let protocol = env("FAKE_PROTOCOL")
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(PROTOCOL_VERSION);
+                    let baseline = env("FAKE_BASELINE")
+                        .map(Value::String)
+                        .unwrap_or_else(|| params["baseline"].clone());
+                    Ok(json!({
+                        "protocolVersion": protocol,
+                        "baseline": baseline,
+                        "pid": std::process::id(),
+                    }))
+                }
+                "initialized" => Ok(fake.init.lock().unwrap().clone()),
+                "echo" => Ok(params),
+                "fail" => Err(RpcError {
+                    code: RpcError::FAILED,
+                    message: "failed".into(),
+                    data: Some(params),
+                }),
+                "slow" => {
+                    let mut unfinished = Unfinished {
+                        tag: params["tag"].clone(),
+                        cancelled: fake.cancelled.clone(),
+                        done: false,
+                    };
+                    let ms = params["ms"].as_u64().unwrap_or(60_000);
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    unfinished.done = true;
+                    Ok(unfinished.tag.clone())
+                }
+                "cancelled" => Ok(Value::Array(fake.cancelled.lock().unwrap().clone())),
+                "notify" => {
+                    let method = params["method"].as_str().unwrap_or("tick");
+                    let count = params["count"].as_u64().unwrap_or(1);
+                    for index in 0..count {
+                        let _ = peer.notify(method, json!({ "index": index }));
+                    }
+                    Ok(json!(count))
+                }
+                "ask" => {
+                    let method = params["method"].as_str().unwrap_or_default();
+                    Ok(match peer.request(method, params["params"].clone()).await {
+                        Ok(value) => json!({ "ok": value }),
+                        Err(CallError::Failed(error)) => json!({ "error": error }),
+                        Err(CallError::Closed) => json!({ "error": "closed" }),
+                    })
+                }
+                "ask_cancel" => {
+                    let method = params["method"].as_str().unwrap_or_default();
+                    let after = Duration::from_millis(params["after_ms"].as_u64().unwrap_or(50));
+                    let _ = tokio::time::timeout(after, peer.request(method, Value::Null)).await;
+                    Ok(Value::Null)
+                }
+                "crash" => {
+                    let code = params["code"].as_i64().unwrap_or(1);
+                    std::process::exit(code as i32)
+                }
+                "shutdown" => Ok(Value::Null),
+                other => Err(RpcError::method_not_found(other)),
+            }
+        })
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    eprintln!("fake bridge {} started", std::process::id());
+    let fake = Arc::new(Fake::default());
+    let (notifications, mut received) = mpsc::channel(16);
+    let (peer, reading) = Peer::spawn(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        Arc::new(Answers(fake.clone())),
+        notifications,
+    );
+    let _ = fake.peer.set(peer);
+    tokio::spawn(async move { while received.recv().await.is_some() {} });
+    let _ = reading.await;
+    if env("FAKE_SHUTDOWN").as_deref() == Some("hang") {
+        std::future::pending::<()>().await;
+    }
+}
