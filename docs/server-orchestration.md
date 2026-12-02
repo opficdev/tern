@@ -102,7 +102,7 @@ PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out a
 
 ### Project commands in own mode
 
-`projects.mutate` applies the three changes tern sends (`crates/servers/src/project.rs`): create with a title and a folder, rename, and delete with `force`. It is ported from `ProjectService`, `planProjectCommand`, `EventSink.commitProjectCommand` and `ProjectStore.apply`:
+`projects.mutate` applies the three changes tern sends (`crates/connections/src/project.rs`): create with a title and a folder, rename, and delete with `force`. It is ported from `ProjectService`, `planProjectCommand`, `EventSink.commitProjectCommand` and `ProjectStore.apply`:
 
 - The folder is resolved as upstream does (`~`, `..`, no link resolution), must exist, and must not be a folder that only holds a repository's worktrees. Its `trackedFolders` are the repositories found inside it (`WorkspaceFolders.discoverFolders`: children with their own history, one level into plain children, the folders a `.code-workspace` file lists, less submodules, `node_modules`, hidden folders and `t3.json`'s `ignoreRepositories`).
 - The event, its `projection_projects` row and the command receipt commit in one transaction. A command the plan refuses (the project exists, another project has the folder, the project is gone) leaves a rejected receipt with upstream's encoded error, so a retry with the same command id gets the first outcome and a command id used for another command is refused.

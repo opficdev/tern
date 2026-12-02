@@ -6,7 +6,7 @@ The project on screen is the open thread's, else the project a new thread would 
 
 ## Threads
 
-Each thread of the project that is not settled, archived or kept out of the sidebar (a subagent's, a side chat), and that ran at least once, shows its title, its state, and the number of its pull request with its checks' state. A click opens it. The state comes from the thread list the server sends (`tern_board::work::WorkState`), checked in this order:
+Each thread of the project that is not settled, archived or kept out of the sidebar (a subagent's, a side chat), and that ran at least once, shows its title, its state, and the number of its pull request with its checks' state. A click opens it. The state comes from the thread list the server sends (`tern_work_board::work::WorkState`), checked in this order:
 
 | State | When |
 | --- | --- |

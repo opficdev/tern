@@ -48,7 +48,7 @@ tern starts `tern-server` in front of the server on this Mac and connects throug
 - **Falling back.** When the proxy does not listen within 3 s, or exits on its own, the backend moves to the server's own address at once, and a notice says so once per launch. tern does not restart it until the next launch or until the setting is turned on again.
 - **The setting.** Settings, Local server, "Connect through tern-server", on by default. Turning it off stops the proxies and moves each connection to its server's own address; turning it on starts them again.
 - **What it costs.** Measured on 2026-12-02 with release builds against a scratch upstream server holding 300 threads in 10 projects, seven launches each: launch to the first synchronized thread list took a median of 332 ms through `tern-server` and 330 ms directly, so starting it adds no visible time. `tern-server` held about 9.4 MB of RSS after the list.
-- **The code.** `tern_servers::front` decides and runs the process, GPUI-free and tested. `tern_servers_view::front` gives each followed server's backend its route and says when tern falls back. `tern_backend::Route` dials and moves the connection.
+- **The code.** `tern_connections::front` decides and runs the process, GPUI-free and tested. `tern_connections_view::front` gives each followed server's backend its route and says when tern falls back. `tern_backend::Route` dials and moves the connection.
 
 ## Order of the move
 
