@@ -194,10 +194,22 @@ def number(value):
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
+CHAR = 0.62  # A monospace glyph's width, in font sizes.
+
+
+def chip_width(text, size):
+    return len(text) * size * CHAR + 8
+
+
 class Svg:
     def __init__(self):
         self.parts = []
-        self.labels = []
+        # Labels as (x, y, width, height, markup); placed ones first, then
+        # those that fit nowhere in their block, placed by `finish`.
+        self.placed = []
+        self.pending = []
+        # The layer being drawn; a name never spills out of it.
+        self.bounds = (0, 0, WIDTH, HEIGHT)
 
     def rect(self, x, y, w, h, fill, stroke=None, width=1):
         line = f' stroke="{stroke}" stroke-width="{width}"' if stroke else ""
@@ -205,18 +217,80 @@ class Svg:
             f'<rect x="{number(x)}" y="{number(y)}" width="{number(w)}" height="{number(h)}" fill="{fill}"{line}/>'
         )
 
-    def label(self, x, y, text, size=11, room=None):
-        if room is not None:
-            fits = int((room - 8) / (size * 0.62))
-            if fits < 3:
-                return
-            if len(text) > fits:
-                text = text[: fits - 1] + "…"
-        width = len(text) * size * 0.62 + 8
-        self.labels.append(
-            f'<rect x="{number(x)}" y="{number(y)}" width="{number(width)}" height="{size + 6}" rx="2" fill="#000" fill-opacity="0.72"/>'
-            f'<text x="{number(x + 4)}" y="{number(y + size + 1)}" font-size="{size}">{html.escape(text)}</text>'
+    def chip(self, x, y, lines, size):
+        """A dark chip at (x, y) holding `lines` of text."""
+        width = max(chip_width(line, size) for line in lines)
+        height = len(lines) * (size + 2) + 4
+        text = "".join(
+            f'<text x="{number(x + 4)}" y="{number(y + (i + 1) * (size + 2) - 1)}" font-size="{size}">{html.escape(line)}</text>'
+            for i, line in enumerate(lines)
         )
+        markup = (
+            f'<rect x="{number(x)}" y="{number(y)}" width="{number(width)}" height="{height}" rx="2" fill="#000" fill-opacity="0.72"/>'
+            + text
+        )
+        return (x, y, width, height, markup)
+
+    def label(self, x, y, text, size=11, room=None, tall=None):
+        """A name on a dark chip at (x, y). Shrinks to fit `room` across, or
+        runs down the block when it fits `tall` there and not across. A name
+        that fits neither waits for `finish`."""
+        if room is None or chip_width(text, size) <= room:
+            self.placed.append(self.chip(x, y, [text], size))
+            return
+        smaller = next((s for s in range(size - 1, 9, -1) if chip_width(text, s) <= room), None)
+        if smaller is not None:
+            self.placed.append(self.chip(x, y, [text], smaller))
+        elif tall is not None and chip_width(text, size) <= tall and room >= size + 6:
+            width = chip_width(text, size)
+            markup = (
+                f'<g transform="translate({number(x + size + 6)} {number(y)}) rotate(90)">'
+                f'<rect width="{number(width)}" height="{size + 6}" rx="2" fill="#000" fill-opacity="0.72"/>'
+                f'<text x="4" y="{size + 1}" font-size="{size}">{html.escape(text)}</text></g>'
+            )
+            self.placed.append((x, y, size + 6, width, markup))
+        elif room >= 20:
+            self.pending.append((x, y, text, room, tall or 0, self.bounds))
+
+    def finish(self):
+        """Places the names that fit nowhere in their block: split at a
+        hyphen onto two lines, else whole past the block's edge from one of
+        its corners, where no other name is and inside its layer, else
+        shortened."""
+        size = 10
+
+        def free(box, bounds):
+            x, y, w, h = box[:4]
+            left, top, right, bottom = bounds
+            if x < left or x + w > right or y + h > bottom:
+                return False
+            return all(x + w <= px or px + pw <= x or y + h <= py or py + ph <= y for px, py, pw, ph, _ in self.placed)
+
+        for x, y, text, room, tall, bounds in self.pending:
+            if "-" in text:
+                head, tail = text.split("-", 1)
+                chip = self.chip(x, y, [head + "-", tail], size)
+                if chip[2] <= room:
+                    self.placed.append(chip)
+                    continue
+            width, height = chip_width(text, size), size + 6
+            corners = [
+                (x, y),
+                (x + room - width, y),
+                (x, y + tall - height),
+                (x + room - width, y + tall - height),
+            ]
+            spilled = next(
+                (c for c in (self.chip(cx, cy, [text], size) for cx, cy in corners) if free(c, bounds)),
+                None,
+            )
+            if spilled is not None:
+                self.placed.append(spilled)
+                continue
+            fits = int((room - 8) / (size * CHAR))
+            if fits >= 3:
+                self.placed.append(self.chip(x, y, [text[: fits - 1] + "…"], size))
+        return "".join(box[4] for box in self.placed)
 
 
 def draw_file(svg, node, x, y, w, h, color):
@@ -267,20 +341,21 @@ def draw_node(svg, node, x, y, w, h, color, depth):
     for child, cx, cy, cw, ch in placed:
         draw_node(svg, child, cx, cy, cw, ch, color, depth + 1)
     if depth == 1 and w > 110 and h > 60:
-        svg.label(x + 3, y + 3, node["name"] + "/", 12, room=w - 6)
+        svg.label(x + 3, y + 3, node["name"] + "/", 12, room=w - 6, tall=h - 6)
 
 
 HEADER = 22
 
 
-def draw_crate(svg, node, x, y, w, h, color, size=14):
-    """A crate: a header strip with its name over its folders and files."""
+def draw_crate(svg, node, x, y, w, h, color, size=14, title=None):
+    """A crate: a header strip with its name (or `title`) over its folders
+    and files."""
     svg.rect(x, y, w, h, shade(color, -0.1), shade(color, 0.35), 1.2)
     header = HEADER if w > 50 and h > 50 else 0
     if header:
         svg.rect(x, y, w, header, shade(color, -0.35))
     if h > size + 8:
-        svg.label(x + 3, y + 2, node["name"], size, room=w - 6)
+        svg.label(x + 3, y + 2, title or node["name"], size, room=w - 6, tall=h - 6)
     placed = squarify(
         [(child["weight"], child) for child in node["children"]], x + 3, y + 3 + header, w - 6, h - 6 - header
     )
@@ -290,6 +365,7 @@ def draw_crate(svg, node, x, y, w, h, color, size=14):
 
 
 def draw_layer(svg, crates, x, y, w, h, color):
+    svg.bounds = (x, y, x + w, y + h)
     placed = squarify([(c["weight"], c) for c in crates], x, y, w, h)
     for crate, cx, cy, cw, ch in placed:
         inset = GAP / 2
@@ -300,7 +376,10 @@ def draw_layer(svg, crates, x, y, w, h, color):
             parts = sorted(crate["children"], key=lambda c: -c["weight"])
             inner = squarify([(c["weight"], c) for c in parts], cx + 3, cy + 3, cw - 6, ch - 6)
             for part, px, py, pw, ph in inner:
-                draw_crate(svg, part, px + 1, py + 1, pw - 2, ph - 2, color, 13)
+                # Beside the feature's logic crate, its other crates go by
+                # their part: "view", "interface".
+                title = part["name"].removeprefix(crate["name"] + "-")
+                draw_crate(svg, part, px + 1, py + 1, pw - 2, ph - 2, color, 13, title)
         else:
             draw_crate(svg, crate, cx, cy, cw, ch, color)
 
@@ -348,7 +427,7 @@ def main():
     )
 
     body = "".join(svg.parts)
-    labels = "".join(svg.labels)
+    labels = svg.finish()
     document = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" '
         f'font-family="ui-monospace, SFMono-Regular, Menlo, monospace">'
