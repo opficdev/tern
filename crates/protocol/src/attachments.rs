@@ -1,43 +1,22 @@
 //! Images and files sent with a message.
 //!
-//! Ported from `UploadChatImageAttachment`, `ChatFileAttachment` and
-//! `PersistChatAttachments*` in `upstream/packages/contracts/src/chatAttachment.ts`,
-//! and `AttachmentCreateUploadUrl*` and `AssetCreateUrl*` in `assets.ts`.
-//! Images go to the server inline, as data URLs; other files are uploaded to
-//! a URL it hands out.
+//! Ported from `UploadChatImageAttachment` and `ChatFileAttachment` in
+//! `upstream/packages/contracts/src/chatAttachment.ts`, and
+//! `AttachmentCreateUploadUrl*` and `AssetCreateUrl*` in `assets.ts`.
+//! Images and files alike are uploaded to a URL the server hands out, as
+//! upstream does when the server takes uploads, so a large one never rides
+//! the connection in one frame.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::ids::{MessageId, ThreadId};
-
-/// Takes a [`PersistChatAttachments`] and returns a [`PersistedAttachments`].
-/// A message then carries what it returns.
-pub const PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PersistChatAttachments {
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub attachments: Vec<ImageUpload>,
-}
-
-/// An image to store, inline as a data URL.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename = "image", rename_all = "camelCase")]
+/// An image to upload, as a data URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageUpload {
     pub name: String,
     pub mime_type: String,
     pub size_bytes: u64,
     pub data_url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct PersistedAttachments {
-    /// The stored attachments, in the order of the uploads. tern passes them on
-    /// to the message without reading them.
-    pub attachments: Vec<Value>,
 }
 
 /// Something to send with a message.
@@ -78,7 +57,7 @@ pub const CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateUploadUrlInput {
-    /// Always `file`.
+    /// `image` or `file`.
     #[serde(rename = "type")]
     pub kind: &'static str,
     pub name: String,
@@ -87,6 +66,15 @@ pub struct CreateUploadUrlInput {
 }
 
 impl CreateUploadUrlInput {
+    pub fn image(image: &ImageUpload) -> Self {
+        Self {
+            kind: "image",
+            name: image.name.clone(),
+            mime_type: image.mime_type.clone(),
+            size_bytes: image.size_bytes,
+        }
+    }
+
     pub fn file(file: &FileUpload) -> Self {
         Self {
             kind: "file",
@@ -103,6 +91,17 @@ pub struct UploadUrl {
     pub attachment_id: String,
     /// Such as `/api/attachments/upload/…`, on the server's HTTP origin.
     pub relative_url: String,
+}
+
+/// The attachment a message carries for an uploaded image.
+pub fn image_attachment(id: &str, image: &ImageUpload) -> Value {
+    json!({
+        "type": "image",
+        "id": id,
+        "name": image.name,
+        "mimeType": image.mime_type,
+        "sizeBytes": image.size_bytes,
+    })
 }
 
 /// The attachment a message carries for an uploaded file.
