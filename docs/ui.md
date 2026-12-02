@@ -9,6 +9,8 @@ tern looks and works like T3 Code (`upstream/apps/web`) by default: its layout, 
 
 Anything else that still follows Orca is to be moved to T3 Code's way.
 
+The thread panel keeps upstream's content and behavior with a look of its own, as the user asked (see Thread panel below).
+
 ## Layout
 
 The window is laid out as T3 Code lays it out: the sidebar of projects and threads on the left, the conversation in the middle with the thread's terminal drawer under it, the right panel beside them and one top bar across. tern has no app rail or other Orca layout.
@@ -70,7 +72,7 @@ The type, spacing, corners and controls below are T3 Code's too, from the same `
 | `accent` | `#f4f4f5` | `#ffffff0a` | `--accent`: zinc-100, white at 4% | hover and open fills |
 | `border` | `#e4e4e7` | `#ffffff14` | `--border`: zinc-200, white at 8% | borders and dividers |
 | `input` | `#d4d4d8` | `#ffffff1c` | `--input`: zinc-300, white at 11% | field borders |
-| `sidebar` | `#fafafa` | `#000000` | `[data-app-sidebar]` `--sidebar`: zinc-50, `#000` | the sidebar and status bar |
+| `sidebar` | `#fafafa` | `#000000` | `[data-app-sidebar]` `--sidebar`: zinc-50, `#000` | the sidebar |
 | `sidebar_accent` | `#ffffff` | `#f1f3f71c` | `--sidebar-row-active`: white, sidebar text at 11% | the selected thread |
 | `success` | `#10b981` | `#86efac` | `--success`: emerald-500 (light); dark kept | done, added |
 | `warning` | `#fe9a00` | `#fe9a00` | `--warning`: amber-500 | needs attention, approvals |
@@ -205,8 +207,8 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 
 - **Left:** the sidebar toggle and the app's name, as wide as the sidebar below.
 - **Middle:** upstream's breadcrumb (`WorkspacePageHeader`), all `text_sm font_medium`: the project's 14px badge and name in `muted_foreground`, a muted "/", then the thread's title in `foreground`, then its pull request mark. A new thread reads "project / 새 스레드". The branch shows under the composer, not here.
-- **Right:** 28px ghost icon buttons with tooltips (upstream's `size-7`), never text: the Git action with its menu, the plan toggle, the Changes tab (Cmd-D) and the right panel.
-- **Over the right panel:** while the panel shows, the bar's part over it, as wide as the panel and starting at its border, holds the panel's tabs and upstream's "+" after them, then the terminal, Changes and panel buttons at the right edge, as upstream's right panel tab bar sits in the top bar's row. The "+" menu lists the tools the panel can add here (Search, Files, Changes, Source Control, and Pull Request and Docker where they apply, and the Mac app on macOS); one already open is brought forward.
+- **Right:** 28px ghost icon buttons with tooltips (upstream's `size-7`), never text: the plan toggle, the thread panel, the terminal, the Changes tab (Cmd-D) and the right panel. The Git actions are in the thread panel.
+- **Over the right panel:** while the panel shows, the bar's part over it, as wide as the panel and starting at its border, holds the panel's tabs and upstream's "+" after them, then the thread panel, terminal, Changes and panel buttons at the right edge, as upstream's right panel tab bar sits in the top bar's row. The "+" menu lists the tools the panel can add here (Search, Files, Changes, Source Control, and Pull Request and Docker where they apply, and the Mac app on macOS); one already open is brought forward.
 - **Height:** 52px, upstream's `--workspace-topbar-height`. The traffic lights sit 16px in and centered in it (`TRAFFIC_LIGHT_POSITION`), as upstream's desktop app places them. In full screen the sidebar toggle still lines up with the sidebar's search icon.
 - The model and permission mode live in the composer, not here.
 
@@ -238,11 +240,30 @@ As upstream's thread list (`SidebarThreadRow`), inside tern's project groups:
 - **Cursor:** the program's shape while the terminal has focus, a hollow block while it does not.
 - **Keys:** everything goes to the shell, Control and Option included, except Command shortcuts, which stay the app's. A focused terminal keeps Cmd-C, Cmd-V and Cmd-A for copy, paste and select all, Cmd-T, Cmd-W, Ctrl-Tab and Ctrl-Shift-Tab for its tabs, and Cmd-Left, Cmd-Right and Cmd-Backspace as line editing. Option-Left and Option-Right move by word.
 
+### Thread panel
+
+Upstream's thread details panel (`ThreadDetailsPanel.tsx`): the thread's session in one card, so it is not spread over a status bar, the composer and the top bar. It has upstream's content and behavior with a look of its own, as the user asked. tern has no bar along the bottom of the window.
+
+- **Opening:** the top bar's square-menu button (upstream's `PanelLayoutControls` toggle) and Cmd-Shift-B (`threadPanel.toggle`) open it as a popover under the button, anchored at its right edge. Esc or a click elsewhere closes it. It shows for a thread or a new one, not on the settings page or the archive.
+- **Pinned:** the pin in its header keeps it in the conversation's top right corner, 12px from its edges, and the conversation keeps room for it on its right. Upstream switches between the two by the room there is; tern keeps the user's choice, and opens a pinned card as a popover only while the conversation would be narrower than 480px beside it. The choice is kept between launches, and a pinned card opens with tern.
+- **Card:** 300px, on `popover` with a `border`, 12px corners (`RADIUS_XL`) and a shadow, solid where upstream's is glass. Its header is 40px with a `border` under it: the square-menu icon, "스레드" in 13px `font_semibold`, then the pin (selected while pinned) and ⋯. Its body scrolls, the popover stopping 104px short of the window as upstream's (`6.5rem`), the pinned card 12px short of the conversation's bottom.
+- **Sections:** upstream's order, each under a heading row: a chevron, the name in muted 11px `font_medium`, and at its end a muted `text_xs` summary of the section. A click on the heading folds the section to that line, which upstream's sections do not; the folds are kept. A `border` divides sections, and a section with nothing to show is left out.
+  - **Workspace:** the machine (laptop) and the folder, with "워크트리" at its end for a worktree and the path in its tooltip. Summary: the machine.
+  - **Git:** the branch in mono with "↑2 ↓0" against its upstream (or "원격에 없음"), the pull request (its state's icon in its color, the number in mono and the title), which opens its tab, the changed files with "+142 −37" in `success` and `danger`, which opens Changes, and the Git action with its menu, as the top bar had it, and its last report under it. Summary: the ahead and behind counts, else the branch.
+  - **Automations:** the scheduled tasks whose runs go to the thread, each with where it stands as the settings list says it; a click opens them in the settings. Summary: how many.
+  - **Earlier agents:** the agents that ran the thread before, as the hover card names them. Summary: how many.
+  - **Tasks:** the agent's newest task list, each task marked ✓, ◐ or ○, done ones muted and struck through. Summary: done of all.
+  - **Usage limits:** each provider's details as the bar's card held them, one under another: the header with when they were checked and refresh, the windows, access, banked resets, the usage link and the Claude account switch. Right-clicking chooses which providers show. Summary: the busiest window, "Claude 42%". The limits are read again as the panel opens.
+  - **Context:** the breakdown the composer's ring shows on hover. Summary: the share used. The ring stays.
+- **Rows:** 32px, 10px in, the 16px icon muted and 10px from the label, 13px `font_medium` at 80%, muted `text_xs` at the end. Rows that open something fill with `accent` on hover.
+- **Choosing:** ⋯ lists the sections, each checked while it shows, then "기본값으로 되돌리기". At first every section shows but Tasks and Context, as upstream hides them (and Usage limits, which tern shows, having no other place for them). Upstream's drag to reorder is left out.
+- **Left out:** upstream's open-in-editor picker and project scripts rows: tern does not have them, now or later. Also its environment and worktree picker (the composer's line keeps it for a new thread), other repositories, servers, machine load, side chats and the issues rows, which tern does not read yet.
+
 ### Usage limits
 
-- **At a reset:** when a window's reset time passes, the bar shows it reset, with nothing used, and tern reads the server's limits again 2 seconds later, without waiting out the 5 minutes between the refreshes it starts on its own.
+- **At a reset:** when a window's reset time passes, the thread panel shows it reset, with nothing used, and tern reads the server's limits again 2 seconds later, without waiting out the 5 minutes between the refreshes it starts on its own.
 - **Sign-in:** for a server on this Mac, tern looks at Claude Code's account in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) every 2 seconds and, when the account or its organization changes, asks the server to check its Claude providers again past what it cached (`refreshModels`).
-- **During a run:** the rate limits a running session reports reach the bar as the server's provider updates.
+- **During a run:** the rate limits a running session reports reach the thread panel as the server's provider updates.
 - **Claude accounts:** the Claude card ends with "계정 전환" or "계정 추가…", or says why a remote server cannot switch. The accounts and switching are in `docs/accounts.md`.
 
 ### Settings
@@ -285,5 +306,5 @@ One card holds everything, as chat apps draw it:
   - **Bar:** Standard and Fast (a service tier or Fast mode) and Ultracode as segments on an `input` tray, and on the right the permission mode, which opens the mode menu.
   - **Keys:** typing searches; Up and Down move in the column the keys are in; Enter picks; Left at the start of the search goes to the rail and Right at its end to the option column, as Tab and Shift-Tab do; ⌘1 to ⌘9 pick the nth model listed; ⌘⇧↑ and ⌘⇧↓ change tab; Escape closes. Picking a model leaves the picker open on its options.
   - Only providers that can run list their models. A thread whose model is on one that cannot still names that model on the control.
-- **Below the card:** a muted meta line with the machine, the folder (with "· Worktree" in a worktree) and the branch in monospace.
+- **Below the card:** for a new thread, its workspace and branch controls. A started thread's machine, folder and branch are in the thread panel.
 - The workspace keeps the models and modes, so it draws the mode and model controls and hands them to the thread view (`ComposerParts`).
