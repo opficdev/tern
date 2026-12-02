@@ -8,6 +8,7 @@
 //! and draws them here, with the code itself in a text view of its own.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, TextView, markdown_ast};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
@@ -23,10 +24,15 @@ pub const NAME: &str = "tern-code-block";
 /// The height of the row over the code, `chat-markdown-codeblock-header`.
 const HEADER_HEIGHT: f32 = 30.;
 
+/// What runs a code block's shell command in a terminal of the thread.
+pub type RunCommand = Arc<dyn Fn(String, &mut Window, &mut App) + Send + Sync>;
+
 /// A code fence as parsed.
 struct Fence {
     lang: SharedString,
     code: SharedString,
+    /// The command its run button runs, when it has one.
+    command: Option<String>,
 }
 
 /// The code blocks whose long lines run on instead of wrapping, by the
@@ -42,21 +48,27 @@ pub fn parse(node: &markdown_ast::Node, parse: &MarkdownParseContext<'_>) -> Opt
     let markdown_ast::Node::Code(code) = node else {
         return None;
     };
+    let lang = code.lang.clone().unwrap_or_default();
+    let source = parse.node_source(node).unwrap_or_default().to_owned();
     let fence = Fence {
-        lang: code.lang.clone().unwrap_or_default().into(),
+        command: runnable_command(&lang, &code.value, &source),
+        lang: lang.into(),
         code: code.value.clone().into(),
     };
     Some(
         MarkdownNode::new(NAME, fence)
             .text(code.value.clone())
-            .markdown(parse.node_source(node).unwrap_or_default().to_owned()),
+            .markdown(source),
     )
 }
 
-/// The code block `node` of the message `message`.
+/// The code block `node` of the message `message`. `run` runs a shell
+/// command in a terminal, given while the message has stopped streaming and
+/// the thread has a folder to run it in.
 pub fn render(
     message: &SharedString,
     node: &MarkdownNode,
+    run: Option<RunCommand>,
     _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -72,6 +84,14 @@ pub fn render(
     let strings = t(cx);
     let code = fence.code.clone();
     let id = SharedString::from(format!("{message}-code-{start}"));
+    let run = run.zip(fence.command.clone()).map(|(run, command)| {
+        look::icon_button(
+            SharedString::from(format!("{id}-run")),
+            Lucide::Play,
+            strings.run_in_terminal_tooltip,
+        )
+        .on_click(move |_, window, cx| run(command.clone(), window, cx))
+    });
 
     let header = h_flex()
         .h(px(HEADER_HEIGHT))
@@ -104,6 +124,7 @@ pub fn render(
                         window.refresh();
                     }),
                 )
+                .children(run)
                 .child(
                     look::icon_button(
                         SharedString::from(format!("{id}-copy")),
@@ -226,6 +247,76 @@ fn short_name(lang: &str) -> Option<SharedString> {
     Some(short.into())
 }
 
+/// The command a code block's run button runs, as upstream's
+/// `MarkdownCodeBlock` decides: a closed fence of a shell language holding
+/// one line, trimmed, that does not go on to another line. Control and
+/// invisible format characters, such as bidi overrides and zero-width
+/// spaces, could make the command the terminal gets differ from the one on
+/// screen, so a block with any of them has no run button.
+fn runnable_command(lang: &str, code: &str, source: &str) -> Option<String> {
+    if !matches!(
+        lang,
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "powershell" | "pwsh"
+    ) || !is_closed(source, code)
+        || code.chars().any(|c| c.is_control() || is_format(c))
+    {
+        return None;
+    }
+    let command = code.trim();
+    (!command.is_empty() && !command.ends_with('\\')).then(|| command.to_owned())
+}
+
+/// Whether the fence's source ends with a fence that closes it, as
+/// upstream's `isClosedCodeFence`: one of the same character, at least as
+/// long, on a line after the code's. A message still streaming has none.
+fn is_closed(source: &str, code: &str) -> bool {
+    // A fence line's character, its length, and whether only blanks follow.
+    let fence = |line: &str| {
+        let line = line.trim_start_matches([' ', '\t', '>']);
+        let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let run = line.chars().take_while(|c| *c == mark).count();
+        let bare = line[run..].trim_end_matches([' ', '\t', '\r']).is_empty();
+        (run >= 3).then_some((mark, run, bare))
+    };
+    let lines: Vec<&str> = source.trim_end_matches('\r').lines().collect();
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return false;
+    };
+    let (Some((open, open_run, _)), Some((close, close_run, bare))) = (fence(first), fence(last))
+    else {
+        return false;
+    };
+    open == close && close_run >= open_run && bare && lines.len() >= code.lines().count().max(1) + 2
+}
+
+/// Whether `c` is an invisible format character, Unicode's `Cf`.
+fn is_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
 /// `fence` as Markdown again, for the text view that colors its code. The
 /// fence is longer than any run of backticks in the code, so the code cannot
 /// close it.
@@ -238,4 +329,54 @@ fn fenced(fence: &Fence) -> SharedString {
         .unwrap_or(0);
     let ticks = "`".repeat(longest.max(2) + 1);
     format!("{ticks}{}\n{}\n{ticks}", fence.lang, fence.code).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runnable_command;
+
+    fn command(lang: &str, code: &str, source: &str) -> Option<String> {
+        runnable_command(lang, code, source)
+    }
+
+    #[test]
+    fn a_closed_shell_fence_runs_its_trimmed_command() {
+        assert_eq!(
+            command("bash", "  ls -la  ", "```bash\n  ls -la  \n```"),
+            Some("ls -la".to_owned())
+        );
+        assert_eq!(
+            command("zsh", "pwd", "~~~~zsh\npwd\n~~~~~  "),
+            Some("pwd".to_owned())
+        );
+    }
+
+    #[test]
+    fn other_languages_have_no_run_button() {
+        assert_eq!(command("rust", "ls", "```rust\nls\n```"), None);
+        assert_eq!(command("console", "ls", "```console\nls\n```"), None);
+        assert_eq!(command("", "ls", "```\nls\n```"), None);
+    }
+
+    #[test]
+    fn a_fence_still_streaming_has_no_run_button() {
+        assert_eq!(command("sh", "ls", "```sh\nls"), None);
+        assert_eq!(command("sh", "ls", "```sh\nls\n``"), None);
+        assert_eq!(command("sh", "ls", "````sh\nls\n```"), None);
+        assert_eq!(command("sh", "ls", "```sh\nls\n~~~"), None);
+        assert_eq!(command("sh", "ls", "```sh\nls\n``` x"), None);
+    }
+
+    #[test]
+    fn only_a_single_plain_line_runs() {
+        assert_eq!(command("sh", "ls\npwd", "```sh\nls\npwd\n```"), None);
+        assert_eq!(command("sh", "ls \\", "```sh\nls \\\n```"), None);
+        assert_eq!(command("sh", "   ", "```sh\n   \n```"), None);
+        assert_eq!(command("sh", "rm\tx", "```sh\nrm\tx\n```"), None);
+        assert_eq!(
+            command("sh", "echo \u{202E}hi", "```sh\necho \u{202E}hi\n```"),
+            None
+        );
+        assert_eq!(command("sh", "ls\u{200B}", "```sh\nls\u{200B}\n```"), None);
+    }
 }
