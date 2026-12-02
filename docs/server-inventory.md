@@ -43,7 +43,7 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 | PR | Command types |
 | :-- | :-- |
 | 7b (done) | `thread.metadata.update` (a title), `thread.archive`, `thread.unarchive`, `thread.pin`, `thread.unpin`, `thread.pin.reorder`, `thread.active.reorder`, `thread.visit`, `thread.mark-unread`, `thread.delete`, `thread.runtime-mode.set`, `thread.interaction-mode.set`, `thread.settle`, `thread.unsettle`, `thread.snooze`, `thread.unsnooze` |
-| 9a | `message.dispatch`, `thread.model-selection.set` (it checks the model against the provider registry) |
+| 9a | `message.dispatch` (9a-1 done: a user's message to an idle thread; 9a-2: attachments), `thread.model-selection.set` (9a-3: it checks the model against the provider registry) |
 | 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.edit`, `queued-run.cancel`, `queued-message.promote-to-steer` |
 | 10 | `checkpoint.rollback`, `thread.fork` |
 
@@ -87,7 +87,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 5** shadows only `searchThreads`, without `olderSettledBefore`, which tern does not send. tern calls neither `searchThread` nor `searchThreadStream`. Agents' `t3_thread_search` is not this RPC: it runs `ThreadSearch.searchThreads` in process behind `/mcp`, so it moves with the MCP tool server in PR 13.
 - **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
-- **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP, and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream.
+- **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP (9a-2), and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream (9a-3). 9a-1 also applies `thread.create`, which tern does not send but the harness and agents do.
 - **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential.
 - **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
 - **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
