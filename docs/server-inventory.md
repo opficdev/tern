@@ -42,10 +42,12 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 
 | PR | Command types |
 | :-- | :-- |
-| 7b | `thread.metadata.update`, `thread.archive`, `thread.unarchive`, `thread.pin`, `thread.unpin`, `thread.pin.reorder`, `thread.active.reorder`, `thread.visit`, `thread.mark-unread`, `thread.delete`, `thread.model-selection.set`, `thread.runtime-mode.set`, `thread.interaction-mode.set`, `thread.settle`, `thread.unsettle`, `thread.snooze`, `thread.unsnooze`, `thread.project.adopt-folder` |
-| 9a | `message.dispatch` |
+| 7b (done) | `thread.metadata.update` (a title), `thread.archive`, `thread.unarchive`, `thread.pin`, `thread.unpin`, `thread.pin.reorder`, `thread.active.reorder`, `thread.visit`, `thread.mark-unread`, `thread.delete`, `thread.runtime-mode.set`, `thread.interaction-mode.set`, `thread.settle`, `thread.unsettle`, `thread.snooze`, `thread.unsnooze` |
+| 9a | `message.dispatch`, `thread.model-selection.set` (it checks the model against the provider registry) |
 | 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.edit`, `queued-run.cancel`, `queued-message.promote-to-steer` |
 | 10 | `checkpoint.rollback`, `thread.fork` |
+
+`thread.project.adopt-folder`, which tern's composer sends, is a command only the server sends at the baseline: upstream's `dispatchCommand` refuses it with a schema defect, and own mode answers the same way.
 
 `thread.delete` and `thread.settle` also close terminals and device sessions (`orchestration-v2/ResourceCleanupService.ts`, `ThreadSettlementService.ts`), so their side effects are finished in PRs 11 and 13.
 
@@ -83,7 +85,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 3** shadows only `getTurnItem`. tern calls neither `getThreadTitles`, `getWorktreeThreadIds`, `getOlderSettledThreads` nor `getThreadFamily`. `getTurnItem` reads one projection row, but first imports a V1 thread's transcript when that is pending, so Rust forwards those threads.
 - **PR 4** also takes `getArchivedShellSnapshot`, which PR 3 found runs the shell read model and the project enrichment the shell needs.
 - **PR 5** shadows only `searchThreads`. tern calls neither `searchThread` nor `searchThreadStream`.
-- **PR 7b** names the HTTP history route, which tern uses for older pages.
+- **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
 - **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP, and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream.
 - **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential.

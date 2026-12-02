@@ -91,13 +91,13 @@ Two tools come with it:
 
 ### What own mode serves so far
 
-PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out as upstream does and serves `/ws` itself. 7a added the owner lock, the database and the project commands.
+PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out as upstream does and serves `/ws` itself. 7a added the owner lock, the database and the project commands; 7b the thread commands.
 
 - **Sockets.** Sessions are not issued until PR 14, so own mode makes a random token at start, prints it to the terminal only (`TERN_SERVER=… TERN_TOKEN=…`, never logged or written to disk), and accepts a socket only with `Authorization: Bearer <token>`. The socket gets every scope. Other HTTP paths answer 404.
 - **The RPC protocol** is upstream's: a stream sends a chunk and waits for the client's `Ack` before the next, with what queued meanwhile in one chunk; `Interrupt` ends a call with an interrupt exit; `Ping` gets `Pong`; and a method own mode does not have ends with the defect `Unknown request tag: <tag>`, as [the inventory](server-inventory.md#methods-tern-does-not-port) says.
 - **The owner lock.** Own mode takes `userdata/server-owner.sqlite` as upstream does (an exclusive transaction held for the process's life, `serverOwnership.ts`), so own mode and an upstream server never serve one folder at once; a second one exits with an error. Upstream's checks for servers from before the lock (a live pid in the runtime file, an old boot service) and its watch for a lock file removed under it are not ported, since own mode runs on folders only tern made.
 - **The database.** `userdata/statev2.sqlite`, opened read-write with upstream's pragmas (`persistence/Sqlite.ts`) and only when its ledger is the baseline's. A folder without one gets the recorded schema and ledger (`crates/server/tests/fixtures/statev2-baseline.sql`), which matches what upstream creates: its other rows on a new database are the full-text index's own and the startup pairing link. One connection behind a lock serves the commands, so they commit one at a time.
-- **Methods:** `server.probe`, `server.updateSettings`, `subscribeServerConfig` and `projects.mutate`.
+- **Methods:** `server.probe`, `server.updateSettings`, `subscribeServerConfig`, `projects.mutate`, and the thread commands of `orchestration.dispatchCommand`.
 
 ### Project commands in own mode
 
@@ -111,11 +111,32 @@ PR 8 started own mode before 7a: `tern-server --own <dir>` lays the folder out a
 What it leaves out, each with the PR that brings it:
 
 - **Other fields** of `ProjectMutation` (scripts, icons, pins, archive, tracked folders, a new folder): refused with a `ProjectMutationError` and nothing written, until tern sends them.
-- **A project that still has threads** is refused on delete, since its threads are deleted first: PR 7b, with `thread.delete`.
 - **The answer's enrichment.** The project in the answer has no repository identity and no favicon found on disk, which upstream adds from its enrichment cache; tern reads nothing from the answer. They come with the shell (PR 7b).
 - **Settings normalization.** Upstream saves `settings.json` on every project delete and adds its normalized keys (`projectSettingsFolded`, `idleCompaction`); own mode writes the file only when an override is removed. PR 15, with the rest of the normalization.
 - **`t3.json`** is read for `ignoreRepositories` only; upstream honors the list only when the whole file passes its schema.
 - **Stored JSON columns** of an existing project are kept as they are, where upstream decodes and encodes the whole row on every change. The harness's second round shows no difference for rows upstream wrote at the baseline.
+
+### Thread commands in own mode
+
+`orchestration.dispatchCommand` applies the thread commands tern sends that need no provider (`crates/server/src/own/threads`): rename (`thread.metadata.update` with a title), archive and unarchive, pin, unpin and both reorders, visit, mark unread, delete, the runtime and interaction modes, settle and unsettle, snooze and unsnooze. It is ported from `Orchestrator.ts` (`dispatchThreadMutation`, `dispatchThreadVisit`, the receipt replay), `ThreadDeletion.ts`, `EventSink.commitCommand`, `ProjectionStore.apply` for thread events and `EffectOutbox`:
+
+- A command's events, its thread row, its effects, the projection's sequence and its receipt commit in one transaction. A command upstream's decider refuses leaves a rejected receipt with the same message, so a retry gets `OrchestratorCommandPreviouslyRejectedError`, an id used for another thread gets `OrchestratorCommandIdConflictError`, and an id an accepted command used answers with that command's sequence, whatever the type. Answers carry upstream's `OrchestrationV2DispatchCommandError` with the same `detail` and cause chain.
+- The thread payload is written in the schema's field order, with the defaulted fields upstream's encoder adds; a stored payload Rust could not write back the same way (not exact JSON, or a field missing) is not changed.
+- The effects run after the commit, one at a time per thread in the order they were queued, and are recorded as upstream's worker records them: claimed, then succeeded. `scheduled-tasks.cleanup` deletes the thread's scheduled tasks; `thread-content.purge` runs `purgeDeletedThread` (its content, the events a resuming client no longer needs, the title "Deleted thread", the run-fork sources the thread was the last to show) in one transaction; `terminal.cleanup`, `preview.cleanup` and `provider-session.apply-thread-title` have nothing to act on in own mode yet.
+- Deleting a project deletes its threads first, archived ones too, newest first, each with the command id `<project command id>:delete-thread:<thread id>`, and only with `force`. Own mode plans every thread before writing any, so a thread it cannot delete yet leaves nothing behind.
+- `thread.project.adopt-folder`, which tern's composer sends to move a thread, is a command only the server sends at the baseline (`OrchestrationV2InternalCommand`), so upstream's schema refuses it with a defect; own mode answers with a defect too.
+
+What it leaves out, each with the PR that brings it. Each is refused with an answer that names it (`tern-server does not apply … in own mode yet.`) and nothing written:
+
+- **`thread.model-selection.set`**, which checks the model against the provider registry: PR 9a.
+- **Other fields of `thread.metadata.update`** (branch, worktree, title regeneration, a linked pull request, usage limit recovery, a continuation): when tern sends them.
+- **Threads with work in flight**: queued or running runs, pending questions, delegated cohorts (PR 9b), provider sessions to detach and attachment files to delete (PR 9a), side chats to cascade to (PR 10), waiting link requests and guest shares (PR 13 and not ported), and background work a settle or snooze would stop (PR 10).
+- **A thread whose V1 transcript import is pending**: with `subscribeThread`, which imports it.
+- **The thread's other effects**: closing terminals, previews and device sessions (PRs 11 and 13), and the title a live provider session shows (PR 9a).
+
+The harness (`crates/server/tests/own_threads.rs`) seeds a scratch upstream with two projects, 14 threads and three completed runs, copies its database, and runs 39 calls through both: every command above, accepted, refused, retried, replayed for another thread and on a deleted thread, a visit with a search pick and a stale one, deletes with and without `onlyIfUnused` (one with a run the purge removes), and a project delete with and without `force`. On 2026-12-02 against upstream `9677111`, tables and answers matched with no difference; times in epoch milliseconds (a thread's opens) are left out with the other times. `own_mode_matches_the_recorded_upstream` loads the seeded rows into a new database and replays the script against the recording in every test run.
+
+Measured on 2026-12-02 with release builds (the harness's ignored `measure`): a scratch upstream with 20 projects and 1,000 threads (300 archived), and `tern-server --own` on a copy of its database, 250 commands on one socket each (rename, pin, unpin, archive and unarchive on 50 threads), two rounds. Median per command: 6.5 and 13.1 ms from upstream, 0.85 and 1.07 ms from own mode; a rename, which also queues the title for a provider session, took 21 and 18 ms from upstream and 0.9 and 1.0 ms from own mode. `tern-server` held 11 MB of RSS before the commands and 14 MB after; upstream held 828 and 538 MB.
 
 ### The differential harness
 
@@ -189,7 +210,7 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 6. **Inventory (docs).** [Server inventory](server-inventory.md): every RPC upstream exposes and every HTTP route tern uses, each marked as in Rust, moving at the cutover, stateless, or not ported, with the PR that moves it. It fixes the cutover's scope.
 7. **Own mode and the write path.** Splits in two:
 	- **7a.** The owner lock, the writer with upstream's pragmas, event append, projection apply and receipts in one transaction, project commands, the copy step, and the differential harness. **Done**; see [Project commands in own mode](#project-commands-in-own-mode).
-	- **7b.** Thread management commands (create, rename, archive, pin, settle, delete, and the rest of the 64 command types that need no provider), `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell from the owned store with project enrichment. Deleting a project's threads with the project, which 7a refuses.
+	- **7b.** In two PRs. First the thread commands tern sends that need no provider, and deleting a project's threads with the project, which 7a refused. **Done**; see [Thread commands in own mode](#thread-commands-in-own-mode). `thread.create` and `thread.fork` stay with the turns that start them (9a and 10), and `thread.model-selection.set` needs the provider registry (9a). Then `subscribeThread` with history paging (`GET /api/orchestration/threads/:threadId/history`) and the legacy import, and the shell, `getArchivedShellSnapshot` and `getTurnItem` read from the owned store with project enrichment. `searchThreads` in own mode stays with PR 5.
 8. **Provider bridge.** The bridge package and protocol, the Rust client, a fake bridge for tests. See [Provider bridge](#provider-bridge). Own mode starts here, since 7a had not landed: `tern-server --own <dir>` with its own `/ws` server and a token printed at start. The settings file moves here too, with `server.updateSettings` and `subscribeServerConfig` (provider statuses and usage limits join it in PR 15), since the bridge takes each instance's settings from Rust. What own mode leaves out of settings is listed under [Phase 2](#settings-and-keybindings-in-own-mode).
 9. **Turns.** Splits in two:
 	- **9a.** Message intake, run execution, turn start, event ingest and commit batching, for one provider through the bridge. Attachment upload and asset URLs (`attachments.createUploadUrl`, `assets.createUrl` and their HTTP routes), `subscribeCommandOutput` and `subscribePromptSuggestion`.
