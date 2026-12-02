@@ -1066,3 +1066,28 @@ fn the_provider_session_id_is_the_active_provider_thread_s_own() {
         provider_thread("active", Some("native-session"));
     assert_eq!(thread.provider_session_id(), Some("native-session"));
 }
+
+#[test]
+fn the_task_list_is_the_newest_one_the_agent_wrote() {
+    use tern_protocol::thread::{PlanStep, PlanStepStatus};
+    assert_eq!(Thread::default().task_list(), None);
+    let mut thread = recorded_thread();
+    let step = |text: &str, status| PlanStep {
+        text: text.into(),
+        status,
+    };
+    let projection = thread.projection.as_mut().unwrap();
+    let mut list = |steps: Vec<PlanStep>| {
+        let mut row = projection.visible_turn_items[0].clone();
+        row.item.content = TurnItemContent::TodoList { steps };
+        projection.visible_turn_items.push(row);
+    };
+    list(vec![step("Read", PlanStepStatus::Running)]);
+    list(vec![
+        step("Read", PlanStepStatus::Completed),
+        step("Write", PlanStepStatus::Pending),
+    ]);
+    let tasks = thread.task_list().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].status, PlanStepStatus::Completed);
+}

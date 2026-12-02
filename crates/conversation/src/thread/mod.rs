@@ -12,7 +12,7 @@ use crate::timeline::{self, Entry};
 use crate::user_message::{Attribution, SteerMark};
 use tern_l10n::Locale;
 use tern_protocol::thread::{
-    ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
+    ApprovalDecision, ApprovalOption, MessageRole, PlanStep, ProjectedTurnItem, PromptSuggestion,
     ProviderSession, ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus,
     RuntimeRequestKind, RuntimeRequestStatus, ThreadChange, ThreadProjection, ThreadStreamItem,
     TurnCapabilities, TurnItem, TurnItemContent, TurnItemStatus, TurnItemVisibility,
@@ -221,6 +221,21 @@ impl Thread {
             .as_ref()?
             .get("nativeId")?
             .as_str()
+    }
+
+    /// The agent's task list as it last wrote it: the newest list in the
+    /// conversation, which the agent rewrites as it works. A thread whose
+    /// agent keeps none has none.
+    pub fn task_list(&self) -> Option<&[PlanStep]> {
+        self.projection
+            .as_ref()?
+            .visible_turn_items
+            .iter()
+            .rev()
+            .find_map(|row| match &row.item.content {
+                TurnItemContent::TodoList { steps } => Some(steps.as_slice()),
+                _ => None,
+            })
     }
 
     /// The messages of the conversation in display order.
