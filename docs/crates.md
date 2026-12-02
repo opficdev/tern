@@ -77,8 +77,8 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-conversation-interface` | Feature, interface | A message waiting for the run under way (`QueuedMessage`), who sent a message (`Attribution`, `Sender`) and the attachments a message carries, which the composer's commands take. |
 | `tern-servers` | Feature, logic | The servers tern follows, pairing, the server on this Mac and the `t3` CLI that runs it (`cli`), `tern-server` in front of it (`front`), a server's folders, the project changes, and the saved servers with their tokens in the Keychain (`saved`). A server found on this Mac behind `testing`. |
 | `tern-servers-view` | Feature, view | The connect form, what it says about the server on this Mac and starting one, the route each server's backend dials and the proxies tern runs (`front`), the folder browser, the window's presence, and the servers' text, over the workspace's `host::Host`. Example `connect`. |
-| `tern-sidebar` | Feature, logic | The sidebar's list, its groups and order, pins, snoozes, settles and their undo, the archive, the picked threads and what an action on them takes, the read marks, title regeneration, visits, the message search and the commands the sidebar sends. A fake server's threads behind `testing`. |
-| `tern-sidebar-view` | Feature, view | A thread's card in the sidebar, its project badge and status, the shelf headings, and the sidebar's text. Example `cards`. |
+| `tern-sidebar` | Feature, logic | The sidebar's list, its groups and order, pins, snoozes, settles and their undo, the archive, the picked threads and what an action on them takes, the read marks, title regeneration, visits, what a thread's hover card lists (`hover_card`), the message search and the commands the sidebar sends. A fake server's threads behind `testing`. |
+| `tern-sidebar-view` | Feature, view | A thread's card in the sidebar, its project badge and status, the shelf headings, a thread's hover card (`hover_card`), which the app also hands the work board, and the sidebar's text. Example `cards`. |
 | `tern-sidebar-interface` | Feature, interface | The actions that open the threads the sidebar lists first, whose shortcuts the command palette shows. |
 | `tern-search` | Feature, logic | The command palette's ranking of commands, threads and projects, and the text search of a thread's folder. A fake project's files behind `testing`. |
 | `tern-search-view` | Feature, view | The command palette and the file picker over the workspace's `palette::Host`, the Search tab, and search's text. Example `search`. |
@@ -87,13 +87,13 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-notifications` | Feature, logic | Which thread changes notify, how (the notification mode), and the muted threads' file. |
 | `tern-notifications-view` | Feature, view | The macOS notifications and their sounds, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
 | `tern-board` | Feature, logic | The work board: where each thread of a project stands (`work`), and the coordinator's queue file, read and watched (`queue`). Fake threads and a queue behind `testing`, and in a debug build. |
-| `tern-board-view` | Feature, view | The work board at the top of the sidebar and its text. Example `board`. |
+| `tern-board-view` | Feature, view | The work board at the top of the sidebar, its rows' hover cards, and its text. A thread's card comes from the app (`ThreadCard`), so the board needs no other feature. Example `board`. |
 | `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |
 | `tern-backend` | Core | Runs the connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through, and work on the connection at its start (`on_connect`) or at once (`with_connection`). It dials where its `Route` leads, directly or through a proxy, and moves the connection when the route changes. |
 | `tern-command-output` | Core | Command output, which the conversation and the Docker tab both show: the ANSI parsing and the styled lines, with GPUI highlights behind its `view` feature. |
 | `tern-protocol` | Foundation | Wire types shared by client and server, ported from `upstream/packages/contracts`. |
 | `tern-text` | Foundation | The languages tern speaks (`Locale`) and picking a table of text by them. |
-| `tern-ui` | Foundation | The design system: theme, controls, icons, surfaces, and the language a window shows (`text.rs`). |
+| `tern-ui` | Foundation | The design system: theme, controls, icons, surfaces, the hover card and its timing (`hover_card`), and the language a window shows (`text.rs`). |
 | `tern-server` | Server | The Rust port of `upstream/apps/server` (`docs/server.md`). |
 
 Every logic, interface and Core crate is GPUI-free, so its tests link no window.

@@ -20,6 +20,8 @@ Each thread of the project that is not settled, archived or kept out of the side
 
 The pull request is the one the Pull Request tab shows (`tern_git::pull_request::current`). The board lists the threads that need the user first (needs input, failed, usage limit, waiting for review), then those at work (working, waiting on CI), then those done, and the one changed last first within a state.
 
+Resting the pointer on a row opens the thread's hover card, the one its sidebar row shows, with the whole title, and under it a section with its state and its pull request's number and checks.
+
 A debug build run with `TERN_FAKE_WORK_BOARD` set lists made-up threads in every state in place of the server's.
 
 ## The queue file
@@ -44,6 +46,8 @@ The coordinator writes the queue to `~/Library/Application Support/tern/queue.js
   - **`kind`**: what sort of work it is. `server`, `ui`, `bug` and `docs` show in the window's language; any other word shows as written.
   - **`note`**: one line more, shown muted under the title.
   - **`slot`**: a group to list the item under, such as the next threads to start. Slots show in the order their first item comes, each with its items in the file's order. Items with no slot form a group the same way, headed "Other" while other items have a slot.
+
+Resting the pointer on an item opens its card: the whole title, the kind, the slot, and the whole note.
 
 Fields tern does not know are ignored, so a later version 1 writer can add some. Blank `kind`, `note` and `slot` count as absent.
 
