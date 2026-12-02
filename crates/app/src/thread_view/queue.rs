@@ -392,6 +392,7 @@ impl ThreadView {
                 message.text,
                 thumbnails,
                 is_editing,
+                message.attribution == Some(Attribution::Server),
                 fold,
                 controls.into_any_element(),
                 cx,
@@ -418,6 +419,7 @@ impl ThreadView {
                 &sent.message.0,
                 &sent.text,
                 thumbnails,
+                false,
                 false,
                 None,
                 saving.into_any_element(),
@@ -558,11 +560,14 @@ const QUEUED_GROUP: &str = "queued";
 /// One queued message: a dashed, unfilled bubble, as a turn not sent yet,
 /// with its controls under it, as upstream's `QueuedMessage`. A folded one
 /// shows its text only while open, scrolling past upstream's `max-h-96`.
+/// One the server sent says so over it, as a sent one does.
+#[allow(clippy::too_many_arguments)]
 fn queued_item(
     key: &str,
     text: &str,
     thumbnails: Option<AnyElement>,
     editing: bool,
+    from_server: bool,
     fold: Option<QueuedFold>,
     controls: AnyElement,
     cx: &App,
@@ -602,6 +607,15 @@ fn queued_item(
         .w_full()
         .items_end()
         .gap_1()
+        .when(from_server, |this| {
+            this.child(
+                div()
+                    .mr_1()
+                    .text_size(px(11.))
+                    .text_color(theme.muted_foreground.opacity(0.7))
+                    .child(tern_conversation_view::text::t(cx).sent_by_server),
+            )
+        })
         .child(
             v_flex()
                 .min_w_0()
