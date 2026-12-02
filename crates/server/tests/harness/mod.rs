@@ -209,11 +209,17 @@ pub fn table_differences(
     differences
 }
 
+/// Whether two values print the same. `Value`'s own equality ignores the order of an object's
+/// keys, which upstream's answers keep.
+pub fn same_text(left: &Value, right: &Value) -> bool {
+    serde_json::to_string(left).unwrap() == serde_json::to_string(right).unwrap()
+}
+
 pub fn reply_differences(upstream: &[Value], own: &[Value]) -> Vec<String> {
     upstream
         .iter()
         .zip(own)
-        .filter(|(upstream, own)| upstream["exit"] != own["exit"])
+        .filter(|(upstream, own)| !same_text(&upstream["exit"], &own["exit"]))
         .map(|(upstream, own)| {
             format!(
                 "{}: upstream answered {}, own mode {}",

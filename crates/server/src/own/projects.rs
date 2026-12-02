@@ -222,10 +222,10 @@ impl Row {
             "workspaceRoot": self.workspace_root,
             "repositoryIdentity": null,
             "faviconPath": self.favicon_path,
+            "projectIcon": parsed(&self.project_icon_json),
             "defaultModelSelection": parsed(&self.default_model_selection_json),
             "defaultThreadEnvMode": self.default_thread_env_mode,
             "autoPull": self.auto_pull,
-            "projectIcon": parsed(&self.project_icon_json),
             "scripts": serde_json::from_str::<Value>(&self.scripts_json).unwrap_or(json!([])),
             "trackedFolders": serde_json::from_str::<Value>(&self.tracked_folders_json)
                 .unwrap_or(json!([])),

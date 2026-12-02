@@ -467,7 +467,7 @@ fn differences(upstream: &[Observation], own: &[Observation]) -> Vec<String> {
     for ((name, upstream), (own_name, own)) in upstream.iter().zip(own) {
         if name != own_name {
             differences.push(format!("{name}: own mode observed {own_name} in its place"));
-        } else if upstream != own {
+        } else if !same_text(upstream, own) {
             differences.push(format!(
                 "{name}:\n    upstream {}\n    own mode {}",
                 first_difference(upstream, own),
