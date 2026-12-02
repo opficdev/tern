@@ -31,6 +31,7 @@ impl Workspace {
                 self.device_sessions_changed(from, cx);
                 if active {
                     self.follow_device(cx);
+                    self.update_host_diagnostics(cx);
                 }
             }
             _ if !active => {}
@@ -207,12 +208,14 @@ impl Workspace {
                 .unwrap_or_else(|| tern_devices_view::text::t(cx).device.into());
             let host_id = host_id.unwrap_or_default();
             let host_kind = state.host(&host_id).map(|host| host.kind);
+            let host_diagnostics = host_diagnostics(state, &host_id);
             let shown = PanelDevice {
                 name,
                 id: device.clone(),
                 platform: watch.platform,
                 host_id,
                 host_kind,
+                host_diagnostics,
             };
             let panel = cx.new(|cx| DevicePanel::new(shown, backend, cx));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
@@ -331,5 +334,26 @@ impl Workspace {
             }
             None => self.closed_device = Some(device),
         }
+    }
+}
+
+/// What the server says of the host `host_id`, which the device's tools
+/// show, as upstream's `DevicePanel` finds it.
+fn host_diagnostics(state: &DeviceServiceState, host_id: &str) -> Option<String> {
+    devices::diagnostics(state)
+        .into_iter()
+        .find(|diagnostic| diagnostic.host_id == host_id)
+        .map(|diagnostic| diagnostic.detail)
+}
+
+impl Workspace {
+    /// Tells the device panel what the server now says of its host.
+    fn update_host_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let Some((_, panel, _)) = &self.device else {
+            return;
+        };
+        let host_id = panel.read(cx).host_id().to_owned();
+        let diagnostics = host_diagnostics(self.device_state(), &host_id);
+        panel.update(cx, |panel, cx| panel.set_host_diagnostics(diagnostics, cx));
     }
 }

@@ -119,8 +119,7 @@ impl RailInput {
                 enabled: !self.settings_locked()
                     && settings.is_some_and(|settings| settings.text_size.is_some()),
             }),
-            // The tools panel comes in its own change.
-            tools: host_commands.then_some(Control { enabled: false }),
+            tools: host_commands.then_some(Control { enabled: true }),
             screenshot: (!simlock).then_some(Control {
                 enabled: self.streaming && !self.screenshot_pending,
             }),
@@ -194,6 +193,7 @@ mod tests {
             settings: Some(DeviceSettings {
                 appearance: Some(DeviceAppearance::Light),
                 text_size: Some(DeviceTextSize::Default),
+                ..DeviceSettings::default()
             }),
             ..RailInput::default()
         }
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(rail.appearance, Some(Control { enabled: true }));
         assert_eq!(rail.next_appearance, DeviceAppearance::Dark);
         assert_eq!(rail.text_size, Some(Control { enabled: true }));
-        assert_eq!(rail.tools, Some(Control { enabled: false }));
+        assert_eq!(rail.tools, Some(Control { enabled: true }));
         assert_eq!(rail.screenshot, Some(Control { enabled: true }));
         assert_eq!(rail.restore, None);
     }
@@ -238,7 +238,7 @@ mod tests {
         let dark = RailInput {
             settings: Some(DeviceSettings {
                 appearance: Some(DeviceAppearance::Dark),
-                text_size: None,
+                ..DeviceSettings::default()
             }),
             ..ios_local()
         };
