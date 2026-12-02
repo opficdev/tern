@@ -21,7 +21,7 @@ use tern_sidebar_interface::{
     JumpToThread7, JumpToThread8, JumpToThread9,
 };
 use tern_terminal_view::{
-    CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
+    ClearTerminal, CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
 };
 
 /// Where a command shows in the list of shortcuts.
@@ -99,7 +99,7 @@ macro_rules! shortcut {
 
 /// Every command tern binds, in the order the settings list them, with the
 /// shortcut tern gives it. The ids are upstream's where it has the command.
-pub static SHORTCUTS: [Shortcut; 61] = [
+pub static SHORTCUTS: [Shortcut; 62] = [
     shortcut!(General, "app.quit", Some("cmd-q"), None, Quit, |t| t
         .menu_quit),
     shortcut!(
@@ -560,6 +560,16 @@ pub static SHORTCUTS: [Shortcut; 61] = [
         Some(tern_terminal_view::CONTEXT),
         PreviousTerminal,
         |locale l| tern_terminal_view::text::text(l).previous_terminal
+    ),
+    // ⌘K opens the command palette anywhere else; a focused terminal keeps
+    // it, as Terminal does (`keybindings::overlaps`).
+    shortcut!(
+        Terminal,
+        "terminal.clear",
+        Some("cmd-k"),
+        Some(tern_terminal_view::CONTEXT),
+        ClearTerminal,
+        |locale l| tern_terminal_view::text::text(l).clear_terminal
     ),
 ];
 

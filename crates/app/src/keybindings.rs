@@ -221,10 +221,21 @@ impl Command {
     }
 }
 
+/// Key contexts that keep the keys they bind over a command that works
+/// anywhere, as a text field keeps its own: a focused terminal clears on ⌘K,
+/// which opens the command palette everywhere else. GPUI gives a binding in
+/// the deeper context the key.
+const KEEPS_ITS_KEYS: [&str; 1] = [tern_terminal_view::CONTEXT];
+
 /// Whether two commands that work in these key contexts can be reached by
-/// the same keystroke: one works anywhere, or both in the same place.
+/// the same keystroke: both in the same place, or one anywhere and the other
+/// in a place that does not keep its keys.
 fn overlaps(left: Option<&str>, right: Option<&str>) -> bool {
-    left.is_none() || right.is_none() || left == right
+    match (left, right) {
+        (Some(left), Some(right)) => left == right,
+        (None, Some(context)) | (Some(context), None) => !KEEPS_ITS_KEYS.contains(&context),
+        (None, None) => true,
+    }
 }
 
 /// A command with the shortcut it has now.
@@ -416,7 +427,7 @@ mod tests {
 
     use super::*;
 
-    const COMMANDS: [Command; 5] = [
+    const COMMANDS: [Command; 6] = [
         Command {
             id: "sidebar.toggle",
             default: Some("cmd-b"),
@@ -441,6 +452,11 @@ mod tests {
             id: "docker.toggle",
             default: None,
             context: None,
+        },
+        Command {
+            id: "terminal.clear",
+            default: Some("cmd-k"),
+            context: Some(tern_terminal_view::CONTEXT),
         },
     ];
 
@@ -624,6 +640,18 @@ mod tests {
         let mut overrides = Overrides::default();
         let error = overrides.assign(&COMMANDS, "thread.undo", Some(keys("escape")), false);
         assert_eq!(error, Ok(()));
+    }
+
+    #[test]
+    fn a_focused_terminal_keeps_its_keys_from_one_that_works_anywhere() {
+        let bindings = resolve(&COMMANDS, &Overrides::default());
+        assert!(conflicts(&bindings, "terminal.clear", &keys("cmd-k")).is_empty());
+        assert!(conflicts(&bindings, "commandPalette.toggle", &keys("cmd-k")).is_empty());
+        // Another command that works anywhere still meets the palette.
+        assert_eq!(
+            conflicts(&bindings, "docker.toggle", &keys("cmd-k")),
+            ["commandPalette.toggle"]
+        );
     }
 
     #[test]
