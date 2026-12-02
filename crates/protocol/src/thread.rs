@@ -472,6 +472,8 @@ pub struct Run {
     pub id: RunId,
     /// Orders the runs of a thread.
     pub ordinal: u64,
+    /// The user's message that started it.
+    pub user_message_id: MessageId,
     pub status: RunStatus,
     /// ISO 8601. `None` until the run leaves the queue and starts.
     #[serde(default)]

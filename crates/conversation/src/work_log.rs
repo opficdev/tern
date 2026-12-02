@@ -1080,6 +1080,7 @@ mod tests {
         let run: Run = serde_json::from_value(serde_json::json!({
             "id": "r1",
             "ordinal": 1,
+            "userMessageId": "m1",
             "status": "completed",
             "startedAt": started,
             "completedAt": completed,

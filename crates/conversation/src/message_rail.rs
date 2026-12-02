@@ -19,6 +19,32 @@ pub const MIN_TURNS: usize = 2;
 const MARGIN: f32 = 236.;
 /// The rail is never shorter than this, even in a short area.
 const MIN_HEIGHT: f32 = 64.;
+/// The room the list leaves on each side of the column without a rail.
+pub const GUTTER: f32 = 12.;
+/// The room between the column's edge and the rail.
+pub const GAP: f32 = 10.;
+/// The rail's width, as wide as upstream's longest strip.
+pub const WIDTH: f32 = 24.;
+
+/// Whether a thread of `turns` prompts has a rail.
+pub fn shows(turns: usize) -> bool {
+    turns >= MIN_TURNS
+}
+
+/// The room on each side of the column: the rail and the gap before it
+/// when there is a rail, the list's gutter otherwise. Both sides keep the
+/// same room, so the column stays centered.
+pub fn side_room(rail: bool) -> f32 {
+    if rail { GAP + WIDTH } else { GUTTER }
+}
+
+/// How wide the column is in an area `full` wide: as wide as `max`, the
+/// chat width setting, allows, narrowed so the rail always has its room
+/// beside it.
+pub fn column(full: f32, max: Option<f32>, rail: bool) -> f32 {
+    let room = full - 2. * side_room(rail);
+    max.map_or(room, |max| max.min(room)).max(0.)
+}
 
 /// The rail as drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,20 +58,32 @@ pub struct Rail {
 pub struct Tick {
     /// Where its center sits, from the rail's top.
     pub top: f32,
-    /// The first turn it stands for, which a click goes to.
+    /// The first turn it stands for, counted from the thread's first
+    /// prompt, which a click goes to.
     pub turn: usize,
     /// Whether a turn it stands for is on screen.
     pub lit: bool,
+    /// Whether its first turn is among the rows loaded, rather than in an
+    /// older page the server still holds.
+    pub loaded: bool,
 }
 
-/// The rail for turns starting at `turn_rows`, rows of the conversation in
-/// order, in an area `area` high, with `visible` the rows on screen. `None`
-/// with fewer than two turns.
-pub fn rail(turn_rows: &[usize], visible: Option<Range<usize>>, area: f32) -> Option<Rail> {
-    let turns = turn_rows.len();
-    if turns < MIN_TURNS {
+/// The rail for a thread of `total` prompts, the last of which start at
+/// `turn_rows`, rows of the conversation in order, in an area `area` high,
+/// with `visible` the rows on screen. The prompts before them, in pages not
+/// loaded yet, keep their place at the top. `None` with fewer than two
+/// prompts.
+pub fn rail(
+    total: usize,
+    turn_rows: &[usize],
+    visible: Option<Range<usize>>,
+    area: f32,
+) -> Option<Rail> {
+    let turns = total.max(turn_rows.len());
+    if !shows(turns) {
         return None;
     }
+    let older = turns - turn_rows.len();
     let height = height(turns, area);
     let count = tick_count(turns, height);
     let mut ticks: Vec<Tick> = (0..count)
@@ -53,13 +91,24 @@ pub fn rail(turn_rows: &[usize], visible: Option<Range<usize>>, area: f32) -> Op
             top: index as f32 / (count - 1) as f32 * height,
             turn: usize::MAX,
             lit: false,
+            loaded: false,
         })
         .collect();
     for turn in 0..turns {
         let tick = &mut ticks[tick_of(turn, turns, count)];
-        tick.turn = tick.turn.min(turn);
+        if turn < tick.turn {
+            tick.turn = turn;
+            tick.loaded = turn >= older;
+        }
+        let Some(loaded) = turn.checked_sub(older) else {
+            continue;
+        };
         tick.lit |= visible.as_ref().is_some_and(|visible| {
-            turn_visible(turn_rows[turn], turn_rows.get(turn + 1).copied(), visible)
+            turn_visible(
+                turn_rows[loaded],
+                turn_rows.get(loaded + 1).copied(),
+                visible,
+            )
         });
     }
     // A tick no turn rounds to has nothing to stand for.
@@ -187,13 +236,13 @@ mod tests {
 
     #[test]
     fn a_short_thread_shows_no_rail() {
-        assert_eq!(rail(&[0], Some(0..3), 600.), None);
-        assert_eq!(rail(&[], None, 600.), None);
+        assert_eq!(rail(1, &[0], Some(0..3), 600.), None);
+        assert_eq!(rail(0, &[], None, 600.), None);
     }
 
     #[test]
     fn ticks_sit_evenly_apart_while_they_fit() {
-        let rail = rail(&[0, 4, 9, 12], None, 600.).unwrap();
+        let rail = rail(4, &[0, 4, 9, 12], None, 600.).unwrap();
         assert_eq!(rail.height, 24.);
         let tops: Vec<f32> = rail.ticks.iter().map(|tick| tick.top).collect();
         assert_eq!(tops, [0., 8., 16., 24.]);
@@ -205,7 +254,7 @@ mod tests {
     fn many_turns_squeeze_the_rail_then_share_ticks() {
         // 60 turns would want 472px; a 400px area leaves 164px.
         let rows: Vec<usize> = (0..60).map(|turn| turn * 3).collect();
-        let rail = rail(&rows, None, 400.).unwrap();
+        let rail = rail(60, &rows, None, 400.).unwrap();
         assert_eq!(rail.height, 164.);
         // At least 5px apart: 33 ticks, the last at the bottom.
         assert_eq!(rail.ticks.len(), 33);
@@ -221,9 +270,62 @@ mod tests {
     }
 
     #[test]
+    fn the_column_leaves_the_rail_its_room_on_both_sides() {
+        // A narrow area: the column gives up the rail's room on each side.
+        assert_eq!(column(500., Some(768.), true), 500. - 68.);
+        assert_eq!(column(500., Some(768.), false), 500. - 24.);
+        assert_eq!(column(500., None, true), 432.);
+        // A wide one keeps the chat width, with room to spare on each side.
+        assert_eq!(column(1200., Some(768.), true), 768.);
+        // The rail fits in the room right of a centered column.
+        let right = (500. + column(500., Some(768.), true)) / 2.;
+        assert_eq!(right + GAP + WIDTH, 500.);
+        assert_eq!(column(40., None, true), 0.);
+    }
+
+    #[test]
+    fn prompts_not_loaded_keep_the_rail_as_tall_and_its_ticks_in_place() {
+        // A thread of six prompts, with two or all six loaded.
+        let some = rail(6, &[0, 3], Some(0..5), 600.).unwrap();
+        let all = rail(6, &[0, 3, 6, 9, 12, 15], Some(12..20), 600.).unwrap();
+        assert_eq!(some.height, all.height);
+        let tops = |rail: &Rail| rail.ticks.iter().map(|tick| tick.top).collect::<Vec<_>>();
+        assert_eq!(tops(&some), tops(&all));
+        // The first four stand for prompts not loaded, and none of them lights.
+        let loaded: Vec<bool> = some.ticks.iter().map(|tick| tick.loaded).collect();
+        assert_eq!(loaded, [false, false, false, false, true, true]);
+        let lit: Vec<bool> = some.ticks.iter().map(|tick| tick.lit).collect();
+        assert_eq!(lit, [false, false, false, false, true, true]);
+        assert!(all.ticks.iter().all(|tick| tick.loaded));
+    }
+
+    #[test]
+    fn one_prompt_loaded_of_several_still_shows_a_rail() {
+        let rail = rail(3, &[0], Some(0..2), 600.).unwrap();
+        assert_eq!(rail.ticks.len(), 3);
+        assert_eq!(rail.ticks.last().unwrap().turn, 2);
+        assert!(rail.ticks.last().unwrap().lit);
+    }
+
+    #[test]
+    fn a_tick_shared_with_a_prompt_not_loaded_is_not_loaded() {
+        // 100 prompts in 13 ticks, the first 50 not loaded: the seventh
+        // tick stands for prompts 49 and 50 and goes to 49.
+        let rows: Vec<usize> = (0..50).collect();
+        let rail = rail(100, &rows, Some(0..1), 300.).unwrap();
+        assert_eq!(rail.ticks.len(), 13);
+        let shared = rail.ticks[6];
+        assert_eq!(tick_of(50, 100, 13), 6);
+        assert!(shared.turn < 50);
+        assert!(!shared.loaded);
+        // Prompt 50 is on screen, so the tick lights all the same.
+        assert!(shared.lit);
+    }
+
+    #[test]
     fn the_turns_on_screen_light_their_ticks() {
         // Turns start at rows 0, 5, 10 and 20; rows 7 to 12 show.
-        let rail = rail(&[0, 5, 10, 20], Some(7..13), 600.).unwrap();
+        let rail = rail(4, &[0, 5, 10, 20], Some(7..13), 600.).unwrap();
         let lit: Vec<bool> = rail.ticks.iter().map(|tick| tick.lit).collect();
         // The second turn runs to row 9, so it still shows; the third starts
         // on screen; the last starts below it.
@@ -241,7 +343,7 @@ mod tests {
     #[test]
     fn a_shared_tick_is_lit_by_any_of_its_turns_and_goes_to_the_first() {
         let rows: Vec<usize> = (0..100).collect();
-        let rail = rail(&rows, Some(50..51), 300.).unwrap();
+        let rail = rail(100, &rows, Some(50..51), 300.).unwrap();
         let lit: Vec<&Tick> = rail.ticks.iter().filter(|tick| tick.lit).collect();
         assert_eq!(lit.len(), 1);
         assert!(lit[0].turn <= 50);
