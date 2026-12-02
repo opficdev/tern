@@ -542,7 +542,7 @@ const CITATION_LINK_START: &str = "[Assistant quote](t3-citation://v1/";
 
 /// `readableSearchText` for a text without assistant quotes: a link's label as it reads, or
 /// `None` when that is the text.
-fn readable_search_text(text: &str) -> Option<String> {
+pub(crate) fn readable_search_text(text: &str) -> Option<String> {
     // `LINK_LABEL`, with JavaScript's `\s`.
     static LINK_LABEL: LazyLock<Regex> = LazyLock::new(|| {
         const WS: &str = r"\t\n\x0B\x0C\r \u{00A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";

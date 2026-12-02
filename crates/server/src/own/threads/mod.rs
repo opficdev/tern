@@ -28,9 +28,10 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
 use self::command::{Command, Kind, Refused};
-use self::decide::{Plan, Refusal};
+use self::decide::{Event, Plan, Refusal};
 use self::thread::iso;
 use super::db::Database;
+use super::turns::write::{self, Domain, Writer};
 
 pub use self::decide::plan_deletion;
 
@@ -270,16 +271,6 @@ fn replay(command: &Command, receipt: &Receipt) -> Outcome {
     Outcome::Accepted(receipt.result_sequence)
 }
 
-/// `IdAllocatorV2.allocate.event({ threadId, commandId })`.
-fn new_event_id(thread_id: &str, command_id: &str) -> String {
-    format!(
-        "event:thread:{}:command:{}:{}",
-        super::projects::encode_uri_component(thread_id),
-        super::projects::encode_uri_component(command_id),
-        uuid::Uuid::new_v4()
-    )
-}
-
 /// What `commit` stored.
 pub struct Committed {
     pub sequence: i64,
@@ -319,35 +310,20 @@ pub fn commit(
             undefined: Vec::new(),
         });
     }
+    let mut domains: Vec<Domain> = plan.events.iter().map(Event::domain).collect();
+    write::normalize(transaction, &mut domains)?;
+    let writer = Writer {
+        command_id: Some(command_id),
+        provider_session_id: None,
+    };
     let mut last = None;
     let mut undefined = Vec::new();
-    for event in &plan.events {
-        let mut metadata = Map::new();
-        if let Some(instance) = &event.provider_instance_id {
-            metadata.insert("providerInstanceId".into(), json!(instance));
+    for (event, domain) in plan.events.iter().zip(&domains) {
+        let sequence = write::append(transaction, domain, writer)?;
+        match &event.thread {
+            Some(projected) => thread::write(transaction, projected)?,
+            None => write::apply(transaction, domain, None)?,
         }
-        let sequence: i64 = transaction
-            .prepare_cached(
-                "INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, \
-                 event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, \
-                 payload_json, metadata_json, application_event_version) \
-                 VALUES (?1, 'thread', ?2, COALESCE((SELECT MAX(stream_version) + 1 \
-                 FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = ?2), 0), \
-                 ?3, ?4, ?5, NULL, ?5, 'server', ?6, ?7, 2) RETURNING sequence",
-            )?
-            .query_row(
-                params![
-                    new_event_id(&event.thread_id, command_id),
-                    event.thread_id,
-                    event.kind,
-                    event.occurred_at,
-                    command_id,
-                    Value::Object(event.payload.clone()).to_string(),
-                    Value::Object(metadata).to_string(),
-                ],
-                |row| row.get(0),
-            )?;
-        thread::write(transaction, &event.thread)?;
         if !event.undefined.is_empty() {
             undefined.push((sequence, event.undefined.clone()));
         }
