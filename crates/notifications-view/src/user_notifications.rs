@@ -11,6 +11,7 @@
 //! has none, so there every call here does nothing.
 #![allow(unsafe_code)]
 
+use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
 use block2::RcBlock;
@@ -19,10 +20,13 @@ use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, define_class, msg_send};
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-    UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
+    UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
+    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tokio::sync::{mpsc, oneshot};
+
+use crate::notify::{Delivery, Permission};
 
 /// Where clicks go, once [`start`] set it.
 static CLICKS: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
@@ -35,16 +39,26 @@ struct Pending {
 }
 
 enum Authorization {
-    /// Not asked yet in this launch.
+    /// Not asked yet in this launch, or the user has not answered macOS yet.
     Unasked,
-    /// Asked, with the notifications to show if the user allows them.
-    Asking(Vec<Pending>),
-    /// Answered. A notification the user does not allow, then or later in
-    /// System Settings, macOS drops on its own.
-    Answered,
+    /// Asked, with the notifications to show if the user allows them and
+    /// those who wait for the answer.
+    Asking {
+        queue: Vec<Pending>,
+        waiting: Vec<oneshot::Sender<bool>>,
+    },
+    /// Answered, allowed or not. A notification the user does not allow,
+    /// then or later in System Settings, macOS drops on its own.
+    Answered(bool),
 }
 
 static AUTHORIZATION: Mutex<Authorization> = Mutex::new(Authorization::Unasked);
+
+fn authorization() -> std::sync::MutexGuard<'static, Authorization> {
+    AUTHORIZATION
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and the class holds
@@ -104,27 +118,39 @@ pub fn start() -> Option<mpsc::UnboundedReceiver<String>> {
 }
 
 /// Shows a notification named `identifier`, which names its thread, in
-/// place of any earlier one with that name.
-/// The first one asks the user whether tern may show notifications.
-pub fn show(identifier: &str, title: &str, body: &str) {
+/// place of any earlier one with that name. The first one asks the user
+/// whether tern may show notifications, and shows once they allow it.
+pub fn show(identifier: &str, title: &str, body: &str) -> Delivery {
     let Some(center) = center() else {
-        return;
+        return Delivery::Refused;
     };
     let pending = Pending {
         identifier: identifier.to_owned(),
         title: title.into(),
         body: body.into(),
     };
-    let mut authorization = AUTHORIZATION
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let mut authorization = authorization();
     match &mut *authorization {
-        Authorization::Answered => add(&center, &pending),
-        Authorization::Asking(queue) => queue.push(pending),
+        Authorization::Answered(true) => {
+            add(&center, &pending);
+            Delivery::Shown
+        }
+        Authorization::Answered(false) => Delivery::Refused,
+        Authorization::Asking { queue, waiting } => {
+            queue.push(pending);
+            let (sender, receiver) = oneshot::channel();
+            waiting.push(sender);
+            Delivery::Asking(receiver)
+        }
         Authorization::Unasked => {
-            *authorization = Authorization::Asking(vec![pending]);
+            let (sender, receiver) = oneshot::channel();
+            *authorization = Authorization::Asking {
+                queue: vec![pending],
+                waiting: vec![sender],
+            };
             drop(authorization);
-            ask(&center, |_| {});
+            ask(&center);
+            Delivery::Asking(receiver)
         }
     }
 }
@@ -137,52 +163,96 @@ pub fn show(identifier: &str, title: &str, body: &str) {
 pub fn request() -> Option<oneshot::Receiver<bool>> {
     let center = center()?;
     let (sender, receiver) = oneshot::channel();
-    {
-        let mut authorization = AUTHORIZATION
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if matches!(*authorization, Authorization::Unasked) {
-            *authorization = Authorization::Asking(Vec::new());
+    let mut authorization = authorization();
+    match &mut *authorization {
+        // The question in flight answers this one too.
+        Authorization::Asking { waiting, .. } => waiting.push(sender),
+        _ => {
+            *authorization = Authorization::Asking {
+                queue: Vec::new(),
+                waiting: vec![sender],
+            };
+            drop(authorization);
+            ask(&center);
         }
     }
-    let sender = Mutex::new(Some(sender));
-    ask(&center, move |granted| {
-        let sender = sender
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
-        if let Some(sender) = sender {
-            let _ = sender.send(granted);
-        }
-    });
     Some(receiver)
 }
 
-/// Asks macOS for leave to show alerts, then shows the notifications that
-/// waited for the answer and hands the answer to `answered`.
+/// Asks macOS for leave to show alerts and badge the Dock icon, then shows
+/// the notifications that waited for the answer and hands the answer to
+/// those who wait.
 ///
-/// It asks for alerts alone, as tern's notifications make no sound of their
-/// own: [`crate::sound`] plays tern's. Asking for more later would not ask
-/// the user again, as macOS asks only once.
-fn ask(center: &UNUserNotificationCenter, answered: impl Fn(bool) + 'static) {
+/// It asks for no sound, as tern's notifications make none of their own:
+/// [`crate::sound`] plays tern's. Asking for more later would not ask the
+/// user again, as macOS asks only once.
+fn ask(center: &UNUserNotificationCenter) {
     let block = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
         let granted = granted.as_bool();
-        let mut authorization = AUTHORIZATION
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let queue = match std::mem::replace(&mut *authorization, Authorization::Answered) {
-            Authorization::Asking(queue) => queue,
-            _ => Vec::new(),
-        };
-        drop(authorization);
+        let (queue, waiting) =
+            match std::mem::replace(&mut *authorization(), Authorization::Answered(granted)) {
+                Authorization::Asking { queue, waiting } => (queue, waiting),
+                _ => (Vec::new(), Vec::new()),
+            };
         if granted && let Some(center) = self::center() {
             for pending in &queue {
                 add(&center, pending);
             }
         }
-        answered(granted);
+        for sender in waiting {
+            let _ = sender.send(granted);
+        }
     });
-    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &block);
+    center.requestAuthorizationWithOptions_completionHandler(
+        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Badge,
+        &block,
+    );
+}
+
+/// Reads whether macOS lets tern show notifications now, which the user can
+/// change in System Settings at any time. `None` outside an app bundle.
+pub fn permission() -> Option<oneshot::Receiver<Permission>> {
+    let center = center()?;
+    let (sender, receiver) = oneshot::channel();
+    let sender = Mutex::new(Some(sender));
+    let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+        // SAFETY: macOS hands the handler settings that live through the call.
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        let permission = match status {
+            UNAuthorizationStatus::NotDetermined => Permission::NotAsked,
+            UNAuthorizationStatus::Denied => Permission::Denied,
+            _ => Permission::Allowed,
+        };
+        // A change in System Settings holds from here on, unless a question
+        // is in flight, whose answer comes on its own.
+        let mut authorization = authorization();
+        if !matches!(*authorization, Authorization::Asking { .. }) {
+            *authorization = match permission {
+                Permission::NotAsked => Authorization::Unasked,
+                Permission::Allowed => Authorization::Answered(true),
+                Permission::Denied => Authorization::Answered(false),
+            };
+        }
+        drop(authorization);
+        if let Some(sender) = sender
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            let _ = sender.send(permission);
+        }
+    });
+    center.getNotificationSettingsWithCompletionHandler(&block);
+    Some(receiver)
+}
+
+/// The page of System Settings that holds tern's notifications.
+pub fn settings_url() -> String {
+    let id = NSBundle::mainBundle()
+        .bundleIdentifier()
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}")
 }
 
 fn add(center: &UNUserNotificationCenter, pending: &Pending) {

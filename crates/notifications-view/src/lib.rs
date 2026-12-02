@@ -1,7 +1,10 @@
-//! Notifications' views: the macOS notifications and the sounds that tell
-//! the user a thread finished or needs them (`notify`), the threads the user muted (`mutes`),
-//! the setting the app keeps in step (`prefs`), and their text (`text`).
+//! Notifications' views: the macOS notifications, the sounds and the Dock
+//! badge that tell the user a thread finished or needs them (`notify`), the
+//! threads the user muted (`mutes`), the setting the app keeps in step
+//! (`prefs`), and their text (`text`).
 
+#[cfg(target_os = "macos")]
+mod dock;
 pub mod mutes;
 pub mod notify;
 pub mod prefs;

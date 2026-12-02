@@ -21,7 +21,10 @@ pub fn is_muted(key: &str, cx: &App) -> bool {
 }
 
 /// Mutes the thread with this key or unmutes it, and keeps that for the
-/// next launch.
+/// next launch. A muted thread leaves the Dock icon's count.
 pub fn toggle(key: String, cx: &mut App) {
-    cx.default_global::<Muted>().0.toggle(key);
+    cx.default_global::<Muted>().0.toggle(key.clone());
+    if is_muted(&key, cx) {
+        crate::notify::forget(|counted| counted == key, cx);
+    }
 }
