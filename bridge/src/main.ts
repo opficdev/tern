@@ -48,6 +48,8 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DocumentText from "#upstream/apps/server/src/provider/DocumentText.ts";
+
 import {
   type HostInput,
   makeHostLayer,
@@ -428,6 +430,17 @@ const main = async () => {
           sessions.clear();
           return null;
         }
+        case "document.ensureText":
+          return run(
+            Effect.gen(function* () {
+              if (typeof fields.path !== "string") {
+                return yield* Effect.fail(invalidParams("document.ensureText path", fields.path));
+              }
+              const documents = yield* DocumentText.DocumentText;
+              return { path: (yield* documents.ensure(fields.path)) ?? null };
+            }),
+            signal,
+          );
         case "provider.list":
           return run(
             Effect.gen(function* () {

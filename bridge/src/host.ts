@@ -35,6 +35,7 @@ import { resolveAttachmentPath } from "#upstream/apps/server/src/attachmentStore
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
 import * as PortScanner from "#upstream/apps/server/src/preview/PortScanner.ts";
 import * as AgentScope from "#upstream/apps/server/src/process/agentScope.ts";
+import * as DocumentText from "#upstream/apps/server/src/provider/DocumentText.ts";
 import * as ProviderInstallationGate from "#upstream/apps/server/src/provider/ProviderInstallationGate.ts";
 import * as ModelManifest from "#upstream/apps/server/src/provider/ModelManifest.ts";
 import { BUILT_IN_DRIVERS } from "#upstream/apps/server/src/provider/builtInDrivers.ts";
@@ -131,6 +132,9 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
         shouldRunBackgroundWork: () => Effect.succeed(true),
         resolveAttachmentPath: (attachment) =>
           resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),
+        // The text Rust had extracted beside an attachment (`document.ensureText`).
+        resolveExtractedTextPath: (path) =>
+          DocumentText.resolveExtractedTextPath(path).pipe(Effect.provide(NodeServices.layer)),
         credentials: (namespace, bindingId) =>
           Effect.succeed({
             binding: { owner: "t3" as const, key: `${namespace}:${bindingId}` },
@@ -212,6 +216,8 @@ export const makeHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServ
     // the bridge tracks no agents for it.
     PortScanner.layerTest,
     ProviderInstallationGate.layer,
+    // Text extraction from office documents, which Rust asks for when one is uploaded or sent.
+    DocumentText.layer,
   );
   const openCode = OpenCodeRuntime.layer.pipe(
     Layer.provide(

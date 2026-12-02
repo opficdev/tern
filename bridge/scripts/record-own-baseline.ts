@@ -6,6 +6,11 @@
 //   over them and strips them before it writes the file.
 // - keybindings-defaults.json: the keybindings and issues upstream serves
 //   when keybindings.json is missing.
+// - image-extensions.json: the image file extensions Effect's MIME table
+//   gives a type (`Mime.getExtension`), for the types whose extension
+//   `inferImageExtension` keeps, and the type it gives `.bin`
+//   (`Mime.getType`), which an attachment stored without a known image type
+//   is served as.
 //
 //   TERN_UPSTREAM_DIR=<installed checkout> HOME=<scratch> node \
 //     --import ./src/dev.mjs scripts/record-own-baseline.ts <scratch base dir>
@@ -18,10 +23,12 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ServerConfigIssue, ResolvedKeybindingsConfig, ServerSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Mime from "effect/http/Mime";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
+import { SAFE_IMAGE_FILE_EXTENSIONS } from "#upstream/apps/server/src/imageMime.ts";
 import * as Keybindings from "#upstream/apps/server/src/keybindings.ts";
 import * as Settings from "#upstream/apps/server/src/serverSettings.ts";
 
@@ -52,6 +59,25 @@ const program = Effect.gen(function* () {
     keybindings: encode(ResolvedKeybindingsConfig, state.keybindings),
     issues: encode(Schema.Array(ServerConfigIssue), state.issues),
   });
+});
+
+// Every type Effect's table knows. The table is internal to the package, so it is read beside
+// the module that indexes it.
+const knownTypes = Object.keys(
+  (await import(new URL("./internal/mimeTypes.js", import.meta.resolve("effect/http/Mime")).href))
+    .default as Record<string, unknown>,
+);
+const imageExtensions: Record<string, string> = {};
+for (const type of knownTypes.sort()) {
+  const extension = Mime.getExtension(type);
+  if (extension._tag === "Some" && SAFE_IMAGE_FILE_EXTENSIONS.has(`.${extension.value}`)) {
+    imageExtensions[type] = `.${extension.value}`;
+  }
+}
+const bin = Mime.getType("file.bin");
+write("image-extensions.json", {
+  extensionByType: imageExtensions,
+  binType: bin._tag === "Some" ? bin.value : null,
 });
 
 await Effect.runPromise(

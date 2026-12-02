@@ -9,8 +9,8 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tern_server::bridge::{
-    BASELINE, Bridge, BridgeError, CallError, Command, Event, Handler, Options, RpcError,
-    StartError,
+    BASELINE, Bridge, BridgeError, CallError, Command, Event, Handler, Options, PROTOCOL_VERSION,
+    RpcError, StartError,
 };
 use tokio::sync::mpsc;
 
@@ -89,7 +89,7 @@ async fn starts_on_first_use_and_answers_requests() {
     );
     let client = bridge.running().await.expect("running");
     assert_eq!(client.generation, 1);
-    assert_eq!(client.info["protocolVersion"], json!(1));
+    assert_eq!(client.info["protocolVersion"], json!(PROTOCOL_VERSION));
     assert_eq!(client.info["baseline"], json!(BASELINE));
     bridge.shutdown().await;
 }
@@ -245,7 +245,7 @@ async fn a_crash_loses_its_sessions_and_the_next_use_starts_again() {
     assert_eq!(starts.load(Ordering::SeqCst), 2);
     let init = second.request("initialized", json!({})).await.unwrap();
     assert_eq!(init["settings"], json!({ "version": 2 }));
-    assert_eq!(init["protocolVersion"], json!(1));
+    assert_eq!(init["protocolVersion"], json!(PROTOCOL_VERSION));
     assert_eq!(init["baseline"], json!(BASELINE));
     // The old handle stays dead rather than reaching the new process.
     assert_eq!(
@@ -261,7 +261,7 @@ async fn a_bridge_from_another_baseline_or_protocol_is_refused_and_stopped() {
         (
             ("FAKE_BASELINE", "0000000"),
             StartError::Incompatible {
-                protocol_version: Some(1),
+                protocol_version: Some(PROTOCOL_VERSION),
                 baseline: Some("0000000".into()),
             },
         ),
