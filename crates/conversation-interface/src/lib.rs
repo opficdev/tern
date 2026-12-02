@@ -37,4 +37,14 @@ pub struct QueuedMessage<'a> {
     /// The run under way it can join now instead of waiting, when the
     /// provider can take it.
     pub steer_into: Option<&'a RunId>,
+    /// Whether its run can start now, as no run is under way.
+    pub starts_now: bool,
+}
+
+impl QueuedMessage<'_> {
+    /// Whether "Send now" can send it: it starts a run of its own, or joins
+    /// the one under way.
+    pub fn can_send_now(&self) -> bool {
+        self.starts_now || self.steer_into.is_some()
+    }
 }

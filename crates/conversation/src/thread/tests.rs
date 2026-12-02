@@ -390,6 +390,25 @@ fn a_queued_message_joins_a_running_turn_the_provider_can_steer() {
 }
 
 #[test]
+fn a_queued_message_starts_its_own_run_only_while_none_is_under_way() {
+    let running = running_with_queue(restarts());
+    assert!(!running.queued_messages()[0].starts_now);
+
+    // A stop holds the queue: its messages can start a run of their own.
+    let mut stopped = running_with_queue(restarts());
+    let projection = stopped.projection.as_mut().unwrap();
+    projection.runs[1].status = RunStatus::Interrupted;
+    projection.runs[2].queue_held = true;
+    let queued = stopped.queued_messages();
+    assert!(queued[0].starts_now);
+    assert_eq!(queued[0].steer_into, None);
+
+    let projection = stopped.projection.as_mut().unwrap();
+    projection.thread.archived_at = Some("2026-12-02T00:00:00Z".into());
+    assert!(!stopped.queued_messages()[0].starts_now);
+}
+
+#[test]
 fn a_stopped_run_or_a_fresh_start_cannot_be_joined() {
     let mut stopped = running_with_queue(restarts());
     let projection = stopped.projection.as_mut().unwrap();

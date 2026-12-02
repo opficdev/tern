@@ -1,10 +1,28 @@
-//! Messages waiting for the run under way: resume, edit, send now, and cancel.
+//! Messages waiting for the run under way, as upstream's
+//! `QueuedRunsControl`: each a dashed bubble with Send now, edit in the
+//! composer and remove, a long queue folded to its first two, and the
+//! composer's Resume thread for a queue a stop held.
 
 use super::*;
+use crate::keymap;
 use tern_composer::command;
 use tern_composer_view::text::t;
 
+/// A longer queue shows its first messages and a button that shows the
+/// rest, as upstream's `QUEUE_VISIBLE_ROWS`.
+const QUEUE_VISIBLE_ROWS: usize = 3;
+
+/// A queued message the composer holds for editing, with what the composer
+/// held before, which comes back once the edit is saved or cancelled.
+pub(super) struct QueuedEdit {
+    pub run: RunId,
+    /// The message's text when the edit began, to tell whether it changed.
+    original: String,
+    stash: drafts::Draft<Staged<attach::Preview>>,
+}
+
 impl ThreadView {
+    /// Lets a queue a stop held go on: the composer's Resume thread.
     pub(super) fn resume_queue(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;
@@ -14,8 +32,32 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// Opens a dialog to change the text of the queued message that starts `run`.
-    pub(super) fn edit_queued(&mut self, run: RunId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the composer's button resumes a queue a stop held: nothing
+    /// typed, nothing running, and messages held, as upstream's
+    /// `canResume && !hasSendableContent`.
+    pub(super) fn shows_resume(&self, empty: bool) -> bool {
+        empty && self.queued_edit.is_none() && !self.working() && self.thread.queue_held()
+    }
+
+    /// Why queued messages cannot be edited now, if they cannot: an open
+    /// question holds the composer.
+    fn edit_blocked(&self, cx: &App) -> Option<&'static str> {
+        self.active_question()
+            .is_some()
+            .then(|| t(cx).edit_blocked_by_question)
+    }
+
+    /// Puts the queued message that starts `run` in the composer to edit,
+    /// keeping what the composer held until the edit ends.
+    pub(super) fn begin_queued_edit(
+        &mut self,
+        run: RunId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_blocked(cx).is_some() {
+            return;
+        }
         let Some(text) = self
             .thread
             .queued_messages()
@@ -25,60 +67,130 @@ impl ThreadView {
         else {
             return;
         };
-        let field = cx.new(|cx| {
-            let mut field = TextareaState::new(window, cx).auto_grow(3, 12);
-            let end = text.len();
-            field.set_value(text, window, cx);
-            // Editing usually adds to the end.
-            field.set_selected_range(end..end, cx);
-            field
+        let stash = match self.queued_edit.take() {
+            // Moving to another message keeps the composer's own draft.
+            Some(edit) => edit.stash,
+            None => drafts::Draft {
+                text: self
+                    .restore
+                    .take()
+                    .unwrap_or_else(|| self.composer.read(cx).value().to_string()),
+                attachments: self.attachments.take(),
+            },
+        };
+        self.queued_edit = Some(QueuedEdit {
+            run,
+            original: text.clone(),
+            stash,
         });
-        let view = cx.entity().downgrade();
-        let focus = std::cell::Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if focus.replace(false) {
-                field.focus_handle(cx).focus(window, cx);
-            }
-            let (view, field, run) = (view.clone(), field.clone(), run.clone());
-            let t = t(cx);
-            tern_ui::surfaces::dialog(dialog, cx)
-                .title(t.edit_queued_message)
-                .child(Textarea::new(&field))
-                .footer(
-                    DialogFooter::new()
-                        .child(tern_ui::surfaces::dialog_cancel(t.cancel))
-                        .child(Button::new("save-queued").primary().label(t.save).on_click(
-                            move |_, window, cx| {
-                                let text = field.read(cx).value();
-                                // The view outlives its dialogs.
-                                let _ =
-                                    view.update(cx, |view, cx| view.save_queued(&run, &text, cx));
-                                window.close_dialog(cx);
-                            },
-                        )),
-                )
+        self.queue_notice = None;
+        let end = text.len();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_value(text, window, cx);
+            composer.set_selected_range(end..end, cx);
         });
+        self.composer.focus_handle(cx).focus(window, cx);
+        cx.notify();
     }
 
-    pub(super) fn save_queued(&mut self, run: &RunId, text: &str, cx: &mut Context<Self>) {
-        let Some(thread) = self.open.clone() else {
-            return;
-        };
-        // The message may have started while the dialog was open; then there is
-        // nothing left to change.
-        let queued = self.thread.queued_messages();
-        let Some(message) = queued.iter().find(|message| message.run == run) else {
-            return;
-        };
-        if let Some(edit) = command::edit_queued(thread, message, text) {
-            self.command_error = None;
-            cx.emit(ThreadViewEvent::Dispatch(edit));
+    /// Ends the edit and gives the composer back what it held before.
+    pub(super) fn cancel_queued_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit) = self.queued_edit.take() {
+            self.restore_stash(edit.stash);
             cx.notify();
         }
     }
 
-    /// Sends the first queued message into the run under way, as upstream's
-    /// `thread.steerQueuedMessage` does, when the run can take it.
+    fn restore_stash(&mut self, stash: drafts::Draft<Staged<attach::Preview>>) {
+        self.attachments = attach::Attachments::from_items(stash.attachments);
+        self.restore = Some(stash.text);
+    }
+
+    /// Saves the edit with the composer's text, as the composer's Update
+    /// queued message, and gives the composer back what it held before.
+    pub(super) fn save_queued_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.queued_edit.take() else {
+            return;
+        };
+        let text = self.composer.read(cx).value().to_string();
+        if let Some(thread) = self.open.clone() {
+            let queued = self.thread.queued_messages();
+            if let Some(message) = queued.iter().find(|message| *message.run == edit.run)
+                && let Some(command) = command::edit_queued(thread, message, &text)
+            {
+                self.command_error = None;
+                cx.emit(ThreadViewEvent::Dispatch(command));
+            }
+        }
+        self.restore_stash(edit.stash);
+        cx.notify();
+    }
+
+    /// Ends an edit whose message left the queue, as when its run started:
+    /// a changed text stays in the composer, as upstream's, and an
+    /// unchanged one gives the composer back what it held.
+    pub(super) fn end_stale_queued_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(run) = self.queued_edit.as_ref().map(|edit| edit.run.clone()) else {
+            return;
+        };
+        if self
+            .thread
+            .queued_messages()
+            .iter()
+            .any(|message| *message.run == run)
+        {
+            return;
+        }
+        let Some(edit) = self.queued_edit.take() else {
+            return;
+        };
+        let text = self
+            .restore
+            .clone()
+            .unwrap_or_else(|| self.composer.read(cx).value().to_string());
+        let kept = text != edit.original && !text.trim().is_empty();
+        let t = t(cx);
+        if kept {
+            // The draft the edit set aside follows the kept edit.
+            let draft = edit.stash.text.trim();
+            self.restore = Some(if draft.is_empty() {
+                text
+            } else {
+                format!("{text}\n\n{draft}")
+            });
+            self.attachments = attach::Attachments::from_items(edit.stash.attachments);
+            self.queue_notice = Some(t.edit_kept.into());
+        } else {
+            self.restore_stash(edit.stash);
+            self.queue_notice = Some(t.edit_discarded.into());
+        }
+        cx.notify();
+    }
+
+    /// Edits the last queued message in the composer, as upstream's
+    /// `thread.editQueuedMessage`. Otherwise the key moves the caret.
+    pub(super) fn edit_last_queued(
+        &mut self,
+        _: &crate::EditQueued,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let last = self
+            .thread
+            .queued_messages()
+            .last()
+            .map(|message| message.run.clone());
+        match last {
+            Some(run) if self.queued_edit.is_none() && self.edit_blocked(cx).is_none() => {
+                self.queue_show_all = true;
+                self.begin_queued_edit(run, window, cx);
+            }
+            _ => cx.propagate(),
+        }
+    }
+
+    /// Sends the first queued message now, as upstream's
+    /// `thread.steerQueuedMessage` does, when it can go.
     pub fn steer_next(&mut self, cx: &mut Context<Self>) {
         let first = self
             .thread
@@ -86,11 +198,13 @@ impl ThreadView {
             .first()
             .map(|message| message.run.clone());
         if let Some(run) = first {
-            self.steer_queued(&run, cx);
+            self.send_queued_now(&run, cx);
         }
     }
 
-    pub(super) fn steer_queued(&mut self, run: &RunId, cx: &mut Context<Self>) {
+    /// Starts the run of the queued message that starts `run`, or sends it
+    /// into the run under way.
+    pub(super) fn send_queued_now(&mut self, run: &RunId, cx: &mut Context<Self>) {
         let Some(thread) = self.open.clone() else {
             return;
         };
@@ -98,9 +212,9 @@ impl ThreadView {
         let Some(message) = queued.iter().find(|message| message.run == run) else {
             return;
         };
-        if let Some(steer) = command::steer_queued(thread, message) {
+        if let Some(command) = command::send_queued_now(thread, message) {
             self.command_error = None;
-            cx.emit(ThreadViewEvent::Dispatch(steer));
+            cx.emit(ThreadViewEvent::Dispatch(command));
             cx.notify();
         }
     }
@@ -116,113 +230,190 @@ impl ThreadView {
         cx.notify();
     }
 
-    /// The messages sent during the run, which wait for it to end.
+    /// The messages sent during the run, which wait for it to end: upstream's
+    /// `QueuedRunsControl`.
     pub(super) fn render_queued(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let queued = self.thread.queued_messages();
         // Those just sent show at once, without their actions until the
         // server has them, as upstream's pending queued rows.
         let sending: Vec<_> = self.outbox.queued(self.shown_thread()).collect();
-        if queued.is_empty() && sending.is_empty() {
+        let total = queued.len() + sending.len();
+        if total == 0 {
             return None;
         }
-        let held = self.thread.queue_held();
-        let (theme, t) = (cx.theme(), t(cx));
+        let collapsible = total > QUEUE_VISIBLE_ROWS;
+        let visible = if collapsible && !self.queue_show_all {
+            QUEUE_VISIBLE_ROWS - 1
+        } else {
+            total
+        };
+        let t = t(cx);
+        let blocked = self.edit_blocked(cx);
+        let editing = self.queued_edit.as_ref().map(|edit| edit.run.clone());
+        let steer_shortcut = keymap::symbols_for("thread.steerQueuedMessage", cx);
+        let edit_shortcut = keymap::symbols_for("thread.editQueuedMessage", cx);
+        let last = queued.len().saturating_sub(1);
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (index, message) in queued.iter().enumerate() {
+            if items.len() == visible {
+                break;
+            }
+            let run = message.run.clone();
+            let is_editing = editing.as_ref() == Some(&run);
+            let thumbnails = self.render_queued_images(run.as_str(), &message.attachments, cx);
+            let theme = cx.theme();
+            // Upstream's `ghost-muted` buttons.
+            let muted = theme.muted_foreground;
+            let mut controls = h_flex()
+                .flex_none()
+                .items_center()
+                .gap_0p5()
+                .pr_1()
+                .text_xs()
+                .text_color(theme.muted_foreground);
+            if message.can_send_now() && !is_editing {
+                let shortcut = (index == 0).then_some(steer_shortcut.as_deref()).flatten();
+                let tooltip = if message.starts_now {
+                    (t.send_now_start_tooltip)(shortcut)
+                } else {
+                    (t.send_now_steer_tooltip)(shortcut)
+                };
+                let run = run.clone();
+                controls = controls.child(
+                    Button::new(SharedString::from(format!("send-now-{}", run.as_str())))
+                        .ghost()
+                        .xsmall()
+                        .text_color(muted)
+                        .icon(Icon::new(Lucide::ArrowUp).size_3p5())
+                        .label(t.send_now)
+                        .tooltip(tooltip)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.send_queued_now(&run, cx)),
+                        ),
+                );
+            }
+            if is_editing {
+                controls = controls
+                    .child(
+                        div()
+                            .px_1()
+                            .text_color(theme.foreground)
+                            .child(t.editing_in_composer),
+                    )
+                    .child(
+                        Button::new("cancel-queued-edit")
+                            .ghost()
+                            .xsmall()
+                            .label(t.cancel)
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_queued_edit(cx))),
+                    );
+            } else {
+                let shortcut = (index == last)
+                    .then_some(edit_shortcut.as_deref())
+                    .flatten();
+                let tooltip: SharedString = match blocked {
+                    Some(reason) => reason.into(),
+                    None => (t.edit_in_composer)(shortcut).into(),
+                };
+                let edit_run = run.clone();
+                let remove_run = run.clone();
+                controls = controls
+                    .child(
+                        Button::new(SharedString::from(format!("edit-{}", run.as_str())))
+                            .ghost()
+                            .xsmall()
+                            .text_color(muted)
+                            .icon(Icon::new(Lucide::Pencil).size_3p5())
+                            .disabled(blocked.is_some())
+                            .tooltip(tooltip)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.begin_queued_edit(edit_run.clone(), window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("remove-{}", run.as_str())))
+                            .ghost()
+                            .xsmall()
+                            .text_color(muted)
+                            .icon(Icon::new(Lucide::X).size_3p5())
+                            .tooltip(t.remove_from_queue)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.cancel_queued(remove_run.clone(), cx)
+                            })),
+                    );
+            }
+            items.push(queued_item(
+                message.text,
+                thumbnails,
+                is_editing,
+                controls.into_any_element(),
+                cx,
+            ));
+        }
+        for sent in sending {
+            if items.len() == visible {
+                break;
+            }
+            let attachments = sent.sent_attachments();
+            let thumbnails = self.render_queued_images(&sent.message.0, &attachments, cx);
+            let theme = cx.theme();
+            let saving = h_flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .pr_2()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(Lucide::Clock3).size_3())
+                .child(t.saving);
+            items.push(queued_item(
+                &sent.text,
+                thumbnails,
+                false,
+                saving.into_any_element(),
+                cx,
+            ));
+        }
+        let theme = cx.theme();
+        let toggle = collapsible.then(|| {
+            let label: SharedString = if self.queue_show_all {
+                t.show_fewer.into()
+            } else {
+                (t.show_all_queued)(total).into()
+            };
+            h_flex()
+                .id("queue-show-all")
+                .self_end()
+                .pr_1()
+                .gap_0p5()
+                .items_center()
+                .text_xs()
+                .font_medium()
+                .text_color(theme.muted_foreground)
+                .cursor_pointer()
+                .hover(|style| style.underline().text_color(theme.foreground))
+                .child(label)
+                .child(
+                    Icon::new(if self.queue_show_all {
+                        Lucide::ChevronUp
+                    } else {
+                        Lucide::ChevronDown
+                    })
+                    .size_3p5(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.queue_show_all = !this.queue_show_all;
+                    cx.notify();
+                }))
+        });
         Some(
             v_flex()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .text_sm()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(if held {
-                                    t.queued_paused
-                                } else {
-                                    t.queued_waiting
-                                }),
-                        )
-                        .when(held, |this| {
-                            this.child(
-                                Button::new("resume-queue")
-                                    .xsmall()
-                                    .outline()
-                                    .label(t.resume)
-                                    .tooltip(t.resume_tooltip)
-                                    .on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx))),
-                            )
-                        }),
-                )
-                .children(queued.into_iter().map(|message| {
-                    let run = message.run.clone();
-                    let thumbnails =
-                        self.render_queued_images(run.as_str(), &message.attachments, cx);
-                    h_flex()
-                        .gap_2()
-                        .children(thumbnails)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(one_line(message.text)),
-                        )
-                        .when(message.steer_into.is_some(), |this| {
-                            let run = run.clone();
-                            this.child(
-                                Button::new(SharedString::from(format!("steer-{}", run.as_str())))
-                                    .ghost()
-                                    .xsmall()
-                                    .label(t.send_now)
-                                    .tooltip(t.send_now_tooltip)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.steer_queued(&run, cx)
-                                    })),
-                            )
-                        })
-                        .child({
-                            let run = run.clone();
-                            Button::new(SharedString::from(format!("edit-{}", run.as_str())))
-                                .ghost()
-                                .xsmall()
-                                .label(t.edit)
-                                .tooltip(t.edit_tooltip)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.edit_queued(run.clone(), window, cx)
-                                }))
-                        })
-                        .child(
-                            Button::new(SharedString::from(format!("cancel-{}", run.as_str())))
-                                .ghost()
-                                .xsmall()
-                                .label(t.cancel)
-                                .tooltip(t.cancel_queued_tooltip)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.cancel_queued(run.clone(), cx)
-                                })),
-                        )
-                }))
-                .children(sending.into_iter().map(|sent| {
-                    let attachments = sent.sent_attachments();
-                    h_flex()
-                        .gap_2()
-                        .children(self.render_queued_images(&sent.message.0, &attachments, cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(one_line(&sent.text)),
-                        )
-                })),
+                .w_full()
+                .gap_2()
+                .pb_2()
+                .child(v_flex().w_full().items_end().gap_3().children(items))
+                .children(toggle),
         )
     }
 
@@ -233,7 +424,7 @@ impl ThreadView {
         key: &str,
         attachments: &[tern_conversation::SentAttachment<'_>],
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<AnyElement> {
         let refs: Vec<attach::SentImageRef> = attachments
             .iter()
             .filter(|sent| sent.image)
@@ -265,6 +456,7 @@ impl ThreadView {
         Some(
             h_flex()
                 .flex_none()
+                .flex_wrap()
                 .gap_1()
                 .children(refs.iter().enumerate().map(|(index, image)| {
                     let tile = div()
@@ -296,12 +488,50 @@ impl ThreadView {
                         }
                         _ => tile.bg(muted.opacity(0.6)).into_any_element(),
                     }
-                })),
+                }))
+                .into_any_element(),
         )
     }
 }
 
-/// A message's text on one line, as the queue shows it.
-fn one_line(text: &str) -> SharedString {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").into()
+/// One queued message: a dashed, unfilled bubble, as a turn not sent yet,
+/// with its controls under it, as upstream's `QueuedMessage`.
+fn queued_item(
+    text: &str,
+    thumbnails: Option<AnyElement>,
+    editing: bool,
+    controls: AnyElement,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let (border, color) = if editing {
+        (theme.primary.opacity(0.6), theme.foreground)
+    } else {
+        (theme.muted_foreground.opacity(0.4), theme.muted_foreground)
+    };
+    let text = text.trim();
+    v_flex()
+        .w_full()
+        .items_end()
+        .gap_1()
+        .child(
+            v_flex()
+                .min_w_0()
+                .max_w(relative(0.8))
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(16.))
+                .border_1()
+                .border_dashed()
+                .border_color(border)
+                .text_sm()
+                .text_color(color)
+                .children(thumbnails)
+                .when(!text.is_empty(), |this| {
+                    this.child(div().child(SharedString::from(text.to_owned())))
+                }),
+        )
+        .child(controls)
+        .into_any_element()
 }

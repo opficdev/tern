@@ -120,9 +120,19 @@ pub fn edit_queued(thread: ThreadId, message: &QueuedMessage<'_>, text: &str) ->
     })
 }
 
-/// The command that sends a queued message into the run under way, or `None`
-/// when that run cannot take it.
-pub fn steer_queued(thread: ThreadId, message: &QueuedMessage<'_>) -> Option<Command> {
+/// The command "Send now" sends for a queued message: it starts the
+/// message's run while none is under way, or else sends the message into the
+/// run under way. `None` when neither can happen now.
+///
+/// Ported from `sendQueuedMessage` in upstream's `QueuedRunsControl.tsx`.
+pub fn send_queued_now(thread: ThreadId, message: &QueuedMessage<'_>) -> Option<Command> {
+    if message.starts_now {
+        return Some(Command::QueuedRunStart {
+            command_id: new_id(),
+            thread_id: thread,
+            run_id: message.run.clone(),
+        });
+    }
     let target = message.steer_into?;
     Some(Command::QueuedMessagePromoteToSteer {
         command_id: new_id(),
@@ -179,6 +189,7 @@ mod tests {
             text: "old",
             attachments: if attached { vec![image] } else { Vec::new() },
             steer_into: None,
+            starts_now: false,
         };
         assert_eq!(edit_queued(thread(), &queued(false), "old"), None);
         assert_eq!(edit_queued(thread(), &queued(false), " \n "), None);
@@ -189,6 +200,27 @@ mod tests {
             panic!("expected an edit");
         };
         assert_eq!(text, " new\n");
+    }
+
+    #[test]
+    fn send_now_starts_the_run_or_joins_the_one_under_way() {
+        let (run, active) = (RunId("run".into()), RunId("active".into()));
+        let queued = |steer_into, starts_now| QueuedMessage {
+            run: &run,
+            text: "t",
+            attachments: Vec::new(),
+            steer_into,
+            starts_now,
+        };
+        assert!(matches!(
+            send_queued_now(thread(), &queued(None, true)),
+            Some(Command::QueuedRunStart { run_id, .. }) if run_id == run
+        ));
+        assert!(matches!(
+            send_queued_now(thread(), &queued(Some(&active), false)),
+            Some(Command::QueuedMessagePromoteToSteer { target_run_id, .. }) if target_run_id == active
+        ));
+        assert_eq!(send_queued_now(thread(), &queued(None, false)), None);
     }
 
     #[test]

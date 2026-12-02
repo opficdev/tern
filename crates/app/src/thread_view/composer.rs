@@ -52,6 +52,12 @@ impl ThreadView {
         if self.attachments.preparing() {
             return;
         }
+        // While a queued message is edited, sending saves the edit, as
+        // upstream's Update queued message.
+        if self.queued_edit.is_some() {
+            self.save_queued_edit(cx);
+            return;
+        }
         // While a question waits, sending moves on to the next one, or
         // answers them all after the last, as upstream's composer does.
         if self.active_question().is_some() {
@@ -385,6 +391,26 @@ impl ThreadView {
                 .into_any_element()
         } else if stop {
             self.render_stop_button(cx).into_any_element()
+        } else if self.shows_resume(empty) {
+            // A queue a stop held goes on from here, as upstream's Resume
+            // thread.
+            Button::new("resume-thread")
+                .primary()
+                .icon(Icon::new(Lucide::Play).size_4())
+                .tooltip(composer_t.resume_thread)
+                .on_click(cx.listener(|this, _, _, cx| this.resume_queue(cx)))
+                .size_8()
+                .rounded(ButtonRounded::Size(px(16.)))
+                .into_any_element()
+        } else if self.queued_edit.is_some() && !empty {
+            Button::new("update-queued")
+                .primary()
+                .icon(Icon::new(Lucide::Check).size_4())
+                .tooltip(composer_t.update_queued_message)
+                .on_click(cx.listener(|this, _, _, cx| this.save_queued_edit(cx)))
+                .size_8()
+                .rounded(ButtonRounded::Size(px(16.)))
+                .into_any_element()
         } else if empty || !somewhere || self.attachments.preparing() {
             // Nothing to send: a quiet gray disc, as chat apps show it.
             let theme = cx.theme();
@@ -530,11 +556,23 @@ impl ThreadView {
             .capture_key_down(cx.listener(Self::suggestion_key))
             .on_action(cx.listener(Self::escape_stops))
             .on_action(cx.listener(Self::send_alternate))
+            .on_action(cx.listener(Self::edit_last_queued))
             // The send button shows what a click does with ⌘ held.
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()));
         self.menu_keys(column, cx)
             .children(self.render_queued(cx))
             .children(parts.notice)
+            .when_some(self.queue_notice.clone(), |this, notice| {
+                this.child(
+                    h_flex()
+                        .gap_1p5()
+                        .px_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Icon::new(Lucide::Info).size_3p5().flex_none())
+                        .child(notice),
+                )
+            })
             .when_some(self.attach_error.clone(), |this, reason| {
                 this.child(
                     h_flex()

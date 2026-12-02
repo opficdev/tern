@@ -25,6 +25,7 @@ gpui_kit::assets::icon_assets!(
         CircleDashed,
         CircleDot,
         CircleSlash,
+        Clock3,
         CloudUpload,
         CodeXml,
         Container,

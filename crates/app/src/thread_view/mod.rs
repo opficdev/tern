@@ -341,6 +341,12 @@ pub struct ThreadView {
     command_error: Option<SharedString>,
     /// Why the last attachment was turned away, until the next comes in.
     attach_error: Option<SharedString>,
+    /// The queued message the composer holds for editing.
+    queued_edit: Option<queue::QueuedEdit>,
+    /// Whether a long queue shows all its messages.
+    queue_show_all: bool,
+    /// What became of an edit whose message left the queue.
+    queue_notice: Option<SharedString>,
     /// Images and files to send with the next message.
     attachments: attach::Attachments,
     /// The drafts of the threads, and new threads, not on screen.
@@ -604,6 +610,9 @@ impl ThreadView {
             _limit_tick: None,
             command_error: None,
             attach_error: None,
+            queued_edit: None,
+            queue_show_all: false,
+            queue_notice: None,
             attachments: attach::Attachments::default(),
             sent_images: attach::SentImages::default(),
             outbox: Default::default(),
@@ -711,6 +720,11 @@ impl ThreadView {
         if self.open == thread {
             return;
         }
+        // An edit under way gives the composer back its draft, which stays
+        // with the thread it was typed in.
+        self.cancel_queued_edit(cx);
+        self.queue_notice = None;
+        self.queue_show_all = false;
         self.open = thread;
         self.draft = None;
         self.command_error = None;

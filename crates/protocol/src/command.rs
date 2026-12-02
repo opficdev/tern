@@ -214,6 +214,14 @@ pub enum Command {
         command_id: CommandId,
         thread_id: ThreadId,
     },
+    /// Starts the run of one queued message now, while no run is under way,
+    /// as after a stop held the queue.
+    #[serde(rename = "queued-run.start", rename_all = "camelCase")]
+    QueuedRunStart {
+        command_id: CommandId,
+        thread_id: ThreadId,
+        run_id: RunId,
+    },
     /// Changes the text of a message waiting in the queue. Its attachments
     /// stay as they are.
     #[serde(rename = "queued-run.edit", rename_all = "camelCase")]

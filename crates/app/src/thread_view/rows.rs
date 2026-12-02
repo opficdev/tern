@@ -14,6 +14,7 @@ impl ThreadView {
         let _span = crate::perf::span("rows");
         self.rows_stale = false;
         self.settle_outbox();
+        self.end_stale_queued_edit(cx);
         self.context = self.thread.context_usage();
         let rewinds = self.thread.rewind_targets(self.rewind_supported);
         let summaries = self

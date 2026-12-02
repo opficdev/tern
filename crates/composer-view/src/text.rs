@@ -58,24 +58,32 @@ pub struct Text {
     pub click_to_steer: fn(Option<&str>) -> String,
     pub click_to_queue: fn(Option<&str>) -> String,
 
-    // The queue.
-    pub edit_queued_message: &'static str,
-    pub queued_paused: &'static str,
-    pub queued_waiting: &'static str,
-    pub resume: &'static str,
-    pub resume_tooltip: &'static str,
+    // The queue, as upstream's `QueuedRunsControl`, and the composer's
+    // buttons for it.
     pub send_now: &'static str,
-    pub send_now_tooltip: &'static str,
-    pub edit: &'static str,
-    pub edit_tooltip: &'static str,
-    pub cancel_queued_tooltip: &'static str,
+    /// Send now's tooltip, with the shortcut on the first message: when it
+    /// starts a run, and when it joins the run under way.
+    pub send_now_start_tooltip: fn(Option<&str>) -> String,
+    pub send_now_steer_tooltip: fn(Option<&str>) -> String,
+    pub saving: &'static str,
+    pub editing_in_composer: &'static str,
+    /// The edit button's tooltip, with the shortcut on the last message.
+    pub edit_in_composer: fn(Option<&str>) -> String,
+    pub edit_blocked_by_question: &'static str,
+    pub remove_from_queue: &'static str,
+    pub show_all_queued: fn(usize) -> String,
+    pub show_fewer: &'static str,
+    pub resume_thread: &'static str,
+    pub update_queued_message: &'static str,
+    /// What became of an edit whose message started before it was saved.
+    pub edit_kept: &'static str,
+    pub edit_discarded: &'static str,
     /// Other features show this word too, from the app's `l10n`.
     pub cancel: &'static str,
-    /// Other features show this word too, from the app's `l10n`.
-    pub save: &'static str,
 
     // The menus, the palette and the key map.
     pub send_next_queued: &'static str,
+    pub edit_last_queued: &'static str,
     pub suggest_next_prompt: &'static str,
     /// The command that sends the other way during a run.
     pub send_alternate: &'static str,
@@ -131,20 +139,33 @@ static EN: Text = Text {
         None => "Click to queue, ⌘-click to steer".into(),
     },
 
-    edit_queued_message: "Edit queued message",
-    queued_paused: "Queued. Held since the stop.",
-    queued_waiting: "Queued. Sends when the run ends.",
-    resume: "Resume",
-    resume_tooltip: "Send the queued messages",
     send_now: "Send now",
-    send_now_tooltip: "Send this message into the run under way",
-    edit: "Edit",
-    edit_tooltip: "Change this message before it is sent",
-    cancel_queued_tooltip: "Drop this message before it is sent",
+    send_now_start_tooltip: |shortcut| match shortcut {
+        Some(shortcut) => format!("Start a turn with this message ({shortcut})"),
+        None => "Start a turn with this message".into(),
+    },
+    send_now_steer_tooltip: |shortcut| match shortcut {
+        Some(shortcut) => format!("Send into the current turn ({shortcut})"),
+        None => "Send into the current turn".into(),
+    },
+    saving: "Saving",
+    editing_in_composer: "Editing in the composer",
+    edit_in_composer: |shortcut| match shortcut {
+        Some(shortcut) => format!("Edit in the composer ({shortcut})"),
+        None => "Edit in the composer".into(),
+    },
+    edit_blocked_by_question: "Answer the question to edit queued messages",
+    remove_from_queue: "Remove from queue",
+    show_all_queued: |count| format!("Show all {count} queued"),
+    show_fewer: "Show fewer",
+    resume_thread: "Resume thread",
+    update_queued_message: "Update queued message",
+    edit_kept: "The message is no longer queued. Your unsaved edit was kept in the composer.",
+    edit_discarded: "The message is no longer queued. Your unsaved edit was discarded.",
     cancel: "Cancel",
-    save: "Save",
 
     send_next_queued: "Send Next Queued Message Now",
+    edit_last_queued: "Edit Last Queued Message",
     suggest_next_prompt: "Suggest Next Prompt",
     send_alternate: "Send the Other Way",
     shortcut_group_composer: "Composer",
@@ -215,20 +236,33 @@ static KO: Text = Text {
         None => "클릭하면 실행이 끝난 뒤 보내요. ⌘-클릭은 지금 보내요".into(),
     },
 
-    edit_queued_message: "대기 중인 메시지 편집",
-    queued_paused: "대기 중. 중지해서 보류했어요.",
-    queued_waiting: "대기 중. 실행이 끝나면 보내요.",
-    resume: "재개",
-    resume_tooltip: "대기 중인 메시지 보내기",
     send_now: "지금 보내기",
-    send_now_tooltip: "진행 중인 실행에 이 메시지 보내기",
-    edit: "편집",
-    edit_tooltip: "보내기 전에 이 메시지 수정",
-    cancel_queued_tooltip: "보내기 전에 이 메시지 삭제",
+    send_now_start_tooltip: |shortcut| match shortcut {
+        Some(shortcut) => format!("이 메시지로 실행 시작 ({shortcut})"),
+        None => "이 메시지로 실행 시작".into(),
+    },
+    send_now_steer_tooltip: |shortcut| match shortcut {
+        Some(shortcut) => format!("진행 중인 실행에 보내기 ({shortcut})"),
+        None => "진행 중인 실행에 보내기".into(),
+    },
+    saving: "저장 중",
+    editing_in_composer: "입력창에서 편집 중",
+    edit_in_composer: |shortcut| match shortcut {
+        Some(shortcut) => format!("입력창에서 편집 ({shortcut})"),
+        None => "입력창에서 편집".into(),
+    },
+    edit_blocked_by_question: "대기 중인 메시지를 편집하려면 질문에 답하세요",
+    remove_from_queue: "대기열에서 제거",
+    show_all_queued: |count| format!("대기 중인 {count}개 모두 보기"),
+    show_fewer: "간략히 보기",
+    resume_thread: "스레드 재개",
+    update_queued_message: "대기 중인 메시지 수정",
+    edit_kept: "메시지가 더 이상 대기 중이 아니에요. 저장하지 않은 편집 내용은 입력창에 남아 있어요.",
+    edit_discarded: "메시지가 더 이상 대기 중이 아니에요. 저장하지 않은 편집 내용은 지워졌어요.",
     cancel: "취소",
-    save: "저장",
 
     send_next_queued: "대기 중인 다음 메시지 지금 보내기",
+    edit_last_queued: "마지막 대기 메시지 편집",
     suggest_next_prompt: "다음 프롬프트 제안",
     send_alternate: "반대로 보내기",
     shortcut_group_composer: "입력창",

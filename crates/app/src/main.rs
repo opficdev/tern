@@ -83,6 +83,8 @@ gpui_kit::actions!(
         ToggleSettle,
         /// Sends the next queued message into the run under way.
         SteerQueued,
+        /// Edits the last queued message in the composer.
+        EditQueued,
         /// Undoes the latest settle, snooze, unpin or archive.
         UndoThreadAction,
         /// Opens the model picker of the thread on screen, or closes it.

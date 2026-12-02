@@ -342,6 +342,10 @@ pub struct AppThread {
     /// The provider instance and model the thread runs on.
     #[serde(default)]
     pub model_selection: Option<serde_json::Value>,
+    #[serde(default)]
+    pub archived_at: Option<String>,
+    #[serde(default)]
+    pub deleted_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

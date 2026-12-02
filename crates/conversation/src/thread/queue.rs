@@ -10,6 +10,10 @@ impl Thread {
             return Vec::new();
         };
         let steer_target = steer_target(projection);
+        // As `canSendNow` in upstream's `deriveThreadQueueWorkflowState`.
+        let starts_now = active_run(projection).is_none()
+            && projection.thread.archived_at.is_none()
+            && projection.thread.deleted_at.is_none();
         let mut queued: Vec<((u64, u64), QueuedMessage<'_>)> = projection
             .messages
             .iter()
@@ -32,6 +36,7 @@ impl Thread {
                             .filter_map(SentAttachment::from_value)
                             .collect(),
                         steer_into: steer_target.filter(|_| !run.fresh_context),
+                        starts_now,
                     },
                 ))
             })
