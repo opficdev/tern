@@ -1,9 +1,13 @@
-//! `tern-server --exit-with-stdin` goes when the app that started it goes.
+//! `tern-server --exit-with-stdin` goes when the app that started it goes,
+//! however that app ends, and a SIGTERM stops it whatever signal mask the
+//! app handed over.
 
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+use nix::sys::signal::{SigSet, Signal};
 
 /// Far longer than it takes, so a busy CI machine does not fail it.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -68,4 +72,30 @@ fn it_stops_when_the_app_dies_and_takes_standard_error_with_it() {
     drop(server.stdin.take());
     let status = ends(&mut server).expect("tern-server outlived the app");
     assert!(status.success(), "{status}");
+}
+
+#[test]
+fn sigterm_stops_it_even_when_started_with_signals_blocked() {
+    let scratch = tempfile::tempdir().unwrap();
+    let base_dir = scratch.path().to_owned();
+    // A GPUI background thread blocks SIGTERM, and a child it spawns
+    // inherits that mask.
+    let mut server = std::thread::spawn(move || {
+        SigSet::from(Signal::SIGTERM).thread_block().unwrap();
+        proxy(&base_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    })
+    .join()
+    .unwrap();
+    let _stdout = listening(server.stdout.take().unwrap());
+    let status = Command::new("/bin/kill")
+        .args(["-TERM", &server.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(ends(&mut server).is_some(), "tern-server ignored SIGTERM");
 }

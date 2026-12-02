@@ -25,6 +25,8 @@ hyper-util.workspace = true
 # `String.prototype.normalize`; already in the lock through `url`.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 jiff.workspace = true
+# Clears the signal mask a parent hands over, so SIGTERM and SIGINT reach it.
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 # fff's watcher builds against this release candidate and breaks on 9.0.0.
 notify = "=9.0.0-rc.4"
 rayon = "1"

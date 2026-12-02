@@ -4,7 +4,9 @@
 use std::io::{IsTerminal, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
+use nix::sys::signal::SigSet;
 use tern_server::own;
 use tern_server::proxy::{self, Upstream};
 use tern_server::reads::Reads;
@@ -101,6 +103,9 @@ fn default_base_dir() -> Option<PathBuf> {
     }
 }
 
+/// How long tasks have to end once the proxy stops on Ctrl-C.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
+
 /// Stops the process once standard input closes. The app that started it
 /// holds the other end, so the proxy goes with it even when it crashes.
 fn exit_when_stdin_closes() {
@@ -114,6 +119,10 @@ fn exit_when_stdin_closes() {
 }
 
 fn main() -> ExitCode {
+    // A parent may start it with signals blocked, as a GPUI background
+    // thread has them, and every thread inherits the mask. SIGTERM would then
+    // wait forever, and Ctrl-C and child exits would never arrive.
+    let _ = SigSet::empty().thread_set_mask();
     let args = match parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(error) => {
@@ -139,7 +148,7 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .expect("the Tokio runtime starts");
-    match args.mode {
+    let code = match args.mode {
         Mode::Proxy { upstream, base_dir } => runtime.block_on(run_proxy(
             &args.listen,
             &upstream,
@@ -147,7 +156,9 @@ fn main() -> ExitCode {
             args.exit_with_stdin,
         )),
         Mode::Own(dir) => runtime.block_on(run_own(&args.listen, dir, args.exit_with_stdin)),
-    }
+    };
+    runtime.shutdown_timeout(SHUTDOWN_GRACE);
+    code
 }
 
 /// Binds `listen`, then prints where it listens for the app that started it.
