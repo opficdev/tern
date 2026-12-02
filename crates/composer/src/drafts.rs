@@ -51,6 +51,17 @@ impl<K: Eq + Hash, A> Drafts<K, A> {
         })
     }
 
+    /// Keeps `draft` for `place` when nothing is kept there, as a message
+    /// that failed to send goes back to its composer. Returns whether it was
+    /// kept, which it is not over a draft typed since.
+    pub fn put_back(&mut self, place: K, draft: Draft<A>) -> bool {
+        if draft.is_empty() || self.kept.contains_key(&place) {
+            return false;
+        }
+        self.kept.insert(place, draft);
+        true
+    }
+
     /// The attachments of every kept draft, to finish one that was on its
     /// way in when its draft was put away.
     pub fn attachments_mut(&mut self) -> impl Iterator<Item = &mut A> {
@@ -103,6 +114,19 @@ mod tests {
         // Coming back after the draft was sent leaves nothing behind.
         drafts.switch(Some("a"), draft("  \n"), Some(&"b"));
         assert_eq!(drafts.switch(Some("b"), draft(""), Some(&"a")), draft(""));
+    }
+
+    #[test]
+    fn a_failed_message_goes_back_unless_a_draft_was_typed_since() {
+        let mut drafts = Drafts::default();
+        assert!(drafts.put_back("a", draft("failed")));
+        assert_eq!(drafts.switch(None, draft(""), Some(&"a")), draft("failed"));
+        drafts.switch(Some("b"), draft("typed since"), None);
+        assert!(!drafts.put_back("b", draft("failed")));
+        assert_eq!(
+            drafts.switch(None, draft(""), Some(&"b")),
+            draft("typed since")
+        );
     }
 
     #[test]
