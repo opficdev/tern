@@ -260,13 +260,13 @@ impl RenderOnce for HoverCard {
             .bg(theme.popover)
             .shadow(vec![shadow(20., 25., -5.), shadow(8., 10., -6.)])
             .text_xs()
-            .line_height(rems(1.375))
+            .line_height(relative(1.375))
             .text_color(theme.popover_foreground)
             .child(
                 div()
                     .min_w_0()
                     .when(!self.title_wraps, |this| this.truncate())
-                    .line_height(rems(1.25))
+                    .line_height(relative(1.25))
                     .font_semibold()
                     .text_color(theme.foreground)
                     .child(self.title),
