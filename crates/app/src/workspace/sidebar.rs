@@ -1,5 +1,5 @@
 //! The sidebar: a search, the threads as cards under their project groups
-//! and shelves, and a footer with the settled threads and the app's pages.
+//! and shelves, the settled threads last, and a footer with the app's pages.
 //!
 //! The list draws only the rows on screen. Its rows are plain data, worked
 //! out again only when what they depend on changes, and a change splices in
@@ -75,10 +75,6 @@ pub(super) struct SidebarList {
     pub state: ListState,
     pub rows: Rc<Vec<Row>>,
     key: Option<RowsKey>,
-    /// The settled threads the footer counts.
-    pub settled: usize,
-    /// Whether the list scrolls to the settled threads once they show.
-    pub reveal_settled: bool,
 }
 
 impl Default for SidebarList {
@@ -87,8 +83,6 @@ impl Default for SidebarList {
             state: ListState::new(0, ListAlignment::Top, px(200.)),
             rows: Rc::default(),
             key: None,
-            settled: 0,
-            reveal_settled: false,
         }
     }
 }
@@ -244,7 +238,6 @@ impl Workspace {
         let shelves = self.shelves_shown(&key.query);
         let several = self.servers.len() > 1;
         let mut rows: Vec<Row> = key.board.clone().map(Row::Board).into_iter().collect();
-        let mut settled = 0;
         for (server_key, server) in self.servers.iter() {
             if several {
                 rows.push(Row::Server(server_key.clone()));
@@ -262,7 +255,6 @@ impl Workspace {
                 collapsed: &key.collapsed,
                 now,
             });
-            settled += listing.settled;
             let find = |id: &ThreadId| server.shell.threads.iter().find(|thread| &thread.id == id);
             for entry in listing.entries {
                 let lines = match &entry {
@@ -322,24 +314,7 @@ impl Workspace {
                 self.sidebar.state.scroll_to(top);
             }
         }
-        if std::mem::take(&mut self.sidebar.reveal_settled)
-            && let Some(index) = rows.iter().position(|row| {
-                matches!(
-                    row,
-                    Row::Entry {
-                        entry: Entry::Heading(Heading::Settled { .. }),
-                        ..
-                    }
-                )
-            })
-        {
-            self.sidebar.state.scroll_to(ListOffset {
-                item_ix: index,
-                offset_in_item: px(0.),
-            });
-        }
         self.sidebar.rows = Rc::new(rows);
-        self.sidebar.settled = settled;
         self.sidebar.key = Some(key);
     }
 
@@ -484,21 +459,19 @@ impl Workspace {
         .unwrap_or_else(|| div().into_any_element())
     }
 
-    /// The footer: news and errors, the servers, the settled threads, and a
-    /// row of the app's pages.
+    /// The footer: news and errors, the servers, and a row of the app's
+    /// pages.
     fn render_sidebar_footer(&self, cx: &mut Context<Self>) -> Div {
         let t = t(cx);
         let st = sidebar_text(cx);
         let theme = cx.theme();
         let connected = self.backend().is_some();
-        let settled = self.sidebar.settled;
-        let settled_open = self.shelves.settled;
         let has_pull_request = self.thread_pull_request().is_some();
         let icon = |id: &'static str, icon: Icon, tooltip: &'static str| {
             look::icon_button(id, icon, tooltip).size(px(32.))
         };
-        // The notes start where the settled row's words do (10px margin
-        // and 8px padding), so the two lines read as one column.
+        // The notes start where the list's headings' words do (10px margin
+        // and 8px padding), so they read as one column.
         let notes = v_flex()
             .w_full()
             .min_w_0()
@@ -607,37 +580,6 @@ impl Workspace {
                         })),
                 )
             });
-        // Upstream's "Settled" row: always there, with how many.
-        let settled_row = connected.then(|| {
-            h_flex()
-                .id("settled-row")
-                .mx(px(10.))
-                .px_2()
-                .h_8()
-                .gap_2()
-                .rounded(px(look::RADIUS_MD))
-                .cursor_pointer()
-                .text_xs()
-                .font_medium()
-                .text_color(theme.muted_foreground)
-                .hover(|this| this.bg(theme.sidebar_accent.opacity(0.5)))
-                .child(div().child(st.settled))
-                .child(div().flex_1())
-                .child(div().child(settled.to_string()))
-                .child(
-                    Icon::new(if settled_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .size_3p5(),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.shelves.settled = !this.shelves.settled;
-                    this.sidebar.reveal_settled = this.shelves.settled;
-                    cx.notify();
-                }))
-        });
         let archive_tooltip = if self.archive.is_some() {
             st.back_to_threads
         } else {
@@ -701,7 +643,6 @@ impl Workspace {
             .border_t_1()
             .border_color(theme.sidebar_border)
             .child(notes)
-            .children(settled_row)
             .child(icons)
     }
 

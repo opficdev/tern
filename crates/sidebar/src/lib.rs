@@ -93,12 +93,10 @@ pub struct Group {
     pub collapsed: bool,
 }
 
-/// The sidebar's entries, and how many settled threads its footer counts.
+/// The sidebar's entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     pub entries: Vec<Entry>,
-    /// The settled threads that match the search, open or not.
-    pub settled: usize,
 }
 
 impl Listing {
@@ -265,25 +263,23 @@ impl ShellSidebar for Shell {
                 view.shelves.snoozed,
             );
         }
-        // The footer counts the settled threads and opens them; their
-        // heading shows only while they do.
+        // The settled threads close the list under their heading, which
+        // always shows with how many there are, as upstream's
+        // `settled-header`. A search shows it only with a match.
         let settled = self.settled_threads(view.now);
-        let settled_count = settled
-            .iter()
-            .filter(|thread| matches_query(&thread.title, view.query))
-            .count();
-        if settled_count > 0 && (view.shelves.settled || searching) {
+        if !searching
+            || settled
+                .iter()
+                .any(|thread| matches_query(&thread.title, view.query))
+        {
             shelf(
                 &mut entries,
                 settled,
                 |count, open| Heading::Settled { count, open },
-                true,
+                view.shelves.settled,
             );
         }
-        Listing {
-            entries,
-            settled: settled_count,
-        }
+        Listing { entries }
     }
 
     /// The thread to open once `current` and `also` are settled: the next

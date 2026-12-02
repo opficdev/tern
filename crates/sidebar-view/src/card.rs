@@ -294,7 +294,8 @@ pub fn card(card: Card<'_>, cx: &App) -> Stateful<Div> {
         .children(line_elements)
 }
 
-/// A shelf's or a search's heading: its name and, for a shelf, its count.
+/// A shelf's or a search's heading: its name and, for a shelf, its count
+/// at the far end, as upstream's section header.
 pub fn heading_row(
     id: SharedString,
     label: SharedString,
@@ -315,6 +316,9 @@ pub fn heading_row(
         .child(label)
         .children(count.map(|count| {
             div()
+                .flex_1()
+                .flex()
+                .justify_end()
                 .text_color(theme.muted_foreground)
                 .child(count.to_string())
         }))

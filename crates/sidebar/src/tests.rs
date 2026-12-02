@@ -124,7 +124,8 @@ fn groups_list_their_threads_by_the_last_message_the_user_wrote() {
             "G:tern(3)",
             "T:new",
             "T:quiet",
-            "T:old"
+            "T:old",
+            "Settled(0)"
         ]
     );
 }
@@ -153,13 +154,13 @@ fn creation_order_sorts_threads_and_groups_by_when_they_were_made() {
     let mut fixture = Fixture::default();
     assert_eq!(
         shown(&shell, &fixture.view()),
-        ["G:prism(1)", "T:c", "G:tern(2)", "T:a", "T:b"]
+        ["G:prism(1)", "T:c", "G:tern(2)", "T:a", "T:b", "Settled(0)"]
     );
     fixture.settings.thread_sort = ThreadSort::CreatedAt;
     fixture.settings.project_sort = ProjectSort::CreatedAt;
     assert_eq!(
         shown(&shell, &fixture.view()),
-        ["G:tern(2)", "T:b", "T:a", "G:prism(1)", "T:c"]
+        ["G:tern(2)", "T:b", "T:a", "G:prism(1)", "T:c", "Settled(0)"]
     );
 }
 
@@ -176,7 +177,7 @@ fn a_group_without_threads_sorts_by_its_project_and_names_break_ties() {
     let fixture = Fixture::default();
     assert_eq!(
         shown(&shell, &fixture.view()),
-        ["G:gamma(0)", "G:alpha(0)", "G:beta(0)"]
+        ["G:gamma(0)", "G:alpha(0)", "G:beta(0)", "Settled(0)"]
     );
 }
 
@@ -224,7 +225,8 @@ fn checkouts_of_one_repository_share_a_group_unless_kept_separate() {
             "T:three",
             "T:two",
             "T:one",
-            "G:solo(0)"
+            "G:solo(0)",
+            "Settled(0)"
         ]
     );
     // By path, a project in a folder below the root keeps its own group.
@@ -238,7 +240,8 @@ fn checkouts_of_one_repository_share_a_group_unless_kept_separate() {
             "T:three",
             "T:two",
             "T:one",
-            "G:solo(0)"
+            "G:solo(0)",
+            "Settled(0)"
         ]
     );
     fixture.settings.grouping = Grouping::Repository;
@@ -254,7 +257,8 @@ fn checkouts_of_one_repository_share_a_group_unless_kept_separate() {
             "T:one",
             "G:tern worktree(1)",
             "T:two",
-            "G:solo(0)"
+            "G:solo(0)",
+            "Settled(0)"
         ]
     );
 }
@@ -270,7 +274,7 @@ fn a_folded_group_keeps_its_count_and_hides_its_threads_until_a_search() {
     );
     let mut fixture = Fixture::default();
     fixture.collapsed.insert("folder:/work/tern".into());
-    assert_eq!(shown(&shell, &fixture.view()), ["G:tern(2)+"]);
+    assert_eq!(shown(&shell, &fixture.view()), ["G:tern(2)+", "Settled(0)"]);
     fixture.query = "SIDEBAR".into();
     assert_eq!(
         shown(&shell, &fixture.view()),
@@ -328,7 +332,8 @@ fn the_working_shelf_holds_threads_at_work_that_need_nothing_from_the_user() {
             "T:pinned",
             "G:tern(2)",
             "T:asking",
-            "T:idle"
+            "T:idle",
+            "Settled(1)"
         ]
     );
     fixture.settings.working_shelf = false;
@@ -341,13 +346,14 @@ fn the_working_shelf_holds_threads_at_work_that_need_nothing_from_the_user() {
             "T:running",
             "T:asking",
             "T:idle",
-            "T:starting"
+            "T:starting",
+            "Settled(1)"
         ]
     );
 }
 
 #[test]
-fn the_settled_shelf_shows_only_when_opened_and_its_count_follows_the_search() {
+fn the_settled_heading_closes_the_list_and_opens_on_its_threads() {
     let shell = shell(
         vec![project("tern", "tern", json!({}))],
         vec![
@@ -370,11 +376,9 @@ fn the_settled_shelf_shows_only_when_opened_and_its_count_follows_the_search() {
         ],
     );
     let mut fixture = Fixture::default();
-    let listing = shell.sidebar(&fixture.view());
-    assert_eq!(listing.settled, 2);
     assert_eq!(
         shown(&shell, &fixture.view()),
-        ["G:tern(1)", "T:open one", "Snoozed(1)"]
+        ["G:tern(1)", "T:open one", "Snoozed(1)", "Settled(2)"]
     );
     fixture.shelves = Shelves {
         snoozed: true,
@@ -396,7 +400,9 @@ fn the_settled_shelf_shows_only_when_opened_and_its_count_follows_the_search() {
     fixture.shelves = Shelves::default();
     fixture.query = "two".into();
     assert_eq!(shown(&shell, &fixture.view()), ["Settled(1)", "T:done two"]);
-    assert_eq!(shell.sidebar(&fixture.view()).settled, 1);
+    // A search with no settled match leaves their heading out.
+    fixture.query = "open".into();
+    assert_eq!(shown(&shell, &fixture.view()), ["G:tern(1)", "T:open one"]);
 }
 
 #[test]
