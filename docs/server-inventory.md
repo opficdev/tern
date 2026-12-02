@@ -1,0 +1,406 @@
+# Server inventory
+
+Every RPC and stream upstream's server exposes on `/ws`, every HTTP route tern uses, and what each needs from the Rust server. It is PR 6 of [Storage and orchestration](server-orchestration.md#pr-order) and fixes the scope of the cutover. Upstream paths are under `upstream/apps/server/src` unless they name a package, at the baseline in `UPSTREAM_REF` (`9677111`).
+
+Payloads and errors are not listed here. The contract is the reference: `WS_METHODS` and `WsRpcGroup` in `packages/contracts/src/rpc.ts`, `ORCHESTRATION_V2_WS_METHODS` in `packages/contracts/src/orchestrationV2.ts`, the HTTP API in `packages/contracts/src/environmentHttp.ts`, and each handler in `ws.ts` (`makeWsRpcLayer`). tern's side is the method constants in `crates/protocol/src`.
+
+## How to read the tables
+
+- **Method.** The RPC tag. Upstream's group has 262: 229 unary, 33 streams.
+- **Scope.** What `RPC_REQUIRED_SCOPES` (`auth/RpcAuthorization.ts`) and `CLIENT_GUARDED_RPC_SCOPES` (`packages/contracts/src/clientRpcPermissions.ts`) require. † marks a method whose scope also depends on its payload (`requiredScopesForRpcCall`); a Rust handler must check that too.
+- **Callers.**
+	- `tern (crate)`: the crates that send it.
+	- `web`: upstream's web client, through `packages/client-runtime`. It calls every method except `server.getSettings` and `sourceControl.cloneRepository`. `mobile` marks the three the mobile app calls too.
+	- `MCP: toolkit`: agents do not call RPCs, but the named toolkit under `mcp/toolkits` drives the same service in the server's process. Such a method's state therefore has a second writer that moves with the MCP tool server (PR 13).
+- **State.** What the handler reads and writes: tables, files, processes or memory.
+- **Class.**
+	- **Rust.** In the route table (`crates/server/src/routes.rs`) today.
+	- **Cutover.** tern uses it and it touches state the upstream server owns, so it must answer from Rust before the cutover. Forwarding is still correct until then.
+	- **Stateless.** Keeps no state of the user's base folder, so Rust could answer it now, or a throwaway upstream after the cutover.
+	- **Not ported.** tern does not call it. See [what they get at the cutover](#methods-tern-does-not-port).
+- **PR.** The item in [the PR order](server-orchestration.md#pr-order) that moves it. Steps 1 to 3 of [the server plan](server.md#order-of-the-move) are done.
+
+When a PR moves a method, it changes the row's class to Rust. When tern starts calling a method it did not, the PR that adds the call adds the method to the route plan and changes its row from not ported.
+
+## Summary
+
+| Class | Methods | tern calls |
+| :-- | --: | --: |
+| Rust | 10 | 6 |
+| Cutover | 55 | 55 |
+| Stateless | 0 | 0 |
+| Not ported | 197 | 0 |
+| **Total** | **262** | **61** |
+
+- tern calls 61 methods. Six are in Rust already; the other four Rust methods (`server.probe`, `server.getHostResources`, `filesystem.getMetadata`, `projects.listIgnoredFiles`) serve upstream's web client, which the done checklist in `docs/server.md` uses.
+- Every method tern calls that is not in Rust touches state the upstream server owns. None is stateless, so **the cutover needs no throwaway upstream.** The stateless examples the plan named (speech, HTML rendering) are methods and routes tern does not call.
+- The 55 cutover methods spread over PRs 3 to 15 as the tables say. Seven HTTP routes and the `t3` CLI are in [their own table](#http-routes-and-the-cli).
+
+### Commands tern dispatches
+
+`orchestration.dispatchCommand` carries 27 command types from tern (`crates/protocol/src/command.rs`). They move with different PRs:
+
+| PR | Command types |
+| :-- | :-- |
+| 7b | `thread.metadata.update`, `thread.archive`, `thread.unarchive`, `thread.pin`, `thread.unpin`, `thread.pin.reorder`, `thread.active.reorder`, `thread.visit`, `thread.mark-unread`, `thread.delete`, `thread.model-selection.set`, `thread.runtime-mode.set`, `thread.interaction-mode.set`, `thread.settle`, `thread.unsettle`, `thread.snooze`, `thread.unsnooze`, `thread.project.adopt-folder` |
+| 9a | `message.dispatch` |
+| 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.edit`, `queued-run.cancel`, `queued-message.promote-to-steer` |
+| 10 | `checkpoint.rollback`, `thread.fork` |
+
+`thread.delete` and `thread.settle` also close terminals and device sessions (`orchestration-v2/ResourceCleanupService.ts`, `ThreadSettlementService.ts`), so their side effects are finished in PRs 11 and 13.
+
+### Methods tern does not port
+
+At the cutover no upstream server is left to forward to. Own mode answers a method outside its table as upstream answers a tag it does not know: an `Exit` with the defect `Unknown request tag: <tag>` (`RpcServer.ts` in `effect`). Upstream's web client connected to own mode therefore fails those features, which is the price of not porting them. Their tables stay untouched in the file, as [Storage](server-orchestration.md#storage) says.
+
+## HTTP routes and the CLI
+
+Besides `/ws`, tern reaches the server over HTTP and through the `t3` CLI.
+
+| Route or command | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- |
+| `GET /ws` (upgrade) | tern (core), web | Auth sessions; the socket's scopes; refuses an old `orchestrationProtocol` with 426 | Cutover | 2 (verify), 14 (issue) |
+| `GET /.well-known/t3/environment` | tern (servers), web, `t3` CLI | The environment's id and label in the base folder | Cutover | 14 |
+| `POST /oauth/token` | tern (servers) | Consumes a pairing link and writes an auth session | Cutover | 14 |
+| `GET /api/orchestration/threads/:threadId/history` | tern (backend), web | Reads thread projections for an older page | Cutover | 7b |
+| `POST /api/attachments/upload/*` | tern (backend), web | Writes the attachment file named by `attachments.createUploadUrl` | Cutover | 9a |
+| `GET /api/assets/*` | tern (backend), web | Checks the asset signature; reads attachments, workspace files and app icons | Cutover | 9a |
+| `/api/device-hub/*`, HTTP and WebSocket | tern (devices), web | Proxies to the device hub's tool processes (streams, screenshots, accessibility, event log) | Cutover | 13 |
+| `t3 serve`, `t3 auth pairing create` | tern (servers) | Starts the upstream server; writes a pairing link row directly | Cutover | 14, 16 |
+
+tern also reads upstream's runtime file (`userdata/server-runtime.json`) to find a running server. PR 14 already covers that file. At the cutover tern launches `tern-server` instead of `t3 serve` (PR 16) and needs a Rust way to mint a pairing code (PR 14).
+
+Upstream's other routes are not ported: the auth management endpoints besides the token exchange (`/api/auth/*`, used by the web client's settings), MCP OAuth (`/oauth/mcp/*`, `/.well-known/oauth-*`), the MCP endpoint itself (`/mcp`, PR 13 for agents), the shell and project snapshots over HTTP, voice (`/api/voice/*`), T3 Connect (`/api/connect/*`, `/api/t3-connect/*`), peer links, guest shares, webhooks (`/api/hooks/*`), previews (`/api/preview/*`, `/api/preview-stream`), OTLP traces, and the web client's static files.
+
+## Upstream's web client and the done checklist
+
+`docs/server.md` checks each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open`, `terminal.observe` and `terminal.clear`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
+
+That check fits the proxy phases, where everything Rust does not serve is forwarded. It does not hold after the cutover: those methods are not ported, so a web client connected to own mode loses them. If T3 Code's clients should keep working against `tern-server` (option (a) in [Open decisions](server-orchestration.md#open-decisions)), these rows change class to cutover first.
+
+## What the inventory changed in the plan
+
+- **PR 3** shadows only `getArchivedShellSnapshot` and `getTurnItem`. tern calls neither `getThreadTitles`, `getWorktreeThreadIds`, `getOlderSettledThreads` nor `getThreadFamily`, and `getTurnItem` is a plain projection read (`ProjectionStore.getTurnItem`).
+- **PR 5** shadows only `searchThreads`. tern calls neither `searchThread` nor `searchThreadStream`.
+- **PR 7b** names the HTTP history route, which tern uses for older pages.
+- **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
+- **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP, and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream.
+- **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential.
+- **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
+- **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
+- **PR 15** also takes provider setup (sign-in, install, usage limit reset credits, MCP server sign-in) and the client activity leases that gate background work.
+- **The cutover** forwards nothing: no method tern uses is stateless, so no throwaway upstream is started.
+
+## Methods
+
+### Orchestration
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `orchestration.dispatchCommand` | unary | `orchestration:operate` † | tern (backend), web, MCP: orchestrator, thread, message | Writes events, projections and the outbox; per command type, also runs, worktrees, terminals and devices | Cutover | 7b, 9a, 9b, 10 (by command) |
+| `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows (no writes) | Cutover | 3 (shadow), 7b |
+| `orchestration.getTurnDiff` | unary | `orchestration:read` | tern (backend), web | Reads checkpoint refs in the thread's repository and its projections | Cutover | 10 |
+| `orchestration.getTurnItem` | unary | `orchestration:read` | tern (backend), web | Reads one turn item projection row (no writes) | Cutover | 3 (shadow), 7b |
+| `orchestration.launchThread` | unary | `orchestration:operate` † | tern (backend), web, MCP: project (`t3_thread_launch`), orchestrator | Writes a thread and its first message; may make a worktree and run setup scripts in a terminal | Cutover | 11 |
+| `orchestration.searchThreads` | unary | `orchestration:read` | tern (backend), web, MCP: thread (`t3_thread_search`) | Reads the message search FTS5 table and shell rows | Cutover | 5 (shadow), 7b |
+| `orchestration.subscribeCommandOutput` | stream | `orchestration:read` | tern (backend), web | Reads the in-memory command output hub (never stored) | Cutover | 9a |
+| `orchestration.subscribePromptSuggestion` | stream | `orchestration:read` | tern (backend), web | Reads the provider session's in-memory prompt suggestion | Cutover | 9a |
+| `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Cutover | 4 (shadow), 7b |
+| `orchestration.subscribeThread` | stream | `orchestration:read` | tern (backend), web | Reads thread projections and events; writes a V1 import and registers the viewer | Cutover | 7b |
+| `orchestration.forceStopThread` | unary | `orchestration:operate` | web | Kills a thread's agent processes; writes run state | Not ported | — |
+| `orchestration.getFullThreadDiff` | unary | `orchestration:read` | web | Reads checkpoint refs and projections | Not ported | — |
+| `orchestration.getNativeChildWork` | unary | `orchestration:read` | web | Reads a provider's native subagent work | Not ported | — |
+| `orchestration.getOlderSettledThreads` | unary | `orchestration:read` | web | Reads older settled shell rows | Not ported | — |
+| `orchestration.getThreadFamily` | unary | `orchestration:read` | web | Reads shell rows of a thread's family | Not ported | — |
+| `orchestration.getThreadLinkMetadata` | unary | `orchestration:read` | web | Reads thread rows for link chips | Not ported | — |
+| `orchestration.getThreadProjection` | unary | `orchestration:read` | web | Reads a bounded thread snapshot (compatibility) | Not ported | — |
+| `orchestration.getThreadTitles` | unary | `orchestration:read` | web | Reads thread titles | Not ported | — |
+| `orchestration.getWorkflowScript` | unary | `orchestration:read` | web | Reads a workflow script file | Not ported | — |
+| `orchestration.getWorktreeThreadIds` | unary | `orchestration:read` | web | Reads shell rows by worktree | Not ported | — |
+| `orchestration.searchThread` | unary | `orchestration:read` | web | Reads the FTS5 table for one thread | Not ported | — |
+| `orchestration.searchThreadStream` | stream | `orchestration:read` | web | Reads the FTS5 table for one thread, streamed | Not ported | — |
+| `orchestration.stopWorkflow` | unary | `orchestration:operate` | web, MCP: orchestrator (`t3_workflow_stop`) | Writes workflow run state; stops agents | Not ported | — |
+
+### Projects, files and attachments
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `filesystem.browse` | unary | `filesystem:read` | tern (backend), web | Reads a folder | Rust | 2 (done) |
+| `filesystem.getMetadata` | unary | `filesystem:read` | web | Reads a path's metadata | Rust | 2 (done) |
+| `projects.listEntries` | unary | `filesystem:read` | tern (app), web | Reads the disk under `cwd`; own file index | Rust | 2 (done) |
+| `projects.listIgnoredFiles` | unary | `filesystem:read` | web | Reads the disk under `cwd` | Rust | 2 (done) |
+| `projects.readFile` | unary | `filesystem:read` | tern (backend), web | Reads a file under `cwd`; refuses upstream's databases and secrets | Rust | 2 (done) |
+| `projects.searchContents` | unary | `filesystem:read` | tern (backend), web | Reads files under `cwd` | Rust | 2 (done) |
+| `projects.searchEntries` | unary | `filesystem:read` | tern (app, backend), web | Reads the disk under `cwd`; own fff index | Rust | 2 (done) |
+| `assets.createUrl` | unary | `orchestration:read` † | tern (backend), web | Reads the asset signing key and, by resource, attachments, workspace files or app icons; signs a URL for `GET /api/assets/*` | Cutover | 9a |
+| `attachments.createUploadUrl` | unary | `orchestration:operate` | tern (backend), web, MCP: attachment (`t3_attachment_prepare_upload`) | Writes a pending attachment and signs a URL for `POST /api/attachments/upload/*` | Cutover | 9a |
+| `projects.mutate` | unary | `orchestration:operate` † | tern (backend), web, MCP: project | Writes project events and `projection_projects` (`ProjectStore`) | Cutover | 7a |
+| `agentSessions.import` | unary | `orchestration:operate` | web | Writes imported threads | Not ported | — |
+| `agentSessions.scan` | unary | `orchestration:read` | web | Reads other agents' session files on disk | Not ported | — |
+| `assets.persistChatAttachments` | unary | `orchestration:operate` | web | Writes chat attachments into the attachments folder | Not ported | — |
+| `attachments.delete` | unary | `orchestration:operate` | web, MCP: attachment (`t3_attachment_discard`) | Deletes a pending attachment | Not ported | — |
+| `projects.createFromThread` | unary | `orchestration:operate` | web | Writes a project from a scratch thread and moves the thread | Not ported | — |
+| `projects.createNew` | unary | `orchestration:operate` | web, MCP: project (`t3_project_create`) | Writes a project and makes its folder | Not ported | — |
+| `projects.ensureScratch` | unary | `orchestration:operate` | web | Writes the scratch project and its folder | Not ported | — |
+| `projects.writeFile` | unary | `filesystem:write` | web | Writes a file under `cwd`; upstream refreshes its index | Not ported | — |
+| `shell.openInEditor` | unary | `orchestration:operate` | web | Launches an editor on the server's Mac; reads no stored state | Not ported | — |
+| `workspace.addTaskFolderRepository` | unary | `source-control:write` | web | Writes a task folder and a Git worktree | Not ported | — |
+| `workspace.approveLayoutCommands` | unary | `terminal:operate` | web | Writes layout command approvals | Not ported | — |
+| `workspace.layoutCommands` | unary | `filesystem:read` | web | Reads a project's layout commands and approvals | Not ported | — |
+| `workspace.listFolders` | unary | `filesystem:read` | web | Reads the project and task folder stores | Not ported | — |
+| `workspace.scanFolders` | unary | `filesystem:read` | web | Reads the project and task folder stores and the disk | Not ported | — |
+| `workspace.taskFolder` | unary | `filesystem:read` | web | Reads the task folder store | Not ported | — |
+
+### Git and review
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `vcs.listRefs` | unary | `orchestration:read` | tern (backend), web | Runs `git` in the folder; shares nothing | Rust | 3 (server.md, done) |
+| `git.preparePullRequestThread` | unary | `source-control:write` † | tern (backend), web | Checks out a pull request locally or in a worktree; may write a thread | Cutover | 12 |
+| `git.resolvePullRequest` | unary | `orchestration:read` | tern (backend), web | Reads a pull request through the source control provider and the server's credential | Cutover | 12 |
+| `git.runStackedAction` | stream | `source-control:write` † | tern (backend), web | Commits, pushes and opens a pull request; may link a thread; refreshes Git status | Cutover | 12 |
+| `vcs.createRef` | unary | `source-control:write` | tern (backend), web | Runs `git`; checks the checkout is idle; refreshes Git status | Cutover | 12 |
+| `vcs.refreshStatus` | unary | `orchestration:read` | tern (backend), web, MCP: worktree | Refreshes `VcsStatusBroadcaster` | Cutover | 12 |
+| `vcs.switchRef` | unary | `source-control:write` | tern (backend), web | Runs `git checkout`; checks the checkout is idle; refreshes Git status | Cutover | 12 |
+| `review.getBranchCommits` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces (`KnownWorkspaces`) | Not ported | — |
+| `review.getDiffFileContents` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces | Not ported | — |
+| `review.getDiffPreview` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces | Not ported | — |
+| `subscribeVcsBranch` | stream | `orchestration:read` | web | Reads `VcsStatusBroadcaster` | Not ported | — |
+| `subscribeVcsStatus` | stream | `orchestration:read` | web, mobile | Reads `VcsStatusBroadcaster` | Not ported | — |
+| `subscribeWorktreeSetup` | stream | `orchestration:read` | web | Reads the in-memory worktree setup tracker | Not ported | — |
+| `vcs.createWorktree` | unary | `source-control:write` | web | Writes a Git worktree and a task folder | Not ported | — |
+| `vcs.init` | unary | `source-control:write` | web | Runs `git init`; refreshes Git status | Not ported | — |
+| `vcs.pull` | unary | `source-control:write` | web | Runs `git pull`; refreshes Git status | Not ported | — |
+| `vcs.refreshBranch` | unary | `orchestration:read` | web | Refreshes `VcsStatusBroadcaster` | Not ported | — |
+| `vcs.removeWorktree` | unary | `source-control:write` | web | Removes a Git worktree and its task folder | Not ported | — |
+| `worktreeSetup.cancel` | unary | `orchestration:operate` | web | Cancels a setup script run | Not ported | — |
+
+### Terminals
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `subscribeTerminalMetadata` | stream | `terminal:read` | tern (terminal), web | Reads the terminal manager's metadata | Cutover | 11 |
+| `terminal.attach` | stream | `terminal:operate` | tern (terminal), web | Starts or attaches to a terminal process and its history; reads the thread's worktree | Cutover | 11 |
+| `terminal.close` | unary | `terminal:operate` | tern (terminal), web | Stops a terminal process and deletes its history | Cutover | 11 |
+| `terminal.resize` | unary | `terminal:operate` | tern (terminal), web | Resizes a terminal process | Cutover | 11 |
+| `terminal.write` | unary | `terminal:operate` | tern (terminal), web | Writes to a terminal process | Cutover | 11 |
+| `terminal.clear` | unary | `terminal:operate` | web | Clears a terminal's history | Not ported | — |
+| `terminal.observe` | stream | `terminal:read` | web | Reads a terminal's output without attaching | Not ported | — |
+| `terminal.open` | unary | `terminal:operate` | web | Starts a terminal process; reads the thread's worktree and settings | Not ported | — |
+
+### Previews and devices
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `device.action` | unary | `orchestration:operate` | tern (devices), web, MCP: device | Drives a device | Cutover | 13 |
+| `device.close` | unary | `orchestration:operate` | tern (devices), web, MCP: device | Closes a device session | Cutover | 13 |
+| `device.configure` | unary | `settings:write` | tern (devices), web | Writes device settings | Cutover | 13 |
+| `device.detail` | unary | `orchestration:read` | tern (devices), web, MCP: device | Reads a device's detail | Cutover | 13 |
+| `device.list` | unary | `orchestration:read` † | tern (devices), web, MCP: device | Reads the device hub; may install or restart tools | Cutover | 13 |
+| `device.open` | unary | `orchestration:operate` | tern (devices), web, MCP: device | Opens a device session; reads the thread's worktree | Cutover | 13 |
+| `device.shutdown` | unary | `orchestration:operate` | tern (devices), web, MCP: device | Shuts a device down | Cutover | 13 |
+| `subscribeDeviceState` | stream | `orchestration:read` | tern (devices), web, MCP: device | Reads the device hub's state | Cutover | 13 |
+| `device.easAccount` | unary | `settings:write` † | web | Reads an Expo account with a given credential | Not ported | — |
+| `device.simlockIdentity` | unary | `settings:write` † | web | Reads an identity with a given credential | Not ported | — |
+| `device.testHost` | unary | `settings:write` | web | Connects to a remote device host | Not ported | — |
+| `preview.adjust` | unary | `preview:operate` | web, MCP: preview, previewControls | Changes a preview's settings | Not ported | — |
+| `preview.clearProfile` | unary | `preview:operate` | web, MCP: preview, previewControls | Deletes a browser profile | Not ported | — |
+| `preview.close` | unary | `preview:operate` | web, MCP: preview, previewControls | Closes a preview | Not ported | — |
+| `preview.list` | unary | `orchestration:read` | web, MCP: preview, previewControls | Reads open previews | Not ported | — |
+| `preview.open` | unary | `preview:operate` | web, MCP: preview, previewControls | Opens a preview in the server's browser | Not ported | — |
+| `preview.reportProfiles` | unary | `preview:operate` | web, MCP: preview, previewControls | Writes the client's browser profiles | Not ported | — |
+| `preview.reportStatus` | unary | `preview:operate` | web, MCP: preview, previewControls | Writes a client preview's status | Not ported | — |
+| `preview.resize` | unary | `preview:operate` | web, MCP: preview, previewControls | Resizes a preview | Not ported | — |
+| `preview.stopLocalServer` | unary | `terminal:operate` | web, MCP: preview, previewControls | Signals a discovered server's processes | Not ported | — |
+| `subscribeDiscoveredLocalServers` | stream | `orchestration:read` | web | Scans ports of terminal processes | Not ported | — |
+| `subscribePreviewEvents` | stream | `orchestration:read` | web | Reads the preview manager's events | Not ported | — |
+
+### Providers
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `provider.auth.cancel` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.auth.logout` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.auth.removeMethod` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.auth.respond` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.auth.start` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.auth.subscribe` | stream | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
+| `provider.consumeResetCredit` | unary | `providers:manage` | tern (backend), web | Reads a provider instance and its credential; spends a usage limit reset | Cutover | 15 |
+| `provider.install.cancel` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
+| `provider.install.remove` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
+| `provider.install.start` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
+| `provider.install.subscribe` | stream | `orchestration:read` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
+| `provider.mcpSignIn.complete` | unary | `providers:manage` | tern (backend), web | Completes an MCP server sign-in | Cutover | 15 |
+| `provider.mcpSignIn.start` | unary | `providers:manage` | tern (backend), web | Starts an MCP server sign-in through the provider; stores its credential | Cutover | 15 |
+| `server.refreshProviders` | unary | `orchestration:read` | tern (backend), web | Refreshes the provider registry, models and usage limits | Cutover | 15 |
+| `mcpApps.callTool` | unary | `orchestration:operate` | web | A provider session's MCP apps | Not ported | — |
+| `mcpApps.readResource` | unary | `orchestration:read` | web | A provider session's MCP apps | Not ported | — |
+| `mcpApps.toolInfo` | unary | `orchestration:read` | web | A provider session's MCP apps | Not ported | — |
+| `mcpApps.updateModelContext` | unary | `orchestration:operate` | web | A provider session's MCP apps | Not ported | — |
+| `provider.auth.complete` | unary | `providers:manage` | web | Completes a sign-in flow | Not ported | — |
+| `provider.chatgpt.handoff.subscribe` | stream | `providers:manage` | web | Reads a ChatGPT handoff flow | Not ported | — |
+| `provider.chatgpt.import-profile` | unary | `providers:manage` | web | Writes a ChatGPT profile | Not ported | — |
+| `provider.chatgpt.reconnect-profile` | unary | `providers:manage` | web | Writes a ChatGPT profile | Not ported | — |
+| `provider.uploadFeedback` | unary | `orchestration:operate` | web | Reads a thread's provider thread; uploads feedback | Not ported | — |
+| `server.acceptAcpRegistryUrlAuth` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.deleteAcpRegistrySession` | unary | `orchestration:operate` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.disableAcpRegistryProvider` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.getProviderRuntimeModeLimits` | unary | `orchestration:read` | web | Reads the provider registry | Not ported | — |
+| `server.importAcpRegistrySession` | unary | `orchestration:operate` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.listAcpRegistryProviders` | unary | `orchestration:read` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.listAcpRegistrySessions` | unary | `orchestration:read` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.logoutAcpRegistry` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.prepareAcpRegistryAgent` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.searchAcpRegistry` | unary | `orchestration:read` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.setAcpRegistryProvider` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.uninstallAcpRegistryManagedBinary` | unary | `providers:manage` | web | ACP registry catalog, managed binaries and sessions | Not ported | — |
+| `server.updateProvider` | unary | `providers:manage` | web | Updates a provider CLI | Not ported | — |
+
+### Server, settings and diagnostics
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `server.getHostResources` | unary | `orchestration:read` | web | Reads host load and the disk where upstream keeps its data | Rust | 2 (done) |
+| `server.probe` | unary | `orchestration:read` | web | Nothing; answers the server time | Rust | 1 (server.md, done) |
+| `server.reportClientActivity` | unary | `orchestration:read` | tern (backend), web, mobile | Writes in-memory client activity leases (`BackgroundPolicy`) that gate background work | Cutover | 15 |
+| `server.updateSettings` | unary | `settings:write` † | tern (backend), web, MCP: environment (`t3_environment_preferences_update`) | Writes `settings.json`; providers, devices and background work read it again | Cutover | 8 |
+| `subscribeServerConfig` | stream | `orchestration:read` | tern (backend), web, MCP: environment, theme | Reads `settings.json`, `keybindings.json`, provider statuses, usage limit sources, themes and host pressure | Cutover | 8, 15 |
+| `cloud.getRelayClientStatus` | unary | `relay:read` | web | Reads the relay client install | Not ported | — |
+| `cloud.installRelayClient` | stream | `relay:write` | web | Installs the relay client | Not ported | — |
+| `server.checkOtlpEndpoint` | unary | `settings:write` | web | Calls an OTLP endpoint | Not ported | — |
+| `server.checkSecretSource` | unary | `settings:write` † | web | Reads a named secret | Not ported | — |
+| `server.commitDesktopUpdate` | unary | `environment:maintain` | web | Commits a desktop update | Not ported | — |
+| `server.discoverSourceControl` | unary | `orchestration:read` | web | Reads installed source control tools | Not ported | — |
+| `server.getConfig` | unary | `orchestration:read` | web | Reads settings, keybindings, providers and more (`loadServerConfig`) | Not ported | — |
+| `server.getDatabaseStorage` | stream | `orchestration:read` | web | Reads database size | Not ported | — |
+| `server.getNpmRelease` | unary | `orchestration:read` | web | Reads the npm registry | Not ported | — |
+| `server.getProcessDiagnostics` | unary | `diagnostics:read` | web | Reads the server's child processes | Not ported | — |
+| `server.getProcessResourceHistory` | unary | `diagnostics:read` | web | Reads in-memory process history | Not ported | — |
+| `server.getResourceTelemetryHistory` | unary | `diagnostics:read` | web | Reads in-memory telemetry history | Not ported | — |
+| `server.getSettings` | unary | `orchestration:read` | none | Reads `settings.json` | Not ported | — |
+| `server.getStorageCleanupReport` | stream | `orchestration:read` | web | Reads storage cleanup reports | Not ported | — |
+| `server.getTraceDiagnostics` | unary | `diagnostics:read` | web | Reads trace files | Not ported | — |
+| `server.getUsageSummary` | unary | `diagnostics:read` | web | Reads token usage from transcripts | Not ported | — |
+| `server.listTextGeneratorModels` | unary | `settings:write` † | web | Calls a text generator with a stored key | Not ported | — |
+| `server.prepareTriage` | unary | `orchestration:operate` | web | Starts an agent session on the server's logs | Not ported | — |
+| `server.reclaimDatabaseSpace` | unary | `environment:maintain` | web | Vacuums the database; restarts the server | Not ported | — |
+| `server.refreshUsageRates` | unary | `diagnostics:read` | web | Reads model prices | Not ported | — |
+| `server.removeKeybinding` | unary | `settings:write` | web | Writes `keybindings.json` | Not ported | — |
+| `server.retryResourceTelemetry` | unary | `diagnostics:read` † | web | Restarts telemetry collection | Not ported | — |
+| `server.runStorageCleanup` | unary | `settings:write` | web | Deletes worktrees and data no thread uses | Not ported | — |
+| `server.signalProcess` | unary | `environment:maintain` | web | Signals a child process | Not ported | — |
+| `server.updateServer` | unary | `environment:maintain` | web | Updates and restarts the upstream server | Not ported | — |
+| `server.updateServerWithProgress` | stream | `environment:maintain` | web | Updates and restarts the upstream server | Not ported | — |
+| `server.upsertKeybinding` | unary | `settings:write` | web | Writes `keybindings.json` | Not ported | — |
+| `subscribeAuthAccess` | stream | `access:read` | web | Reads auth sessions and pairing links and their changes | Not ported | — |
+| `subscribeResourceTelemetry` | stream | `diagnostics:read` | web, mobile | Reads in-memory resource telemetry | Not ported | — |
+| `subscribeServerLifecycle` | stream | `orchestration:read` | web | Reads in-memory lifecycle events | Not ported | — |
+| `tools.list` | unary | `orchestration:read` | web | Reads a thread and the providers' skills and tools | Not ported | — |
+
+### Scheduled tasks and workflows
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `scheduledTasks.delete` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Deletes a scheduled task row | Cutover | 15 |
+| `scheduledTasks.runNow` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Starts a scheduled run, which launches a thread | Cutover | 15 |
+| `scheduledTasks.setEnabled` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 |
+| `scheduledTasks.subscribe` | stream | `orchestration:read` | tern (backend), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Reads scheduled task rows | Cutover | 15 |
+| `scheduledTasks.upsert` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 |
+| `agentFeedback.answerRequest` | unary | `orchestration:operate` | web, MCP: feedback | Answers an agent's feedback request | Not ported | — |
+| `scheduledTasks.getWebhookDelivery` | unary | `orchestration:operate` | web | Reads a webhook delivery row | Not ported | — |
+| `scheduledTasks.listWebhookDeliveries` | unary | `orchestration:operate` | web | Reads webhook delivery rows | Not ported | — |
+| `scheduledTasks.rotateWebhookToken` | unary | `orchestration:operate` | web | Writes a webhook token | Not ported | — |
+| `secrets.answerRequest` | unary | `orchestration:operate` † | web, MCP: orchestrator (`request_secret`) | Answers an agent's secret request; may read a secret | Not ported | — |
+| `workflows.about` | unary | `orchestration:read` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.answer` | unary | `orchestration:operate` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.cancel` | unary | `orchestration:operate` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.counts` | stream | `orchestration:read` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.deleteDefinition` | unary | `terminal:operate` | web | Workflow definition files | Not ported | — |
+| `workflows.get` | unary | `orchestration:read` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.getDefinition` | unary | `filesystem:read` | web | Workflow definition files | Not ported | — |
+| `workflows.resume` | unary | `orchestration:operate` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+| `workflows.saveDefinition` | unary | `terminal:operate` | web | Workflow definition files | Not ported | — |
+| `workflows.subscribe` | stream | `orchestration:read` | web, MCP: workflow | Workflow run rows and the workflow engine | Not ported | — |
+
+### Pull requests, issues and source control
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `pullRequests.checks` | unary | `orchestration:read` | tern (backend), web, MCP: pullRequests | Reads checks through the source control provider and the server's credential; in-memory cache | Cutover | 12 |
+| `issueTrackers.bindProject` | unary | `settings:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issueTrackers.connect` | unary | `settings:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issueTrackers.list` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.candidates` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.comment` | unary | `source-control:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.comments` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.create` | unary | `source-control:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.detail` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.linkedThreads` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.list` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.react` | unary | `source-control:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.setState` | unary | `source-control:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.templates` | unary | `orchestration:read` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `issues.update` | unary | `source-control:write` | web, MCP: issues | Issue trackers, their credentials and project bindings | Not ported | — |
+| `projectClone.cancel` | unary | `source-control:write` | web, MCP: project (`t3_project_clone`) | Clones a repository and writes a project | Not ported | — |
+| `projectClone.retry` | unary | `source-control:write` | web, MCP: project (`t3_project_clone`) | Clones a repository and writes a project | Not ported | — |
+| `projectClone.start` | unary | `source-control:write` | web, MCP: project (`t3_project_clone`) | Clones a repository and writes a project | Not ported | — |
+| `pullRequests.activity` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.changeBreakdown` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.comment` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.detail` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.diffFileContents` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.filesViewed` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.filterOptions` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.generateReviewGuide` | unary | `orchestration:operate` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.invalidate` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.labelCandidates` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.linkedThreads` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.list` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.listStats` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.preview` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.replyToThread` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.reportState` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.requestReviewers` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.reviewGuide` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.reviewerCandidates` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.routing` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.routingIdentity` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.runAction` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.setFilesViewed` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.setLabels` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.setReaction` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.setThreadResolution` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.stack` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.submitReview` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.subscribeLinkedThreadRefreshes` | stream | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.subscribeRefreshes` | stream | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.summary` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.threadComments` | unary | `orchestration:read` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.update` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `pullRequests.updateComment` | unary | `source-control:write` | web, MCP: pullRequests | Pull request service: source control provider, caches, viewed files and sync rows | Not ported | — |
+| `sourceControl.appAccess` | unary | `orchestration:read` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.cloneRepository` | unary | `source-control:write` | none | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.lookupRepository` | unary | `orchestration:read` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.publishRepository` | unary | `source-control:write` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.signInCancel` | unary | `settings:write` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.signInStart` | unary | `settings:write` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.signInWait` | unary | `settings:write` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.star` | unary | `source-control:write` | web | Source control provider and the server's credential | Not ported | — |
+| `sourceControl.starred` | unary | `orchestration:read` | web | Source control provider and the server's credential | Not ported | — |
+| `subscribeProjectClones` | stream | `orchestration:read` | web, MCP: project (`t3_project_clone`) | Clones a repository and writes a project | Not ported | — |
+
+### Peer links and sharing
+
+| Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| `guestShare.create` | unary | `access:write` † | web | Writes a guest share and its credential | Not ported | — |
+| `peerLinks.answerRequest` | unary | `access:write` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.link` | unary | `access:write` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.list` | unary | `access:read` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.names` | unary | `orchestration:read` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.pairClient` | unary | `access:write` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.pairLink` | unary | `access:write` † | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.subscribeThread` | stream | `orchestration:read` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.threadHistoryPage` | unary | `orchestration:read` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.threadItem` | unary | `orchestration:read` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
+| `peerLinks.unlink` | unary | `access:write` | web, MCP: orchestrator (`t3_environment_link`) | Peer link rows and other environments' threads | Not ported | — |
