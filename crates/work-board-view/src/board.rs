@@ -26,6 +26,8 @@ const INSET: f32 = 10.;
 /// starts under the title.
 const ICON_SLOT: f32 = 14.;
 const ICON_GAP: f32 = 8.;
+/// About the width of one digit of a queue place, in `text_xs`.
+const DIGIT_WIDTH: f32 = 7.5;
 
 /// Opens a thread.
 pub type OnOpen = Rc<dyn Fn(&ThreadId, &mut Window, &mut App)>;
@@ -442,15 +444,16 @@ fn queue(queue: &Queue, text: &'static Text, cx: &App) -> Vec<AnyElement> {
             let slots = queue.slots();
             let named = slots.iter().any(|slot| slot.name.is_some());
             let mut elements = vec![heading(text.queue, Some(items.len()), cx).into_any_element()];
+            let width = place_width(items.len());
             let mut place = 0;
             for slot in slots {
                 let name = named.then(|| slot.name.unwrap_or(text.no_slot));
                 if let Some(name) = name {
-                    elements.push(slot_heading(name, cx));
+                    elements.push(slot_heading(name, width, cx));
                 }
                 for item in slot.items {
                     place += 1;
-                    elements.push(queue_row(place, item, name, text, cx));
+                    elements.push(queue_row(place, width, item, name, text, cx));
                 }
             }
             elements
@@ -458,12 +461,18 @@ fn queue(queue: &Queue, text: &'static Text, cx: &App) -> Vec<AnyElement> {
     }
 }
 
-/// A slot's name over its items.
-fn slot_heading(name: &str, cx: &App) -> AnyElement {
+/// The width of the places' column, right-aligned: the icon slot, or as wide as the last
+/// place's digits when they need more, so every title starts in one column.
+fn place_width(count: usize) -> f32 {
+    ICON_SLOT.max(count.to_string().len() as f32 * DIGIT_WIDTH)
+}
+
+/// A slot's name over its items, lined up with their titles.
+fn slot_heading(name: &str, width: f32, cx: &App) -> AnyElement {
     div()
         .w_full()
         .pt_1()
-        .pl(px(INSET + ICON_SLOT + ICON_GAP))
+        .pl(px(INSET + width + ICON_GAP))
         .pr(px(INSET))
         .truncate()
         .text_size(px(11.))
@@ -476,6 +485,7 @@ fn slot_heading(name: &str, cx: &App) -> AnyElement {
 /// Resting on it opens its card, with the whole title and note.
 fn queue_row(
     place: usize,
+    width: f32,
     item: &Item,
     slot: Option<&str>,
     text: &'static Text,
@@ -494,13 +504,18 @@ fn queue_row(
                 .h(px(20.))
                 .gap(px(ICON_GAP))
                 .child(
-                    div()
+                    h_flex()
                         .flex_none()
-                        .w(px(ICON_SLOT))
+                        .w(px(width))
+                        .justify_end()
                         .text_xs()
-                        .text_center()
                         .text_color(theme.muted_foreground)
-                        .child(place.to_string()),
+                        .child(
+                            div()
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .child(place.to_string()),
+                        ),
                 )
                 .child(
                     div()
@@ -526,7 +541,7 @@ fn queue_row(
         .children(item.note.as_deref().map(|note| {
             div()
                 .w_full()
-                .pl(px(ICON_SLOT + ICON_GAP))
+                .pl(px(width + ICON_GAP))
                 .truncate()
                 .text_xs()
                 .text_color(theme.muted_foreground)
