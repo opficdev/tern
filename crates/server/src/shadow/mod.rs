@@ -15,6 +15,7 @@
 //! - The method must not write itself, and its row must be one Rust encodes
 //!   exactly (`turn_item`).
 
+pub mod enrich;
 pub mod identity;
 pub mod schema;
 pub mod shell;
