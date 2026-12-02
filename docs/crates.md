@@ -50,7 +50,7 @@ static KO: Text = Text { tab: "기기", /* … */ };
 pub fn t(cx: &App) -> &'static Text { tern_ui::text::pick(cx, &EN, &KO) }
 ```
 
-GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` do. `tern-ui` keeps only the words its own controls draw, and holds no table of its own. A word two features show is kept in each, or in the interface of the feature it belongs to. Each feature's view crate has its table in `src/text.rs`: devices, terminal, Git, Docker, the scheduled tasks, the providers, the servers, the sidebar, the composer, the conversation, search and the notifications. The views the app still draws (the menu bar, the settings page and its shortcuts, the model picker, the status bar and the dialogs) have theirs in `crates/app/src/l10n.rs`, which moved there from `tern-ui` in stage 15.
+GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` do. `tern-ui` keeps only the words its own controls draw, and holds no table of its own. A word two features show is kept in each, or in the interface of the feature it belongs to. Each feature's view crate has its table in `src/text.rs`: devices, terminal, Git, Docker, the scheduled tasks, the providers, the servers, the sidebar, the composer, the conversation, search, the notifications and the work board. The views the app still draws (the menu bar, the settings page and its shortcuts, the model picker, the status bar and the dialogs) have theirs in `crates/app/src/l10n.rs`, which moved there from `tern-ui` in stage 15.
 
 ## Crates
 
@@ -86,6 +86,8 @@ GPUI-free logic that writes text takes a `Locale`, as `timestamps` and `snooze` 
 | `tern-files-view` | Feature, view | The Files tab: its tree, the rows' menu, the crumbs and their folder menus, the files' icons, and the Files text. Example `files`. |
 | `tern-notifications` | Feature, logic | Which thread changes notify, how (the notification mode), and the muted threads' file. |
 | `tern-notifications-view` | Feature, view | The macOS notifications and their sounds, the muted threads the window reads and changes, the setting the app keeps in step, and the notifications' text. |
+| `tern-board` | Feature, logic | The work board: where each thread of a project stands (`work`), and the coordinator's queue file, read and watched (`queue`). Fake threads and a queue behind `testing`, and in a debug build. |
+| `tern-board-view` | Feature, view | The work board at the top of the sidebar and its text. Example `board`. |
 | `tern-core` | Core | The connection to a server and the shell state kept from it, ported from `upstream/packages/client-runtime`, and the small types and commands several features share. |
 | `tern-backend` | Core | Runs the connection off the UI thread, with a generic call and subscribe a feature sends its own calls and streams through, and work on the connection at its start (`on_connect`) or at once (`with_connection`). It dials where its `Route` leads, directly or through a proxy, and moves the connection when the route changes. |
 | `tern-command-output` | Core | Command output, which the conversation and the Docker tab both show: the ANSI parsing and the styled lines, with GPUI highlights behind its `view` feature. |
@@ -129,6 +131,8 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | | `tern-files-view` | `tern-files` |
 | | `tern-notifications` | |
 | | `tern-notifications-view` | `tern-notifications` |
+| | `tern-board` | |
+| | `tern-board-view` | `tern-board` |
 | | `tern-search` | |
 | | `tern-search-view` | `tern-search`, `tern-sidebar-interface`, `tern-backend`, `tern-sidebar` (dev) |
 | | `tern-sidebar` | |
@@ -142,7 +146,7 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | | `tern-ui` | |
 | Server | `tern-server` | none; the check lets it use only `tern-protocol` |
 
-Not every feature crate uses `tern-core`: `tern-composer-view`, `tern-devices-view`, `tern-terminal-view`, `tern-notifications-view` and the interfaces do without it.
+Not every feature crate uses `tern-core`: `tern-composer-view`, `tern-devices-view`, `tern-terminal-view`, `tern-notifications-view`, `tern-board-view` and the interfaces do without it.
 
 ## What stays, and why
 
