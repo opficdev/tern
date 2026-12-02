@@ -235,3 +235,116 @@ mod tests {
         assert_eq!(&source[images[0].offset..images[0].offset + 2], "![");
     }
 }
+
+/// Emphasis and strikethrough next to CJK text close as upstream's chat
+/// renders them, with the CJK-friendly rules the vendored `markdown` crate
+/// carries (`vendor/markdown/TERN.md`). Each expectation is upstream's output
+/// for the same source.
+#[cfg(test)]
+mod cjk_emphasis {
+    use markdown::{Options, to_html_with_options};
+
+    fn html(source: &str) -> String {
+        let html = to_html_with_options(source, &Options::gfm()).unwrap();
+        html.strip_prefix("<p>")
+            .and_then(|html| html.strip_suffix("</p>"))
+            .unwrap_or(&html)
+            .to_owned()
+    }
+
+    #[test]
+    fn bold_closes_after_code_before_hangul() {
+        assert_eq!(
+            html("**Bazel의 `visibility`**가"),
+            "<strong>Bazel의 <code>visibility</code></strong>가"
+        );
+        assert_eq!(
+            super::plain_text("**Bazel의 `visibility`**가"),
+            "Bazel의 visibility가"
+        );
+    }
+
+    #[test]
+    fn korean() {
+        assert_eq!(
+            html("**강조(괄호)**를 봅니다"),
+            "<strong>강조(괄호)</strong>를 봅니다"
+        );
+        assert_eq!(html("*기울임(괄호)*를"), "<em>기울임(괄호)</em>를");
+        assert_eq!(html("**「강조」**다"), "<strong>「강조」</strong>다");
+    }
+
+    #[test]
+    fn japanese() {
+        assert_eq!(html("**テスト。**です"), "<strong>テスト。</strong>です");
+        assert_eq!(
+            html("これは**「強調」**です"),
+            "これは<strong>「強調」</strong>です"
+        );
+        assert_eq!(html("*「強調」*を"), "<em>「強調」</em>を");
+    }
+
+    #[test]
+    fn chinese() {
+        assert_eq!(
+            html("**重要。**请阅读。"),
+            "<strong>重要。</strong>请阅读。"
+        );
+        assert_eq!(html("这是**“重要”**的"), "这是<strong>“重要”</strong>的");
+    }
+
+    #[test]
+    fn variation_selectors_count_as_the_character_they_follow() {
+        // An ideographic variation selector after a kanji.
+        assert_eq!(
+            html("葛\u{E0100}**(骨)**です"),
+            "葛\u{E0100}<strong>(骨)</strong>です"
+        );
+        // VS2 makes a quote the full-width, CJK one.
+        assert_eq!(
+            html("“\u{FE01}**（強調）**です"),
+            "“\u{FE01}<strong>（強調）</strong>です"
+        );
+    }
+
+    #[test]
+    fn strikethrough() {
+        assert_eq!(html("~~취소(괄호)~~를"), "<del>취소(괄호)</del>를");
+        assert_eq!(html("~~削除。~~です"), "<del>削除。</del>です");
+        assert_eq!(html("~취소(괄호)~를"), "<del>취소(괄호)</del>를");
+    }
+
+    #[test]
+    fn underscores_stay_text_inside_cjk_words() {
+        assert_eq!(html("__굵게(괄호)__를"), "__굵게(괄호)__를");
+        assert_eq!(html("_강조。_다"), "_강조。_다");
+    }
+
+    #[test]
+    fn text_without_cjk_is_unchanged() {
+        assert_eq!(html("a **b** c"), "a <strong>b</strong> c");
+        assert_eq!(html("**bold**text"), "<strong>bold</strong>text");
+        assert_eq!(html("**a.**b"), "**a.**b");
+        assert_eq!(html("snake_case_name"), "snake_case_name");
+        assert_eq!(html("foo__bar__baz"), "foo__bar__baz");
+        assert_eq!(
+            html("**_bold italic_**"),
+            "<strong><em>bold italic</em></strong>"
+        );
+        assert_eq!(html("~~**x**~~"), "<del><strong>x</strong></del>");
+    }
+
+    #[test]
+    fn code_spans_keep_their_markers() {
+        assert_eq!(html("`**x**`가"), "<code>**x**</code>가");
+        assert_eq!(html("**`**`**가"), "<strong><code>**</code></strong>가");
+    }
+
+    #[test]
+    fn a_marker_run_against_another_marker_inside_a_word_does_not_open() {
+        // CommonMark's flanking rule, which upstream keeps and markdown-rs
+        // relaxed: a run between a letter and another marker is not
+        // left-flanking.
+        assert_eq!(html("word**_x_**word"), "word**<em>x</em>**word");
+    }
+}
