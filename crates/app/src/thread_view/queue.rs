@@ -342,10 +342,57 @@ impl ThreadView {
                             })),
                     );
             }
+            // A schedule's prompt or another agent's message folds to one
+            // line, as upstream's queued `FoldedMessageHeader`.
+            let fold = user_message::fold(message.attribution, message.scheduled_task.is_some())
+                .map(|fold| {
+                    let open = self.queue_open.contains(&run);
+                    let sender_title = message.sender.and_then(|sender| {
+                        rows::sender_title(
+                            sender.thread,
+                            sender
+                                .title
+                                .map(|title| SharedString::from(title.to_owned())),
+                            sender.linked,
+                            cx,
+                        )
+                    });
+                    let toggle = run.clone();
+                    let header = rows::fold_header(
+                        SharedString::from(format!("queued-fold-{}", run.as_str())),
+                        fold,
+                        sender_title,
+                        message.scheduled_task,
+                        message.text,
+                        open,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.queue_open.remove(&toggle) {
+                            this.queue_open.insert(toggle.clone());
+                        }
+                        cx.notify();
+                    }));
+                    let source = rows::fold_source(
+                        SharedString::from(format!("queued-source-{}", run.as_str())),
+                        fold,
+                        message
+                            .sender
+                            .map(|sender| (sender.thread.clone(), sender.linked)),
+                        cx,
+                    );
+                    QueuedFold {
+                        header: header.into_any_element(),
+                        open,
+                        source,
+                    }
+                });
             items.push(queued_item(
+                run.as_str(),
                 message.text,
                 thumbnails,
                 is_editing,
+                fold,
                 controls.into_any_element(),
                 cx,
             ));
@@ -368,9 +415,11 @@ impl ThreadView {
                 .child(Icon::new(Lucide::Clock3).size_3())
                 .child(t.saving);
             items.push(queued_item(
+                &sent.message.0,
                 &sent.text,
                 thumbnails,
                 false,
+                None,
                 saving.into_any_element(),
                 cx,
             ));
@@ -494,12 +543,27 @@ impl ThreadView {
     }
 }
 
+/// What a folded queued message shows: its one line, whether it is open,
+/// and what opens the task or thread it came from.
+struct QueuedFold {
+    header: AnyElement,
+    open: bool,
+    source: Option<AnyElement>,
+}
+
+/// The hover group of a queued message, whose link to its sender shows
+/// while it is pointed at.
+const QUEUED_GROUP: &str = "queued";
+
 /// One queued message: a dashed, unfilled bubble, as a turn not sent yet,
-/// with its controls under it, as upstream's `QueuedMessage`.
+/// with its controls under it, as upstream's `QueuedMessage`. A folded one
+/// shows its text only while open, scrolling past upstream's `max-h-96`.
 fn queued_item(
+    key: &str,
     text: &str,
     thumbnails: Option<AnyElement>,
     editing: bool,
+    fold: Option<QueuedFold>,
     controls: AnyElement,
     cx: &App,
 ) -> AnyElement {
@@ -510,7 +574,31 @@ fn queued_item(
         (theme.muted_foreground.opacity(0.4), theme.muted_foreground)
     };
     let text = text.trim();
+    let folded = fold.is_some();
+    let open = fold.as_ref().is_some_and(|fold| fold.open);
+    let (header, source) = match fold {
+        Some(fold) => (Some(fold.header), fold.source),
+        None => (None, None),
+    };
+    let body = (!folded || open).then(|| {
+        div()
+            .id(SharedString::from(format!("queued-body-{key}")))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(folded, |this| {
+                this.max_h(px(rows::FOLDED_BODY_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .px_3()
+                    .pb_2()
+            })
+            .children(thumbnails)
+            .when(!text.is_empty(), |this| {
+                this.child(div().child(SharedString::from(text.to_owned())))
+            })
+    });
     v_flex()
+        .group(QUEUED_GROUP)
         .w_full()
         .items_end()
         .gap_1()
@@ -518,20 +606,32 @@ fn queued_item(
             v_flex()
                 .min_w_0()
                 .max_w(relative(0.8))
-                .gap_2()
-                .px_3()
-                .py_2()
+                .when(open, |this| this.w(relative(0.8)))
+                .when(!folded, |this| this.px_3().py_2())
                 .rounded(px(16.))
                 .border_1()
                 .border_dashed()
                 .border_color(border)
                 .text_sm()
                 .text_color(color)
-                .children(thumbnails)
-                .when(!text.is_empty(), |this| {
-                    this.child(div().child(SharedString::from(text.to_owned())))
-                }),
+                .children(header)
+                .children(body),
         )
-        .child(controls)
+        .child(
+            h_flex()
+                .items_center()
+                .text_xs()
+                .when_some(source, |this, source| {
+                    this.child(
+                        div()
+                            .px_1()
+                            .mr_1()
+                            .invisible()
+                            .group_hover(QUEUED_GROUP, |style| style.visible())
+                            .child(source),
+                    )
+                })
+                .child(controls),
+        )
         .into_any_element()
 }

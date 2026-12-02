@@ -2,7 +2,7 @@
 //! run under way, which the composer's queue shows and changes, who sent a
 //! message, and the attachments a message carries.
 
-use tern_protocol::ids::{RunId, ThreadId};
+use tern_protocol::ids::{RunId, ScheduledTaskId, ThreadId};
 
 /// Who sent a user message, when it was not the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +60,12 @@ pub struct QueuedMessage<'a> {
     pub steer_into: Option<&'a RunId>,
     /// Whether its run can start now, as no run is under way.
     pub starts_now: bool,
+    /// Who sent it, when it was not the user.
+    pub attribution: Option<Attribution>,
+    /// The scheduled task that sent it.
+    pub scheduled_task: Option<&'a ScheduledTaskId>,
+    /// The thread whose agent sent it, for a message an agent sent.
+    pub sender: Option<Sender<'a>>,
 }
 
 impl QueuedMessage<'_> {

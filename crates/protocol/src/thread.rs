@@ -557,6 +557,21 @@ pub struct ConversationMessage {
     /// What the server stored for it, such as images.
     #[serde(default)]
     pub attachments: Vec<Value>,
+    /// The scheduled task that sent it.
+    #[serde(default)]
+    pub scheduled_task_id: Option<ScheduledTaskId>,
+    /// The thread of this server whose agent sent it.
+    #[serde(default)]
+    pub sender_thread_id: Option<ThreadId>,
+    /// The thread of a linked server whose agent sent it.
+    #[serde(default)]
+    pub linked_sender: Option<LinkedSender>,
+    /// Who sent it: `user`, or `agent` for one an agent or the server sent.
+    #[serde(default)]
+    pub created_by: Option<String>,
+    /// Where it was sent from, such as `web` or `server`.
+    #[serde(default)]
+    pub creation_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

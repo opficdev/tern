@@ -6,7 +6,10 @@
 //! `TimelineUserMessageRow.tsx` and `useTallEnoughToFold.ts` in
 //! `upstream/apps/web/src/components/chat`.
 
-pub use tern_conversation_interface::Attribution;
+use tern_protocol::ids::ThreadId;
+use tern_protocol::thread::LinkedSender;
+
+pub use tern_conversation_interface::{Attribution, Sender};
 
 /// What a message's start says when an older server sent it for a schedule,
 /// ahead of the prompt.
@@ -40,6 +43,27 @@ pub fn presentation<'a>(
     (text, attribution)
 }
 
+/// The thread whose agent sent a message: one on a linked server, with the
+/// title the message carries, or one of this server.
+pub fn sender<'a>(
+    linked: Option<&'a LinkedSender>,
+    thread: Option<&'a ThreadId>,
+) -> Option<Sender<'a>> {
+    match (linked, thread) {
+        (Some(linked), _) => Some(Sender {
+            thread: &linked.thread_id,
+            title: Some(linked.title.as_str()).filter(|title| !title.trim().is_empty()),
+            linked: true,
+        }),
+        (None, Some(thread)) => Some(Sender {
+            thread,
+            title: None,
+            linked: false,
+        }),
+        (None, None) => None,
+    }
+}
+
 /// `text` past an older server's schedule prefix, when it starts with one:
 /// `[Triggered by schedule task: …]` and a blank line.
 fn legacy_automation(text: &str) -> Option<&str> {
@@ -68,6 +92,27 @@ fn legacy_automation_id(message_id: &str) -> bool {
         && !count.is_empty()
         && count.chars().all(|c| c.is_ascii_digit())
         && !task.is_empty()
+}
+
+/// How a message another sender sent folds to one line, as upstream's
+/// `FoldedMessageHeader`, so the user's own messages stay easy to find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// An agent in another thread sent it.
+    Agent,
+    /// A scheduled task sent it.
+    Automation,
+}
+
+/// How a message with `attribution` folds, if it does: a schedule's
+/// prompt, which `scheduled` marks when a task id came with it, or another
+/// agent's message. The user's own and the server's messages show whole.
+pub fn fold(attribution: Option<Attribution>, scheduled: bool) -> Option<Fold> {
+    match (attribution, scheduled) {
+        (_, true) | (Some(Attribution::Automation), _) => Some(Fold::Automation),
+        (Some(Attribution::Agent), _) => Some(Fold::Agent),
+        _ => None,
+    }
 }
 
 /// What a folded message says after its sender: its first line with words
@@ -177,6 +222,19 @@ mod tests {
             presentation(text, "scheduled-task-message:t:1:manual", None, None, false),
             (text, None)
         );
+    }
+
+    #[test]
+    fn a_schedules_or_another_agents_message_folds_and_the_users_does_not() {
+        assert_eq!(fold(None, true), Some(Fold::Automation));
+        assert_eq!(
+            fold(Some(Attribution::Automation), false),
+            Some(Fold::Automation)
+        );
+        assert_eq!(fold(Some(Attribution::Agent), false), Some(Fold::Agent));
+        assert_eq!(fold(Some(Attribution::Agent), true), Some(Fold::Automation));
+        assert_eq!(fold(Some(Attribution::Server), false), None);
+        assert_eq!(fold(None, false), None);
     }
 
     #[test]

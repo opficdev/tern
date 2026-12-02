@@ -22,7 +22,7 @@ use tern_composer_view::text as composer_text;
 use tern_conversation::mcp::{NoticeState, Notices};
 use tern_conversation::questions::{self, Draft};
 use tern_conversation::timeline::{Detail, Tone, Work, WorkStatus};
-use tern_conversation::user_message::{self, Attribution, SteerMark};
+use tern_conversation::user_message::{self, Attribution, Fold, SteerMark};
 use tern_conversation::work_log::{self, Action};
 use tern_conversation::{Author, Thread};
 use tern_core::command;
@@ -345,6 +345,8 @@ pub struct ThreadView {
     queued_edit: Option<queue::QueuedEdit>,
     /// Whether a long queue shows all its messages.
     queue_show_all: bool,
+    /// The folded queued messages the user opened, by the run they start.
+    queue_open: HashSet<RunId>,
     /// What became of an edit whose message left the queue.
     queue_notice: Option<SharedString>,
     /// Images and files to send with the next message.
@@ -612,6 +614,7 @@ impl ThreadView {
             attach_error: None,
             queued_edit: None,
             queue_show_all: false,
+            queue_open: HashSet::new(),
             queue_notice: None,
             attachments: attach::Attachments::default(),
             sent_images: attach::SentImages::default(),
@@ -725,6 +728,7 @@ impl ThreadView {
         self.cancel_queued_edit(cx);
         self.queue_notice = None;
         self.queue_show_all = false;
+        self.queue_open.clear();
         self.open = thread;
         self.draft = None;
         self.command_error = None;

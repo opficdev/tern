@@ -12,7 +12,7 @@ use tern_protocol::thread::{
     UserMessageInputIntent,
 };
 
-use crate::thread::{Author, Message, Sender, SentAttachment};
+use crate::thread::{Author, Message, SentAttachment};
 use crate::tool_output::{self, ToolInput};
 use crate::user_message::{self, SteerMark};
 use crate::work_log::{self, Action};
@@ -229,19 +229,8 @@ pub fn entries<'a>(
                     creation_source.as_deref(),
                     scheduled_task_id.is_some(),
                 );
-                let sender = match (linked_sender, sender_thread_id) {
-                    (Some(linked), _) => Some(Sender {
-                        thread: &linked.thread_id,
-                        title: Some(linked.title.as_str()).filter(|title| !title.trim().is_empty()),
-                        linked: true,
-                    }),
-                    (None, Some(thread)) => Some(Sender {
-                        thread,
-                        title: None,
-                        linked: false,
-                    }),
-                    (None, None) => None,
-                };
+                let sender =
+                    user_message::sender(linked_sender.as_ref(), sender_thread_id.as_ref());
                 let steer = match input_intent {
                     UserMessageInputIntent::Steer => Some(false),
                     UserMessageInputIntent::PromotedQueuedToSteer => Some(true),

@@ -190,6 +190,9 @@ mod tests {
             attachments: if attached { vec![image] } else { Vec::new() },
             steer_into: None,
             starts_now: false,
+            attribution: None,
+            scheduled_task: None,
+            sender: None,
         };
         assert_eq!(edit_queued(thread(), &queued(false), "old"), None);
         assert_eq!(edit_queued(thread(), &queued(false), " \n "), None);
@@ -211,6 +214,9 @@ mod tests {
             attachments: Vec::new(),
             steer_into,
             starts_now,
+            attribution: None,
+            scheduled_task: None,
+            sender: None,
         };
         assert!(matches!(
             send_queued_now(thread(), &queued(None, true)),

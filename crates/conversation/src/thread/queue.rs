@@ -1,6 +1,7 @@
 //! The messages waiting behind a run, whether one can join it now, and the prompt to suggest next.
 
 use super::*;
+use crate::user_message;
 
 impl Thread {
     /// The messages waiting in the queue, in the order they will go. They join
@@ -25,7 +26,17 @@ impl Thread {
                     .find(|run| Some(&run.id) == message.run_id.as_ref())?;
                 // As `deriveThreadQueueWorkflowState` in
                 // `upstream/packages/client-runtime/src/state/threadWorkflows.ts`.
-                (run.status == RunStatus::Queued).then_some((
+                if run.status != RunStatus::Queued {
+                    return None;
+                }
+                let (_, attribution) = user_message::presentation(
+                    &message.text,
+                    &message.id.0,
+                    message.created_by.as_deref(),
+                    message.creation_source.as_deref(),
+                    message.scheduled_task_id.is_some(),
+                );
+                Some((
                     (run.queue_position.unwrap_or(run.ordinal), run.ordinal),
                     QueuedMessage {
                         run: &run.id,
@@ -37,6 +48,13 @@ impl Thread {
                             .collect(),
                         steer_into: steer_target.filter(|_| !run.fresh_context),
                         starts_now,
+                        attribution,
+                        scheduled_task: message.scheduled_task_id.as_ref(),
+                        sender: user_message::sender(
+                            message.linked_sender.as_ref(),
+                            message.sender_thread_id.as_ref(),
+                        )
+                        .filter(|_| attribution == Some(Attribution::Agent)),
                     },
                 ))
             })

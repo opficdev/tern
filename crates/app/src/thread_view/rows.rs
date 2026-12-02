@@ -807,119 +807,41 @@ pub(super) fn render_row(
                     // fold to one line, as upstream's
                     // `FoldedMessageHeader`, so the user's own messages
                     // stay easy to find.
-                    let fold = match (attribution, scheduled_task) {
-                        (_, Some(_)) | (Some(Attribution::Automation), _) => Some(Fold::Automation),
-                        (Some(Attribution::Agent), _) => Some(Fold::Agent),
-                        _ => None,
-                    };
+                    let fold = user_message::fold(*attribution, scheduled_task.is_some());
                     let open = expanded.contains(id);
                     let header = fold.map(|fold| {
                         let sender_title = sender.as_ref().and_then(|(thread, title, linked)| {
-                            title.clone().or_else(|| {
-                                (!linked)
-                                    .then(|| crate::workspace::thread_title(thread, cx))
-                                    .flatten()
-                                    .map(SharedString::from)
-                            })
+                            sender_title(thread, title.clone(), *linked, cx)
                         });
-                        let (icon, label, fit) = match fold {
-                            Fold::Agent => (
-                                Lucide::MessagesSquare,
-                                sender_title
-                                    .clone()
-                                    .unwrap_or_else(|| SharedString::from(t.agent_sender)),
-                                sender_title.is_none(),
-                            ),
-                            Fold::Automation => (
-                                Lucide::CalendarClock,
-                                SharedString::from(tern_scheduled_view::text::t(cx).message_label),
-                                true,
-                            ),
-                        };
-                        let summary: SharedString = match (fold, scheduled_task) {
-                            (Fold::Automation, Some(task)) => {
-                                tern_scheduled_view::scheduled_tasks::task_title(task, cx)
-                                    .unwrap_or_else(|| user_message::fold_summary(text).to_owned())
-                                    .into()
-                            }
-                            _ => user_message::fold_summary(text).to_owned().into(),
-                        };
                         let (view, toggle) = (view.clone(), id.clone());
-                        h_flex()
-                            .id(SharedString::from(format!("fold-{id}")))
-                            .w_full()
-                            .min_w_0()
-                            .gap_1p5()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(look::RADIUS_2XL))
-                            .cursor_pointer()
-                            .child(
-                                Icon::new(icon)
-                                    .size_4()
-                                    .flex_none()
-                                    .text_color(theme.muted_foreground),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .when(!fit, |this| this.max_w(relative(0.5)).truncate())
-                                    .text_color(theme.muted_foreground)
-                                    .child(label),
-                            )
-                            .child(div().min_w_0().flex_1().truncate().child(summary))
-                            .child(
-                                Icon::new(if open {
-                                    Lucide::ChevronUp
-                                } else {
-                                    Lucide::ChevronDown
-                                })
-                                .size_3p5()
-                                .flex_none()
-                                .text_color(theme.muted_foreground),
-                            )
-                            .on_click(move |_, _, cx| {
-                                let toggle = toggle.clone();
-                                // The view outlives its list, so the update only fails while it closes.
-                                let _ = view.update(cx, |view, cx| {
-                                    view.toggle_step(toggle, Need::Nothing, index, cx)
-                                });
-                            })
+                        fold_header(
+                            SharedString::from(format!("fold-{id}")),
+                            fold,
+                            sender_title,
+                            scheduled_task.as_ref(),
+                            text,
+                            open,
+                            cx,
+                        )
+                        .on_click(move |_, _, cx| {
+                            let toggle = toggle.clone();
+                            // The view outlives its list, so the update only fails while it closes.
+                            let _ = view.update(cx, |view, cx| {
+                                view.toggle_step(toggle, Need::Nothing, index, cx)
+                            });
+                        })
                     });
                     let show_text = (fold.is_none() || open) && !text.is_empty();
-                    // What opens the thread or the task the message came from,
-                    // as upstream's muted `InlineButton`.
-                    let link = |label: &'static str| {
-                        div()
-                            .id(SharedString::from(format!("source-{id}")))
-                            .text_color(theme.muted_foreground)
-                            .cursor_pointer()
-                            .hover(|style| style.underline())
-                            .child(label)
-                    };
-                    let source = match fold {
-                        Some(Fold::Automation) => Some(
-                            link(tern_scheduled_view::text::t(cx).open_task)
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
-                                })
-                                .into_any_element(),
-                        ),
-                        Some(Fold::Agent) => sender
-                            .as_ref()
-                            .filter(|(thread, _, linked)| {
-                                !linked && crate::workspace::thread_title(thread, cx).is_some()
-                            })
-                            .map(|(thread, _, _)| {
-                                let thread = thread.clone();
-                                link(t.open_sender_thread)
-                                    .on_click(move |_, window, cx| {
-                                        crate::workspace::open_thread(thread.clone(), window, cx)
-                                    })
-                                    .into_any_element()
-                            }),
-                        None => None,
-                    };
+                    let source = fold.and_then(|fold| {
+                        fold_source(
+                            SharedString::from(format!("source-{id}")),
+                            fold,
+                            sender
+                                .as_ref()
+                                .map(|(thread, _, linked)| (thread.clone(), *linked)),
+                            cx,
+                        )
+                    });
                     // A long message of the user's folds past upstream's
                     // `max-h-44`, its foot fading out, once it measures
                     // twice that, as `CollapsibleUserMessageBody`.
@@ -1947,18 +1869,136 @@ fn stream_fade(streaming: bool) -> base::text::TextViewMotion {
         .with_stream_fade_easing(base::Easing::EaseOut)
 }
 
-/// What folds a message to one line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fold {
-    /// An agent in another thread sent it.
-    Agent,
-    /// A scheduled task sent it.
-    Automation,
-}
-
 /// How tall an opened folded message's text gets before it scrolls,
 /// upstream's `max-h-96`.
-const FOLDED_BODY_MAX_HEIGHT: f32 = 384.;
+pub(super) const FOLDED_BODY_MAX_HEIGHT: f32 = 384.;
+
+/// The title of the thread whose agent sent a message: the one the message
+/// carries, or this server's thread's own.
+pub(super) fn sender_title(
+    thread: &ThreadId,
+    title: Option<SharedString>,
+    linked: bool,
+    cx: &App,
+) -> Option<SharedString> {
+    title.or_else(|| {
+        (!linked)
+            .then(|| crate::workspace::thread_title(thread, cx))
+            .flatten()
+            .map(SharedString::from)
+    })
+}
+
+/// The one line a message another sender sent folds to: its sender and
+/// what it says, as upstream's `FoldedMessageHeader`. Clicking it opens or
+/// closes the message.
+pub(super) fn fold_header(
+    id: SharedString,
+    fold: Fold,
+    sender_title: Option<SharedString>,
+    scheduled_task: Option<&ScheduledTaskId>,
+    text: &str,
+    open: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (icon, label, fit) = match fold {
+        Fold::Agent => (
+            Lucide::MessagesSquare,
+            sender_title
+                .clone()
+                .unwrap_or_else(|| SharedString::from(t(cx).agent_sender)),
+            sender_title.is_none(),
+        ),
+        Fold::Automation => (
+            Lucide::CalendarClock,
+            SharedString::from(tern_scheduled_view::text::t(cx).message_label),
+            true,
+        ),
+    };
+    let summary: SharedString = match (fold, scheduled_task) {
+        (Fold::Automation, Some(task)) => {
+            tern_scheduled_view::scheduled_tasks::task_title(task, cx)
+                .unwrap_or_else(|| user_message::fold_summary(text).to_owned())
+                .into()
+        }
+        _ => user_message::fold_summary(text).to_owned().into(),
+    };
+    h_flex()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .gap_1p5()
+        .px_3()
+        .py_2()
+        .rounded(px(look::RADIUS_2XL))
+        .cursor_pointer()
+        .child(
+            Icon::new(icon)
+                .size_4()
+                .flex_none()
+                .text_color(theme.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_none()
+                .when(!fit, |this| this.max_w(relative(0.5)).truncate())
+                .text_color(theme.muted_foreground)
+                .child(label),
+        )
+        .child(div().min_w_0().flex_1().truncate().child(summary))
+        .child(
+            Icon::new(if open {
+                Lucide::ChevronUp
+            } else {
+                Lucide::ChevronDown
+            })
+            .size_3p5()
+            .flex_none()
+            .text_color(theme.muted_foreground),
+        )
+}
+
+/// What opens the thread or the task a folded message came from, as
+/// upstream's muted `InlineButton`: the scheduled tasks for a schedule's
+/// prompt, the sender's thread for another agent's message while it is on
+/// this server. `sender` is the sender's thread and whether it is linked.
+pub(super) fn fold_source(
+    id: SharedString,
+    fold: Fold,
+    sender: Option<(ThreadId, bool)>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let muted = cx.theme().muted_foreground;
+    let link = |label: &'static str| {
+        div()
+            .id(id.clone())
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(|style| style.underline())
+            .child(label)
+    };
+    match fold {
+        Fold::Automation => Some(
+            link(tern_scheduled_view::text::t(cx).open_task)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(crate::OpenScheduledTasks), cx)
+                })
+                .into_any_element(),
+        ),
+        Fold::Agent => sender
+            .filter(|(thread, linked)| {
+                !linked && crate::workspace::thread_title(thread, cx).is_some()
+            })
+            .map(|(thread, _)| {
+                link(t(cx).open_sender_thread)
+                    .on_click(move |_, window, cx| {
+                        crate::workspace::open_thread(thread.clone(), window, cx)
+                    })
+                    .into_any_element()
+            }),
+    }
+}
 
 /// In a debug build, `TERN_DEBUG_COMMAND_OUTPUT` names a file of recorded
 /// output that every finished command shows in place of its own, to check how
