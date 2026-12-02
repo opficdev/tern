@@ -153,6 +153,7 @@ pub fn rows<'a>(entries: Vec<Entry<'a>>, context: Context<'a>) -> Vec<Row<'a>> {
     let mut hidden: HashSet<usize> = HashSet::new();
     let live = live_turn.map(|index| &turns[index]);
     let tail = entries.len().checked_sub(1);
+    let end = entries.len();
     for (index, entry) in entries.into_iter().enumerate() {
         if let Some((turn, hides)) = folds.remove(&index) {
             if !turn.open {
@@ -183,6 +184,18 @@ pub fn rows<'a>(entries: Vec<Entry<'a>>, context: Context<'a>) -> Vec<Row<'a>> {
                 }
             }
         }
+    }
+    // A turn that has shown nothing yet, such as one a message just sent
+    // starts, works under its prompt.
+    if let Some(live) = live
+        && live.start == end
+    {
+        let since = live
+            .run
+            .and_then(|run| runs.get(run))
+            .and_then(|run| run.started_at.as_deref())
+            .or(live.since);
+        rows.push(Row::Working { since });
     }
     rows
 }
@@ -1215,6 +1228,19 @@ mod tests {
                 "Live(cargo 실행 중)"
             ]
         );
+        assert_eq!(
+            rows[1],
+            Row::Working {
+                since: Some("2026-12-01T09:00:00Z")
+            }
+        );
+    }
+
+    #[test]
+    fn a_turn_with_nothing_yet_works_under_its_prompt() {
+        let entries = vec![message("u1", Author::User, "2026-12-01T09:00:00Z")];
+        let rows = rows(entries, context(&[], true));
+        assert_eq!(shape(&rows), ["User", "Working"]);
         assert_eq!(
             rows[1],
             Row::Working {
