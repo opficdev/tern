@@ -1,0 +1,465 @@
+{
+  "tables": {
+    "orchestration_command_receipts": [
+      "{\"command_id\":\"c-alpha\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-alpha\",\"accepted_at\":\"<time>\",\"result_sequence\":1,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-alpha-2\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-alpha\",\"accepted_at\":\"<time>\",\"result_sequence\":2,\"status\":\"rejected\",\"error\":\"{\\\"_tag\\\":\\\"ProjectCommandInvariantError\\\",\\\"commandType\\\":\\\"project.create\\\",\\\"detail\\\":\\\"Project 'p-alpha' already exists and cannot be created twice.\\\"}\",\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-beta\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-beta\",\"accepted_at\":\"<time>\",\"result_sequence\":2,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-beta-2\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-beta-2\",\"accepted_at\":\"<time>\",\"result_sequence\":2,\"status\":\"rejected\",\"error\":\"{\\\"_tag\\\":\\\"ProjectWorkspaceConflictError\\\",\\\"workspaceRoot\\\":\\\"/W/beta\\\",\\\"conflictingProjectId\\\":\\\"p-beta\\\"}\",\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-beta-3\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-beta-3\",\"accepted_at\":\"<time>\",\"result_sequence\":6,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-delete-beta\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-beta\",\"accepted_at\":\"<time>\",\"result_sequence\":5,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.delete\"}",
+      "{\"command_id\":\"c-delete-beta-2\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-beta\",\"accepted_at\":\"<time>\",\"result_sequence\":5,\"status\":\"rejected\",\"error\":\"{\\\"_tag\\\":\\\"ProjectCommandMissingProjectError\\\",\\\"commandType\\\":\\\"project.delete\\\",\\\"projectId\\\":\\\"p-beta\\\"}\",\"command_type\":\"project.delete\"}",
+      "{\"command_id\":\"c-gamma\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-gamma\",\"accepted_at\":\"<time>\",\"result_sequence\":3,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.create\"}",
+      "{\"command_id\":\"c-rename\",\"aggregate_kind\":\"project\",\"aggregate_id\":\"p-alpha\",\"accepted_at\":\"<time>\",\"result_sequence\":4,\"status\":\"accepted\",\"error\":null,\"command_type\":\"project.meta.update\"}"
+    ],
+    "orchestration_events": [
+      "{\"sequence\":1,\"event_id\":\"event:command:c-alpha:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-alpha\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"c-alpha\",\"causation_event_id\":null,\"correlation_id\":\"c-alpha\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-alpha\\\",\\\"title\\\":\\\"Alpha\\\",\\\"workspaceRoot\\\":\\\"/W/alpha\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"trackedFolders\\\":[{\\\"path\\\":\\\"/W/alpha/a-repo\\\",\\\"name\\\":\\\"Listed A\\\",\\\"discovered\\\":true},{\\\"path\\\":\\\"/W/alpha/pkg/nested\\\",\\\"name\\\":\\\"nested\\\",\\\"discovered\\\":true}],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":2,\"event_id\":\"event:command:c-beta:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-beta\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"c-beta\",\"causation_event_id\":null,\"correlation_id\":\"c-beta\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-beta\\\",\\\"title\\\":\\\"Beta\\\",\\\"workspaceRoot\\\":\\\"/W/beta\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":3,\"event_id\":\"event:command:c-gamma:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-gamma\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"c-gamma\",\"causation_event_id\":null,\"correlation_id\":\"c-gamma\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-gamma\\\",\\\"title\\\":\\\"Gamma\\\",\\\"workspaceRoot\\\":\\\"/W/gamma\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":4,\"event_id\":\"event:command:c-rename:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-alpha\",\"stream_version\":1,\"event_type\":\"project.meta-updated\",\"occurred_at\":\"<time>\",\"command_id\":\"c-rename\",\"causation_event_id\":null,\"correlation_id\":\"c-rename\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-alpha\\\",\\\"title\\\":\\\"Alpha renamed\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":5,\"event_id\":\"event:command:c-delete-beta:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-beta\",\"stream_version\":1,\"event_type\":\"project.deleted\",\"occurred_at\":\"<time>\",\"command_id\":\"c-delete-beta\",\"causation_event_id\":null,\"correlation_id\":\"c-delete-beta\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-beta\\\",\\\"deletedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}",
+      "{\"sequence\":6,\"event_id\":\"event:command:c-beta-3:<uuid>\",\"aggregate_kind\":\"project\",\"stream_id\":\"p-beta-3\",\"stream_version\":0,\"event_type\":\"project.created\",\"occurred_at\":\"<time>\",\"command_id\":\"c-beta-3\",\"causation_event_id\":null,\"correlation_id\":\"c-beta-3\",\"actor_kind\":\"client\",\"payload_json\":\"{\\\"projectId\\\":\\\"p-beta-3\\\",\\\"title\\\":\\\"Beta returns\\\",\\\"workspaceRoot\\\":\\\"/W/beta\\\",\\\"defaultModelSelection\\\":null,\\\"faviconPath\\\":null,\\\"projectIcon\\\":null,\\\"scripts\\\":[],\\\"createdAt\\\":\\\"<time>\\\",\\\"updatedAt\\\":\\\"<time>\\\"}\",\"metadata_json\":\"{}\",\"application_event_version\":2}"
+    ],
+    "projection_projects": [
+      "{\"project_id\":\"p-alpha\",\"title\":\"Alpha renamed\",\"workspace_root\":\"/W/alpha\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":null,\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":1,\"tracked_folders_json\":\"[{\\\"path\\\":\\\"/W/alpha/a-repo\\\",\\\"name\\\":\\\"Listed A\\\",\\\"discovered\\\":true},{\\\"path\\\":\\\"/W/alpha/pkg/nested\\\",\\\"name\\\":\\\"nested\\\",\\\"discovered\\\":true}]\"}",
+      "{\"project_id\":\"p-beta\",\"title\":\"Beta\",\"workspace_root\":\"/W/beta\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":\"<time>\",\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":0,\"tracked_folders_json\":\"[]\"}",
+      "{\"project_id\":\"p-beta-3\",\"title\":\"Beta returns\",\"workspace_root\":\"/W/beta\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":null,\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":0,\"tracked_folders_json\":\"[]\"}",
+      "{\"project_id\":\"p-gamma\",\"title\":\"Gamma\",\"workspace_root\":\"/W/gamma\",\"scripts_json\":\"[]\",\"created_at\":\"<time>\",\"updated_at\":\"<time>\",\"deleted_at\":null,\"default_model_selection_json\":null,\"default_thread_env_mode\":null,\"favicon_path\":null,\"auto_pull\":0,\"project_icon_json\":null,\"pinned_at\":null,\"archived_at\":null,\"has_custom_title\":0,\"tracked_folders_json\":\"[]\"}"
+    ]
+  },
+  "replies": [
+    {
+      "step": "c-alpha",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-alpha",
+          "title": "Alpha",
+          "workspaceRoot": "/W/alpha",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [
+            {
+              "path": "/W/alpha/a-repo",
+              "name": "Listed A",
+              "discovered": true
+            },
+            {
+              "path": "/W/alpha/pkg/nested",
+              "name": "nested",
+              "discovered": true
+            }
+          ],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-beta",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-beta",
+          "title": "Beta",
+          "workspaceRoot": "/W/beta",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-beta",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-beta",
+          "title": "Beta",
+          "workspaceRoot": "/W/beta",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-beta-2",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-beta-2",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectConflictError",
+                "message": "Workspace /W/beta already belongs to project p-beta."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-alpha-2",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-alpha-2",
+              "message": "Project 'p-alpha' already exists and cannot be created twice.",
+              "cause": {
+                "name": "ProjectInvalidError",
+                "message": "Project 'p-alpha' already exists and cannot be created twice."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-missing",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-missing",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectOperationError",
+                "message": "Project operation 'normalize-workspace' failed for p-missing.",
+                "cause": {
+                  "name": "WorkspaceRootNotExistsError",
+                  "message": "Workspace root does not exist: /W/missing"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-file",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-file",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectOperationError",
+                "message": "Project operation 'normalize-workspace' failed for p-file.",
+                "cause": {
+                  "name": "WorkspaceRootNotDirectoryError",
+                  "message": "Workspace root is not a directory: /W/file.txt"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-container",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-container",
+              "message": "/W/container holds a repository's worktrees but is not a checkout itself. Add one of its worktrees as the project instead.",
+              "cause": {
+                "name": "ProjectInvalidError",
+                "message": "/W/container holds a repository's worktrees but is not a checkout itself. Add one of its worktrees as the project instead."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-gamma",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-gamma",
+          "title": "Gamma",
+          "workspaceRoot": "/W/gamma",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-rename",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-alpha",
+          "title": "Alpha renamed",
+          "workspaceRoot": "/W/alpha",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [
+            {
+              "path": "/W/alpha/a-repo",
+              "name": "Listed A",
+              "discovered": true
+            },
+            {
+              "path": "/W/alpha/pkg/nested",
+              "name": "nested",
+              "discovered": true
+            }
+          ],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-rename",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-alpha",
+          "title": "Alpha renamed",
+          "workspaceRoot": "/W/alpha",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [
+            {
+              "path": "/W/alpha/a-repo",
+              "name": "Listed A",
+              "discovered": true
+            },
+            {
+              "path": "/W/alpha/pkg/nested",
+              "name": "nested",
+              "discovered": true
+            }
+          ],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    },
+    {
+      "step": "c-rename-missing",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-rename-missing",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectNotFoundError",
+                "message": "Project p-nowhere was not found."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-gamma",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-gamma",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectOperationError",
+                "message": "Project operation 'dispatch-project-command' failed for p-gamma.",
+                "cause": "Command c-gamma was already used by project.create for p-gamma."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-delete-beta",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-beta",
+          "title": "Beta",
+          "workspaceRoot": "/W/beta",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": "<time>"
+        }
+      }
+    },
+    {
+      "step": "c-delete-beta-2",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-delete-beta-2",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectNotFoundError",
+                "message": "Project p-beta was not found."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-rename-deleted",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-rename-deleted",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectNotFoundError",
+                "message": "Project p-beta was not found."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-delete-nowhere",
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "ProjectMutationError",
+              "commandId": "c-delete-nowhere",
+              "message": "Failed to mutate project.",
+              "cause": {
+                "name": "ProjectNotFoundError",
+                "message": "Project p-nowhere was not found."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "step": "c-beta-3",
+      "exit": {
+        "_tag": "Success",
+        "value": {
+          "id": "p-beta-3",
+          "title": "Beta returns",
+          "workspaceRoot": "/W/beta",
+          "repositoryIdentity": null,
+          "faviconPath": null,
+          "projectIcon": null,
+          "defaultModelSelection": null,
+          "defaultThreadEnvMode": null,
+          "autoPull": false,
+          "scripts": [],
+          "trackedFolders": [],
+          "pinnedAt": null,
+          "archivedAt": null,
+          "createdAt": "<time>",
+          "updatedAt": "<time>",
+          "deletedAt": null
+        }
+      }
+    }
+  ]
+}
