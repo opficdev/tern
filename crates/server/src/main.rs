@@ -1,7 +1,7 @@
 //! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`, or
 //! `tern-server --own <scratch dir>` with no upstream behind it.
 
-use std::io::{IsTerminal, Read as _, Write as _};
+use std::io::{ErrorKind, IsTerminal, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -21,7 +21,7 @@ const USAGE: &str =
   --listen           where to accept clients (default 127.0.0.1:3780; port 0 picks a free one)
   --upstream         the upstream server to forward to
   --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
-  --exit-with-stdin  stop when standard input closes, as when the app that started it quits
+  --exit-with-stdin  stop when standard input closes or the app that started it exits
   --own              serve this base folder without an upstream server, for development on
                      scratch folders only; prints the token clients must present to stderr
 
@@ -103,17 +103,35 @@ fn default_base_dir() -> Option<PathBuf> {
     }
 }
 
+/// How often the proxy checks that the app that started it still runs.
+const PARENT_CHECK: Duration = Duration::from_millis(500);
 /// How long tasks have to end once the proxy stops on Ctrl-C.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
-/// Stops the process once standard input closes. The app that started it
-/// holds the other end, so the proxy goes with it even when it crashes.
-fn exit_when_stdin_closes() {
+/// Stops the process once the app that started it goes. The app holds the
+/// other end of standard input, so it closes when the app quits or crashes;
+/// in case something else keeps the pipe open, it also stops once its parent
+/// is no longer the app.
+fn exit_with_parent() {
     std::thread::spawn(|| {
         let mut buffer = [0; 64];
         let mut stdin = std::io::stdin();
-        while matches!(stdin.read(&mut buffer), Ok(read) if read > 0) {}
+        loop {
+            match stdin.read(&mut buffer) {
+                Ok(read) if read > 0 => {}
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
         tracing::info!("standard input closed; stopping");
+        std::process::exit(0);
+    });
+    let parent = std::os::unix::process::parent_id();
+    std::thread::spawn(move || {
+        while std::os::unix::process::parent_id() == parent {
+            std::thread::sleep(PARENT_CHECK);
+        }
+        tracing::info!("the app that started it exited; stopping");
         std::process::exit(0);
     });
 }
@@ -177,7 +195,7 @@ async fn bind(listen: &str, exit_with_stdin: bool) -> Option<(TcpListener, Strin
     let _ = writeln!(stdout, "{LISTENING}{address}");
     let _ = stdout.flush();
     if exit_with_stdin {
-        exit_when_stdin_closes();
+        exit_with_parent();
     }
     Some((listener, address))
 }
