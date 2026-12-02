@@ -695,14 +695,14 @@ impl SettingsPage {
         self.t3_check = T3Check::Checking;
         let check = cx.background_spawn(async move {
             let path = match chosen {
-                Some(chosen) => tern_servers::cli::chosen_path(&chosen),
-                None => tern_servers::cli::locate_cli(None),
+                Some(chosen) => tern_connections::cli::chosen_path(&chosen),
+                None => tern_connections::cli::locate_cli(None),
             };
             let Some(path) = path else {
                 return T3Check::NotFound;
             };
             let shown = path.to_string_lossy().into_owned();
-            match tern_servers::cli::check(&path) {
+            match tern_connections::cli::check(&path) {
                 Ok(version) => T3Check::Found(shown, version),
                 Err(error) => T3Check::Failed(shown, error),
             }
@@ -743,7 +743,7 @@ impl SettingsPage {
                 help: t.setting_t3_cli_help,
                 input: &self.t3_path,
                 chosen: prefs::get(cx).t3_cli.is_some(),
-                choose: tern_servers_view::local::choose_cli,
+                choose: tern_connections_view::local::choose_cli,
                 reset: |cx| prefs::set_t3_cli(None, cx),
                 status,
             },

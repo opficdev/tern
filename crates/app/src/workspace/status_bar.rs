@@ -594,7 +594,7 @@ fn credit_rows(
     workspace: &WeakEntity<Workspace>,
     instance: &str,
     close: impl Fn(&mut App) + Clone + 'static,
-    locale: tern_text::Locale,
+    locale: tern_l10n::Locale,
     cx: &App,
 ) -> AnyElement {
     let t = t(cx);

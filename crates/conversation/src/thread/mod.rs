@@ -10,6 +10,7 @@ use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, Tur
 
 use crate::timeline::{self, Entry};
 use crate::user_message::{Attribution, SteerMark};
+use tern_l10n::Locale;
 use tern_protocol::thread::{
     ApprovalDecision, ApprovalOption, MessageRole, ProjectedTurnItem, PromptSuggestion,
     ProviderSession, ResponseCapabilityKind, Run, RunAttempt, RunAttemptStatus, RunStatus,
@@ -17,7 +18,6 @@ use tern_protocol::thread::{
     TurnCapabilities, TurnItem, TurnItemContent, TurnItemStatus, TurnItemVisibility,
     UserInputQuestion, UserMessageInputIntent,
 };
-use tern_text::Locale;
 
 pub use tern_conversation_interface::{QueuedMessage, Sender, SentAttachment};
 

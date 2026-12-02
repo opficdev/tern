@@ -535,7 +535,7 @@ impl Workspace {
             ),
             PanelTab::Tool(ToolTab::Explorer) => (
                 Icon::new(tern_ui::look::Lucide::Files),
-                tern_files_view::text::t(cx).files.into(),
+                tern_explorer_view::text::t(cx).files.into(),
             ),
             PanelTab::Tool(ToolTab::Device) => (
                 gpui_kit::assets::IconName::Smartphone.into(),

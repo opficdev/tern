@@ -7,7 +7,7 @@
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// The time of day on a 12-hour clock: "2:04 PM", or "오후 2:04".
 pub fn clock(at: &ZonedDateTime, locale: Locale) -> String {

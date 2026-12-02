@@ -27,8 +27,8 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tern-backend = { path = "crates/backend" }
-tern-board = { path = "crates/board" }
-tern-board-view = { path = "crates/board-view" }
+tern-work-board = { path = "crates/work-board" }
+tern-work-board-view = { path = "crates/work-board-view" }
 tern-command-output = { path = "crates/command-output" }
 tern-composer = { path = "crates/composer" }
 tern-composer-view = { path = "crates/composer-view" }
@@ -40,8 +40,8 @@ tern-devices = { path = "crates/devices" }
 tern-devices-view = { path = "crates/devices-view" }
 tern-docker = { path = "crates/docker" }
 tern-docker-view = { path = "crates/docker-view" }
-tern-files = { path = "crates/files" }
-tern-files-view = { path = "crates/files-view" }
+tern-explorer = { path = "crates/explorer" }
+tern-explorer-view = { path = "crates/explorer-view" }
 tern-git = { path = "crates/git" }
 tern-git-view = { path = "crates/git-view" }
 tern-notifications = { path = "crates/notifications" }
@@ -54,14 +54,14 @@ tern-scheduled = { path = "crates/scheduled" }
 tern-scheduled-view = { path = "crates/scheduled-view" }
 tern-search = { path = "crates/search" }
 tern-search-view = { path = "crates/search-view" }
-tern-servers = { path = "crates/servers" }
-tern-servers-view = { path = "crates/servers-view" }
+tern-connections = { path = "crates/connections" }
+tern-connections-view = { path = "crates/connections-view" }
 tern-sidebar = { path = "crates/sidebar" }
 tern-sidebar-interface = { path = "crates/sidebar-interface" }
 tern-sidebar-view = { path = "crates/sidebar-view" }
 tern-terminal = { path = "crates/terminal" }
 tern-terminal-view = { path = "crates/terminal-view" }
-tern-text = { path = "crates/text" }
+tern-l10n = { path = "crates/l10n" }
 tern-ui = { path = "crates/ui" }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }

@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::l10n::Strings;
 use crate::prefs;
 use crate::*;
+use tern_l10n::Locale;
 use tern_search_view::RevealPickedFile;
 use tern_sidebar_interface::{
     JumpToThread1, JumpToThread2, JumpToThread3, JumpToThread4, JumpToThread5, JumpToThread6,
@@ -22,7 +23,6 @@ use tern_sidebar_interface::{
 use tern_terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, ToggleTerminal,
 };
-use tern_text::Locale;
 
 /// Where a command shows in the list of shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -634,7 +634,7 @@ pub fn set(overrides: Overrides, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use crate::keybindings::{self, Overrides};
-    use tern_text::Locale;
+    use tern_l10n::Locale;
 
     // Not a glob: gpui's own `test` would stand in for the standard one.
     use super::{SHORTCUTS, commands};

@@ -1,7 +1,7 @@
 //! The glue that hands the servers views the workspace: the connect form,
 //! this Mac's server, and the servers it follows.
 
-use tern_servers_view::host::Host;
+use tern_connections_view::host::Host;
 
 use super::*;
 

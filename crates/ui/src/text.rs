@@ -1,8 +1,8 @@
 //! The GPUI side of tern's text: which language a window shows, and picking
-//! a feature's table by it. `tern-text` holds the languages themselves.
+//! a feature's table by it. `tern-l10n` holds the languages themselves.
 
 use gpui_kit::{App, Global};
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// The language macOS prefers for tern, read once at launch.
 pub struct SystemLocale(pub Locale);
@@ -53,5 +53,5 @@ pub fn locale(cx: &App) -> Locale {
 /// The table of the language tern shows now, from a feature's English and
 /// Korean tables.
 pub fn pick<'a, T: ?Sized>(cx: &App, en: &'a T, ko: &'a T) -> &'a T {
-    tern_text::pick(locale(cx), en, ko)
+    tern_l10n::pick(locale(cx), en, ko)
 }

@@ -6,7 +6,7 @@ use tern_conversation::file_links::FileLink;
 use tern_conversation_view::file_panel::FilePanel;
 use tern_core::RpcError;
 use tern_core::panel::{PanelTab, ToolTab};
-use tern_files_view::panel::{FilesEvent, FilesPanel, absolute_path};
+use tern_explorer_view::panel::{FilesEvent, FilesPanel, absolute_path};
 use tern_protocol::project::{
     LIST_ENTRIES, ListEntriesResult, SEARCH_ENTRIES, SearchEntriesResult,
 };

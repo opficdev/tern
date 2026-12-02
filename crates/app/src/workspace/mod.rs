@@ -14,12 +14,20 @@ use gpui_kit::*;
 use jiff::Timestamp;
 use tern_composer::new_thread;
 use tern_composer::relocate;
+use tern_connections::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
+use tern_connections::{folders, local_server, project, saved};
+use tern_connections_view::connect::{ConnectForm, add_server, render_connect};
+use tern_connections_view::folder_browser::FolderBrowser;
+use tern_connections_view::local::{LocalState, local_settings_changed, look_for_local};
+use tern_connections_view::presence::Watcher;
+use tern_connections_view::text::t as servers_text;
 use tern_conversation::file_links::LinkItem;
 use tern_conversation::file_links::{self, OpenWith};
 use tern_core::outgoing::Outgoing;
 use tern_core::shell::Shelves;
 use tern_core::{Endpoint, Shell, command, is_settled};
 use tern_git::changes::Scope;
+use tern_l10n::Locale;
 use tern_notifications::Notifier;
 use tern_protocol::command::Command;
 use tern_protocol::device::DeviceServiceState;
@@ -34,20 +42,12 @@ use tern_providers::models::{self, ModelChoice, OptionValue};
 use tern_providers::usage_limits;
 use tern_providers_interface::modes;
 use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
-use tern_servers::servers::{self, ServerKey, ServerProject, ServerThread, Servers};
-use tern_servers::{folders, local_server, project, saved};
-use tern_servers_view::connect::{ConnectForm, add_server, render_connect};
-use tern_servers_view::folder_browser::FolderBrowser;
-use tern_servers_view::local::{LocalState, local_settings_changed, look_for_local};
-use tern_servers_view::presence::Watcher;
-use tern_servers_view::text::t as servers_text;
 use tern_sidebar::command as sidebar_command;
 use tern_sidebar::selection::Selection;
 use tern_sidebar::title::{self, Outcome};
 use tern_sidebar::undo::{self, Undos};
 use tern_sidebar::visits::{Visit, VisitTracker};
 use tern_sidebar::{ShellSidebar as _, archive, pin_order, search, snooze};
-use tern_text::Locale;
 
 use crate::l10n::{self, t};
 use crate::prefs;
@@ -121,8 +121,8 @@ pub const CONTEXT: &str = "Workspace";
 pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
-pub use tern_servers_view::front::finish_fronts;
-pub use tern_servers_view::local::finish_local_server;
+pub use tern_connections_view::front::finish_fronts;
+pub use tern_connections_view::local::finish_local_server;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -278,7 +278,7 @@ pub struct Workspace {
     /// The search of the thread's files, while its tab is open.
     project_search: Option<(Entity<SearchPanel>, Subscription)>,
     /// The tree of the thread's files, while its tab is open.
-    files_tab: Option<(Entity<tern_files_view::panel::FilesPanel>, Subscription)>,
+    files_tab: Option<(Entity<tern_explorer_view::panel::FilesPanel>, Subscription)>,
     /// The file the Files tab shows beside its tree.
     files_preview: Option<FilePanel>,
     /// The file the Files tab asked to open, by its path on the server and
@@ -328,7 +328,7 @@ pub struct Workspace {
     _claude_sign_in: Task<()>,
     /// The queue of work the coordinating thread keeps, which the work
     /// board lists.
-    work_queue: tern_board::queue::Queue,
+    work_queue: tern_work_board::queue::Queue,
     /// Reads the queue's file again when it changes.
     _work_queue: Task<()>,
     /// The Claude accounts tern keeps.
@@ -395,7 +395,7 @@ impl Workspace {
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
             local_settings_changed(this, window, cx);
-            tern_servers_view::front::front_settings_changed(this, cx);
+            tern_connections_view::front::front_settings_changed(this, cx);
             // Such as the status bar turned on or off.
             cx.notify();
         });
@@ -612,7 +612,8 @@ impl Workspace {
             this.switch_to(&active, cx);
         }
         if let Some(error) = saved.error {
-            let error = (tern_servers_view::text::text(locale).session_unreadable)(&error.0).into();
+            let error =
+                (tern_connections_view::text::text(locale).session_unreadable)(&error.0).into();
             // With no server to show, the connect form says it.
             if this.servers.is_empty() {
                 this.connect_form.error = Some(error);
@@ -719,7 +720,7 @@ impl Workspace {
             self.leave_server(cx);
         }
         let token = endpoint.bearer_token.clone();
-        let route = tern_servers_view::front::route(&endpoint.origin, cx);
+        let route = tern_connections_view::front::route(&endpoint.origin, cx);
         let (backend, mut events) =
             Backend::start(endpoint, route, self.presence.presence.subscribe());
         tern_devices::server::follow_state(&backend);

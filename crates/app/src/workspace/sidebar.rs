@@ -9,9 +9,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui_kit::component::menu::ContextMenuExt as _;
-use tern_board::queue::{self, Queue};
-use tern_board::work::{self, WorkRow};
-use tern_board_view::board::{self, Board};
 use tern_sidebar::hover_card as hover_facts;
 use tern_sidebar::{Entry, Group, Heading, SidebarSettings, View, width};
 use tern_sidebar_view::card::{
@@ -19,6 +16,9 @@ use tern_sidebar_view::card::{
 };
 use tern_sidebar_view::hover_card::{ThreadHover, thread_hover_card};
 use tern_ui::hover_card::{HoverCard, OnRest, hover_card_on};
+use tern_work_board::queue::{self, Queue};
+use tern_work_board::work::{self, WorkRow};
+use tern_work_board_view::board::{self, Board};
 
 use super::*;
 
@@ -418,8 +418,8 @@ impl Workspace {
         // in each state, to see the board without a server that has them.
         #[cfg(debug_assertions)]
         if std::env::var_os("TERN_FAKE_WORK_BOARD").is_some() {
-            let threads = tern_board::testing::threads(Timestamp::now());
-            let project = ProjectId(tern_board::testing::PROJECT.into());
+            let threads = tern_work_board::testing::threads(Timestamp::now());
+            let project = ProjectId(tern_work_board::testing::PROJECT.into());
             return work::rows(&threads, &project, tern_git::pull_request::current);
         }
         let Some(project) = self.project_here() else {
@@ -470,7 +470,7 @@ impl Workspace {
         let server = self.servers.active_key()?;
         #[cfg(debug_assertions)]
         if std::env::var_os("TERN_FAKE_WORK_BOARD").is_some() {
-            let threads = tern_board::testing::threads(Timestamp::now());
+            let threads = tern_work_board::testing::threads(Timestamp::now());
             let thread = threads.iter().find(|thread| &thread.id == id)?;
             return Some(self.thread_hover_card(server, thread, self.project_here(), cx));
         }
@@ -597,7 +597,7 @@ impl Workspace {
                         this.child(
                             look::icon_button("add-server", IconName::Plus, t.add_server).on_click(
                                 cx.listener(|this, _, window, cx| {
-                                    tern_servers_view::connect::add_server(this, window, cx)
+                                    tern_connections_view::connect::add_server(this, window, cx)
                                 }),
                             ),
                         )

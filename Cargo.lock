@@ -7155,11 +7155,11 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "serde_json",
  "tern-backend",
- "tern-board",
- "tern-board-view",
  "tern-command-output",
  "tern-composer",
  "tern-composer-view",
+ "tern-connections",
+ "tern-connections-view",
  "tern-conversation",
  "tern-conversation-view",
  "tern-core",
@@ -7167,10 +7167,11 @@ dependencies = [
  "tern-devices-view",
  "tern-docker",
  "tern-docker-view",
- "tern-files",
- "tern-files-view",
+ "tern-explorer",
+ "tern-explorer-view",
  "tern-git",
  "tern-git-view",
+ "tern-l10n",
  "tern-notifications",
  "tern-notifications-view",
  "tern-protocol",
@@ -7181,15 +7182,14 @@ dependencies = [
  "tern-scheduled-view",
  "tern-search",
  "tern-search-view",
- "tern-servers",
- "tern-servers-view",
  "tern-sidebar",
  "tern-sidebar-interface",
  "tern-sidebar-view",
  "tern-terminal",
  "tern-terminal-view",
- "tern-text",
  "tern-ui",
+ "tern-work-board",
+ "tern-work-board-view",
  "tokio",
  "ureq",
 ]
@@ -7210,29 +7210,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tern-board"
-version = "0.0.0"
-dependencies = [
- "jiff",
- "serde",
- "serde_json",
- "tern-core",
- "tern-protocol",
-]
-
-[[package]]
-name = "tern-board-view"
-version = "0.0.0"
-dependencies = [
- "gpui-kit",
- "jiff",
- "tern-board",
- "tern-protocol",
- "tern-text",
- "tern-ui",
-]
-
-[[package]]
 name = "tern-command-output"
 version = "0.0.0"
 dependencies = [
@@ -7249,9 +7226,9 @@ dependencies = [
  "serde_json",
  "tern-conversation-interface",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
  "tern-providers-interface",
- "tern-text",
  "thiserror 2.0.21",
  "unicode-properties",
  "uuid",
@@ -7264,9 +7241,39 @@ dependencies = [
  "gpui-kit",
  "image",
  "tern-composer",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "tern-ui",
+]
+
+[[package]]
+name = "tern-connections"
+version = "0.0.0"
+dependencies = [
+ "security-framework",
+ "serde",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+ "thiserror 2.0.21",
+ "tokio",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "tern-connections-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "tern-backend",
+ "tern-connections",
+ "tern-core",
+ "tern-l10n",
+ "tern-protocol",
+ "tern-ui",
+ "tokio",
 ]
 
 [[package]]
@@ -7278,8 +7285,8 @@ dependencies = [
  "serde_json",
  "tern-conversation-interface",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "uuid",
 ]
 
@@ -7299,7 +7306,7 @@ dependencies = [
  "image",
  "tern-conversation",
  "tern-core",
- "tern-text",
+ "tern-l10n",
  "tern-ui",
  "ureq",
  "usvg 0.46.0",
@@ -7314,8 +7321,8 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -7362,8 +7369,8 @@ dependencies = [
  "serde_json",
  "tern-backend",
  "tern-devices",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "tern-ui",
  "tokio",
 ]
@@ -7390,25 +7397,25 @@ dependencies = [
  "tern-command-output",
  "tern-core",
  "tern-docker",
- "tern-text",
+ "tern-l10n",
  "tern-ui",
 ]
 
 [[package]]
-name = "tern-files"
+name = "tern-explorer"
 version = "0.0.0"
 dependencies = [
  "tern-protocol",
 ]
 
 [[package]]
-name = "tern-files-view"
+name = "tern-explorer-view"
 version = "0.0.0"
 dependencies = [
  "gpui-kit",
- "tern-files",
+ "tern-explorer",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "tern-ui",
 ]
 
@@ -7433,10 +7440,14 @@ dependencies = [
  "tern-backend",
  "tern-core",
  "tern-git",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "tern-ui",
 ]
+
+[[package]]
+name = "tern-l10n"
+version = "0.0.0"
 
 [[package]]
 name = "tern-notifications"
@@ -7458,9 +7469,9 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
+ "tern-l10n",
  "tern-notifications",
  "tern-protocol",
- "tern-text",
  "tern-ui",
  "tokio",
 ]
@@ -7482,9 +7493,9 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
  "tern-providers-interface",
- "tern-text",
  "thiserror 2.0.21",
  "unicode-properties",
  "uuid",
@@ -7495,8 +7506,8 @@ name = "tern-providers-interface"
 version = "0.0.0"
 dependencies = [
  "serde_json",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
 ]
 
 [[package]]
@@ -7508,10 +7519,10 @@ dependencies = [
  "serde_json",
  "tern-backend",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
  "tern-providers",
  "tern-providers-interface",
- "tern-text",
  "tern-ui",
  "tokio",
 ]
@@ -7524,8 +7535,8 @@ dependencies = [
  "serde_json",
  "tern-backend",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "tokio",
 ]
 
@@ -7562,11 +7573,11 @@ dependencies = [
  "jiff",
  "tern-backend",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
  "tern-search",
  "tern-sidebar",
  "tern-sidebar-interface",
- "tern-text",
  "tern-ui",
 ]
 
@@ -7603,36 +7614,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tern-servers"
-version = "0.0.0"
-dependencies = [
- "security-framework",
- "serde",
- "serde_json",
- "tern-core",
- "tern-protocol",
- "thiserror 2.0.21",
- "tokio",
- "ureq",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "tern-servers-view"
-version = "0.0.0"
-dependencies = [
- "gpui-kit",
- "tern-backend",
- "tern-core",
- "tern-protocol",
- "tern-servers",
- "tern-text",
- "tern-ui",
- "tokio",
-]
-
-[[package]]
 name = "tern-sidebar"
 version = "0.0.0"
 dependencies = [
@@ -7640,8 +7621,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
- "tern-text",
  "unicode-properties",
  "unicode-script",
  "uuid",
@@ -7661,9 +7642,9 @@ dependencies = [
  "gpui-kit",
  "jiff",
  "tern-core",
+ "tern-l10n",
  "tern-protocol",
  "tern-sidebar",
- "tern-text",
  "tern-ui",
 ]
 
@@ -7685,15 +7666,11 @@ version = "0.0.0"
 dependencies = [
  "gpui-kit",
  "tern-backend",
+ "tern-l10n",
  "tern-protocol",
  "tern-terminal",
- "tern-text",
  "tern-ui",
 ]
-
-[[package]]
-name = "tern-text"
-version = "0.0.0"
 
 [[package]]
 name = "tern-ui"
@@ -7702,7 +7679,30 @@ dependencies = [
  "gpui-kit",
  "objc2-core-foundation",
  "serde_json",
- "tern-text",
+ "tern-l10n",
+]
+
+[[package]]
+name = "tern-work-board"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tern-core",
+ "tern-protocol",
+]
+
+[[package]]
+name = "tern-work-board-view"
+version = "0.0.0"
+dependencies = [
+ "gpui-kit",
+ "jiff",
+ "tern-l10n",
+ "tern-protocol",
+ "tern-ui",
+ "tern-work-board",
 ]
 
 [[package]]

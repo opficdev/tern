@@ -28,6 +28,7 @@ use tern_core::command;
 use tern_core::outgoing::Outgoing;
 use tern_core::timestamps;
 use tern_git::changes::{self, TurnChanges};
+use tern_l10n::Locale;
 use tern_protocol::command::Command;
 use tern_protocol::ids::{RunId, RuntimeRequestId, ScheduledTaskId, ThreadId, TurnItemId};
 use tern_protocol::mcp::McpSignInStartInput;
@@ -35,7 +36,6 @@ use tern_protocol::thread::{
     ApprovalDecision, CommandOutputFrame, PromptSuggestion, RuntimeRequestKind, ThreadHistoryPage,
     ThreadStreamItem, TurnItem, UserInputQuestion,
 };
-use tern_text::Locale;
 
 use crate::l10n;
 use crate::prefs::{self, ChatWidth, Prefs, TextSize};

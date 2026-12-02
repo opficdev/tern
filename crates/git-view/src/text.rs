@@ -6,8 +6,8 @@
 use gpui_kit::App;
 use tern_core::timestamps::Ago;
 use tern_git::git_actions::Summary;
+use tern_l10n::Locale;
 use tern_protocol::git::ActionPhase;
-use tern_text::Locale;
 
 /// The Git views' text in the language the window shows.
 pub fn t(cx: &App) -> &'static Text {
@@ -16,7 +16,7 @@ pub fn t(cx: &App) -> &'static Text {
 
 /// The Git views' text in `locale`.
 pub fn text(locale: Locale) -> &'static Text {
-    tern_text::pick(locale, &EN, &KO)
+    tern_l10n::pick(locale, &EN, &KO)
 }
 
 pub struct Text {

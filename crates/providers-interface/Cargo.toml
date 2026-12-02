@@ -15,7 +15,7 @@ part = "interface"
 [dependencies]
 serde_json.workspace = true
 tern-protocol.workspace = true
-tern-text.workspace = true
+tern-l10n.workspace = true
 
 [lints]
 workspace = true

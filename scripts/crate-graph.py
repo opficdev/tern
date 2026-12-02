@@ -7,7 +7,7 @@ Each crate sits in its layer's band (the `[package.metadata.tern]` tag that
 scripts/check-layers.py reads), a feature's crates in one column. The edges
 every crate of a kind may have are left out, as the graph in
 docs/crates.md leaves them out: any crate's to `tern-protocol` and
-`tern-text`, a feature crate's to `tern-core`, a view crate's to `tern-ui`,
+`tern-l10n`, a feature crate's to `tern-core`, a view crate's to `tern-ui`,
 and the app's, which uses every crate but the server. A dashed edge is a
 dev-dependency.
 """
@@ -37,7 +37,7 @@ FEATURE_ORDER = [
     "sidebar",
 ]
 CORE_ORDER = ["tern-backend", "tern-core", "tern-command-output"]
-FOUNDATION_ORDER = ["tern-protocol", "tern-text", "tern-ui"]
+FOUNDATION_ORDER = ["tern-protocol", "tern-l10n", "tern-ui"]
 PART_ROW = {"view": 0, "interface": 1, "logic": 2}
 
 COLUMN = 150
@@ -79,7 +79,7 @@ def edges(packages, tags):
     drawn = []
     for source, target in sorted(normal | (dev - normal)):
         a, b = tags[source], tags[target]
-        if a["layer"] == "app" or target in ("tern-protocol", "tern-text"):
+        if a["layer"] == "app" or target in ("tern-protocol", "tern-l10n"):
             continue
         if a["layer"] == "feature" and target == "tern-core":
             continue
@@ -239,7 +239,7 @@ def svg(packages):
 
     legend = (
         "Arrows point from a crate to what it uses; a dashed arrow is a dev-dependency. "
-        "Left out: every crate's edges to tern-protocol and tern-text, a feature crate's to tern-core, "
+        "Left out: every crate's edges to tern-protocol and tern-l10n, a feature crate's to tern-core, "
         "a view crate's to tern-ui, and the app's."
     )
     out.append(f'<text x="{MARGIN}" y="{height + 18}" font-size="12" fill="{TEXT}">{escape(legend)}</text>')

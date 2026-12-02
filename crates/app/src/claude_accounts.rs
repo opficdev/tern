@@ -22,7 +22,7 @@ pub use tern_providers::claude_accounts::AccountError;
 use tern_providers::claude_accounts::{self as logic, Accounts, CredentialError, Identity};
 use tern_providers::claude_sign_in;
 
-use tern_servers::saved::{self, TokenStore};
+use tern_connections::saved::{self, TokenStore};
 
 /// The Keychain's refusal, as an account error.
 fn store_failed(error: saved::StoreError) -> AccountError {

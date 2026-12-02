@@ -7,12 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::Timestamp;
 use tern_core::timestamps::Ago;
+use tern_l10n::Locale;
 use tern_protocol::shell::{ProjectShell, ThreadShell};
 use tern_sidebar::SidebarSettings;
 use tern_sidebar::badge;
 use tern_sidebar::row_layout::Item;
 use tern_sidebar::status::{self, Elapsed, Status};
-use tern_text::Locale;
 use tern_ui::look::{self, Spinner};
 use tern_ui::text;
 

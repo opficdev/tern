@@ -8,7 +8,7 @@
 //! Text from the server or the agent is shown as it came.
 
 use gpui_kit::App;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 use tern_ui::text::locale;
 
@@ -53,7 +53,7 @@ pub fn choice_name(cx: &App, option: &str, id: &str, label: &str) -> String {
 }
 
 pub fn strings(locale: Locale) -> &'static Strings {
-    tern_text::pick(locale, &EN, &KO)
+    tern_l10n::pick(locale, &EN, &KO)
 }
 
 pub struct Strings {

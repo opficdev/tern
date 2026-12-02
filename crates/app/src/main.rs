@@ -13,13 +13,13 @@ mod workspace;
 
 use gpui_kit::*;
 use tern_composer_view::text::t as composer_text;
+use tern_connections::saved;
 use tern_conversation::file_links::OpenWith;
 use tern_core::Endpoint;
 use tern_git_view::CopyPullRequestNumber;
 use tern_git_view::text::t as git_text;
 use tern_search_view::text::t as search_text;
 use tern_search_view::{ToggleCommandPalette, ToggleFilePicker};
-use tern_servers::saved;
 use tern_sidebar_view::text::t as sidebar_text;
 use tern_terminal_view::ToggleTerminal;
 use tern_ui::text;

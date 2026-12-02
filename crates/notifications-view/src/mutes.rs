@@ -1,6 +1,6 @@
 //! The threads whose notifications the user muted, as the window reads and
 //! changes them. Each is named by its key, `ServerThread::key` in
-//! `tern-servers`, since ids repeat across servers.
+//! `tern-connections`, since ids repeat across servers.
 
 use gpui_kit::{App, Global};
 use tern_notifications::mutes::{self, Mutes};

@@ -17,7 +17,7 @@ use tern_protocol::scheduled_task::{MIN_INTERVAL_MS, Schedule, ScheduledTask, Th
 use tern_protocol::shell::ThreadShell;
 
 use tern_core::timestamps::clock;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 const MINUTE_MS: u64 = 60_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;

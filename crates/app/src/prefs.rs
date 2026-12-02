@@ -14,11 +14,11 @@ use serde_json::json;
 use tern_composer::dispatch::FollowUp;
 use tern_conversation::file_links::OpenWith;
 use tern_core::panel::{ToolLayout, ToolTab};
+use tern_l10n::Locale;
 use tern_notifications::mode::NotificationMode;
 use tern_providers::claude_switch::Strategy;
 use tern_providers::usage_limits::ProviderChoices;
 use tern_sidebar::{SidebarSettings, width};
-use tern_text::Locale;
 use tern_ui::text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -850,7 +850,7 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         docker_cli: prefs.docker_cli.clone(),
         save_docker_cli: set_docker_cli,
     });
-    cx.set_global(tern_servers_view::prefs::Prefs {
+    cx.set_global(tern_connections_view::prefs::Prefs {
         t3_cli: prefs.t3_cli.clone(),
         local_auto_connect: prefs.local_auto_connect,
         local_auto_start: prefs.local_auto_start,

@@ -19,7 +19,7 @@ serde_json.workspace = true
 tern-conversation-interface.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
-tern-text.workspace = true
+tern-l10n.workspace = true
 uuid.workspace = true
 
 [lints]

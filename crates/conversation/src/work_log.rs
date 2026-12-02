@@ -16,7 +16,7 @@ use tern_protocol::thread::{Run, RunStatus};
 
 use crate::thread::{Author, Message};
 use crate::timeline::{Detail, Entry, Work, WorkStatus};
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// What a step did, which decides how a group counts it and its icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

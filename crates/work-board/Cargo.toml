@@ -1,0 +1,27 @@
+[package]
+name = "tern-work-board"
+description = "Work board: where each thread of a project stands, and the queue of work the coordinator keeps in a file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "work-board"
+part = "logic"
+
+[features]
+# Fake threads and a queue for the board's example.
+testing = []
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+
+[lints]
+workspace = true

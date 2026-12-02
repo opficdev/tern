@@ -2,7 +2,7 @@
 //!
 //! Notifications are tern's own, not the server's, so this lives beside
 //! tern's settings in `~/Library/Application Support/tern/muted-threads.json`,
-//! each thread named by its key (`ServerThread::key` in `tern-servers`),
+//! each thread named by its key (`ServerThread::key` in `tern-connections`),
 //! since ids repeat across servers.
 
 use std::collections::HashSet;

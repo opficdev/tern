@@ -121,7 +121,7 @@ pub(super) fn remove_server_dialog(
             .on_ok(move |_, _, cx| {
                 // The workspace outlives its dialogs.
                 let _ = workspace.update(cx, |this, cx| {
-                    tern_servers_view::connect::remove_server(this, &key, cx)
+                    tern_connections_view::connect::remove_server(this, &key, cx)
                 });
                 true
             })

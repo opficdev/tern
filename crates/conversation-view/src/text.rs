@@ -6,7 +6,7 @@
 //! governs how it reads.
 
 use gpui_kit::App;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// The conversation's text in the language the window shows.
 pub fn t(cx: &App) -> &'static Text {
@@ -15,7 +15,7 @@ pub fn t(cx: &App) -> &'static Text {
 
 /// The conversation's text in `locale`.
 pub fn text(locale: Locale) -> &'static Text {
-    tern_text::pick(locale, &EN, &KO)
+    tern_l10n::pick(locale, &EN, &KO)
 }
 
 pub struct Text {

@@ -1,0 +1,35 @@
+[package]
+name = "tern-connections"
+description = "Servers: the servers tern follows, pairing, the server on this Mac and the t3 CLI that runs it, a server's folders, project changes, and the saved servers and tokens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer; see docs/crates.md.
+[package.metadata.tern]
+layer = "feature"
+feature = "connections"
+part = "logic"
+
+[features]
+# A server found on this Mac.
+testing = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tern-core.workspace = true
+tern-protocol.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+ureq.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
+
+# The session token lives in the login Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

@@ -9,7 +9,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use tern_servers::saved;
+use tern_connections::saved;
 
 /// How long the log grows before it starts over, keeping one older file.
 const MAX_BYTES: u64 = 256 * 1024;

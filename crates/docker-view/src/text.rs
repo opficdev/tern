@@ -4,7 +4,7 @@
 
 use gpui_kit::App;
 use tern_docker::Elapsed as Uptime;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// The Docker tab's text in the language the window shows.
 pub fn t(cx: &App) -> &'static Text {
@@ -13,7 +13,7 @@ pub fn t(cx: &App) -> &'static Text {
 
 /// The Docker tab's text in `locale`.
 pub fn text(locale: Locale) -> &'static Text {
-    tern_text::pick(locale, &EN, &KO)
+    tern_l10n::pick(locale, &EN, &KO)
 }
 
 pub struct Text {
@@ -28,7 +28,7 @@ pub struct Text {
     pub docker_get: &'static str,
     pub docker_not_running: &'static str,
     pub docker_not_running_body: &'static str,
-    /// The local server's setup shows this word too, from `tern_servers_view::text`.
+    /// The local server's setup shows this word too, from `tern_connections_view::text`.
     pub docker_retry: &'static str,
     pub docker_no_containers: &'static str,
     pub docker_no_containers_body: &'static str,

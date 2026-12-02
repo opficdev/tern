@@ -22,7 +22,7 @@ serde_json.workspace = true
 tern-backend.workspace = true
 tern-core.workspace = true
 tern-protocol.workspace = true
-tern-text.workspace = true
+tern-l10n.workspace = true
 tokio.workspace = true
 
 [lints]

@@ -32,7 +32,7 @@ impl Workspace {
                 }
                 // This Mac's server can be paired with again on its own.
                 if local_server::is_loopback(from.origin()) {
-                    tern_servers_view::local::relook_local(self, cx);
+                    tern_connections_view::local::relook_local(self, cx);
                 }
                 cx.notify();
                 return;

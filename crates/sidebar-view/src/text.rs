@@ -5,9 +5,9 @@
 
 use gpui_kit::App;
 use tern_core::timestamps::Ago;
+use tern_l10n::Locale;
 use tern_sidebar::status::Elapsed;
 use tern_sidebar::undo::Action;
-use tern_text::Locale;
 
 /// The sidebar's text in the language the window shows.
 pub fn t(cx: &App) -> &'static Text {
@@ -16,7 +16,7 @@ pub fn t(cx: &App) -> &'static Text {
 
 /// The sidebar's text in `locale`.
 pub fn text(locale: Locale) -> &'static Text {
-    tern_text::pick(locale, &EN, &KO)
+    tern_l10n::pick(locale, &EN, &KO)
 }
 
 pub struct Text {

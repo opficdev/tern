@@ -2203,8 +2203,8 @@ pub(super) mod debug_mcp {
 
     use serde_json::json;
     use tern_conversation::timeline::{self, Entry};
+    use tern_l10n::Locale;
     use tern_protocol::thread::ProjectedTurnItem;
-    use tern_text::Locale;
 
     /// The provider thread the made-up notice names, which the sign-in
     /// answers for itself.

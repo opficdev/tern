@@ -10,7 +10,7 @@ use jiff::civil::{Date, Weekday};
 use tern_protocol::shell::{ShellThreadStatus, ThreadShell};
 
 use tern_core::timestamps::clock;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// A wake so far out it never comes: the thread stays snoozed until woken by
 /// hand.

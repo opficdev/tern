@@ -17,7 +17,7 @@ gpui-kit.workspace = true
 image.workspace = true
 tern-composer.workspace = true
 tern-protocol.workspace = true
-tern-text.workspace = true
+tern-l10n.workspace = true
 tern-ui.workspace = true
 
 [lints]

@@ -2,7 +2,7 @@
 
 use tern_git::branches;
 
-use tern_servers_view::folder_browser;
+use tern_connections_view::folder_browser;
 
 use super::*;
 

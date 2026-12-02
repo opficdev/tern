@@ -16,6 +16,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tern_core::RpcError;
+use tern_l10n::Locale;
 use tern_protocol::project::{
     SEARCH_CONTENTS_QUERY_MAX_LENGTH, SearchContentsInput, SearchContentsResult,
 };
@@ -23,7 +24,6 @@ use tern_search::project_search::{
     DEBOUNCE_MS, Failure, Options, Query, Received, Results, Row, SCAN_RETRY_MS, Search, Status,
     Step, Ticket,
 };
-use tern_text::Locale;
 
 use tern_ui::look::{self, Lucide};
 use tern_ui::text;

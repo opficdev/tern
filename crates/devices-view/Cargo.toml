@@ -20,7 +20,7 @@ serde_json.workspace = true
 tern-backend.workspace = true
 tern-devices.workspace = true
 tern-protocol.workspace = true
-tern-text.workspace = true
+tern-l10n.workspace = true
 tern-ui.workspace = true
 tokio.workspace = true
 

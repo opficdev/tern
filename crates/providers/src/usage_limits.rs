@@ -14,7 +14,7 @@ use tern_protocol::server::{AuthStatus, ServerProvider};
 use tern_protocol::usage_limits::{UnavailableReason, UsageLimits, UsageWindow, WindowKind};
 
 use tern_core::timestamps;
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 /// The share of a window used from which it warns, as Orca has it.
 pub const WARNING_PERCENT: u8 = 80;

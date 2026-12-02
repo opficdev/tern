@@ -16,7 +16,7 @@ use crate::thread::{Author, Message, SentAttachment};
 use crate::tool_output::{self, ToolInput};
 use crate::user_message::{self, SteerMark};
 use crate::work_log::{self, Action};
-use tern_text::Locale;
+use tern_l10n::Locale;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<'a> {

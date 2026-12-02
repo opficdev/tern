@@ -86,7 +86,7 @@ pub fn provider_icon(driver: Option<&str>, size: f32, cx: &App) -> Icon {
 pub fn bar_item(
     item: &ProviderLimits,
     resets: bool,
-    locale: tern_text::Locale,
+    locale: tern_l10n::Locale,
     cx: &App,
 ) -> Vec<AnyElement> {
     let theme = cx.theme();
@@ -189,7 +189,7 @@ pub fn percent_text(used_percent: f64, cx: &App) -> Div {
 
 /// A window in the details: its name, when it resets, a small bar and the
 /// share used.
-pub fn window_row(window: &UsageWindow, locale: tern_text::Locale, cx: &App) -> AnyElement {
+pub fn window_row(window: &UsageWindow, locale: tern_l10n::Locale, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     h_flex()
         .gap_2()
