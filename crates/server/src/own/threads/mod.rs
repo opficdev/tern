@@ -39,6 +39,7 @@ const GENERIC_MESSAGE: &str = "Failed to dispatch orchestration V2 command";
 
 pub struct Threads {
     db: Arc<Database>,
+    legacy: Arc<super::legacy::Legacy>,
     /// `userdata`, where attachments and the database live.
     state_dir: PathBuf,
 }
@@ -413,22 +414,25 @@ pub fn project_threads(
         .collect()
 }
 
-/// `deleteChildThreads` after its not-empty check: each thread's `thread.delete`, with the
-/// command id `<project command id>:delete-thread:<thread id>`, in the caller's transaction.
-/// Every thread is planned before any is written, so a refusal writes nothing.
+/// `deleteChildThreads` after its not-empty check: each thread's V1 transcript import, then its
+/// `thread.delete` with the command id `<project command id>:delete-thread:<thread id>`, one
+/// thread after another as upstream does, in the caller's transaction. A refusal leaves the
+/// caller to roll all of it back.
 pub fn delete_project_threads(
     transaction: &Transaction<'_>,
     command_id: &str,
     project_id: &str,
     thread_ids: &[String],
 ) -> rusqlite::Result<Result<(), CascadeRefusal>> {
-    let mut plans = Vec::new();
     for thread_id in thread_ids {
-        if records::import_pending(transaction, thread_id)? {
-            return Ok(Err(CascadeRefusal::NotApplied(
-                "a thread whose V1 transcript import is pending (PR 7b, with subscribeThread)"
-                    .to_owned(),
-            )));
+        match super::legacy::import_in(transaction, thread_id)? {
+            Ok(()) => {}
+            Err(super::legacy::ImportError::NotApplied(what)) => {
+                return Ok(Err(CascadeRefusal::NotApplied(
+                    super::legacy::ImportError::not_applied(&what),
+                )));
+            }
+            Err(super::legacy::ImportError::Sqlite(error)) => return Err(error),
         }
         let thread = match thread::read(transaction, thread_id)? {
             None => continue,
@@ -445,14 +449,12 @@ pub fn delete_project_threads(
         let work = records::read(transaction, thread_id)?;
         let child = format!("{command_id}:delete-thread:{thread_id}");
         let now = Timestamp::now().as_millisecond();
-        match plan_deletion(transaction, &thread, &work, &child, now)? {
-            Ok(plan) => plans.push((child, thread_id, plan)),
+        let plan = match plan_deletion(transaction, &thread, &work, &child, now)? {
+            Ok(plan) => plan,
             Err(Refusal::NotApplied(what)) => return Ok(Err(CascadeRefusal::NotApplied(what))),
             Err(Refusal::Dispatch(cause)) => return Ok(Err(CascadeRefusal::Failed(cause))),
             Err(Refusal::Missing) => continue,
-        }
-    }
-    for (child, thread_id, plan) in plans {
+        };
         let committed = commit(transaction, &child, thread_id, "thread.delete", &plan)?;
         if !committed.replayed {
             continue;
@@ -481,8 +483,16 @@ pub fn delete_project_threads(
 }
 
 impl Threads {
-    pub fn new(db: Arc<Database>, state_dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { db, state_dir })
+    pub fn new(
+        db: Arc<Database>,
+        legacy: Arc<super::legacy::Legacy>,
+        state_dir: PathBuf,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            db,
+            legacy,
+            state_dir,
+        })
     }
 
     /// `orchestration.dispatchCommand`: `{ sequence }`, or the error upstream answers.
@@ -530,14 +540,24 @@ impl Threads {
     }
 
     fn run(&self, command: &Command) -> rusqlite::Result<Outcome> {
-        self.db.write(|transaction| {
-            let reads_only = matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread);
-            if !reads_only && records::import_pending(transaction, &command.thread_id)? {
-                return Ok(Outcome::NotApplied(
-                    "a thread whose V1 transcript import is pending (PR 7b, with subscribeThread)"
-                        .to_owned(),
-                ));
+        // `ensureCommandTranscripts`: a command imports the thread's V1 transcript first, but for
+        // the read-state commands, which never touch messages.
+        if !matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread) {
+            match self.legacy.ensure(&command.thread_id) {
+                Ok(()) => {}
+                Err(super::legacy::ImportError::NotApplied(what)) => {
+                    return Ok(Outcome::NotApplied(
+                        super::legacy::ImportError::not_applied(&what),
+                    ));
+                }
+                Err(error) => {
+                    let mut cause = Cause::dispatch(command, None);
+                    cause.cause = Some(error.cause(&command.thread_id));
+                    return Ok(Outcome::Failed(cause));
+                }
             }
+        }
+        self.db.write(|transaction| {
             if let Some(receipt) = read_receipt(transaction, &command.command_id)? {
                 return Ok(replay(command, &receipt));
             }

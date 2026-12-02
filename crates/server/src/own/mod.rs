@@ -12,7 +12,7 @@
 //! bridge's settings, `projects.mutate` (`projects`), the thread commands
 //! of `orchestration.dispatchCommand` (`threads`), and
 //! `orchestration.subscribeThread` with the thread history route (`reads`,
-//! `http`). Every other method
+//! `http`), each importing a pending V1 transcript first (`legacy`). Every other method
 //! is answered as upstream answers a method it does not have. Sessions are
 //! not issued yet (PR 14): own mode prints a token at start and accepts only
 //! sockets that present it.
@@ -22,6 +22,7 @@ pub mod copy;
 pub mod db;
 pub mod folders;
 mod http;
+pub mod legacy;
 pub mod lock;
 pub mod projects;
 pub mod reads;
@@ -62,6 +63,7 @@ pub struct Own {
     pub projects: Arc<projects::Projects>,
     pub threads: Arc<threads::Threads>,
     pub reads: Arc<reads::Reads>,
+    pub legacy: Arc<legacy::Legacy>,
     _lock: lock::OwnerLock,
 }
 
@@ -98,9 +100,10 @@ impl Own {
         let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
         let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
         let settings = Settings::open(state.join("settings.json"));
-        let threads = threads::Threads::new(db.clone(), state.clone());
+        let legacy = legacy::Legacy::new(db.clone());
+        let threads = threads::Threads::new(db.clone(), legacy.clone(), state.clone());
         let projects = projects::Projects::new(db.clone(), settings.clone(), threads.clone());
-        let reads = reads::Reads::new(db.clone());
+        let reads = reads::Reads::new(db.clone(), legacy.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -110,8 +113,16 @@ impl Own {
             projects,
             threads,
             reads,
+            legacy,
             _lock: lock,
         }))
+    }
+
+    /// Imports the V1 transcripts still pending in the background, as upstream does once it
+    /// starts (`importPendingTranscripts`).
+    pub fn import_legacy_transcripts_later(&self) {
+        let legacy = self.legacy.clone();
+        tokio::task::spawn_blocking(move || legacy.import_pending());
     }
 
     pub fn base_dir(&self) -> &Path {

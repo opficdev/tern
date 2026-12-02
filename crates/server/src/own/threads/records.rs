@@ -226,16 +226,6 @@ pub fn may_hold_attachments(
     )
 }
 
-/// `ensureProjectionTranscript` would import a V1 transcript first.
-pub fn import_pending(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<bool> {
-    exists(
-        transaction,
-        "SELECT 1 FROM orchestration_v2_legacy_imports \
-         WHERE thread_id = ?1 AND transcript_imported_at IS NULL",
-        thread_id,
-    )
-}
-
 /// `eventStore.latestSequence({ threadId })`: the thread's last event, or 0.
 pub fn latest_sequence(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<i64> {
     transaction

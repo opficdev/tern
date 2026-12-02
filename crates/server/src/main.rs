@@ -225,6 +225,7 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode 
         return ExitCode::FAILURE;
     };
     tracing::info!(%listen, base_dir = %dir.display(), "serving the base folder itself");
+    own.import_legacy_transcripts_later();
     // Printed to the terminal only, never logged or written to disk.
     eprintln!("TERN_SERVER=ws://{listen} TERN_TOKEN={token}");
     tokio::select! {

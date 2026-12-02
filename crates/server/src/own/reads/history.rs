@@ -88,6 +88,8 @@ impl CursorRow for IndexRow {
 pub enum PageError {
     InvalidCursor,
     Read(ReadError),
+    /// The V1 transcript import the page waits for failed.
+    Import(crate::own::legacy::ImportError),
 }
 
 impl From<ReadError> for PageError {

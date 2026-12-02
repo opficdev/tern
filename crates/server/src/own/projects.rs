@@ -1207,7 +1207,8 @@ mod tests {
         let db = Arc::new(Database::open(&dir.path().join("userdata")).unwrap());
         let settings = Settings::open(dir.path().join("userdata/settings.json"));
         std::fs::create_dir(dir.path().join("work")).unwrap();
-        let threads = Threads::new(db.clone(), dir.path().join("userdata"));
+        let legacy = crate::own::legacy::Legacy::new(db.clone());
+        let threads = Threads::new(db.clone(), legacy, dir.path().join("userdata"));
         (dir, Projects::new(db, settings, threads))
     }
 

@@ -20,10 +20,11 @@ mod wire;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::db::Database;
+use super::legacy::Legacy;
 use crate::shadow::schema::js_trim;
 
 pub use history::PageError;
@@ -140,6 +141,7 @@ impl Drop for Viewing {
 
 pub struct Reads {
     db: Arc<Database>,
+    legacy: Arc<Legacy>,
     pub viewers: Arc<Viewers>,
 }
 
@@ -180,19 +182,6 @@ fn read_cause(thread_id: &str, error: &projection::ReadError) -> Value {
     })
 }
 
-/// Whether the thread's V1 transcript is still to be imported, which upstream does before
-/// every read of it (`ensureLegacyTranscript`).
-fn import_pending(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<bool> {
-    transaction
-        .prepare_cached(
-            "SELECT transcript_imported_at IS NULL FROM orchestration_v2_legacy_imports \
-             WHERE thread_id = ?1 LIMIT 1",
-        )?
-        .query_row([thread_id], |row| row.get::<_, bool>(0))
-        .optional()
-        .map(|pending| pending == Some(true))
-}
-
 /// What a read inside one transaction ends with.
 enum Read<T> {
     Done(T),
@@ -200,9 +189,10 @@ enum Read<T> {
 }
 
 impl Reads {
-    pub fn new(db: Arc<Database>) -> Arc<Self> {
+    pub fn new(db: Arc<Database>, legacy: Arc<Legacy>) -> Arc<Self> {
         Arc::new(Self {
             db,
+            legacy,
             viewers: Arc::default(),
         })
     }
@@ -214,17 +204,16 @@ impl Reads {
     /// The items a subscription opens with, or the error it fails with. It blocks.
     pub fn open(&self, input: &SubscribeInput) -> Result<Opening, Value> {
         let thread_id = input.thread_id.as_str();
+        // `ensureLegacyTranscript` runs before the subscription reads anything.
+        if let Err(error) = self.legacy.ensure(thread_id) {
+            return Err(projection_error(
+                thread_id,
+                format!("Failed to hydrate migrated thread {thread_id}"),
+                Some(error.cause(thread_id)),
+            ));
+        }
         let read = self.db.snapshot(|transaction| {
-            if import_pending(transaction, thread_id)? {
-                return Ok::<_, rusqlite::Error>(Read::Failed(projection_error(
-                    thread_id,
-                    format!("Failed to hydrate migrated thread {thread_id}"),
-                    Some(Value::String(
-                        "tern-server does not import V1 transcripts in own mode yet.".to_owned(),
-                    )),
-                )));
-            }
-            Ok(match input.after_sequence {
+            Ok::<_, rusqlite::Error>(match input.after_sequence {
                 Some(after) => resume(transaction, input, after)?,
                 None => snapshot_opening(transaction, input),
             })
@@ -277,14 +266,12 @@ impl Reads {
 
     /// `GET /api/orchestration/threads/:threadId/history` for a cursor. It blocks.
     pub fn history(&self, thread_id: &str, cursor: &str) -> Result<Value, PageError> {
-        self.db.snapshot(|transaction| {
-            if import_pending(transaction, thread_id)? {
-                return Err(PageError::Read(projection::ReadError::Unsupported(
-                    "a thread whose V1 transcript import is pending",
-                )));
-            }
-            history::page(transaction, thread_id, cursor)
-        })
+        // The route decodes the cursor, then `getThreadHistoryPage` runs
+        // `ensureProjectionTranscript` before it reads.
+        paging::decode_cursor(cursor)?;
+        self.legacy.ensure(thread_id).map_err(PageError::Import)?;
+        self.db
+            .snapshot(|transaction| history::page(transaction, thread_id, cursor))
     }
 }
 

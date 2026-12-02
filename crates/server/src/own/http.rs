@@ -200,7 +200,14 @@ pub async fn history(
             "orchestration_thread_history_failed",
             Some(format!("tern-server does not read {what} in own mode yet.")),
         ),
-        Ok(Err(PageError::Read(_))) | Err(_) => error(
+        Ok(Err(PageError::Import(crate::own::legacy::ImportError::NotApplied(what)))) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "EnvironmentInternalError",
+            "internal_error",
+            "orchestration_thread_history_failed",
+            Some(crate::own::legacy::ImportError::NotApplied(what).to_string()),
+        ),
+        Ok(Err(PageError::Read(_) | PageError::Import(_))) | Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "EnvironmentInternalError",
             "internal_error",
