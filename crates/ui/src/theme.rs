@@ -48,6 +48,18 @@ pub fn device_screen_off() -> Hsla {
     black()
 }
 
+/// The metal of a device's body drawn around its screen, as upstream's 3D
+/// phone has it (`phoneScene.ts`), in either theme.
+pub fn device_metal() -> Hsla {
+    rgb(0xb5bcc7).into()
+}
+
+/// The glass of a device's face around its screen, as upstream's 3D phone
+/// has it, in either theme.
+pub fn device_glass() -> Hsla {
+    rgb(0x141820).into()
+}
+
 /// The image viewer's colors. Upstream draws an image larger on black,
 /// with white controls, in either theme, so none of them is a theme color.
 pub struct Media {

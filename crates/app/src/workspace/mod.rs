@@ -264,7 +264,7 @@ pub struct Workspace {
     /// The provider instances that cannot rewind a conversation.
     no_rewind: std::collections::HashSet<String>,
     /// The device the selected thread has open, in the panel.
-    device: Option<(String, Entity<DevicePanel>, [Subscription; 4])>,
+    device: Option<(String, Entity<DevicePanel>, [Subscription; 6])>,
     /// The server's devices, while the device tab shows them.
     devices: Option<(
         Entity<tern_devices_view::device_list::DeviceList>,

@@ -1,30 +1,55 @@
 //! The screen of the device a thread has open, in a tab of the panel beside
 //! the conversation: it turns with the device's screen, follows a foldable as
-//! it folds, and takes touches. The device's frame, read from Xcode, can be
-//! drawn around it.
+//! it folds, and takes touches. The device's frame, read from Xcode or drawn
+//! as upstream draws a device it has no model of, can be drawn around it.
+//!
+//! The controls rail against its right edge is upstream's `DeviceControlsRail`:
+//! the device's buttons, its settings, a screenshot, the panel's actions and
+//! the choice of view.
 
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use tern_backend::Backend;
+use tern_devices::controls::{Control, HomePress, HomePresses, RailInput, Rotate};
 use tern_devices::device::{
     AndroidButton, Fold, Orientation, ScreenConfig, TouchPhase, android_button_message,
-    android_touch_message, fit, hinge_message, home_message, orientation_message, touch_message,
+    android_touch_message, app_switcher_message, fit, hinge_message, home_message,
+    orientation_message, touch_message,
 };
 use tern_devices::device_frame::FrameLayout;
-use tern_protocol::device::DevicePlatform;
+use tern_devices::server::{self as device_server, DeviceCallError, ScreenshotError};
+use tern_protocol::device::{
+    DeviceAction, DeviceActionInput, DeviceAppearance, DeviceDetail, DeviceDetailInput,
+    DeviceOrientation, DevicePlatform, DeviceTextSize, HostKind,
+};
 
 use crate::place::{Float, OpenWindow, Place};
 use crate::prefs::{self, Prefs};
-use tern_ui::look::{self, Lucide};
+use tern_ui::look::Lucide;
 
 /// The width the picture takes before the panel has been measured.
 const PICTURE_WIDTH: f32 = 320.;
-/// The space kept around the picture.
+/// The space kept around the picture in the device's frame. The screen
+/// alone fills the height, as upstream's flat view.
 const PICTURE_MARGIN: f32 = 16.;
+/// A rail button, upstream's `icon-sm`.
+const RAIL_BUTTON: f32 = 28.;
+/// The rail's pill: a button in `p-2` and a border.
+const RAIL_PILL: f32 = RAIL_BUTTON + 2. * 8. + 2.;
+/// The space between the device and the rail, and the rail and the
+/// panel's edge.
+const RAIL_GAP: f32 = 8.;
+/// A fold button, upstream's `icon`.
+const FOLD_BUTTON: f32 = 32.;
+/// How long the note of a saved screenshot stays.
+const SAVED_NOTE: Duration = Duration::from_secs(4);
 /// How many pictures of the frame are kept, one for each place the screen
 /// shows in at a time, and a few sizes while one is resized.
 #[cfg(target_os = "macos")]
@@ -37,8 +62,17 @@ pub struct DeviceInput(pub Vec<u8>);
 /// stays open on the server.
 pub struct ShowDevices;
 
+/// Asks the workspace to close the device's tab.
+pub struct CloseDevicePanel;
+
+/// Asks the workspace to close the device and turn it off, or for a device
+/// a Simlock host lends, to give it back.
+pub struct PowerOffDevice;
+
 impl EventEmitter<DeviceInput> for DevicePanel {}
 impl EventEmitter<ShowDevices> for DevicePanel {}
+impl EventEmitter<CloseDevicePanel> for DevicePanel {}
+impl EventEmitter<PowerOffDevice> for DevicePanel {}
 impl EventEmitter<Float> for DevicePanel {}
 impl EventEmitter<OpenWindow> for DevicePanel {}
 
@@ -53,6 +87,22 @@ pub struct DevicePanel {
     /// The simulator's UDID, or the emulator's name.
     device: String,
     platform: DevicePlatform,
+    /// The host the device runs on, and its kind once the server said.
+    host_id: String,
+    host_kind: Option<HostKind>,
+    backend: Option<Backend>,
+    /// The device's settings, as last read or changed on its host.
+    detail: Option<DeviceDetail>,
+    /// Whether a change of the device's settings is on its way.
+    pending: bool,
+    /// Why the device's settings could not be read or changed.
+    settings_error: Option<SharedString>,
+    screenshot_pending: bool,
+    /// What the last screenshot came to, where it was saved or why it
+    /// failed, or why the device could not be turned off.
+    note: Option<Note>,
+    home: HomePresses,
+    tasks: Vec<Task<()>>,
     screen: Option<ScreenConfig>,
     status: Option<SharedString>,
     #[cfg(target_os = "macos")]
@@ -85,13 +135,32 @@ pub struct DevicePanel {
     _prefs: Subscription,
 }
 
+/// A line over the screen.
+#[derive(Clone)]
+enum Note {
+    Error(SharedString),
+    Saved(SharedString),
+}
+
+/// The device a panel shows, and where it runs.
+pub struct PanelDevice {
+    pub name: String,
+    /// The simulator's UDID, or the emulator's name.
+    pub id: String,
+    pub platform: DevicePlatform,
+    pub host_id: String,
+    pub host_kind: Option<HostKind>,
+}
+
 impl DevicePanel {
-    pub fn new(
-        name: String,
-        device: String,
-        platform: DevicePlatform,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(device: PanelDevice, backend: Option<Backend>, cx: &mut Context<Self>) -> Self {
+        let PanelDevice {
+            name,
+            id: device,
+            platform,
+            host_id,
+            host_kind,
+        } = device;
         // The frame setting redraws the panel, and the Xcode setting reads
         // the device's art again.
         let prefs = cx.observe_global::<Prefs>(|this, cx| {
@@ -102,6 +171,16 @@ impl DevicePanel {
             name: name.into(),
             device,
             platform,
+            host_id,
+            host_kind,
+            backend,
+            detail: None,
+            pending: false,
+            settings_error: None,
+            screenshot_pending: false,
+            note: None,
+            home: HomePresses::default(),
+            tasks: Vec::new(),
             screen: None,
             status: None,
             #[cfg(target_os = "macos")]
@@ -124,6 +203,7 @@ impl DevicePanel {
             _prefs: prefs,
         };
         panel.read_art(cx);
+        panel.read_settings(cx);
         panel
     }
 
@@ -151,6 +231,12 @@ impl DevicePanel {
     /// overflow menu offers to close.
     pub fn set_in_window(&mut self, in_window: bool, cx: &mut Context<Self>) {
         self.in_window = in_window;
+        cx.notify();
+    }
+
+    /// Says why closing or turning off the device failed.
+    pub fn set_error(&mut self, error: &DeviceCallError, cx: &mut Context<Self>) {
+        self.note = Some(Note::Error(self.call_error(error, cx)));
         cx.notify();
     }
 
@@ -239,39 +325,67 @@ impl DevicePanel {
     /// picture that draws the frame and the screen's outline, if any.
     #[cfg(target_os = "macos")]
     fn look(&self, framed: bool, background: Hsla) -> (FrameLayout, i32, Option<Overlay>) {
-        use crate::device_art::Art;
+        use crate::device_art::{Art, ProfileArt};
         use tern_devices::device::shape_for;
+        use tern_devices::device_frame::{ShapeProfile, shape_profile};
+
+        let rgba = |color: Hsla| {
+            let color = Rgba::from(color);
+            [color.r, color.g, color.b, color.a]
+        };
 
         let ((width, height), degrees) = self.sent();
         let shape = shape_for(&self.art.shapes, width, height);
         // The chrome measures in points; without a profile, pixels will do.
         let (screen_width, screen_height) = shape.map_or((width, height), |shape| shape.points());
-        let radii = shape.map_or([0.; 4], |shape| {
+        let mut radii = shape.map_or([0.; 4], |shape| {
             shape.radii.map(|radius| radius / shape.scale)
         });
         let mask = shape.and_then(|shape| self.art.mask(shape));
         let chrome = shape
             .and_then(|shape| shape.chrome.as_deref())
             .and_then(|identifier| self.art.chrome(identifier));
-        let (layout, art) = match chrome.filter(|_| framed) {
-            Some(loaded) => (
+        let (layout, art) = match (framed, chrome) {
+            (false, _) => (FrameLayout::bare(screen_width, screen_height), Art::Bare),
+            (true, Some(loaded)) => (
                 loaded.layout(screen_width, screen_height),
                 Art::Chrome(loaded.clone()),
             ),
-            None => (FrameLayout::bare(screen_width, screen_height), Art::Bare),
+            // Without Xcode's frame, the body upstream draws for a device
+            // it has no model of.
+            (true, None) => {
+                let long = screen_width.max(screen_height);
+                let portrait = if long > 0. {
+                    screen_width.min(screen_height) / long
+                } else {
+                    0.
+                };
+                let profile = shape_profile(self.platform, &self.name, portrait);
+                if shape.is_none() {
+                    let unit = ShapeProfile::unit(screen_width, screen_height);
+                    radii = [profile.screen_radius * unit; 4];
+                }
+                (
+                    FrameLayout::profile(profile, screen_width, screen_height),
+                    Art::Profile(ProfileArt::new(
+                        profile,
+                        screen_width,
+                        screen_height,
+                        rgba(tern_ui::theme::device_metal()),
+                        rgba(tern_ui::theme::device_glass()),
+                    )),
+                )
+            }
         };
         // A bare rectangle needs no picture over it.
         let outlined = mask.is_some() || radii.iter().any(|radius| *radius > 0.);
-        let overlay = (matches!(art, Art::Chrome(_)) || outlined).then(|| Overlay {
+        let overlay = (!matches!(art, Art::Bare) || outlined).then(|| Overlay {
             layout: layout.clone(),
             degrees,
             art,
             mask,
             radii,
-            background: {
-                let color = Rgba::from(background);
-                [color.r, color.g, color.b, color.a]
-            },
+            background: rgba(background),
             width: 0,
             height: 0,
         });
@@ -284,20 +398,22 @@ impl DevicePanel {
         (FrameLayout::bare(width, height), degrees, None)
     }
 
-    /// Whether Xcode's chrome for the shown screen was found, so its frame
-    /// can be drawn. Without it the frame cannot be turned on, and the user
-    /// may want to point tern at Xcode.
-    fn frame_available(&self) -> bool {
+    /// Whether a simulator's frame is drawn without Xcode's chrome for its
+    /// screen, which the user may want to point tern at Xcode for.
+    fn xcode_frame_missing(&self) -> bool {
+        if self.platform != DevicePlatform::Ios {
+            return false;
+        }
         #[cfg(target_os = "macos")]
         {
             let ((width, height), _) = self.sent();
             tern_devices::device::shape_for(&self.art.shapes, width, height)
                 .and_then(|shape| shape.chrome.as_deref())
                 .and_then(|identifier| self.art.chrome(identifier))
-                .is_some()
+                .is_none()
         }
         #[cfg(not(target_os = "macos"))]
-        false
+        true
     }
 
     /// The picture to lay over the screen for `overlay`. One drawn for it
@@ -407,18 +523,11 @@ impl DevicePanel {
         cx.emit(DeviceInput(orientation_message(current.turned())));
     }
 
-    /// Opens a closed foldable, or closes an open one.
-    fn fold(&mut self, cx: &mut Context<Self>) {
-        if let Some(fold) = self.screen.as_ref().and_then(ScreenConfig::fold) {
-            cx.emit(DeviceInput(hinge_message(fold.toggled_angle())));
-        }
-    }
-
     /// How many times as wide as it is tall the picture is drawn: the
     /// screen alone when `bare`, else with the device's frame when the
     /// setting shows it.
     pub fn screen_aspect(&self, bare: bool, cx: &App) -> f32 {
-        let framed = !bare && prefs::get(cx).device_frame && self.frame_available();
+        let framed = !bare && prefs::get(cx).device_frame;
         let (layout, degrees, _) = self.look(framed, cx.theme().background);
         layout.turned(degrees).aspect()
     }
@@ -455,7 +564,7 @@ impl DevicePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity_id();
-        let picture = self.picture(place, margin, bare, window, cx);
+        let picture = self.picture(place, margin, 0., bare, window, cx);
         // The stream answered with an error and is trying again; the
         // picture shown last stays under the note.
         let reconnecting = self.status.is_some().then(|| {
@@ -485,17 +594,19 @@ impl DevicePanel {
             .into_any_element()
     }
 
-    /// The picture, as big as fits `place` with `margin` around it. A
-    /// `bare` one leaves out the device's frame.
+    /// The picture, as big as fits `place` with `margin` around it and
+    /// `beside` across kept for what sits beside it. A `bare` one leaves out
+    /// the device's frame.
     fn picture(
         &mut self,
         place: &Place,
         margin: f32,
+        beside: f32,
         bare: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let framed = !bare && prefs::get(cx).device_frame && self.frame_available();
+        let framed = !bare && prefs::get(cx).device_frame;
         let theme = cx.theme();
         let (background, placeholder) = (theme.background, tern_ui::theme::device_screen_off());
         let (layout, degrees, overlay) = self.look(framed, background);
@@ -504,7 +615,7 @@ impl DevicePanel {
         let (width, height) = if area.width > px(0.) && area.height > px(0.) {
             fit(
                 shown.aspect(),
-                f32::from(area.width) - 2. * margin,
+                f32::from(area.width) - 2. * margin - beside,
                 f32::from(area.height) - 2. * margin,
             )
         } else {
@@ -609,21 +720,393 @@ impl DevicePanel {
 }
 
 impl DevicePanel {
-    /// The header's overflow menu: floating the screen, and a window of
-    /// its own, which it offers to close while one is open.
-    fn render_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What the controls rail reads.
+    fn rail_input(&self, cx: &App) -> RailInput {
+        #[cfg(target_os = "macos")]
+        let has_frame = self.frame.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let has_frame = false;
+        let streaming = has_frame && self.status.is_none();
+        // An iOS device takes input once its helper socket reports the
+        // screen; an Android one over the socket its video comes on.
+        let input_connected = self.status.is_none()
+            && match self.platform {
+                DevicePlatform::Ios => self
+                    .screen
+                    .as_ref()
+                    .is_some_and(|screen| !screen.input_unavailable),
+                DevicePlatform::Android => has_frame,
+            };
+        RailInput {
+            platform: Some(self.platform),
+            host_kind: self.host_kind,
+            input_connected,
+            streaming,
+            settings: self.detail.as_ref().map(|detail| detail.settings.clone()),
+            pending: self.pending,
+            screenshot_pending: self.screenshot_pending,
+            framed: prefs::get(cx).device_frame,
+        }
+    }
+
+    fn keep(&mut self, task: Task<()>) {
+        self.tasks.retain(|task| !task.is_ready());
+        self.tasks.push(task);
+    }
+
+    fn call_error(&self, error: &DeviceCallError, cx: &App) -> SharedString {
+        crate::device_list::error_text(error, &self.name, crate::text::t(cx).devices).into()
+    }
+
+    /// Reads the device's settings from its host, which only a host that
+    /// runs commands, this Mac or one over SSH, offers.
+    fn read_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        if !self.rail_input(cx).runs_host_commands() {
+            return;
+        }
+        let read = device_server::detail(
+            backend,
+            DeviceDetailInput {
+                host_id: self.host_id.clone(),
+                device_id: self.device.clone(),
+            },
+        );
+        let task = cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(detail) => {
+                        this.detail = Some(detail);
+                        this.settings_error = None;
+                    }
+                    Err(error) => this.settings_error = Some(this.call_error(&error, cx)),
+                }
+                cx.notify();
+            });
+        });
+        self.keep(task);
+    }
+
+    /// Changes a setting of the device. One change goes at a time, and none
+    /// before the settings were read.
+    fn act(&mut self, action: DeviceAction, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        if self.pending || self.detail.is_none() {
+            return;
+        }
+        let answer = device_server::act(
+            backend,
+            DeviceActionInput {
+                host_id: self.host_id.clone(),
+                device_id: self.device.clone(),
+                action,
+            },
+        );
+        self.pending = true;
+        self.settings_error = None;
+        let task = cx.spawn(async move |this, cx| {
+            let result = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pending = false;
+                match result {
+                    Ok(detail) => this.detail = Some(detail),
+                    Err(error) => this.settings_error = Some(this.call_error(&error, cx)),
+                }
+                cx.notify();
+            });
+        });
+        self.keep(task);
+        cx.notify();
+    }
+
+    /// Presses Home; a second press soon after opens the app switcher.
+    fn press_home(&mut self, cx: &mut Context<Self>) {
+        let press = self.home.press(Instant::now());
+        let message = match (self.platform, press) {
+            (DevicePlatform::Ios, HomePress::Home) => home_message(),
+            (DevicePlatform::Ios, HomePress::AppSwitcher) => app_switcher_message(),
+            (DevicePlatform::Android, HomePress::Home) => {
+                android_button_message(AndroidButton::Home)
+            }
+            (DevicePlatform::Android, HomePress::AppSwitcher) => {
+                android_button_message(AndroidButton::Recents)
+            }
+        };
+        cx.emit(DeviceInput(message));
+    }
+
+    /// Brings the framed view back upright, as upstream's "Restore 3D
+    /// view" turns its phone back to portrait.
+    fn restore_view(&mut self, cx: &mut Context<Self>) {
+        let shown = self.screen.as_ref().map(ScreenConfig::shown);
+        if self.platform == DevicePlatform::Ios
+            && shown.is_some_and(|shown| shown != Orientation::Portrait)
+        {
+            cx.emit(DeviceInput(orientation_message(Orientation::Portrait)));
+        }
+    }
+
+    /// Takes a picture of the device's screen and saves it to Downloads, as
+    /// upstream's browser downloads it. A capture always finishes, even when
+    /// the panel closes meanwhile; the user asked for it.
+    fn save_screenshot(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        if self.screenshot_pending {
+            return;
+        }
+        let shot = device_server::screenshot(backend, self.device.clone(), self.platform);
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis());
+        let name = tern_devices::controls::screenshot_file_name(&self.name, millis);
+        self.screenshot_pending = true;
+        self.note = None;
+        let saving = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let saved = match shot.await {
+                Ok(png) => {
+                    saving
+                        .spawn(async move {
+                            let downloads = std::env::var_os("HOME")
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_default()
+                                .join("Downloads");
+                            std::fs::create_dir_all(&downloads)
+                                .and_then(|()| std::fs::write(downloads.join(&name), png))
+                                .map(|()| name)
+                                .map_err(|_| ScreenshotError::Failed)
+                        })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            let shown = this.update(cx, |this, cx| {
+                this.screenshot_pending = false;
+                let rail = crate::text::t(cx).rail;
+                let note = match &saved {
+                    Ok(name) => Note::Saved((rail.screenshot_saved)(name).into()),
+                    Err(ScreenshotError::Status(status)) => {
+                        Note::Error((rail.screenshot_status)(*status).into())
+                    }
+                    Err(ScreenshotError::Incomplete) => {
+                        Note::Error(rail.screenshot_incomplete.into())
+                    }
+                    Err(ScreenshotError::Failed) => Note::Error(rail.screenshot_failed.into()),
+                };
+                this.note = Some(note);
+                cx.notify();
+            });
+            // The note of a saved picture goes after a while; an error stays
+            // until the next try.
+            if shown.is_ok() && saved.is_ok() {
+                cx.background_executor().timer(SAVED_NOTE).await;
+                let _ = this.update(cx, |this, cx| {
+                    if matches!(this.note, Some(Note::Saved(_))) {
+                        this.note = None;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+/// A rail button: ghost, 28px, pressed while `selected`, as upstream's
+/// `RailButton`.
+fn rail_button(id: &'static str, icon: Lucide, tooltip: &'static str, control: Control) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .size(px(RAIL_BUTTON))
+        .icon(icon)
+        .tooltip(tooltip)
+        .disabled(!control.enabled)
+}
+
+/// The thin line between the rail's groups.
+fn rail_divider(cx: &App) -> Div {
+    div()
+        .my_1()
+        .h(px(1.))
+        .w_5()
+        .flex_none()
+        .bg(cx.theme().border.opacity(0.7))
+}
+
+/// The rounded pill the rail's buttons sit on. Upstream's is the page at
+/// 80% over the page; GPUI draws a shadow under a fill, so it is opaque.
+fn rail_pill(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.border.opacity(0.5))
+        .bg(theme.background)
+        .shadow_sm()
+}
+
+impl DevicePanel {
+    /// The controls rail beside the device's right edge, top to bottom: the
+    /// device's buttons, its settings, a screenshot and more, and the view.
+    fn render_rail(&self, cx: &mut Context<Self>) -> Div {
+        let t = crate::text::t(cx);
+        let r = t.rail;
+        let input = self.rail_input(cx);
+        let rail = input.rail();
+        let simlock = self.host_kind == Some(HostKind::Simlock);
+        let settings = self.detail.as_ref().map(|detail| detail.settings.clone());
         let panel = cx.weak_entity();
+
+        let mut pill = rail_pill(cx).p_2().child(
+            rail_button("device-home", Lucide::House, r.home, rail.home)
+                .on_click(cx.listener(|this, _, _, cx| this.press_home(cx))),
+        );
+        if let Some(back) = rail.back {
+            pill = pill.child(
+                rail_button("device-back", Lucide::ChevronLeft, r.back, back).on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(DeviceInput(android_button_message(AndroidButton::Back)))
+                    }),
+                ),
+            );
+        }
+        if let Some(recents) = rail.recents {
+            pill = pill.child(
+                rail_button("device-recents", Lucide::Square, r.recents, recents).on_click(
+                    cx.listener(|_, _, _, cx| {
+                        cx.emit(DeviceInput(android_button_message(AndroidButton::Recents)))
+                    }),
+                ),
+            );
+        }
+        match rail.rotate {
+            Some((Rotate::Turn, control)) => {
+                pill = pill.child(
+                    rail_button("device-rotate", Lucide::RotateCcw, r.rotate, control)
+                        .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
+                );
+            }
+            Some((Rotate::Menu, control)) => {
+                let panel = panel.clone();
+                pill = pill.child(
+                    rail_button("device-rotate", Lucide::RotateCcw, r.rotate, control)
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                            let r = crate::text::t(cx).rail;
+                            let item = |label: &'static str, value| {
+                                let panel = panel.clone();
+                                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                    let _ = panel.update(cx, |this, cx| {
+                                        this.act(DeviceAction::SetOrientation { value }, cx)
+                                    });
+                                })
+                            };
+                            menu.item(item(r.portrait, DeviceOrientation::Portrait))
+                                .item(item(r.landscape, DeviceOrientation::LandscapeLeft))
+                        }),
+                );
+            }
+            None => {}
+        }
+        if rail.appearance.is_some() || rail.text_size.is_some() || rail.tools.is_some() {
+            pill = pill.child(rail_divider(cx));
+        }
+        if let Some(appearance) = rail.appearance {
+            let next = rail.next_appearance;
+            let (icon, label) = match next {
+                DeviceAppearance::Light => (Lucide::Sun, r.light_mode),
+                DeviceAppearance::Dark => (Lucide::Moon, r.dark_mode),
+            };
+            pill = pill.child(
+                rail_button("device-appearance", icon, label, appearance).on_click(cx.listener(
+                    move |this, _, _, cx| this.act(DeviceAction::SetAppearance { value: next }, cx),
+                )),
+            );
+        }
+        if let Some(text_size) = rail.text_size {
+            let current = settings.as_ref().and_then(|settings| settings.text_size);
+            let panel = panel.clone();
+            pill = pill.child(
+                rail_button("device-text-size", Lucide::Type, r.text_size, text_size)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                        let r = crate::text::t(cx).rail;
+                        [
+                            (DeviceTextSize::Small, r.text_small),
+                            (DeviceTextSize::Default, r.text_default),
+                            (DeviceTextSize::Large, r.text_large),
+                            (DeviceTextSize::ExtraLarge, r.text_extra_large),
+                        ]
+                        .into_iter()
+                        .fold(
+                            menu.min_w(px(160.)),
+                            |menu, (value, label)| {
+                                let panel = panel.clone();
+                                menu.item(
+                                    PopupMenuItem::new(label)
+                                        .checked(current == Some(value))
+                                        .on_click(move |_, _, cx| {
+                                            let _ = panel.update(cx, |this, cx| {
+                                                this.act(DeviceAction::SetTextSize { value }, cx)
+                                            });
+                                        }),
+                                )
+                            },
+                        )
+                    }),
+            );
+        }
+        if let Some(tools) = rail.tools {
+            // The tools panel comes in its own change; until then the
+            // button stays, disabled.
+            pill = pill.child(rail_button(
+                "device-tools",
+                Lucide::SlidersHorizontal,
+                r.tools,
+                tools,
+            ));
+        }
+        if let Some(screenshot) = rail.screenshot {
+            let label = if self.screenshot_pending {
+                r.capturing
+            } else {
+                r.screenshot
+            };
+            pill = pill.child(
+                rail_button("device-screenshot", Lucide::Camera, label, screenshot)
+                    .on_click(cx.listener(|this, _, _, cx| this.save_screenshot(cx))),
+            );
+        }
         let in_window = self.in_window;
-        look::icon_button("device-more", Lucide::Ellipsis, crate::text::t(cx).more).dropdown_menu(
-            move |menu, _, cx| {
+        pill = pill.child(
+            rail_button(
+                "device-more",
+                Lucide::Ellipsis,
+                r.more,
+                Control { enabled: true },
+            )
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let t = crate::text::t(cx);
-                let (float, open) = (panel.clone(), panel.clone());
+                let emit = |event: fn(&mut Context<DevicePanel>)| {
+                    let panel = panel.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = panel.update(cx, |_, cx| event(cx));
+                    }
+                };
                 menu.item(
                     PopupMenuItem::new(t.float)
                         .icon(Lucide::PictureInPicture2)
-                        .on_click(move |_, _, cx| {
-                            let _ = float.update(cx, |_, cx| cx.emit(Float));
-                        }),
+                        .on_click(emit(|cx| cx.emit(Float))),
                 )
                 .item(
                     PopupMenuItem::new(if in_window {
@@ -632,117 +1115,175 @@ impl DevicePanel {
                         t.open_in_window
                     })
                     .icon(Lucide::AppWindow)
-                    .on_click(move |_, _, cx| {
-                        let _ = open.update(cx, |_, cx| cx.emit(OpenWindow));
-                    }),
+                    .on_click(emit(|cx| cx.emit(OpenWindow))),
                 )
-            },
+                .item(
+                    PopupMenuItem::new(t.devices.device_list)
+                        .icon(Lucide::List)
+                        .on_click(emit(|cx| cx.emit(ShowDevices))),
+                )
+                .item(
+                    PopupMenuItem::new(t.rail.close_panel)
+                        .icon(Lucide::X)
+                        .on_click(emit(|cx| cx.emit(CloseDevicePanel))),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(if simlock {
+                        t.rail.return_to_pool
+                    } else {
+                        t.rail.power_off
+                    })
+                    .icon(Lucide::Power)
+                    .on_click(emit(|cx| cx.emit(PowerOffDevice))),
+                )
+            }),
+        );
+        let framed = input.framed;
+        pill = pill
+            .child(rail_divider(cx))
+            .child(
+                rail_button(
+                    "device-framed",
+                    Lucide::Box,
+                    r.framed_view,
+                    rail.framed_view,
+                )
+                .selected(framed)
+                .on_click(|_, _, cx| prefs::set_device_frame(true, cx)),
+            )
+            .child(
+                rail_button(
+                    "device-flat",
+                    Lucide::Smartphone,
+                    r.flat_view,
+                    rail.flat_view,
+                )
+                .selected(!framed)
+                .on_click(|_, _, cx| prefs::set_device_frame(false, cx)),
+            );
+        if let Some(restore) = rail.restore {
+            pill = pill.child(
+                rail_button("device-restore", Lucide::Maximize, r.restore_view, restore)
+                    .on_click(cx.listener(|this, _, _, cx| this.restore_view(cx))),
+            );
+        }
+
+        // A device that folds gets its fold controls under the rail, as
+        // upstream's.
+        let fold = self.screen.as_ref().and_then(ScreenConfig::fold);
+        let folding = fold.map(|fold| {
+            let enabled = input.input_connected;
+            let button = |id: &'static str, icon: Lucide, label: &'static str, pressed: bool| {
+                Button::new(id)
+                    .ghost()
+                    .size(px(FOLD_BUTTON))
+                    .icon(icon)
+                    .tooltip(label)
+                    .selected(pressed)
+                    .disabled(!enabled)
+            };
+            rail_pill(cx)
+                .p_1()
+                .child(
+                    button(
+                        "device-fold",
+                        Lucide::FoldHorizontal,
+                        r.fold,
+                        fold == Fold::Closed,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.set_fold(Fold::Closed, cx))),
+                )
+                .child(
+                    button(
+                        "device-unfold",
+                        Lucide::UnfoldHorizontal,
+                        r.unfold,
+                        fold == Fold::Open,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.set_fold(Fold::Open, cx))),
+                )
+        });
+
+        v_flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(pill)
+            .children(folding)
+    }
+
+    /// Folds or unfolds a device that folds, unless it already is.
+    fn set_fold(&mut self, wanted: Fold, cx: &mut Context<Self>) {
+        if let Some(fold) = self.screen.as_ref().and_then(ScreenConfig::fold)
+            && fold != wanted
+        {
+            cx.emit(DeviceInput(hinge_message(fold.toggled_angle())));
+        }
+    }
+
+    /// The line over the screen: why a setting or a screenshot failed, or
+    /// where the screenshot was saved.
+    fn render_note(&self, cx: &App) -> Option<Div> {
+        let theme = cx.theme();
+        let note = self
+            .note
+            .clone()
+            .or_else(|| self.settings_error.clone().map(Note::Error))?;
+        let (text, color) = match note {
+            Note::Error(text) => (text, theme.danger),
+            Note::Saved(text) => (text, theme.muted_foreground),
+        };
+        Some(
+            div()
+                .flex_none()
+                .px_3()
+                .py_2()
+                .text_xs()
+                .text_color(color)
+                .child(text),
         )
     }
 }
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::text::t(cx);
-        let shown = self.screen.as_ref().map(ScreenConfig::shown);
-        let fold = self.screen.as_ref().and_then(ScreenConfig::fold);
-        let detail = match (&self.status, shown) {
-            (Some(status), _) => status.clone(),
-            (None, Some(Orientation::Portrait)) | (None, None) => SharedString::default(),
-            (None, Some(Orientation::PortraitUpsideDown)) => t.orientation_upside_down.into(),
-            (None, Some(Orientation::LandscapeLeft)) => t.orientation_landscape_left.into(),
-            (None, Some(Orientation::LandscapeRight)) => t.orientation_landscape_right.into(),
-        };
-        let available = self.frame_available();
-        let framed = prefs::get(cx).device_frame && available;
-        let android = self.platform == DevicePlatform::Android;
+        let framed = prefs::get(cx).device_frame;
+        let xcode_missing = framed && self.xcode_frame_missing();
         let place = self.place.clone();
         let panel = cx.entity_id();
-        let picture = self.picture(&place, PICTURE_MARGIN, false, window, cx);
+        let margin = if framed { PICTURE_MARGIN } else { 0. };
+        // The rail sits against the device and moves with it, so the space
+        // beside the device keeps the rail and a gap on each side of it.
+        let beside = RAIL_PILL + 2. * RAIL_GAP;
+        let picture = self.picture(&place, margin, beside, false, window, cx);
+        let rail = self.render_rail(cx);
+        let note = self.render_note(cx);
         let theme = cx.theme();
-        v_flex()
-            .size_full()
-            // The tab names the device. Its row holds what the tab does not
-            // say: how the device is turned or why it is not showing, and its
-            // controls.
-            .child(
-                look::panel_header(cx)
-                    .child(
-                        look::icon_button("device-list", Lucide::List, t.devices.device_list)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowDevices))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(detail),
-                    )
-                    .when_some(fold, |this, fold| {
-                        let (icon, tooltip) = match fold {
-                            Fold::Closed => (Lucide::UnfoldHorizontal, t.unfold),
-                            Fold::Open => (Lucide::FoldHorizontal, t.fold),
-                        };
-                        this.child(
-                            look::icon_button("device-fold", icon, tooltip)
-                                .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
-                        )
-                    })
-                    .when(android, |this| {
-                        let press = |button| {
-                            cx.listener(move |_, _, _, cx| {
-                                cx.emit(DeviceInput(android_button_message(button)))
-                            })
-                        };
-                        this.child(
-                            look::icon_button("device-back", Lucide::ChevronLeft, t.devices.back)
-                                .on_click(press(AndroidButton::Back)),
-                        )
-                        .child(
-                            look::icon_button("device-home", Lucide::House, t.home)
-                                .on_click(press(AndroidButton::Home)),
-                        )
-                        .child(
-                            look::icon_button("device-recents", Lucide::Square, t.devices.recents)
-                                .on_click(press(AndroidButton::Recents)),
-                        )
-                    })
-                    .when(!android, |this| {
-                        this.child(
-                            look::icon_button("device-home", Lucide::House, t.home).on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(DeviceInput(home_message()))),
-                            ),
-                        )
-                        .child(
-                            look::icon_button("device-turn", Lucide::RotateCw, t.rotate)
-                                .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
-                        )
-                    })
-                    .child(
-                        look::icon_button("device-float", Lucide::PictureInPicture2, t.float)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Float))),
-                    )
-                    .child(self.render_more(cx))
-                    .when(!android, |this| {
-                        this.child(
-                            look::icon_button(
-                                "device-frame",
-                                Lucide::Smartphone,
-                                if available {
-                                    t.show_device_frame
-                                } else {
-                                    t.device_frame_missing
-                                },
-                            )
-                            .selected(framed)
-                            .disabled(!available)
-                            .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
-                        )
-                    }),
-            )
-            .child(
+        // Why the video is not coming, over the bottom of the screen, as
+        // upstream notes a lost input.
+        let status = self.status.clone().map(|status| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .p_2()
+                .child(
+                    div()
+                        .rounded_md()
+                        .bg(theme.background.opacity(0.85))
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(status),
+                )
+        });
+        div().relative().size_full().bg(theme.background).child(
+            v_flex().size_full().children(note).child(
                 div()
                     .id("device-area")
                     .relative()
@@ -753,17 +1294,24 @@ impl Render for DevicePanel {
                     .justify_center()
                     // Measures the space so the picture fits it.
                     .child(place.measure(panel))
-                    .child(picture)
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(RAIL_GAP))
+                            .child(picture)
+                            .child(rail),
+                    )
+                    .children(status)
                     .context_menu(move |menu, _, cx| {
                         let t = crate::text::t(cx);
                         menu.item(
                             PopupMenuItem::new(t.show_device_frame)
                                 .checked(framed)
-                                .disabled(!available)
                                 .on_click(move |_, _, cx| prefs::set_device_frame(!framed, cx)),
                         )
-                        // Says what is missing, and offers to point tern at it.
-                        .when(!available, |menu| {
+                        // Says Xcode's frame is missing, and offers to
+                        // point tern at it.
+                        .when(xcode_missing, |menu| {
                             menu.separator()
                                 .item(PopupMenuItem::new(t.device_frame_missing).disabled(true))
                                 .item(
@@ -772,6 +1320,7 @@ impl Render for DevicePanel {
                                 )
                         })
                     }),
-            )
+            ),
+        )
     }
 }

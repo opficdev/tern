@@ -8,7 +8,7 @@ use tern_protocol::device::{DeviceCloseInput, DeviceServiceState};
 
 use super::*;
 use tern_devices_view::device_list::{DeviceList, DeviceListEvent};
-use tern_devices_view::device_panel::ShowDevices;
+use tern_devices_view::device_panel::{CloseDevicePanel, PanelDevice, PowerOffDevice, ShowDevices};
 use tern_devices_view::device_setup::{DeviceSetup, SetupDone};
 
 impl Workspace {
@@ -169,6 +169,7 @@ impl Workspace {
         let session = self.selected.as_ref().and_then(|thread| {
             devices::shown_session(self.device_state(), thread, self.picked_device())
         });
+        let host_id = session.map(|session| session.host_id.clone());
         let wanted = session.map(|session| Watch {
             device: session.device_id.clone(),
             platform: session.platform,
@@ -188,16 +189,26 @@ impl Workspace {
         if let Some(backend) = self.backend() {
             device_server::watch(backend, wanted.clone());
         }
+        let backend = self.backend().cloned();
         self.device = wanted.map(|watch| {
             let device = watch.device.clone();
-            let name = self
-                .device_state()
+            let state = self.device_state();
+            let name = state
                 .devices
                 .iter()
                 .find(|row| row.id == device)
                 .map(|row| row.name.clone())
                 .unwrap_or_else(|| tern_devices_view::text::t(cx).device.into());
-            let panel = cx.new(|cx| DevicePanel::new(name, device.clone(), watch.platform, cx));
+            let host_id = host_id.unwrap_or_default();
+            let host_kind = state.host(&host_id).map(|host| host.kind);
+            let shown = PanelDevice {
+                name,
+                id: device.clone(),
+                platform: watch.platform,
+                host_id,
+                host_kind,
+            };
+            let panel = cx.new(|cx| DevicePanel::new(shown, backend, cx));
             let input = cx.subscribe(&panel, |this, _, DeviceInput(message), _| {
                 if let Some(backend) = this.backend() {
                     device_server::send_input(backend, message.clone());
@@ -229,11 +240,56 @@ impl Workspace {
                 this.show_devices(cx);
                 this.sync_player(cx);
             });
-            (device, panel, [input, float, open, list])
+            let close = cx.subscribe(&panel, |this, _, _: &CloseDevicePanel, cx| {
+                this.close_panel_tab(&PanelTab::Tool(ToolTab::Device), cx);
+            });
+            let power_off = cx.subscribe(&panel, |this, panel, _: &PowerOffDevice, cx| {
+                this.power_off_device(panel, cx);
+            });
+            (device, panel, [input, float, open, list, close, power_off])
         });
         self.show_device_tab(cx);
         self.sync_player(cx);
         cx.notify();
+    }
+
+    /// Closes the device the tab shows and turns it off, then closes the
+    /// tab, as upstream's "Power off device". A failure shows in the panel.
+    fn power_off_device(&mut self, panel: Entity<DevicePanel>, cx: &mut Context<Self>) {
+        let (Some(backend), Some(thread), Some((device, _, _))) =
+            (self.backend(), self.selected.clone(), &self.device)
+        else {
+            return;
+        };
+        let Some(session) = self
+            .device_state()
+            .sessions
+            .iter()
+            .find(|session| session.thread_id == thread && &session.device_id == device)
+        else {
+            return;
+        };
+        let input = DeviceCloseInput {
+            host_id: session.host_id.clone(),
+            thread_id: thread.clone(),
+            device_id: session.device_id.clone(),
+            shutdown: Some(true),
+        };
+        let device = device.clone();
+        let closing = device_server::call(backend, DeviceCall::Close(input));
+        cx.spawn(async move |this, cx| {
+            let result = closing.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    // The device is off; closing the tab closes nothing more.
+                    this.user_devices
+                        .retain(|(opened, key)| !(opened == &thread && key.device_id == device));
+                    this.let_go(&PanelTab::Tool(ToolTab::Device), cx);
+                }
+                Err(error) => panel.update(cx, |panel, cx| panel.set_error(&error, cx)),
+            });
+        })
+        .detach();
     }
 
     /// Lets go of the device tab. A device the user opened on the thread
