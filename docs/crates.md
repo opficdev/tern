@@ -15,7 +15,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 
 `tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate.
 
-`vendor/` sits outside them too: third-party crates tern patches, put in place of the registry's by `[patch.crates-io]` and left out of the workspace. `vendor/markdown` is markdown-rs with CJK-friendly emphasis (`vendor/markdown/TERN.md`).
+Third-party crates tern patches sit outside them too. They live on branches of tern's forks under [terndotdev](https://github.com/terndotdev), and `[patch.crates-io]` puts them in place of the registry's by commit: `markdown` is markdown-rs with CJK-friendly emphasis (branch `tern/1.0.0` of `terndotdev/markdown-rs`), and GPUI Kit's crates carry a tooltip fix (branch `tern/v0.11.0` of `terndotdev/gpui-kit`). Each fork's `TERN.md` says what changed and how to update it.
 
 ## Rules
 

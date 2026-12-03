@@ -237,8 +237,9 @@ mod tests {
 }
 
 /// Emphasis and strikethrough next to CJK text close as upstream's chat
-/// renders them, with the CJK-friendly rules the vendored `markdown` crate
-/// carries (`vendor/markdown/TERN.md`). Each expectation is upstream's output
+/// renders them, with the CJK-friendly rules tern's `markdown` fork carries
+/// (`TERN.md` on branch `tern/1.0.0` of terndotdev/markdown-rs). Each
+/// expectation is upstream's output
 /// for the same source.
 #[cfg(test)]
 mod cjk_emphasis {

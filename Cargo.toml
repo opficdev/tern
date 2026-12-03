@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# Patched dependencies, built as dependencies and not linted or tested here.
-exclude = ["vendor"]
 
 [workspace.package]
 version = "0.0.0"
@@ -88,10 +86,13 @@ all = { level = "warn", priority = -1 }
 lto = "thin"
 codegen-units = 1
 
-# markdown-rs with CJK-friendly emphasis, as upstream renders chat Markdown
-# (vendor/markdown/TERN.md). It replaces the crate for gpui-kit's text view too.
+# Third-party crates tern patches live on branches of its forks under
+# https://github.com/terndotdev; each fork's TERN.md says what changed.
 [patch.crates-io]
-markdown = { path = "vendor/markdown" }
+# markdown-rs 1.0.0 with CJK-friendly emphasis, as upstream renders chat
+# Markdown: branch tern/1.0.0 of terndotdev/markdown-rs. It replaces the crate
+# for gpui-kit's text view too.
+markdown = { git = "https://github.com/terndotdev/markdown-rs", rev = "718f14a64dfcdce8802a8ee76dd3416d7e11fc4f" }
 # GPUI Kit 0.11.0 with tooltips that move without a transition, from tern's
 # fork: branch tern/v0.11.0 of https://github.com/terndotdev/gpui-kit. Every
 # crate of that workspace comes from the fork, so there is one copy of each.
