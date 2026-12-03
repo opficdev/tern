@@ -94,6 +94,8 @@ pub enum Kind {
     PromoteToSteer {
         queued_run_id: String,
         target_run_id: String,
+        /// What the steer needs from the provider, asked before it is decided.
+        facts: Option<crate::own::turns::steer::Facts>,
     },
     /// `queued-run.edit` of the text only.
     QueuedRunEdit {
@@ -462,6 +464,7 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
         "queued-message.promote-to-steer" => Kind::PromoteToSteer {
             queued_run_id: trimmed(object, "queuedRunId").ok_or_else(invalid)?,
             target_run_id: trimmed(object, "targetRunId").ok_or_else(invalid)?,
+            facts: None,
         },
         "checkpoint.rollback" => Kind::CheckpointRollback {
             restore_files: match object.get("restoreFiles") {

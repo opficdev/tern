@@ -64,6 +64,8 @@ pub struct Message {
     pub scheduled_task_id: Option<String>,
     /// `explicitQueue`: it was asked to queue, so an agent's later send may pass it.
     pub explicit_queue: bool,
+    /// What a steer needs from the provider, asked before the message is decided.
+    pub steer: Option<super::steer::Facts>,
 }
 
 /// Why a fresh run detaches the session it leaves.
@@ -86,21 +88,161 @@ const RUNTIME_MODES: &[&str] = &[
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
 
-/// A steer own mode does not take yet: an explicit `steer_active` or `restart_active` dispatch
-/// mode, one for a turn that has not started (upstream parks it until the turn runs), and one
-/// for a run that Stop reached.
-const STEERS: &str = "a steer for a turn that is not running (PR 10j)";
+/// The explicit dispatch modes, which only agents send.
+const STEERS: &str = "an explicit `steer_active` or `restart_active` dispatch mode (PR 13)";
 
-/// A steer a provider with active steering (Claude, Codex) takes into its running turn, which
-/// own mode runs once the cutover brings those providers.
-const ACTIVE_STEERING: &str = "a steer into a provider's running turn (with the cutover)";
+/// How a message with a delivery intent joins the thread's active run.
+enum Steer {
+    /// It queues behind the run.
+    Queue,
+    /// It queues, parked until the run's turn runs (`steerWhenReadyRunId`).
+    Park,
+    /// It restarts the run's turn with itself as the input.
+    Restart { selection_changed: bool },
+}
 
-/// Whether the message's model differs from the one the target run runs on.
-fn model_switch_changes(target: &Map<String, Value>, model_selection: &Value) -> bool {
-    !super::selection::selections_equal(
-        target.get("modelSelection").unwrap_or(&Value::Null),
-        model_selection,
-    )
+#[derive(PartialEq)]
+enum Mode {
+    Queue,
+    Steer,
+    Restart,
+}
+
+/// `providerSwitchWaitsForTurn`.
+fn waits_for_turn(turns: &Value) -> bool {
+    turns["supportsQueuedMessages"] == true
+        && !(turns["supportsInterrupt"] == true
+            && turns["supportsSteeringByInterruptRestart"] == true)
+}
+
+/// `resolveDeliveryIntent`, `resolveMessageDispatchIntent`, and the steer branches of
+/// `dispatchMessage` and `dispatchSteerIntoRun`, for a user's message to the active `run`.
+fn steer_mode(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    message: &Message,
+    intent: &str,
+    run: &Map<String, Value>,
+    model_selection: &Value,
+) -> rusqlite::Result<Result<Steer, Refusal>> {
+    use super::steer::{selection_change, steering_execution};
+    let text = |key: &str| run.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (run_id, status) = (text("id"), text("status"));
+    let turn_running = super::steer::turn_running(transaction, thread_id, run)?;
+    let session_turns = session_turn_capabilities(transaction, run)?;
+    let mut mode = match intent {
+        "steer" => Mode::Steer,
+        "restart" => Mode::Restart,
+        // A run is active before its provider turn starts and after it finishes.
+        _ if matches!(status, "preparing" | "starting") || !turn_running => Mode::Queue,
+        _ if session_turns["supportsActiveSteering"] == true => Mode::Steer,
+        _ if session_turns["supportsQueuedMessages"] == true => Mode::Queue,
+        _ if session_turns["supportsSteeringByInterruptRestart"] == true => Mode::Restart,
+        _ => Mode::Queue,
+    };
+    // A provider that can neither steer nor restart its turn takes the message after the turn.
+    if mode == Mode::Steer
+        && session_turns.is_object()
+        && session_turns["supportsActiveSteering"] != true
+        && waits_for_turn(&session_turns)
+    {
+        mode = Mode::Queue;
+    }
+    // A turn that already ended takes the message as a new turn.
+    if mode != Mode::Queue && matches!(status, "running" | "waiting") {
+        let latest: Option<String> = transaction
+            .prepare_cached(
+                "SELECT status FROM orchestration_v2_projection_provider_turns \
+                 WHERE thread_id = ?1 AND run_attempt_id = ?2 \
+                   AND json_extract(payload_json, '$.nodeId') = ?3 \
+                 ORDER BY ordinal DESC LIMIT 1",
+            )?
+            .query_row(
+                [thread_id, text("activeAttemptId"), text("rootNodeId")],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if latest.as_deref().is_some_and(|turn| {
+            turn == "completed" || (mode == Mode::Restart && turn != "pending" && turn != "running")
+        }) {
+            mode = Mode::Queue;
+        }
+    }
+    // Stop leaves the run running until its provider stops: a plain send queues behind it, and
+    // so does an explicit restart, which has only its start left.
+    let stopped = super::steer::stop_reached(transaction, thread_id, run_id)?;
+    if stopped && (intent == "auto" || mode == Mode::Restart) {
+        mode = Mode::Queue;
+    }
+    if mode == Mode::Restart
+        && status == "running"
+        && session_turns["supportsInterrupt"] == true
+        && session_turns["supportsQueuedMessages"] == true
+        && session_turns["supportsSteeringByInterruptRestart"] != true
+    {
+        return Ok(Err(not_applied(
+            "a restart that stops the provider's turn and runs the message next (PR 16)",
+        )));
+    }
+    if mode == Mode::Steer
+        && (matches!(status, "preparing" | "starting") || (status == "running" && !turn_running))
+        && !stopped
+    {
+        let Some(facts) = message
+            .steer
+            .as_ref()
+            .filter(|facts| facts.run_id == run_id)
+        else {
+            return Ok(Err(not_applied(
+                "a steer whose run changed while it was decided",
+            )));
+        };
+        let adapter_turns = match &facts.adapter_turns {
+            Ok(turns) => turns,
+            Err(error) => return Ok(Err(Refusal::Dispatch(error.clone()))),
+        };
+        return Ok(steering_execution(adapter_turns, false).map(|()| Steer::Park));
+    }
+    if mode == Mode::Queue {
+        return Ok(Ok(Steer::Queue));
+    }
+    let dispatch = |cause: String| Ok(Err(Refusal::Dispatch(cause)));
+    if status != "running" {
+        return dispatch(format!(
+            "Target run {run_id} is {status} and cannot be steered."
+        ));
+    }
+    if stopped {
+        return dispatch(format!(
+            "Target run {run_id} is stopping and cannot be steered."
+        ));
+    }
+    let has_session: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads \
+             WHERE provider_thread_id = ?1 \
+               AND json_extract(payload_json, '$.providerSessionId') IS NOT NULL)",
+        )?
+        .query_row([text("providerThreadId")], |row| row.get(0))?;
+    if !has_session {
+        return dispatch(format!(
+            "Provider thread {} has no active provider session for steering.",
+            text("providerThreadId")
+        ));
+    }
+    if !turn_running {
+        return dispatch(format!(
+            "No running provider turn found for active run {run_id}."
+        ));
+    }
+    let selection_changed = match selection_change(message.steer.as_ref(), run, model_selection) {
+        Ok(changed) => changed,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let force_restart = mode == Mode::Restart
+        || super::steer::attachments_need_restart(&session_turns, &message.attachments);
+    Ok(steering_execution(&session_turns, force_restart)
+        .map(|()| Steer::Restart { selection_changed }))
 }
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
@@ -286,6 +428,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         fresh_context,
         scheduled_task_id,
         explicit_queue,
+        steer: None,
     })
 }
 
@@ -537,59 +680,26 @@ pub fn message(
     let ordinal_of =
         |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
     let fresh = message.fresh_context;
-    // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it.
+    // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it,
+    // unless its delivery intent steers the run's turn.
     let active_run = runs.iter().find(|run| control::is_active(run));
     let mut steer_target = None;
+    // `steerWhenReadyRunId`: a steer for a turn that has not started waits for it in the queue.
+    let mut park_on = None;
+    let mut selection_changed = false;
     // A fresh send never joins a running turn.
     if let (Some(intent), Some(run), false) = (&message.delivery_intent, active_run, fresh) {
-        let status = run_text(run, "status").unwrap_or_default();
-        let attempt = run_text(run, "activeAttemptId").unwrap_or_default();
-        let turn_running: bool = transaction
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns \
-                 WHERE thread_id = ?1 AND run_attempt_id = ?2 AND status = 'running')",
-            )?
-            .query_row([thread_id, attempt.as_str()], |row| row.get(0))?;
-        let steers = match intent.as_str() {
-            "auto" if status == "preparing" || status == "starting" || !turn_running => false,
-            "auto" => {
-                let turns = session_turn_capabilities(transaction, run)?;
-                if turns["supportsActiveSteering"] == true {
-                    true
-                } else if turns["supportsQueuedMessages"] == true {
-                    false
-                } else {
-                    turns["supportsSteeringByInterruptRestart"] == true
-                }
+        let selection = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
+        match steer_mode(transaction, thread_id, message, intent, run, &selection)? {
+            Ok(Steer::Queue) => {}
+            Ok(Steer::Park) => park_on = run_text(run, "id"),
+            Ok(Steer::Restart {
+                selection_changed: changed,
+            }) => {
+                steer_target = Some(run);
+                selection_changed = changed;
             }
-            _ => true,
-        };
-        // Stop leaves the run running until its provider stops; a plain send then queues.
-        let stopped: bool = transaction
-            .prepare_cached(
-                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
-                 WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
-            )?
-            .query_row(
-                [thread_id, run_text(run, "id").unwrap_or_default().as_str()],
-                |row| row.get(0),
-            )?;
-        if steers && !(intent == "auto" && stopped) {
-            if stopped || status != "running" || !turn_running {
-                return Ok(Err(not_applied(STEERS)));
-            }
-            // `decideSteeringExecution`: a provider without active steering takes the message
-            // by interrupting its turn and starting it again.
-            let turns = session_turn_capabilities(transaction, run)?;
-            if turns["supportsActiveSteering"] == true && intent != "restart" {
-                return Ok(Err(not_applied(ACTIVE_STEERING)));
-            }
-            if turns["supportsInterrupt"] != true
-                || turns["supportsSteeringByInterruptRestart"] != true
-            {
-                return Ok(Err(not_applied(STEERS)));
-            }
-            steer_target = Some(run);
+            Err(refusal) => return Ok(Err(refusal)),
         }
     }
     let queue_behind = if steer_target.is_some() {
@@ -635,6 +745,7 @@ pub fn message(
     };
     // `queueTailModelSelection`: a queued message runs on the model the queue ends with.
     if queue_behind.is_some()
+        && park_on.is_none()
         && queued_messages.iter().any(|(run, stored)| {
             stored.get("followsThreadSelection") != Some(&json!(true))
                 && !super::selection::selections_equal(
@@ -763,11 +874,26 @@ pub fn message(
         });
     }
     if let Some(target) = steer_target {
-        if model_switch_changes(target, &model_selection) {
-            return Ok(Err(not_applied(
-                "a steer that changes the running turn's model (PR 10j)",
-            )));
-        }
+        let at = iso(jiff::Timestamp::now().as_millisecond().max(now));
+        let selection_event = if selection_changed {
+            thread.set("providerInstanceId", model_selection["instanceId"].clone());
+            thread.set("modelSelection", model_selection.clone());
+            thread.set("updatedAt", json!(at));
+            let Ok(payload) = thread.encode() else {
+                return Ok(Err(not_applied("a thread Rust cannot write exactly")));
+            };
+            Some(Event {
+                kind: "thread.model-selection-updated",
+                thread_id: thread_id.to_owned(),
+                provider_instance_id: Some(instance.clone()),
+                occurred_at: at.clone(),
+                thread: Some(payload.clone()),
+                payload,
+                ..Event::default()
+            })
+        } else {
+            None
+        };
         return super::steer::restart(
             transaction,
             super::steer::Restart {
@@ -779,7 +905,8 @@ pub fn message(
                 cwd: &cwd,
                 model_switch,
                 intent: "steer",
-                now: iso(jiff::Timestamp::now().as_millisecond().max(now)),
+                selection_event,
+                now: at,
             },
             events,
         );
@@ -834,7 +961,7 @@ pub fn message(
     }
     if switching && (queue_behind.is_some() || message.prepare.is_some()) {
         return Ok(Err(not_applied(
-            "a provider switch for a message that waits (PR 10j)",
+            "a provider switch for a message that waits (PR 10m)",
         )));
     }
     if let Some(behind) = queue_behind {
@@ -857,6 +984,7 @@ pub fn message(
                 ordinal,
                 driver: &driver,
                 held: released == 0 && queued_messages.iter().any(|(run, _)| held(run)),
+                park_on,
                 position: queued_messages
                     .iter()
                     .map(|(run, _)| {
@@ -1504,6 +1632,8 @@ struct Queued<'a> {
     ordinal: i64,
     /// The queue is held and the message does not release it.
     held: bool,
+    /// `steerWhenReadyRunId`.
+    park_on: Option<String>,
     position: i64,
     now: &'a str,
 }
@@ -1528,6 +1658,7 @@ fn queue(
         ordinal,
         driver,
         held,
+        park_on,
         position,
         now,
     } = queued;
@@ -1621,6 +1752,9 @@ fn queue(
     }
     if message.explicit_queue {
         run.push(("explicitQueue", json!(true)));
+    }
+    if let Some(target) = &park_on {
+        run.push(("steerWhenReadyRunId", json!(target)));
     }
     run.extend([
         ("requestedAt", json!(now)),

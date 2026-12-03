@@ -77,6 +77,9 @@ pub(crate) struct Session {
 /// Runs a thread's pending effects.
 pub type EffectsRunner = Box<dyn Fn(&str) + Send + Sync>;
 
+/// Dispatches a command the server sends itself, as a client's is dispatched.
+pub type CommandSender = Box<dyn Fn(Value) -> BoxFuture<'static, ()> + Send + Sync>;
+
 /// What runs turns: the bridge, the sessions it holds and the commit batcher.
 pub struct Turns {
     db: Arc<Database>,
@@ -89,6 +92,8 @@ pub struct Turns {
     routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
     /// Runs a thread's pending effects, once something queued one.
     run_effects: OnceLock<EffectsRunner>,
+    /// Sends the commands the server dispatches itself, once `Threads` provides it.
+    commands: OnceLock<CommandSender>,
     /// How long an idle session stays, when set for every driver (`sessions`).
     idle_timeout: Mutex<Option<std::time::Duration>>,
     /// Each thread's latest predicted next prompt (`promptSuggestionStore`), most recently
@@ -112,6 +117,7 @@ impl Turns {
             sessions: tokio::sync::Mutex::default(),
             routes: Arc::default(),
             run_effects: OnceLock::new(),
+            commands: OnceLock::new(),
             idle_timeout: Mutex::new(None),
             suggestions: tokio::sync::watch::Sender::new(Vec::new()),
             mcp: crate::own::mcp::Mcp::new(),
@@ -121,6 +127,11 @@ impl Turns {
     /// Hands the effects runner over, which `Threads` provides.
     pub fn set_effects_runner(&self, run: EffectsRunner) {
         let _ = self.run_effects.set(run);
+    }
+
+    /// Hands the command sender over, which `Threads` provides.
+    pub fn set_command_sender(&self, send: CommandSender) {
+        let _ = self.commands.set(send);
     }
 
     pub(crate) fn run_effects_later(&self, thread_id: &str) {
