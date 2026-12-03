@@ -24,6 +24,7 @@ pub mod purge;
 pub(crate) mod records;
 pub(crate) mod thread;
 mod titles;
+pub mod workspace;
 
 use std::collections::HashSet;
 use std::path::PathBuf;

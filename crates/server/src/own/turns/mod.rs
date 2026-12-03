@@ -351,3 +351,15 @@ impl bridge::Handler for Questions {
         })
     }
 }
+
+/// Writes events the server records with no command, as upstream's services write through
+/// `EventSink` (a notice on a run): positions, rows, the touches and the projected sequence.
+pub(crate) fn write_server_events(
+    transaction: &rusqlite::Transaction<'_>,
+    events: &mut [write::Domain],
+) -> rusqlite::Result<()> {
+    let mut batch = batch::Batch::default();
+    let writers = vec![write::Writer::default(); events.len()];
+    start::write_events(transaction, &mut batch, events, &writers)?;
+    batch.finish(transaction)
+}

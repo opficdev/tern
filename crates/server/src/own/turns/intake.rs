@@ -146,13 +146,7 @@ pub fn decode_create(object: &Map<String, Value>) -> Result<Create, Undecoded> {
         _ => Err(None),
     };
     let branch = nullable_trimmed("branch")?;
-    if !branch.is_null() {
-        return Err(Some("a thread on a branch (PR 11)".to_owned()));
-    }
     let worktree_path = nullable_trimmed("worktreePath")?;
-    if !worktree_path.is_null() {
-        return Err(Some("a thread in a worktree (PR 11)".to_owned()));
-    }
     Ok(Create {
         project_id: trimmed(object, "projectId").ok_or(None)?,
         title: trimmed(object, "title").ok_or(None)?,
@@ -217,7 +211,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         Some("steer_active" | "restart_active") => return Err(Some(STEERS.to_owned())),
         Some("defer_start") => {
             return Err(Some(
-                "a message whose run waits for its workspace (PR 11)".to_owned(),
+                "a message whose run waits for its workspace (PR 13)".to_owned(),
             ));
         }
         _ => return Err(None),
@@ -416,21 +410,27 @@ pub(crate) fn model_switch_since(
     })
 }
 
-/// The thread's project folder, as `RuntimePolicy.resolve` finds it for a thread with no
-/// worktree, and whether the project tracks other folders, whose turns own mode does not run yet.
+/// Where the thread's turns run, and whether its project tracks other folders: its worktree, or
+/// else its project's folder (`RuntimePolicy.resolve`); `None` when its project is gone.
 pub(crate) fn workspace(
     transaction: &Transaction<'_>,
     thread: &Thread,
 ) -> rusqlite::Result<Option<(String, bool)>> {
-    transaction
+    let project = transaction
         .prepare_cached(
             "SELECT workspace_root, tracked_folders_json != '[]' FROM projection_projects \
              WHERE project_id = ?1 AND deleted_at IS NULL",
         )?
         .query_row([thread.text("projectId").unwrap_or_default()], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
         })
-        .optional()
+        .optional()?;
+    Ok(project.map(|(root, tracks)| {
+        (
+            thread.text("worktreePath").map_or(root, str::to_owned),
+            tracks,
+        )
+    }))
 }
 
 /// Whether `cwd` is in a Git repository, where a turn's checkpoints write refs.
@@ -470,10 +470,6 @@ pub fn message(
         return Ok(Err(not_applied(
             "a message to a settled or snoozed thread (PR 10)",
         )));
-    }
-    // A root thread's branch is only what its launch found checked out.
-    if thread.has("worktreePath") {
-        return Ok(Err(not_applied("a thread in a worktree (PR 11)")));
     }
     if thread.has("historyOrigin")
         || thread
@@ -608,13 +604,13 @@ pub fn message(
     };
     if tracks_folders {
         return Ok(Err(not_applied(
-            "a turn in a project that tracks other folders (PR 11)",
+            "a turn in a project that tracks other folders (PR 16)",
         )));
     }
     // Submodules get checkpoints of their own, as tracked folders do.
     if std::path::Path::new(&cwd).join(".gitmodules").exists() {
         return Ok(Err(not_applied(
-            "a turn in a repository with submodules (PR 11)",
+            "a turn in a repository with submodules (PR 16)",
         )));
     }
 

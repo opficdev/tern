@@ -705,7 +705,8 @@ async fn idle_release() {
 
 /// Own mode alone: a launch that asks for a generated title keeps the one it was launched with,
 /// as a generation that failed does, since own mode generates no titles yet; its run still
-/// runs. A launch into a worktree is refused before anything is written.
+/// runs. A launch into a worktree of a project outside Git is refused before anything is
+/// written.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
 async fn launch_titles() {
@@ -765,8 +766,7 @@ async fn launch_titles() {
     let exit = call(&mut socket, 3, LAUNCH, &input).await;
     assert_ne!(exit["_tag"], "Success");
     assert!(
-        exit.to_string()
-            .contains("tern-server does not apply a launch in a worktree (PR 11) in own mode yet."),
+        exit.to_string().contains(r#"is not a Git repository."#),
         "{exit}"
     );
     let threads: i64 = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

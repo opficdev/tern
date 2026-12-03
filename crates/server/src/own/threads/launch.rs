@@ -10,10 +10,12 @@
 //! its turn. A launch the receipt already accepted answers again with `resumed`, and prepares a
 //! run still waiting.
 //!
-//! Own mode launches into the project's own folder (`workspaceStrategy` `root`), recording the
-//! branch checked out there, if any. Worktrees, branches and the scratch project's folders come
-//! with PR 11; a thread the launch reuses, and a first message with composer context, are
-//! refused too.
+//! A launch works in the project's own folder (`root`, on the branch it names or the one checked
+//! out there), in a worktree another thread made (`existing_worktree`), or in a new worktree
+//! (`worktree`), which the preparation makes through the bridge, with the project's setup script
+//! after it (`workspace`). The scratch project's folders, task folders (a worktree that names
+//! `repositories`, or of a project that tracks other folders), a thread the launch reuses, and a
+//! first message with composer context are refused.
 //!
 //! A launch that asks for a generated title queues `thread-title.generate`, as upstream does,
 //! which `titles` runs.
@@ -43,12 +45,95 @@ const RUNTIME_MODES: &[&str] = &[
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
 
+/// Where a launched thread works (`OrchestrationV2ThreadLaunchWorkspaceStrategy`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Strategy {
+    /// The project's own folder, on `branch` or the one checked out there.
+    Root { branch: Option<String> },
+    /// A worktree another thread made.
+    ExistingWorktree {
+        worktree_path: String,
+        branch: Option<String>,
+    },
+    /// A new worktree from `base_ref`, on `branch` or a temporary one.
+    Worktree {
+        base_ref: String,
+        branch: Option<String>,
+        start_from_origin: Option<bool>,
+    },
+}
+
+impl Strategy {
+    /// As the schema encodes it, which a preparing run keeps (`workspacePreparation`).
+    pub fn encode(&self) -> Value {
+        let mut object = Map::new();
+        let branch_of = |object: &mut Map<String, Value>, branch: &Option<String>| {
+            if let Some(branch) = branch {
+                object.insert("branch".into(), json!(branch));
+            }
+        };
+        match self {
+            Self::Root { branch } => {
+                object.insert("type".into(), json!("root"));
+                branch_of(&mut object, branch);
+            }
+            Self::ExistingWorktree {
+                worktree_path,
+                branch,
+            } => {
+                object.insert("type".into(), json!("existing_worktree"));
+                object.insert("worktreePath".into(), json!(worktree_path));
+                branch_of(&mut object, branch);
+            }
+            Self::Worktree {
+                base_ref,
+                branch,
+                start_from_origin,
+            } => {
+                object.insert("type".into(), json!("worktree"));
+                object.insert("baseRef".into(), json!(base_ref));
+                branch_of(&mut object, branch);
+                if let Some(start) = start_from_origin {
+                    object.insert("startFromOrigin".into(), json!(start));
+                }
+            }
+        }
+        Value::Object(object)
+    }
+
+    /// The branch it names.
+    pub fn branch(&self) -> Option<&str> {
+        match self {
+            Self::Root { branch }
+            | Self::ExistingWorktree { branch, .. }
+            | Self::Worktree { branch, .. } => branch.as_deref(),
+        }
+    }
+}
+
+/// `GitRefName`: trimmed of ASCII whitespace, not blank.
+fn ref_name(object: &Map<String, Value>, key: &str) -> Result<Option<String>, Undecoded> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) => {
+            let trimmed = text.trim_matches(|c: char| c.is_ascii_whitespace());
+            if trimmed.is_empty() {
+                Err(Undecoded::Invalid)
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+        Some(_) => Err(Undecoded::Invalid),
+    }
+}
+
 /// A launch own mode applies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
     pub command_id: String,
     pub project_id: String,
     pub thread_id: String,
+    pub strategy: Strategy,
     pub create: Create,
     pub message: Option<Message>,
 }
@@ -120,16 +205,28 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
         .get("workspaceStrategy")
         .and_then(Value::as_object)
         .ok_or(Undecoded::Invalid)?;
-    match strategy.get("type").and_then(Value::as_str) {
-        Some("root") if strategy.contains_key("branch") => {
-            return Err(not_applied("a launch on a branch (PR 11)"));
-        }
-        Some("root") => {}
-        Some("existing_worktree" | "worktree") => {
-            return Err(not_applied("a launch in a worktree (PR 11)"));
+    let strategy = match strategy.get("type").and_then(Value::as_str) {
+        Some("root") => Strategy::Root {
+            branch: ref_name(strategy, "branch")?,
+        },
+        Some("existing_worktree") => Strategy::ExistingWorktree {
+            worktree_path: trimmed(strategy, "worktreePath").ok_or(Undecoded::Invalid)?,
+            branch: ref_name(strategy, "branch")?,
+        },
+        Some("worktree") => {
+            let base_ref = ref_name(strategy, "baseRef")?.ok_or(Undecoded::Invalid)?;
+            let start_from_origin = optional_bool(strategy, "startFromOrigin")?;
+            if strategy.contains_key("repositories") {
+                return Err(not_applied("a worktree for chosen tracked folders"));
+            }
+            Strategy::Worktree {
+                base_ref,
+                branch: ref_name(strategy, "branch")?,
+                start_from_origin,
+            }
         }
         _ => return Err(Undecoded::Invalid),
-    }
+    };
     let message = match object.get("initialMessage") {
         None => None,
         Some(Value::Object(message)) => {
@@ -175,7 +272,7 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             attachments,
             created_by: "user".to_owned(),
             creation_source: creation_source.clone(),
-            prepare: Some(json!({ "type": "root" })),
+            prepare: Some(strategy.encode()),
             title_seed: (generate_title == Some(true)).then(|| title.clone()),
             queue: false,
             delivery_intent: None,
@@ -183,10 +280,20 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             restart_continuation_of: None,
         }),
     };
+    // `launchBranch` and the worktree a launch starts in; a root launch without a branch takes
+    // the one checked out, read when it commits.
+    let (branch, worktree_path) = match &strategy {
+        Strategy::ExistingWorktree { worktree_path, .. } => (
+            strategy.branch().map(|branch| json!(branch)),
+            json!(worktree_path),
+        ),
+        _ => (strategy.branch().map(|branch| json!(branch)), Value::Null),
+    };
     Ok(Launch {
         command_id,
         project_id: project_id.clone(),
         thread_id,
+        strategy,
         create: Create {
             project_id,
             title,
@@ -194,8 +301,8 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             model_selection,
             runtime_mode,
             interaction_mode,
-            branch: Value::Null,
-            worktree_path: Value::Null,
+            branch: branch.unwrap_or(Value::Null),
+            worktree_path,
             created_by: "user".to_owned(),
             creation_source,
         },
@@ -205,13 +312,13 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
 
 /// A failed step, as `ThreadLaunchError` names it.
 #[derive(Debug)]
-struct Failure {
-    operation: &'static str,
-    cause: Value,
+pub(super) struct Failure {
+    pub(super) operation: &'static str,
+    pub(super) cause: Value,
 }
 
 impl Failure {
-    fn new(operation: &'static str, cause: impl Into<Value>) -> Self {
+    pub(super) fn new(operation: &'static str, cause: impl Into<Value>) -> Self {
         Self {
             operation,
             cause: cause.into(),
@@ -258,7 +365,7 @@ struct Launched {
 }
 
 /// The project's folder, unless it is gone.
-fn project_root(
+pub(super) fn project_root(
     transaction: &Transaction<'_>,
     project_id: &str,
 ) -> rusqlite::Result<Option<String>> {
@@ -354,7 +461,7 @@ pub(crate) fn commit_internal(
 /// `launchBranch` for a root launch: the branch checked out in the project's folder
 /// (`GitWorkflowService.currentBranch`), or none outside Git, on a detached head, or when Git
 /// fails.
-fn current_branch(root: &str) -> Option<String> {
+pub(super) fn current_branch(root: &str) -> Option<String> {
     if !intake::in_repository(root) {
         return None;
     }
@@ -375,51 +482,7 @@ fn current_branch(root: &str) -> Option<String> {
     (!branch.is_empty()).then(|| branch.to_owned())
 }
 
-/// The `thread.metadata.update` a root launch's preparation records: the branch checked out, no
-/// worktree.
-fn workspace_update(
-    transaction: &Transaction<'_>,
-    thread_id: &str,
-    branch: Option<&str>,
-) -> rusqlite::Result<Result<Plan, Refusal>> {
-    let mut thread = match thread::read(transaction, thread_id)? {
-        None => return Ok(Err(Refusal::Missing)),
-        Some(Err(_)) => {
-            return Ok(Err(Refusal::NotApplied(
-                "a thread whose stored payload Rust cannot write back exactly".to_owned(),
-            )));
-        }
-        Some(Ok(thread)) => thread,
-    };
-    if thread.deleted() {
-        return Ok(Err(Refusal::Dispatch(format!(
-            "Thread {thread_id} is deleted."
-        ))));
-    }
-    let now = iso(Timestamp::now().as_millisecond());
-    thread.set("branch", branch.map_or(Value::Null, |branch| json!(branch)));
-    thread.set("worktreePath", Value::Null);
-    thread.set("updatedAt", json!(now));
-    let Ok(payload) = thread.encode() else {
-        return Ok(Err(Refusal::NotApplied(
-            "a thread Rust cannot write exactly".to_owned(),
-        )));
-    };
-    Ok(Ok(Plan {
-        events: vec![Event {
-            kind: "thread.metadata-updated",
-            thread_id: thread_id.to_owned(),
-            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
-            occurred_at: now,
-            thread: Some(payload.clone()),
-            payload,
-            ..Event::default()
-        }],
-        ..Plan::default()
-    }))
-}
-
-fn record(
+pub(super) fn record(
     transaction: &Transaction<'_>,
     sql: &str,
     id: &str,
@@ -433,7 +496,7 @@ fn record(
 
 /// `dispatchPreparedRunRelease`: the run's checkpoint scope, its preparation item completed, the
 /// run starting, and the effect that starts its turn.
-fn release(
+pub(super) fn release(
     transaction: &Transaction<'_>,
     command_id: &str,
     thread_id: &str,
@@ -574,7 +637,7 @@ impl Preparations {
             .insert(command_id.to_owned())
     }
 
-    fn release(&self, command_id: &str) {
+    pub(super) fn release(&self, command_id: &str) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -612,6 +675,11 @@ impl Threads {
                 })));
             }
         };
+        // `checkWorktreeBase`: a new worktree's base and branch are checked before anything is
+        // written, unless the launch was accepted already.
+        if let Err(answer) = self.check_worktree_base(&launch).await {
+            return answer;
+        }
         // `ThreadMessageIntake.launchThread`: the first message's uploads are claimed for the
         // new thread first.
         let mut claimed_paths = Vec::new();
@@ -694,7 +762,7 @@ impl Threads {
             if is_scratch_root(&self.state_dir, &root) {
                 return Ok(Err(Failure::not_applied(
                     "create-thread",
-                    "a launch into the No project's folders (PR 11)",
+                    "a launch into the No project's folders",
                 )));
             }
             let message_id = launch
@@ -727,9 +795,11 @@ impl Threads {
                 }));
             }
             let now = Timestamp::now().as_millisecond();
-            // `launchBranch`: the thread starts on the branch checked out in the folder.
+            // `launchBranch`: a root launch that names no branch starts on the one checked out.
             let mut create = launch.create.clone();
-            create.branch = current_branch(&root).map_or(Value::Null, |branch| json!(branch));
+            if launch.strategy == (Strategy::Root { branch: None }) {
+                create.branch = current_branch(&root).map_or(Value::Null, |branch| json!(branch));
+            }
             let created = intake::create(transaction, &launch.thread_id, &create, now)?;
             let plan = match (created, &launch.message) {
                 (Err(refusal), _) => Err(refusal),
@@ -822,62 +892,6 @@ impl Threads {
             }))
         })
     }
-
-    /// `prepareInBackground` for a root launch: the workspace recorded, then the run, if any,
-    /// released.
-    fn prepare_later(self: &Arc<Self>, launch: &Launch, run_id: Option<String>) {
-        let this = self.clone();
-        let (command_id, thread_id) = (launch.command_id.clone(), launch.thread_id.clone());
-        let project_id = launch.project_id.clone();
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        runtime.spawn_blocking(move || {
-            let branch = this
-                .db
-                .read(|transaction| project_root(transaction, &project_id))
-                .ok()
-                .flatten()
-                .and_then(|root| current_branch(&root));
-            let prepared = this.db.write(|transaction| {
-                let workspace = format!("{command_id}:workspace");
-                let decided = workspace_update(transaction, &thread_id, branch.as_deref())?;
-                if let Err(error) = commit_internal(
-                    transaction,
-                    &workspace,
-                    &thread_id,
-                    "thread.metadata.update",
-                    decided,
-                )? {
-                    return Ok(Err(error));
-                }
-                let Some(run_id) = &run_id else {
-                    return Ok(Ok(()));
-                };
-                let released = format!("{command_id}:release");
-                let decided = release(transaction, &released, &thread_id, run_id)?;
-                commit_internal(
-                    transaction,
-                    &released,
-                    &thread_id,
-                    "prepared-run.release",
-                    decided,
-                )
-                .map(|result| result.map(|_| ()))
-            });
-            match prepared {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(thread = thread_id, %error, "a launch's run was not released");
-                }
-                Err(error) => {
-                    tracing::warn!(thread = thread_id, %error, "a launch's run was not released");
-                }
-            }
-            this.preparations.release(&command_id);
-            this.run_effects_later(&thread_id);
-        });
-    }
 }
 
 #[cfg(test)]
@@ -911,15 +925,32 @@ mod tests {
     }
 
     #[test]
-    fn worktrees_branches_and_reused_threads_are_not_applied() {
+    fn a_worktree_launch_starts_on_the_branch_it_names_and_prepares_its_strategy() {
+        let mut input = input();
+        input["workspaceStrategy"] = json!({
+            "startFromOrigin": true, "branch": " fix/build ", "baseRef": "main", "type": "worktree",
+        });
+        let launch = decode(&input).unwrap();
+        assert_eq!(launch.create.branch, json!("fix/build"));
+        assert_eq!(launch.create.worktree_path, Value::Null);
+        // Kept as the schema encodes it, whatever order the client sent.
+        assert_eq!(
+            serde_json::to_string(&launch.message.unwrap().prepare).unwrap(),
+            r#"{"type":"worktree","baseRef":"main","branch":"fix/build","startFromOrigin":true}"#
+        );
+        input["workspaceStrategy"] =
+            json!({ "type": "existing_worktree", "worktreePath": "/w/t3-1" });
+        let launch = decode(&input).unwrap();
+        assert_eq!(launch.create.worktree_path, json!("/w/t3-1"));
+        assert_eq!(launch.create.branch, Value::Null);
+    }
+
+    #[test]
+    fn task_folders_and_reused_threads_are_not_applied() {
         for (key, value) in [
             (
                 "workspaceStrategy",
-                json!({ "type": "worktree", "baseRef": "main" }),
-            ),
-            (
-                "workspaceStrategy",
-                json!({ "type": "root", "branch": "main" }),
+                json!({ "type": "worktree", "baseRef": "main", "repositories": [] }),
             ),
             ("reuseExistingThread", json!(true)),
         ] {
@@ -927,8 +958,14 @@ mod tests {
             input[key] = value;
             assert!(matches!(decode(&input), Err(Undecoded::NotApplied { .. })));
         }
-        let mut input = input();
-        input["workspaceStrategy"] = json!({ "type": "elsewhere" });
-        assert_eq!(decode(&input), Err(Undecoded::Invalid));
+        for strategy in [
+            json!({ "type": "elsewhere" }),
+            json!({ "type": "worktree", "baseRef": "  " }),
+            json!({ "type": "existing_worktree" }),
+        ] {
+            let mut input = input();
+            input["workspaceStrategy"] = strategy;
+            assert_eq!(decode(&input), Err(Undecoded::Invalid));
+        }
     }
 }

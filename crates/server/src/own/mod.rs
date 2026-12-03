@@ -348,6 +348,19 @@ impl bridge::Handler for Requests {
                             .map_err(|error| failed(error.to_string()))?;
                     Ok(json!({ "worktreePath": path }))
                 }
+                "threads.worktreeProjectRoot" => {
+                    let path = params["worktreePath"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let db = own.db.clone();
+                    let root =
+                        tokio::task::spawn_blocking(move || worktree_project_root(&db, &path))
+                            .await
+                            .map_err(joined)?
+                            .map_err(|error| failed(error.to_string()))?;
+                    Ok(json!({ "workspaceRoot": root }))
+                }
                 "environment.id" => {
                     let state = own.state_dir();
                     let id =
@@ -394,6 +407,29 @@ fn thread_worktree(db: &db::Database, thread_id: &str) -> rusqlite::Result<Optio
             )
             .optional()
             .map(Option::flatten)
+    })
+}
+
+/// The project folder of a thread that recorded `worktree_path` on a branch, archived threads
+/// included (`ProjectService.workspaceScanDirectory`).
+fn worktree_project_root(
+    db: &db::Database,
+    worktree_path: &str,
+) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    db.read(|transaction| {
+        transaction
+            .query_row(
+                "SELECT p.workspace_root FROM orchestration_v2_projection_threads t \
+                 JOIN projection_projects p ON p.project_id = t.project_id \
+                 WHERE json_extract(t.payload_json, '$.worktreePath') = ?1 \
+                   AND json_extract(t.payload_json, '$.branch') IS NOT NULL \
+                   AND t.deleted_at IS NULL \
+                 ORDER BY t.created_at, t.thread_id LIMIT 1",
+                [worktree_path],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
     })
 }
 

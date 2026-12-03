@@ -725,7 +725,7 @@ pub fn stop(
     if text(run, "status") == Some("preparing") {
         return Ok(Err(not_applied(
             "stopping a run while its workspace is prepared",
-            "PR 11",
+            "PR 11c",
         )));
     }
     let run_id = text(run, "id").unwrap_or_default();

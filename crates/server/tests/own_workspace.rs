@@ -265,3 +265,214 @@ async fn terminals() {
     }
     drop(own);
 }
+
+fn launch(command: &str, thread: &str, strategy: Value) -> Value {
+    json!({
+        "commandId": command,
+        "threadId": thread,
+        "projectId": "p-main",
+        "title": format!("Thread {thread}"),
+        "generateTitle": false,
+        "modelSelection": { "instanceId": "devReplay", "model": "multi-turn" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "workspaceStrategy": strategy,
+        "initialMessage": { "messageId": format!("m-{thread}"), "text": "Fix the build", "attachments": [] },
+    })
+}
+
+/// The project's setup script, written as a project copied from T3 Code holds it.
+fn set_setup_script(db: &Path, command: &str) {
+    let connection = rusqlite::Connection::open(db).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    let scripts = json!([{
+        "id": "setup",
+        "name": "Setup",
+        "command": command,
+        "icon": "configure",
+        "runOnWorktreeCreate": true,
+        // Waited for before the turn starts, so a failure fails the run.
+        "async": false,
+    }]);
+    connection
+        .execute(
+            "UPDATE projection_projects SET scripts_json = ?1 WHERE project_id = 'p-main'",
+            [scripts.to_string()],
+        )
+        .unwrap();
+}
+
+/// A thread's branch and worktree as the shell has them.
+fn workspace_of(db: &Path, thread: &str) -> (Option<String>, Option<String>) {
+    rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(payload_json, '$.branch'), json_extract(payload_json, '$.worktreePath') \
+             FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+            [thread],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn run_status(db: &Path, thread: &str) -> String {
+    rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .query_row(
+            "SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = ?1",
+            [thread],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn item_titles(db: &Path, thread: &str) -> Vec<String> {
+    let connection =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut statement = connection
+        .prepare(
+            "SELECT json_extract(payload_json, '$.title') FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 ORDER BY ordinal",
+        )
+        .unwrap();
+    statement
+        .query_map([thread], |row| row.get::<_, Option<String>>(0))
+        .unwrap()
+        .filter_map(|title| title.unwrap())
+        .collect()
+}
+
+/// Launches into worktrees in own mode: the checks before anything is written, a new worktree
+/// on a temporary branch whose setup script runs in it before the turn, the notice when the
+/// branch cannot be renamed (no text generator here), a launch into that worktree, and a launch
+/// on a named branch whose setup script fails, which fails the run.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn worktree_launches() {
+    let Setup { own, address, root } = setup().await;
+    let repository = root.join("main");
+    harness::git(&repository, &["init", "-q"]);
+    std::fs::write(repository.join("README.md"), "tern\n").unwrap();
+    harness::git(&repository, &["add", "."]);
+    harness::git(&repository, &["commit", "-qm", "first"]);
+    let db = own.db.path().to_owned();
+    let mut socket = open(&address).await;
+    // tern sends no scripts; a project copied from T3 Code carries them.
+    set_setup_script(&db, "printf prepared > setup.txt");
+
+    // Refused before anything is written.
+    let exit = call(
+        &mut socket,
+        3,
+        "orchestration.launchThread",
+        &launch(
+            "c-bad-base",
+            "t-bad-base",
+            json!({ "type": "worktree", "baseRef": "nope" }),
+        ),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Failure", "{exit}");
+    let error = &exit["cause"][0]["error"];
+    assert_eq!(error["_tag"], "OrchestrationV2ThreadLaunchError", "{exit}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Base ref \"nope\" does not resolve to a commit"),
+        "{exit}"
+    );
+    let exit = call(
+        &mut socket,
+        4,
+        "orchestration.launchThread",
+        &launch(
+            "c-taken",
+            "t-taken",
+            json!({ "type": "worktree", "baseRef": "main", "branch": "main" }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        exit["cause"][0]["error"]["message"], "Branch \"main\" already exists in project \"Main\".",
+        "{exit}"
+    );
+
+    // A new worktree on a temporary branch.
+    let exit = call(
+        &mut socket,
+        5,
+        "orchestration.launchThread",
+        &launch(
+            "c-wt",
+            "t-wt",
+            json!({ "type": "worktree", "baseRef": "main" }),
+        ),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    settle(&db, "t-wt", 1).await;
+    assert_eq!(run_status(&db, "t-wt"), "completed");
+    let (branch, worktree) = workspace_of(&db, "t-wt");
+    let (branch, worktree) = (branch.unwrap(), PathBuf::from(worktree.unwrap()));
+    assert!(branch.starts_with("t3/"), "{branch}");
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("setup.txt")).unwrap(),
+        "prepared"
+    );
+    let titles = item_titles(&db, "t-wt");
+    assert!(titles.contains(&"Workspace ready".to_owned()), "{titles:?}");
+    assert!(
+        titles.contains(&"Branch not renamed".to_owned()),
+        "{titles:?}"
+    );
+
+    // Into the worktree another thread made: its branch is recorded and the script runs again.
+    std::fs::remove_file(worktree.join("setup.txt")).unwrap();
+    let exit = call(
+        &mut socket,
+        6,
+        "orchestration.launchThread",
+        &launch(
+            "c-existing",
+            "t-existing",
+            json!({ "type": "existing_worktree", "worktreePath": worktree }),
+        ),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    settle(&db, "t-existing", 1).await;
+    assert_eq!(run_status(&db, "t-existing"), "completed");
+    assert_eq!(
+        workspace_of(&db, "t-existing"),
+        (Some(branch.clone()), Some(worktree.display().to_string()))
+    );
+    assert!(worktree.join("setup.txt").exists());
+
+    // A setup script that fails fails the run, which keeps its worktree.
+    set_setup_script(&db, "exit 3");
+    let exit = call(
+        &mut socket,
+        8,
+        "orchestration.launchThread",
+        &launch(
+            "c-named",
+            "t-named",
+            json!({ "type": "worktree", "baseRef": "main", "branch": "fix/build" }),
+        ),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    settle(&db, "t-named", 1).await;
+    assert_eq!(run_status(&db, "t-named"), "failed");
+    let (branch, worktree) = workspace_of(&db, "t-named");
+    assert_eq!(branch.as_deref(), Some("fix/build"));
+    assert!(PathBuf::from(worktree.unwrap()).exists());
+    let titles = item_titles(&db, "t-named");
+    assert!(
+        titles.contains(&"Workspace preparation failed".to_owned()),
+        "{titles:?}"
+    );
+    drop(own);
+}
