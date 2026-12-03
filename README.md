@@ -14,7 +14,7 @@
 
 ## 구조
 
-[![tern 코드 지도](https://raw.githubusercontent.com/opficdev/tern/crate-map/crate-map.svg)](https://raw.githubusercontent.com/opficdev/tern/crate-map/crate-map.svg)
+[![tern 코드 지도](https://raw.githubusercontent.com/terndotdev/tern/crate-map/crate-map.svg)](https://raw.githubusercontent.com/terndotdev/tern/crate-map/crate-map.svg)
 
 블록 넓이는 코드 줄 수예요. 파일 블록 안의 가는 선 하나가 실제 코드 한 줄이에요. 들여쓰기와 길이도 그 줄 그대로예요. 오른쪽 아래는 그림을 그린 커밋과 날짜예요.
 
@@ -35,7 +35,7 @@ upstream/      기준점 커밋의 체크아웃 (gitignore, scripts/fetch-upstre
 macOS와 Xcode(Metal 셰이더 컴파일러 포함)가 필요해요. Rust 버전은 `rust-toolchain.toml`을 따라 rustup이 맞춰 줘요.
 
 ```sh
-git clone https://github.com/opficdev/tern.git
+git clone https://github.com/terndotdev/tern.git
 cd tern
 cargo run -p tern
 ```
