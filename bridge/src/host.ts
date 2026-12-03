@@ -42,7 +42,6 @@ import * as ClaudeAdapterV2 from "#upstream/apps/server/src/orchestration-v2/Ada
 import * as CodexAdapterV2 from "#upstream/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { resolveAttachmentPath } from "#upstream/apps/server/src/attachmentStore.ts";
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
-import * as PortScanner from "#upstream/apps/server/src/preview/PortScanner.ts";
 import * as AgentScope from "#upstream/apps/server/src/process/agentScope.ts";
 import * as AntigravityInstallation from "#upstream/apps/server/src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "#upstream/apps/server/src/provider/CodexInstallation.ts";
@@ -57,6 +56,8 @@ import { deriveProviderInstanceConfigMap } from "#upstream/apps/server/src/provi
 import * as ResetCreditCoordinator from "#upstream/apps/server/src/provider/resetCreditCoordinator.ts";
 import * as SecretResolver from "#upstream/apps/server/src/secrets/SecretResolver.ts";
 import * as SettingsService from "#upstream/apps/server/src/serverSettings.ts";
+
+import { portScannerLayer } from "./terminals.ts";
 
 /** What `initialize` carries besides the protocol version and baseline. */
 export interface HostInput {
@@ -284,9 +285,8 @@ export const makeHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServ
     ProviderLatestVersions.layer,
     McpProviderSessions.layer,
     ProviderContinuationRequests.layer,
-    // Port discovery for previews moves to Rust with the terminals (PR 11);
-    // the bridge tracks no agents for it.
-    PortScanner.layerTest,
+    // Port discovery, which the terminals and the drivers' agents register their processes with.
+    portScannerLayer,
     ProviderInstallationGate.layer,
     // Text extraction from office documents, which Rust asks for when one is uploaded or sent.
     DocumentText.layer,

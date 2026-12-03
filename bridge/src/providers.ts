@@ -44,6 +44,7 @@ import * as UsageLimitSources from "#upstream/apps/server/src/usage/UsageLimitSo
 
 import type { AskServer } from "./host.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
+import { makeTerminalsLayer, terminalCalls, terminalStreams } from "./terminals.ts";
 
 const asks = (ask: AskServer, method: string, params: unknown) =>
   Effect.tryPromise({ try: () => ask(method, params), catch: (cause) => cause });
@@ -117,6 +118,7 @@ export const makeProvidersLayer = (ask: AskServer) =>
     ProviderAuthService.layer.pipe(Layer.provide(sessionsLayer(ask))),
     ProviderInstallation.layer,
     installationRefreshLayer,
+    makeTerminalsLayer(ask),
   ).pipe(
     Layer.provideMerge(UsageLimitSources.layer),
     Layer.provideMerge(ProviderRegistry.layer),
@@ -302,6 +304,7 @@ const calls: Record<string, Handler> = {
     withService(BackgroundPolicy.BackgroundPolicy, (policy: BackgroundPolicy.BackgroundPolicy["Service"]) =>
       policy.reportClientActivity(caller.authSessionId, caller.rpcClientId, input),
     ),
+  ...terminalCalls,
 };
 
 type StreamHandler = (input: any, caller: Caller) => Stream.Stream<unknown, unknown, any>;
@@ -312,6 +315,7 @@ const streams: Record<string, StreamHandler> = {
     Stream.unwrap(auth((service) => Effect.succeed(service.subscribe(input, caller.authSessionId)))),
   "provider.install.subscribe": (input) =>
     Stream.unwrap(installation((service) => Effect.succeed(service.subscribe(input)))),
+  ...terminalStreams,
 };
 
 interface RpcSchemas {
