@@ -531,6 +531,29 @@ impl Threads {
                 }
             }
         }
+        // `ProviderSwitchService.plan`: the adapter classifies a model change before it is
+        // decided.
+        if let Kind::ModelSelectionSet {
+            model_selection,
+            plan,
+        } = &mut command.kind
+        {
+            match self
+                .turns
+                .plan_selection(&command.thread_id, model_selection)
+                .await
+            {
+                Ok(planned) => *plan = planned,
+                Err(error) => {
+                    let what = format!("a model change the provider could not plan: {error}");
+                    return Answer::Exit(Err(not_applied_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &what,
+                    )));
+                }
+            }
+        }
         let this = self.clone();
         let blocking = command.clone();
         let outcome = tokio::task::spawn_blocking(move || this.run(&blocking))

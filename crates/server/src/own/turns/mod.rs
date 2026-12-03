@@ -17,12 +17,13 @@ mod ingest;
 pub mod intake;
 mod run;
 pub mod schemas;
+pub mod selection;
 mod sessions;
 mod start;
 pub mod stream;
 pub mod write;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::future::BoxFuture;
@@ -45,8 +46,9 @@ pub(crate) struct Session {
     pub provider_session: Map<String, Value>,
     /// The bridge methods its runtime has (`session.open`'s `operations`).
     pub operations: Vec<String>,
-    /// The provider threads this session has loaded.
-    pub loaded: Mutex<HashSet<String>>,
+    /// The load key (`providerThreadLoadKey`) of the provider thread each app thread has
+    /// loaded in this session.
+    pub loaded: Mutex<HashMap<String, String>>,
     /// The session's events, which the run under way takes.
     pub events: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
     /// A turn runs on it (`busyTurns`), which keeps it from the idle release.
@@ -72,7 +74,14 @@ pub struct Turns {
     run_effects: OnceLock<EffectsRunner>,
     /// How long an idle session stays, when set for every driver (`sessions`).
     idle_timeout: Mutex<Option<std::time::Duration>>,
+    /// Each thread's latest predicted next prompt (`promptSuggestionStore`), most recently
+    /// updated last.
+    suggestions: tokio::sync::watch::Sender<Vec<(String, Value)>>,
 }
+
+/// `MAX_PROMPT_SUGGESTIONS`: suggestions outlive their sessions, so only the most recently
+/// updated threads keep one.
+const MAX_PROMPT_SUGGESTIONS: usize = 256;
 
 impl Turns {
     pub fn new(db: Arc<Database>, settings: Arc<Settings>, viewers: Arc<Viewers>) -> Arc<Self> {
@@ -85,6 +94,7 @@ impl Turns {
             routes: Arc::default(),
             run_effects: OnceLock::new(),
             idle_timeout: Mutex::new(None),
+            suggestions: tokio::sync::watch::Sender::new(Vec::new()),
         })
     }
 
@@ -137,6 +147,11 @@ impl Turns {
         };
         match method {
             "session.event" => {
+                // The session's pump keeps suggestions out of the run, as upstream's does.
+                if params["event"]["type"] == "prompt_suggestion.updated" {
+                    self.suggest(&params["event"]);
+                    return;
+                }
                 let routes = self
                     .routes
                     .lock()
@@ -160,6 +175,25 @@ impl Turns {
             }
             _ => {}
         }
+    }
+
+    /// Keeps a thread's predicted next prompt, replacing the one before.
+    fn suggest(&self, event: &Value) {
+        let Some(thread_id) = event["threadId"].as_str() else {
+            return;
+        };
+        let suggestion = json!({ "runId": event["runId"], "text": event["text"] });
+        self.suggestions.send_modify(|suggestions| {
+            suggestions.retain(|(thread, _)| thread != thread_id);
+            suggestions.push((thread_id.to_owned(), suggestion));
+            let over = suggestions.len().saturating_sub(MAX_PROMPT_SUGGESTIONS);
+            suggestions.drain(..over);
+        });
+    }
+
+    /// The suggestions, and each change to them (`subscribePromptSuggestion`).
+    pub fn suggestions(&self) -> tokio::sync::watch::Receiver<Vec<(String, Value)>> {
+        self.suggestions.subscribe()
     }
 
     /// The `checkpoint.capture` effect.

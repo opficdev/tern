@@ -18,6 +18,7 @@ use super::command::{Command, Kind};
 use super::opens::record_open;
 use super::records::{self, Work};
 use super::thread::{self, Thread, Unreadable, iso, parse_millis};
+use crate::own::turns::selection::Transition;
 use crate::shadow::schema::encode;
 use crate::shadow::shell::rows::{Filter, Location};
 use crate::shadow::shell::schemas::{LIMIT_RECOVERY, PULL_REQUEST_LINK};
@@ -397,7 +398,56 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     }
     // Archive and settle detach every session bound to the thread, and a runtime mode change
     // the ones that cannot switch in place.
+    if let Kind::ModelSelectionSet {
+        model_selection,
+        plan,
+    } = kind
+    {
+        if thread
+            .get("modelSelection")
+            .map(|current| &current["instanceId"])
+            != Some(&model_selection["instanceId"])
+        {
+            return Ok(Err(not_applied(
+                "a model selection on another provider instance, a provider switch",
+                "PR 10",
+            )));
+        }
+        let Some(plan) = plan else {
+            return Ok(Err(not_applied(
+                "a model selection the provider did not plan",
+                "PR 9a-3",
+            )));
+        };
+        match &plan.transition {
+            Transition::Reject(reason) => {
+                return Ok(Err(not_applied(
+                    &format!("a model change the provider refuses: {reason}"),
+                    "the provider switch errors come with PR 10",
+                )));
+            }
+            Transition::CreateWithHandoff if plan.has_current => {
+                return Ok(Err(not_applied(
+                    "a model change that hands the conversation to a new provider thread",
+                    "PR 10",
+                )));
+            }
+            _ => {}
+        }
+        if work.unfinished() {
+            return Ok(Err(not_applied(
+                "a model change while a run is queued or under way",
+                "PR 9b",
+            )));
+        }
+    }
     let detached: Vec<records::BoundSession> = match kind {
+        Kind::ModelSelectionSet {
+            plan: Some(plan), ..
+        } => records::bound_sessions(transaction, id)?
+            .into_iter()
+            .filter(|session| plan.release.contains(&session.id))
+            .collect(),
         Kind::Archive | Kind::Settle { .. } => records::bound_sessions(transaction, id)?,
         Kind::RuntimeModeSet { .. } => records::bound_sessions(transaction, id)?
             .into_iter()
@@ -410,7 +460,12 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     .collect();
     // Upstream asks the live session whether background work would end; own mode reads the
     // projection's, which the bridge's sessions report.
-    if matches!(kind, Kind::RuntimeModeSet { .. }) && !detached.is_empty() && work.background_work {
+    if matches!(
+        kind,
+        Kind::RuntimeModeSet { .. } | Kind::ModelSelectionSet { .. }
+    ) && !detached.is_empty()
+        && work.background_work
+    {
         return Ok(Err(not_applied(
             "detaching a session that runs background work",
             "PR 9b",
@@ -656,6 +711,14 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             updated.set("updatedAt", now_value.clone());
             "thread.interaction-mode-updated"
         }
+        Kind::ModelSelectionSet {
+            model_selection, ..
+        } => {
+            updated.set("providerInstanceId", model_selection["instanceId"].clone());
+            updated.set("modelSelection", model_selection.clone());
+            updated.set("updatedAt", now_value.clone());
+            "thread.model-selection-updated"
+        }
         Kind::Visit { .. } | Kind::Delete { .. } | Kind::Create(_) | Kind::Message(_) => {
             unreachable!("decided elsewhere")
         }
@@ -706,7 +769,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     let reason = match kind {
         Kind::Archive => "Thread archived.",
         Kind::Settle { .. } => "Thread settled.",
-        _ => "Runtime mode changed.",
+        Kind::RuntimeModeSet { .. } => "Runtime mode changed.",
+        _ => "Provider or model selection changed.",
     };
     for session in &detached {
         plan.events

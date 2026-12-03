@@ -75,7 +75,7 @@ fn literal(object: &Map<String, Value>, key: &str, allowed: &[&str]) -> Result<S
 }
 
 /// A model selection own mode writes back as it came: an instance and a model, no options.
-fn model_selection(value: Option<&Value>) -> Result<Value, Undecoded> {
+pub(crate) fn model_selection(value: Option<&Value>) -> Result<Value, Undecoded> {
     let Some(Value::Object(selection)) = value else {
         return Err(None);
     };
@@ -309,8 +309,89 @@ pub fn create(
 struct Run {
     status: String,
     ordinal: i64,
-    model_selection: Option<String>,
     fresh_context: bool,
+}
+
+/// `modelSwitchSince`: the change of model a new run brings, measured from the latest run the
+/// timeline shows through its message or its handoff row; `Null` (left out) when there is none.
+fn model_switch_since(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    to: &Value,
+) -> rusqlite::Result<Value> {
+    // `isShownUserMessageItem`: clients hide pending queued messages, fold async answers into
+    // their question and show `/compact` as a compaction row.
+    let shown: std::collections::HashSet<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.messageId'), \
+             json_extract(payload_json, '$.inputIntent'), status, \
+             json_extract(payload_json, '$.text'), \
+             COALESCE(json_array_length(payload_json, '$.attachments'), 0) \
+             FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND type = 'user_message'",
+        )?
+        .query_map([thread_id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(|(id, intent, status, text, attachments)| {
+            let id = id?;
+            let queued = intent.as_deref() == Some("queued_turn") && status == "pending";
+            let compaction = attachments == 0
+                && js_trim(text.as_deref().unwrap_or_default()).to_lowercase() == "/compact";
+            (!queued && !id.starts_with("async-answer:") && !compaction).then_some(id)
+        })
+        .collect();
+    let runs = transaction
+        .prepare_cached(
+            "SELECT ordinal, status, json_extract(payload_json, '$.modelSelection'), \
+             json_extract(payload_json, '$.userMessageId'), \
+             json_type(payload_json, '$.contextHandoffId') IN ('text'), \
+             json_extract(payload_json, '$.completedAt') \
+             FROM orchestration_v2_projection_runs WHERE thread_id = ?1",
+        )?
+        .query_map([thread_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // `runRanAfter`: the later end, a run still going last, then the higher ordinal.
+    let previous = runs
+        .into_iter()
+        .filter(|(_, status, _, message, handoff, _)| {
+            status != "rolled_back"
+                && status != "queued"
+                && (*handoff || message.as_ref().is_some_and(|id| shown.contains(id)))
+        })
+        .max_by_key(|(ordinal, _, _, _, _, completed)| {
+            let end = completed
+                .as_deref()
+                .and_then(thread::parse_millis)
+                .unwrap_or(i64::MAX);
+            (end, *ordinal)
+        });
+    let from = previous
+        .and_then(|(_, _, selection, ..)| selection)
+        .and_then(|selection| serde_json::from_str::<Value>(&selection).ok());
+    Ok(match from {
+        Some(from) if !super::selection::selections_equal(&from, to) => {
+            json!({ "from": from, "to": to })
+        }
+        _ => Value::Null,
+    })
 }
 
 /// The thread's project folder, as `RuntimePolicy.resolve` finds it for a thread with no
@@ -395,16 +476,14 @@ pub fn message(
 
     let runs = transaction
         .prepare_cached(
-            "SELECT status, ordinal, json_extract(payload_json, '$.modelSelection'), \
-             json_extract(payload_json, '$.freshContext') IS 1 \
+            "SELECT status, ordinal, json_extract(payload_json, '$.freshContext') IS 1 \
              FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal",
         )?
         .query_map([thread_id], |row| {
             Ok(Run {
                 status: row.get(0)?,
                 ordinal: row.get(1)?,
-                model_selection: row.get(2)?,
-                fresh_context: row.get(3)?,
+                fresh_context: row.get(2)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -440,18 +519,7 @@ pub fn message(
     let Some(instance) = model_selection["instanceId"].as_str().map(str::to_owned) else {
         return Ok(Err(not_applied("a thread without a model selection")));
     };
-    // `modelSwitchSince`: the latest run ran another model.
-    let selection_text = model_selection.to_string();
-    if let Some(previous) = runs
-        .iter()
-        .rev()
-        .find_map(|run| run.model_selection.as_ref())
-        && *previous != selection_text
-    {
-        return Ok(Err(not_applied(
-            "a message after a model switch (PR 9a, model selection)",
-        )));
-    }
+    let model_switch = model_switch_since(transaction, thread_id, &model_selection)?;
     let driver = match providers.driver(&instance) {
         Ok(driver) => driver,
         Err(what) => return Ok(Err(not_applied(what))),
@@ -697,8 +765,14 @@ pub fn message(
             ("inputIntent", json!("turn_start")),
             ("text", json!(text)),
             ("attachments", json!(message.attachments)),
+            ("modelSwitch", model_switch),
         ]),
     ));
+    if let Some(item) = events.last_mut()
+        && item.payload.get("modelSwitch").is_some_and(Value::is_null)
+    {
+        item.payload.shift_remove("modelSwitch");
+    }
     Ok(Ok(Plan {
         events,
         effects: vec![Effect {

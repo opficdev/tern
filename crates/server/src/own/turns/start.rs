@@ -178,6 +178,24 @@ pub(super) fn write_events(
     Ok(())
 }
 
+/// `providerThreadLoadKey`: the provider thread as the runtime knows it, with the model and the
+/// runtime policy it was loaded with. A turn with another model, mode or folder loads the thread
+/// again (`resumeThread`), which hands the adapter the new ones.
+fn load_key(
+    provider_thread: &Map<String, Value>,
+    model_selection: &Value,
+    policy: &Value,
+) -> String {
+    let native = &provider_thread
+        .get("nativeThreadRef")
+        .unwrap_or(&Value::Null);
+    let thread = match (native["driver"].as_str(), native["nativeId"].as_str()) {
+        (Some(driver), Some(id)) => format!("{driver}:{id}"),
+        _ => text(provider_thread, "id").to_owned(),
+    };
+    json!([thread, model_selection, policy]).to_string()
+}
+
 /// The provider thread a running turn writes: the loaded one with the stored one's identity,
 /// in schema order. Fields neither has stay absent.
 fn running_provider_thread(
@@ -288,11 +306,13 @@ impl Turns {
 
         // Load the provider thread into the session.
         let provider_thread_id = text(&context.provider_thread, "id").to_owned();
+        let wanted = load_key(&context.provider_thread, &model_selection, &runtime_policy);
         let already_loaded = session
             .loaded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&provider_thread_id);
+            .get(&thread_id)
+            == Some(&wanted);
         let loaded = if already_loaded {
             context.provider_thread.clone()
         } else if context.provider_thread["nativeThreadRef"].is_null() {
@@ -344,7 +364,10 @@ impl Turns {
             .loaded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(provider_thread_id.clone());
+            .insert(
+                thread_id.clone(),
+                load_key(&loaded, &model_selection, &runtime_policy),
+            );
 
         // The running transition.
         let now = iso(Timestamp::now().as_millisecond());

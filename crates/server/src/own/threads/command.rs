@@ -64,6 +64,12 @@ pub enum Kind {
     Create(Box<Create>),
     /// `message.dispatch` of a user's message with nothing attached.
     Message(Message),
+    /// `thread.model-selection.set` on the thread's provider instance. The transition the
+    /// provider plans is read before the command is decided (`turns::selection`).
+    ModelSelectionSet {
+        model_selection: Value,
+        plan: Option<crate::own::turns::selection::Plan>,
+    },
 }
 
 impl Command {
@@ -88,6 +94,7 @@ impl Command {
             Kind::Unsnooze => "thread.unsnooze",
             Kind::Create(_) => "thread.create",
             Kind::Message(_) => "message.dispatch",
+            Kind::ModelSelectionSet { .. } => "thread.model-selection.set",
         }
     }
 }
@@ -295,12 +302,14 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             Err(None) => return Err(invalid()),
             Err(Some(what)) => return Err(not_applied(what)),
         },
-        "thread.model-selection.set" => {
-            return Err(not_applied(
-                "`thread.model-selection.set`, which needs the provider registry (PR 9a)"
-                    .to_owned(),
-            ));
-        }
+        "thread.model-selection.set" => match intake::model_selection(field("modelSelection")) {
+            Ok(model_selection) => Kind::ModelSelectionSet {
+                model_selection,
+                plan: None,
+            },
+            Err(None) => return Err(invalid()),
+            Err(Some(what)) => return Err(not_applied(what)),
+        },
         other => return Err(not_applied(format!("`{other}`"))),
     };
     Ok(Command {

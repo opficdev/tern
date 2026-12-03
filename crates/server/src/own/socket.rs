@@ -309,6 +309,32 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             )
             .await;
         }
+        "orchestration.subscribePromptSuggestion" => {
+            let thread_id = payload
+                .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
+                .and_then(|input| {
+                    let id = input.get("threadId")?.as_str()?;
+                    let trimmed = crate::shadow::schema::js_trim(id);
+                    (!trimmed.is_empty() && trimmed.len() == id.len()).then(|| id.to_owned())
+                });
+            let Some(thread_id) = thread_id else {
+                let defect =
+                    "orchestration.subscribePromptSuggestion payload does not match its schema";
+                socket.send(envelope::defect_exit(id, defect)).await;
+                return;
+            };
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    stream_suggestion(&socket, &id, &thread_id, acks.expect("a stream has acks"))
+                        .await;
+                },
+            )
+            .await;
+        }
         "subscribeServerConfig" => {
             let (acks, received) = mpsc::unbounded_channel();
             start(
@@ -413,6 +439,61 @@ async fn next_change(own: &Own, changes: &mut broadcast::Receiver<Value>) -> Opt
         // Only the latest settings matter to a client that fell behind.
         Err(broadcast::error::RecvError::Lagged(_)) => Some(own.settings.current()),
         Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
+/// `orchestration.subscribePromptSuggestion`: the thread's latest predicted next prompt, or
+/// `null`, then each different one, one chunk per ack. A suggestion can outlive a deleted
+/// thread, so it is sent only while the thread is not deleted.
+async fn stream_suggestion(
+    socket: &Socket,
+    id: &RequestKey,
+    thread_id: &str,
+    mut acks: mpsc::UnboundedReceiver<()>,
+) {
+    let mut suggestions = socket.own.turns.suggestions();
+    let mut last: Option<Value> = None;
+    loop {
+        let current = suggestions
+            .borrow_and_update()
+            .iter()
+            .find(|(thread, _)| thread == thread_id)
+            .map(|(_, suggestion)| suggestion.clone())
+            .unwrap_or(Value::Null);
+        let current = if current.is_null() {
+            current
+        } else {
+            let db = socket.own.db.clone();
+            let thread = thread_id.to_owned();
+            let live = tokio::task::spawn_blocking(move || {
+                db.read::<_, rusqlite::Error>(|connection| {
+                    connection
+                        .prepare_cached(
+                            "SELECT deleted_at IS NULL FROM orchestration_v2_projection_threads \
+                             WHERE thread_id = ?1",
+                        )?
+                        .query_row([&thread], |row| row.get::<_, bool>(0))
+                })
+            })
+            .await;
+            if matches!(live, Ok(Ok(true))) {
+                current
+            } else {
+                Value::Null
+            }
+        };
+        if last.as_ref() != Some(&current) {
+            socket
+                .send(envelope::chunk(id, std::slice::from_ref(&current)))
+                .await;
+            last = Some(current);
+            if acks.recv().await.is_none() {
+                return;
+            }
+        }
+        if suggestions.changed().await.is_err() {
+            return;
+        }
     }
 }
 
