@@ -492,6 +492,7 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
     ) {
         own.attach_bridge(own::source_bridge(node.as_ref(), upstream.as_ref()));
     }
+    own.recover(own::turns::recovery::Trigger::Startup).await;
     own.import_legacy_transcripts_later();
     if dev_session {
         let now_ms = jiff::Timestamp::now().as_millisecond();
@@ -501,8 +502,9 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
             Err(error) => eprintln!("cannot issue a development session: {error:?}"),
         }
     }
+    let serving = own.clone();
     let code = tokio::select! {
-        result = own::serve(listener, own) => {
+        result = own::serve(listener, serving) => {
             if let Err(error) = result {
                 eprintln!("stopped accepting connections: {error}");
                 ExitCode::FAILURE
@@ -512,6 +514,7 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
         }
         () = shutdown_signal() => ExitCode::SUCCESS,
     };
+    own.recover(own::turns::recovery::Trigger::Shutdown).await;
     clear_runtime_file();
     code
 }

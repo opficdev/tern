@@ -18,6 +18,7 @@ pub mod ids;
 mod ingest;
 pub mod intake;
 pub mod queue;
+pub mod recovery;
 mod run;
 pub mod schemas;
 pub mod selection;
@@ -58,6 +59,8 @@ pub(crate) struct Session {
     pub busy: std::sync::atomic::AtomicBool,
     /// The idle release scheduled once its last turn ended.
     pub idle_release: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The bridge that held it exited: the turn under way ends, and the session is released then.
+    pub gone: std::sync::atomic::AtomicBool,
 }
 
 /// Runs a thread's pending effects.
@@ -137,7 +140,8 @@ impl Turns {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .clear();
-                        turns.sessions.lock().await.clear();
+                        let ended = std::mem::take(&mut *turns.sessions.lock().await);
+                        turns.end_sessions(ended).await;
                     }
                 }
             }
@@ -207,6 +211,22 @@ impl Turns {
         scope_id: &str,
     ) -> Result<(), String> {
         checkpoint::capture(&self.db, self.bridge(), thread_id, run_id, scope_id)
+    }
+
+    /// Reconciles the work a restart or shutdown left (`recovery`); after a restart, runs the
+    /// effects left to run.
+    pub async fn recover(&self, trigger: recovery::Trigger) {
+        let db = self.db.clone();
+        match tokio::task::spawn_blocking(move || recovery::recover(&db, trigger)).await {
+            Ok(Ok(threads)) if trigger == recovery::Trigger::Startup => {
+                for thread_id in threads {
+                    self.run_effects_later(&thread_id);
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "recovery did not finish"),
+            Err(error) => tracing::warn!(%error, "recovery did not finish"),
+        }
     }
 
     /// The bridge, once one is attached.

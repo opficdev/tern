@@ -694,6 +694,7 @@ impl Turns {
             events: tokio::sync::Mutex::new(events),
             busy: Default::default(),
             idle_release: Default::default(),
+            gone: Default::default(),
         });
         let now = iso(Timestamp::now().as_millisecond());
         let mut attached = [Domain {

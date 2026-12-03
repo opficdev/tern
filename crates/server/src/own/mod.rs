@@ -187,6 +187,12 @@ impl Own {
         }))
     }
 
+    /// Reconciles the provider work a restart left, as upstream does before it takes commands
+    /// (`ProviderRuntimeRecoveryService.recover`), or that a shutdown leaves.
+    pub async fn recover(&self, trigger: turns::recovery::Trigger) {
+        self.turns.recover(trigger).await;
+    }
+
     /// Imports the V1 transcripts still pending in the background, as upstream does once it
     /// starts (`importPendingTranscripts`).
     pub fn import_legacy_transcripts_later(&self) {

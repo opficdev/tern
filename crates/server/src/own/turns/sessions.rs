@@ -20,6 +20,7 @@
 //! What the release leaves out, as the Replay agent needs none of it: background work to end,
 //! and the pin that keeps a session with pending background work.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -112,6 +113,11 @@ impl Turns {
     pub(super) fn mark_idle(self: &Arc<Self>, thread_id: &str, session: &Arc<Session>) {
         session.busy.store(false, Ordering::SeqCst);
         session.cancel_idle_release();
+        if session.gone.load(Ordering::SeqCst) {
+            let (turns, thread_id, session) = (self.clone(), thread_id.to_owned(), session.clone());
+            tokio::spawn(async move { turns.write_release(&thread_id, &session).await });
+            return;
+        }
         let timeout = self.idle_timeout(session);
         let turns = Arc::downgrade(self);
         let (thread_id, held) = (thread_id.to_owned(), Arc::downgrade(session));
@@ -146,6 +152,12 @@ impl Turns {
     /// `releaseEntry` for a session already taken off the live map: records it `stopped` for
     /// its thread, then closes it.
     async fn release(&self, thread_id: &str, session: &Arc<Session>) {
+        self.write_release(thread_id, session).await;
+        self.close(session).await;
+    }
+
+    /// `writeReleasedSessionEvents`: records the session stopped and expires its requests.
+    async fn write_release(&self, thread_id: &str, session: &Arc<Session>) {
         let now = iso(Timestamp::now().as_millisecond());
         let payload = released(session, &now);
         let (db, thread_id_owned, session_for_write) =
@@ -183,7 +195,18 @@ impl Turns {
                 "a released session's record was not written"
             );
         }
-        self.close(session).await;
+    }
+
+    /// The sessions of a bridge that exited: each is released, once the turn under way on it
+    /// ended, as the stream it read closed.
+    pub(super) async fn end_sessions(&self, ended: HashMap<String, Arc<Session>>) {
+        for (thread_id, session) in ended {
+            session.cancel_idle_release();
+            session.gone.store(true, Ordering::SeqCst);
+            if !session.busy.load(Ordering::SeqCst) {
+                self.write_release(&thread_id, &session).await;
+            }
+        }
     }
 
     /// Closes the session in the bridge and stops routing its events.
@@ -526,6 +549,7 @@ mod tests {
             events: tokio::sync::Mutex::new(tokio::sync::mpsc::unbounded_channel().1),
             busy: Default::default(),
             idle_release: Default::default(),
+            gone: Default::default(),
         };
         let payload = released(&session, "2026-12-03T00:00:00.000Z");
         assert_eq!(
