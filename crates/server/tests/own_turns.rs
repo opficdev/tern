@@ -2,8 +2,8 @@
 //! the dev Replay agent through the provider bridge, compared table by table, answer by answer
 //! and item by item of `orchestration.subscribeThread`. After the turns, commands that detach the
 //! threads' sessions (a runtime mode change, a settle, an archive, deletes), a message that
-//! opens a detached thread's session again, a model change and a turn with the new model, and
-//! `orchestration.subscribePromptSuggestion`.
+//! opens a detached thread's session again, a model change and a turn with the new model,
+//! `orchestration.subscribePromptSuggestion`, launches, and `orchestration.subscribeCommandOutput`.
 //!
 //! `differential` starts a scratch upstream server whose only provider is the Replay agent, with
 //! `responseStreamingMode: "turn"`, so what a turn stores does not depend on timing. It copies
@@ -241,6 +241,43 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         .await;
         replies.push(json!({ "step": format!("launch {step}"), "exit": exit }));
         quiet(db, thread, usize::from(first && project == "p-main")).await;
+    }
+    // The output of t-command's settled commands, folded through the terminal, and of an item
+    // that is not a command.
+    let commands: Vec<String> =
+        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .prepare(
+                "SELECT turn_item_id FROM orchestration_v2_projection_turn_items \
+                 WHERE thread_id = 't-command' AND type = 'command_execution' ORDER BY turn_item_id",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+    assert!(!commands.is_empty(), "the command scenario ran no command");
+    for item in commands.iter().map(String::as_str).chain(["missing-item"]) {
+        let mut socket = open(address).await;
+        let payload = json!({ "threadId": "t-command", "itemId": item });
+        start_stream(
+            &mut socket,
+            1,
+            "orchestration.subscribeCommandOutput",
+            &payload,
+        )
+        .await;
+        let mut streamed = Streamed::default();
+        collect(
+            &mut socket,
+            1,
+            &mut streamed,
+            |_| false,
+            Duration::from_secs(5),
+        )
+        .await;
+        // Both the frames and how the stream ended are compared.
+        replies.push(json!({ "step": format!("command output of {item}"), "exit": { "frames": streamed.items, "exit": streamed.exit } }));
     }
     (replies, streams)
 }
