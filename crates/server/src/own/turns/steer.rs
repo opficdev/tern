@@ -5,6 +5,11 @@
 //! to settle and starts the run again (`EffectWorker`, `ProviderTurnControlService
 //! .interruptAndAwaitTerminal`).
 //!
+//! A provider with active steering (Claude and Codex) takes the message into its running turn
+//! instead (`active_steering`): the message joins the run, and the `provider-turn.steer` effect
+//! hands it to the provider. When the turn ended first, or the provider declined it, the message
+//! is dispatched again as a turn of its own (`EffectWorker`).
+//!
 //! Own mode takes the steer only on the run's own model and provider thread; a steer that
 //! changes either needs the session restart or handoff it brings later.
 
@@ -30,6 +35,7 @@ pub struct Restart<'a> {
     pub intent: &'static str,
     /// `thread.model-selection-updated`, for a steer that changes the run's model.
     pub selection_event: Option<Event>,
+    pub policy: Policy,
     pub now: String,
 }
 
@@ -216,20 +222,27 @@ impl super::Turns {
     }
 }
 
-/// `decideSteeringExecution` for the steers own mode takes: only by interrupt and restart.
-/// Active steering comes with the cutover.
-pub fn steering_execution(turns: &Value, force_restart: bool) -> Result<(), Refusal> {
-    if !force_restart && turns["supportsActiveSteering"] == true {
-        return Err(refused(ACTIVE_STEERING));
-    }
-    if turns["supportsInterrupt"] == true && turns["supportsSteeringByInterruptRestart"] == true {
-        return Ok(());
-    }
-    Err(refused("a steer the provider cannot take"))
+/// How a steer reaches the provider's running turn (`decideSteeringExecution`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    /// Into the running turn, as it runs (`active_steering`).
+    Active,
+    /// By interrupting the turn and starting it again with the message (`interrupt_restart`).
+    Restart,
 }
 
-/// A steer into a provider's running turn with active steering (Claude and Codex).
-pub const ACTIVE_STEERING: &str = "a steer into a provider's running turn (with the cutover)";
+/// `decideSteeringExecution`.
+pub fn steering_execution(turns: &Value, force_restart: bool) -> Result<Policy, Refusal> {
+    if !force_restart && turns["supportsActiveSteering"] == true {
+        return Ok(Policy::Active);
+    }
+    if turns["supportsInterrupt"] == true && turns["supportsSteeringByInterruptRestart"] == true {
+        return Ok(Policy::Restart);
+    }
+    Err(Refusal::Dispatch(
+        "The provider cannot steer the running turn.".to_owned(),
+    ))
+}
 
 /// How the steer takes its change of model (`planSelectionTransition`): `Ok(true)` when the
 /// selection changed, refused when the adapter rejects it or needs a new session or a handoff.
@@ -315,6 +328,7 @@ pub fn restart(
         model_switch,
         intent,
         selection_event,
+        policy,
         now,
     } = input;
     let text = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -353,6 +367,35 @@ pub fn restart(
     let Some(provider_turn_id) = provider_turn else {
         return Ok(Err(refused("a steer into a run without a running turn")));
     };
+    // `getNextTurnItemOrdinal`; the write gives it its place in the run's range.
+    let item_ordinal: i64 = transaction
+        .prepare_cached(
+            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    let provider_thread_id = provider_thread["id"].clone();
+    if policy == Policy::Active {
+        return active(
+            transaction,
+            Active {
+                thread_id,
+                command_id,
+                message,
+                run_id: &run_id,
+                root_node_id: &root_node_id,
+                instance: &instance,
+                provider_thread_id: &provider_thread_id,
+                session_id: &session_id,
+                provider_turn_id: &provider_turn_id,
+                item_ordinal,
+                model_selection,
+                intent,
+                now: &now,
+            },
+            events,
+        );
+    }
     let attempt_ordinal: i64 = transaction
         .prepare_cached(
             "SELECT COALESCE(MAX(attempt_ordinal), 0) + 1 \
@@ -371,14 +414,6 @@ pub fn restart(
         "SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ?1",
         &[&root_node_id],
     )?;
-    // `getNextTurnItemOrdinal`; the write gives it its place in the run's range.
-    let item_ordinal: i64 = transaction
-        .prepare_cached(
-            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM orchestration_v2_projection_turn_items \
-             WHERE thread_id = ?1",
-        )?
-        .query_row([thread_id], |row| row.get(0))?;
-    let provider_thread_id = provider_thread["id"].clone();
     let scope_id = ids::root_scope(thread_id);
     let event = |kind: &'static str, node: &str, payload: Map<String, Value>| Event {
         kind,
@@ -500,13 +535,59 @@ pub fn restart(
             ("createdAt", json!(now)),
         ]),
     ));
+    let (stored, item) = steering_records(
+        thread_id,
+        &run_id,
+        &next_root_id,
+        &provider_thread_id,
+        Value::Null,
+        message,
+        intent,
+        item_ordinal,
+        model_switch,
+        &now,
+    );
+    events.push(event("message.updated", &next_root_id, stored));
+    events.push(event("turn-item.updated", &next_root_id, item));
+    let effects = vec![Effect {
+        id: format!("effect:{command_id}:provider-turn.restart:{provider_turn_id}"),
+        request: json!({
+            "type": "provider-turn.restart",
+            "providerSessionId": session_id,
+            "providerThreadId": provider_thread_id,
+            "providerTurnId": provider_turn_id,
+            "interruptedAttemptId": attempt_id,
+            "runId": run_id,
+        }),
+    }];
+    Ok(Ok(Plan {
+        events,
+        effects,
+        ..Plan::default()
+    }))
+}
+
+/// `appendSteeringMessage`: the steer's message and its turn item, on `node_id` of the run.
+#[allow(clippy::too_many_arguments)]
+fn steering_records(
+    thread_id: &str,
+    run_id: &str,
+    node_id: &str,
+    provider_thread_id: &Value,
+    provider_turn_id: Value,
+    message: &Message,
+    intent: &str,
+    item_ordinal: i64,
+    model_switch: Value,
+    now: &str,
+) -> (Map<String, Value>, Map<String, Value>) {
     let mut stored = ordered(&[
         ("createdBy", json!(message.created_by)),
         ("creationSource", json!(message.creation_source)),
         ("id", json!(message.message_id)),
         ("threadId", json!(thread_id)),
         ("runId", json!(run_id)),
-        ("nodeId", json!(next_root_id)),
+        ("nodeId", json!(node_id)),
         ("role", json!("user")),
         ("text", json!(message.text)),
         ("attachments", json!(message.attachments)),
@@ -520,14 +601,13 @@ pub fn restart(
     if let Some(notification) = &message.notification {
         stored.shift_insert(0, "notification".into(), notification.clone());
     }
-    events.push(event("message.updated", &next_root_id, stored));
     let mut item = ordered(&[
         ("id", json!(ids::message_item(&message.message_id))),
         ("threadId", json!(thread_id)),
         ("runId", json!(run_id)),
-        ("nodeId", json!(next_root_id)),
+        ("nodeId", json!(node_id)),
         ("providerThreadId", provider_thread_id.clone()),
-        ("providerTurnId", Value::Null),
+        ("providerTurnId", provider_turn_id),
         ("nativeItemRef", Value::Null),
         ("parentItemId", Value::Null),
         ("ordinal", json!(item_ordinal)),
@@ -550,21 +630,130 @@ pub fn restart(
     if !model_switch.is_null() {
         item.insert("modelSwitch".into(), model_switch);
     }
-    events.push(event("turn-item.updated", &next_root_id, item));
-    let effects = vec![Effect {
-        id: format!("effect:{command_id}:provider-turn.restart:{provider_turn_id}"),
-        request: json!({
-            "type": "provider-turn.restart",
-            "providerSessionId": session_id,
-            "providerThreadId": provider_thread_id,
-            "providerTurnId": provider_turn_id,
-            "interruptedAttemptId": attempt_id,
-            "runId": run_id,
-        }),
-    }];
+    (stored, item)
+}
+
+/// What an active steer needs, read by `restart` before it branches.
+struct Active<'a> {
+    thread_id: &'a str,
+    command_id: &'a str,
+    message: &'a Message,
+    run_id: &'a str,
+    root_node_id: &'a str,
+    instance: &'a str,
+    provider_thread_id: &'a Value,
+    session_id: &'a str,
+    provider_turn_id: &'a str,
+    item_ordinal: i64,
+    model_selection: &'a Value,
+    intent: &'a str,
+    now: &'a str,
+}
+
+/// The `active_steering` branch of `dispatchSteerIntoRun`: the message joins the running turn's
+/// root node, and `provider-turn.steer` hands it to the provider. A user's steer carries the
+/// picker's selection, which the thread takes when it differs.
+fn active(
+    transaction: &Transaction<'_>,
+    input: Active<'_>,
+    mut events: Vec<Event>,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    let Active {
+        thread_id,
+        command_id,
+        message,
+        run_id,
+        root_node_id,
+        instance,
+        provider_thread_id,
+        session_id,
+        provider_turn_id,
+        item_ordinal,
+        model_selection,
+        intent,
+        now,
+    } = input;
+    let carries_selection = message.notification.is_none();
+    if carries_selection {
+        let Some(Ok(mut thread)) = crate::own::threads::thread::read(transaction, thread_id)?
+        else {
+            return Ok(Err(Refusal::Missing));
+        };
+        let current = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
+        let instance_changed =
+            thread.provider_instance_id() != model_selection["instanceId"].as_str();
+        if instance_changed || !super::selection::selections_equal(&current, model_selection) {
+            thread.set("providerInstanceId", model_selection["instanceId"].clone());
+            thread.set("modelSelection", model_selection.clone());
+            thread.set("updatedAt", json!(now));
+            let Ok(payload) = thread.encode() else {
+                return Ok(Err(refused("a thread Rust cannot write exactly")));
+            };
+            events.push(Event {
+                kind: if instance_changed {
+                    "thread.provider-switched"
+                } else {
+                    "thread.model-selection-updated"
+                },
+                thread_id: thread_id.to_owned(),
+                provider_instance_id: model_selection["instanceId"].as_str().map(str::to_owned),
+                occurred_at: now.to_owned(),
+                thread: Some(payload.clone()),
+                payload,
+                ..Event::default()
+            });
+        }
+    }
+    let (stored, item) = steering_records(
+        thread_id,
+        run_id,
+        root_node_id,
+        provider_thread_id,
+        json!(provider_turn_id),
+        message,
+        intent,
+        item_ordinal,
+        Value::Null,
+        now,
+    );
+    for (kind, payload) in [("message.updated", stored), ("turn-item.updated", item)] {
+        events.push(Event {
+            kind,
+            thread_id: thread_id.to_owned(),
+            run_id: Some(run_id.to_owned()),
+            node_id: Some(root_node_id.to_owned()),
+            provider_instance_id: Some(instance.to_owned()),
+            occurred_at: now.to_owned(),
+            payload,
+            ..Event::default()
+        });
+    }
+    let last_ordinal: i64 = transaction
+        .prepare_cached(
+            "SELECT COALESCE(MAX(ordinal), 0) FROM orchestration_v2_projection_runs \
+             WHERE thread_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    let mut request = ordered(&[
+        ("type", json!("provider-turn.steer")),
+        ("providerSessionId", json!(session_id)),
+        ("providerThreadId", provider_thread_id.clone()),
+        ("providerTurnId", json!(provider_turn_id)),
+        ("messageId", json!(message.message_id)),
+    ]);
+    if carries_selection {
+        request.insert("modelSelection".into(), model_selection.clone());
+    }
+    request.insert(
+        "steerFollowUpAfterRunOrdinal".into(),
+        json!(last_ordinal.max(0)),
+    );
     Ok(Ok(Plan {
         events,
-        effects,
+        effects: vec![Effect {
+            id: format!("effect:{command_id}:provider-turn.steer:{provider_turn_id}"),
+            request: Value::Object(request),
+        }],
         ..Plan::default()
     }))
 }
@@ -733,10 +922,10 @@ pub fn promote(
         Err(refusal) => return Ok(Err(refusal)),
     };
     let turns = super::intake::session_turn_capabilities(transaction, target)?;
-    if let Err(refusal) = steering_execution(&turns, attachments_need_restart(&turns, &attachments))
-    {
-        return Ok(Err(refusal));
-    }
+    let policy = match steering_execution(&turns, attachments_need_restart(&turns, &attachments)) {
+        Ok(policy) => policy,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let Some((cwd, _)) = super::intake::workspace(
         transaction,
         &match crate::own::threads::thread::read(transaction, thread_id)? {
@@ -792,6 +981,7 @@ pub fn promote(
             model_switch,
             intent: "promoted_queued_to_steer",
             selection_event,
+            policy,
             now,
         },
         events,
@@ -986,4 +1176,32 @@ fn move_first(
         }
     }
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_with_active_steering_takes_the_steer_into_its_turn() {
+        let both = json!({
+            "supportsActiveSteering": true,
+            "supportsInterrupt": true,
+            "supportsSteeringByInterruptRestart": true,
+        });
+        assert_eq!(steering_execution(&both, false), Ok(Policy::Active));
+        // Attachments the turn cannot take, or an explicit restart, restart it.
+        assert_eq!(steering_execution(&both, true), Ok(Policy::Restart));
+        let restart_only = json!({
+            "supportsInterrupt": true,
+            "supportsSteeringByInterruptRestart": true,
+        });
+        assert_eq!(
+            steering_execution(&restart_only, false),
+            Ok(Policy::Restart)
+        );
+        let active_only = json!({ "supportsActiveSteering": true });
+        assert!(steering_execution(&active_only, true).is_err());
+        assert!(steering_execution(&json!({}), false).is_err());
+    }
 }

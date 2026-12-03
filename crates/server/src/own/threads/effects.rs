@@ -28,6 +28,9 @@
 //!   `thread.background-work.settle`.
 //! - `provider-turn.restart`: a steer's restart: stops the running turn, waits for it to
 //!   settle and starts the run's new attempt (`turns`).
+//! - `provider-turn.steer`: hands a steer to the running turn (`turns`). When the turn had
+//!   completed first, its message is dispatched again to start a turn of its own; when the
+//!   provider declined it, to queue behind the run (`steer_follow_up`).
 //! - `provider-thread.rollback`: rolls the provider's conversation back to a checkpoint and
 //!   marks the runs after it rolled back (`turns::rollback`). A rollback that fails sends
 //!   `checkpoint.rollback.fail`, which shows the failure on the thread. Upstream retries it
@@ -50,6 +53,51 @@ use super::purge;
 use super::thread::iso;
 use crate::own::db::Database;
 use crate::own::turns::Turns;
+
+/// The message a steer that did not reach its turn is dispatched as again, with its id, so a
+/// retry cannot send it twice (`EffectWorker`): to start at once when the turn had completed,
+/// or queued when the provider declined it or it is an automatic message. Upstream also keeps
+/// a declined steer's place among the runs queued before it (`steerFollowUpAfterRunOrdinal`)
+/// and leaves a held queue held for it (`steerFollowUpOfRunId`); own mode queues it last.
+fn steer_follow_up(
+    message: &serde_json::Map<String, serde_json::Value>,
+    declined: bool,
+) -> crate::own::turns::intake::Message {
+    let text = |key: &str| {
+        message
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    let notification = message
+        .get("notification")
+        .filter(|value| !value.is_null())
+        .cloned();
+    crate::own::turns::intake::Message {
+        message_id: text("id").unwrap_or_default(),
+        text: text("text").unwrap_or_default(),
+        attachments: message
+            .get("attachments")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        created_by: text("createdBy").unwrap_or_default(),
+        creation_source: text("creationSource").unwrap_or_default(),
+        prepare: None,
+        title_seed: None,
+        queue: declined || notification.is_some(),
+        delivery_intent: None,
+        notification,
+        restart_continuation_of: None,
+        switch: None,
+        fork: None,
+        import: None,
+        fresh_context: false,
+        scheduled_task_id: text("scheduledTaskId"),
+        explicit_queue: false,
+        steer: None,
+    }
+}
 
 /// The worker id own mode leases effects under.
 const WORKER: &str = "tern-server";
@@ -221,6 +269,7 @@ const RUNS: &[&str] = &[
     "provider-turn.interrupt",
     "provider-runtime.continue",
     "provider-turn.restart",
+    "provider-turn.steer",
     "provider-thread.rollback",
 ];
 
@@ -315,6 +364,29 @@ pub fn run(
                         handle.block_on(turns.await_turn_end(thread_id));
                         handle.block_on(turns.start(thread_id, &field("runId")))
                     })
+            }
+            "provider-turn.steer" => {
+                let steered = tokio::runtime::Handle::current()
+                    .block_on(turns.steer(thread_id, &claimed.request));
+                match steered {
+                    Ok(()) => Ok(()),
+                    Err(crate::own::turns::SteerFailed::Other(error)) => Err(error),
+                    Err(failed) => {
+                        let declined = failed == crate::own::turns::SteerFailed::Declined;
+                        let message_id = field("messageId");
+                        let message = db.read(|transaction| {
+                            super::control::message(transaction, thread_id, &message_id)
+                        })?;
+                        if let Some(message) = message {
+                            dispatch(&Command {
+                                command_id: format!("command:steer-follow-up:{}", claimed.id),
+                                thread_id: thread_id.to_owned(),
+                                kind: Kind::Message(Box::new(steer_follow_up(&message, declined))),
+                            });
+                        }
+                        Ok(())
+                    }
+                }
             }
             "provider-runtime.continue" => {
                 let source = field("sourceRunId");
@@ -417,5 +489,34 @@ pub fn run(
             }
             succeed(transaction, &claimed.id)
         })?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::steer_follow_up;
+
+    #[test]
+    fn a_steer_that_missed_its_turn_starts_one_and_a_declined_one_queues() {
+        let message = json!({
+            "id": "m-1",
+            "text": "also check the tests",
+            "attachments": [],
+            "createdBy": "user",
+            "creationSource": "web",
+            "scheduledTaskId": "task-1",
+        });
+        let message = message.as_object().unwrap();
+        let missed = steer_follow_up(message, false);
+        assert_eq!(missed.message_id, "m-1");
+        assert_eq!(missed.scheduled_task_id.as_deref(), Some("task-1"));
+        assert!(!missed.queue);
+        assert!(steer_follow_up(message, true).queue);
+        // An automatic message always queues.
+        let mut automatic = message.clone();
+        automatic.insert("notification".into(), json!({ "kind": "task" }));
+        assert!(steer_follow_up(&automatic, false).queue);
     }
 }
