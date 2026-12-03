@@ -36,6 +36,7 @@ pub mod folders;
 mod http;
 pub mod legacy;
 pub mod lock;
+mod maintenance;
 pub mod projects;
 pub mod providers;
 pub mod reads;
@@ -198,6 +199,12 @@ impl Own {
     pub fn import_legacy_transcripts_later(&self) {
         let legacy = self.legacy.clone();
         tokio::task::spawn_blocking(move || legacy.import_pending());
+    }
+
+    /// Starts the database maintenance upstream runs in the background: compaction every six
+    /// hours and reclaiming free pages every minute (`maintenance`).
+    pub fn maintain_database(&self) {
+        maintenance::start(self.db.clone());
     }
 
     pub fn base_dir(&self) -> &Path {

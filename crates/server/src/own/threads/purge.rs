@@ -28,8 +28,9 @@ const CONTENT_TABLES: &[&str] = &[
     "projection_thread_messages",
 ];
 
-/// `purgeableThreads(deletedThreadId)`: the thread and the deleted run-fork sources it was the
-/// last to show, unless a live thread still shows them or an earlier effect still reads them.
+/// `purgeableThreads`: the candidates (`?1`, the deleted thread, and the deleted run-fork sources
+/// it was the last to show; or every deleted thread for the sweep) unless a live thread still
+/// shows them or an earlier effect still reads them.
 const PURGEABLE: &str = "
     WITH RECURSIVE shown(thread_id) AS (
       SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -46,15 +47,7 @@ const PURGEABLE: &str = "
       JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
       WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
     ),
-    candidate(thread_id) AS (
-      SELECT ?1
-      UNION
-      SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
-      FROM candidate
-      JOIN orchestration_v2_projection_threads AS fork
-        ON fork.thread_id = candidate.thread_id
-      WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-    )
+    candidate(thread_id) AS ({candidate})
     SELECT thread.thread_id
     FROM candidate
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
@@ -72,11 +65,68 @@ const PURGEABLE: &str = "
         WHERE task.child_thread_id = thread.thread_id
           AND task.status IN ('idle', 'pending', 'running', 'waiting')
           AND parent.deleted_at IS NULL
-      )";
+      )
+      {sweep}";
+
+/// The candidates after one delete.
+const AFTER_DELETE: &str = "
+      SELECT ?1
+      UNION
+      SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+      FROM candidate
+      JOIN orchestration_v2_projection_threads AS fork
+        ON fork.thread_id = candidate.thread_id
+      WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'";
+
+/// The sweep's candidates: every deleted thread with something left to purge.
+const SWEEP_CANDIDATES: &str =
+    "SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL";
+
+/// The sweep takes only threads with something left: the delete's own purge always runs.
+fn sweep_left() -> String {
+    let tables = CONTENT_TABLES
+        .iter()
+        .map(|table| {
+            format!("OR EXISTS (SELECT 1 FROM {table} WHERE thread_id = thread.thread_id)")
+        })
+        .collect::<Vec<_>>()
+        .join("\n        ");
+    format!(
+        "AND (thread.title <> '{DELETED_THREAD_TITLE}'
+        OR EXISTS (
+          SELECT 1 FROM orchestration_events
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = thread.thread_id
+            AND event_type IN ('thread.created', 'thread.deleted')
+            AND json_extract(payload_json, '$.title') IS NOT '{DELETED_THREAD_TITLE}')
+        OR json_type(thread.payload_json, '$.guestShare') IS NOT NULL
+        OR EXISTS (
+          SELECT 1 FROM orchestration_events
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = thread.thread_id
+            AND event_type NOT IN ('thread.created', 'thread.deleted')
+            AND NOT (event_type = 'run.updated'
+              AND json_extract(payload_json, '$.status') = 'running'))
+        OR EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+          WHERE effect.thread_id = thread.thread_id
+            AND effect.effect_type <> 'thread-content.purge'
+            AND (effect.status IN ('succeeded', 'cancelled')
+              OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)))
+        {tables})"
+    )
+}
 
 pub fn purge_deleted_thread(transaction: &Transaction<'_>, deleted: &str) -> rusqlite::Result<()> {
+    let query = PURGEABLE
+        .replace("{candidate}", AFTER_DELETE)
+        .replace("{sweep}", "");
     let threads: Vec<String> = transaction
-        .prepare(PURGEABLE)?
+        .prepare(&query)?
         .query_map([deleted], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let now = iso(jiff::Timestamp::now().as_millisecond());
@@ -84,6 +134,30 @@ pub fn purge_deleted_thread(transaction: &Transaction<'_>, deleted: &str) -> rus
         purge(transaction, &thread_id, &now)?;
     }
     Ok(())
+}
+
+/// The sweep `pruneEventStore` starts with (`purgeThreads(undefined)`): the deleted threads that
+/// still hold something to purge, such as one deleted before purging existed or a purge a crash
+/// cut short.
+pub fn purgeable_threads(transaction: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    let query = PURGEABLE
+        .replace("{candidate}", SWEEP_CANDIDATES)
+        .replace("{sweep}", &sweep_left());
+    transaction
+        .prepare(&query)?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
+/// Purges one thread from the sweep, if it is still deleted, and counts the rows it changed.
+pub fn purge_swept(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<usize> {
+    let before = transaction.total_changes();
+    purge(
+        transaction,
+        thread_id,
+        &iso(jiff::Timestamp::now().as_millisecond()),
+    )?;
+    Ok(usize::try_from(transaction.total_changes() - before).unwrap_or_default())
 }
 
 fn purge(transaction: &Transaction<'_>, thread_id: &str, now: &str) -> rusqlite::Result<()> {

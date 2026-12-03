@@ -494,6 +494,7 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
     }
     own.recover(own::turns::recovery::Trigger::Startup).await;
     own.import_legacy_transcripts_later();
+    own.maintain_database();
     if dev_session {
         let now_ms = jiff::Timestamp::now().as_millisecond();
         match own.access.issue_cli_session("tern-server --own", now_ms) {
