@@ -51,12 +51,21 @@ pub use self::decide::plan_deletion;
 fn internal(
     transaction: &Transaction<'_>,
     command: &Command,
+    live: &HashSet<String>,
     now: i64,
 ) -> rusqlite::Result<Result<Plan, Refusal>> {
     match &command.kind {
         Kind::BackgroundWorkSettle {
-            provider_turn_id, ..
-        } => control::background_settle(transaction, command, provider_turn_id),
+            provider_thread_id,
+            provider_turn_id,
+        } => control::background_settle(
+            transaction,
+            command,
+            provider_thread_id,
+            provider_turn_id,
+            live,
+            now,
+        ),
         Kind::DeliveryFail { request_id } => {
             control::delivery_fail(transaction, command, request_id, now)
         }
@@ -896,7 +905,7 @@ impl Threads {
                 }
                 Kind::BackgroundWorkSettle { .. }
                 | Kind::DeliveryFail { .. }
-                | Kind::RollbackFail { .. } => internal(transaction, command, now)?,
+                | Kind::RollbackFail { .. } => internal(transaction, command, live, now)?,
                 Kind::AutoSettle {
                     snapshot_at,
                     settled_at,
@@ -994,7 +1003,14 @@ impl Threads {
 
     /// Commits a command the server sends itself, an effect's follow-up, as a client's commits.
     pub fn dispatch_internal(&self, command: &Command) {
-        match self.run(command, &HashSet::new()) {
+        // Settling background work leaves what a live session still runs.
+        let live = match (&command.kind, tokio::runtime::Handle::try_current()) {
+            (Kind::BackgroundWorkSettle { .. }, Ok(runtime)) => {
+                runtime.block_on(self.turns.live_sessions())
+            }
+            _ => HashSet::new(),
+        };
+        match self.run(command, &live) {
             Ok(Outcome::Accepted(_)) => {}
             Ok(outcome) => {
                 tracing::warn!(
