@@ -17,10 +17,12 @@ pub struct Command {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// `thread.metadata.update` with a title, the only field own mode applies.
+    /// `thread.metadata.update` with a title.
     Rename {
         title: String,
     },
+    /// `thread.metadata.update` with `regenerateTitle: true` and no title.
+    RegenerateTitle,
     Archive,
     Unarchive,
     Pin {
@@ -108,7 +110,7 @@ impl Command {
     /// The command's `type`.
     pub fn kind_name(&self) -> &'static str {
         match &self.kind {
-            Kind::Rename { .. } => "thread.metadata.update",
+            Kind::Rename { .. } | Kind::RegenerateTitle => "thread.metadata.update",
             Kind::Archive => "thread.archive",
             Kind::Unarchive => "thread.unarchive",
             Kind::Pin { .. } => "thread.pin",
@@ -173,7 +175,6 @@ const APPROVAL_DECISIONS: &[&str] = &[
 
 /// Fields of `thread.metadata.update` own mode does not apply, with the PR that brings them.
 const METADATA_NOT_APPLIED: &[&str] = &[
-    "regenerateTitle",
     "branch",
     "worktreePath",
     "expectedWorktreePath",
@@ -271,9 +272,19 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             {
                 return Err(not_applied(format!("`{key}` of `thread.metadata.update`")));
             }
-            match optional_trimmed("title")? {
-                Some(title) => Kind::Rename { title },
-                None => {
+            let regenerate = object.get("regenerateTitle");
+            if regenerate.is_some_and(|regenerate| !regenerate.is_boolean()) {
+                return Err(invalid());
+            }
+            match (optional_trimmed("title")?, regenerate) {
+                (Some(_), Some(Value::Bool(true))) => {
+                    return Err(not_applied(
+                        "`regenerateTitle` with a title in `thread.metadata.update`".to_owned(),
+                    ));
+                }
+                (Some(title), _) => Kind::Rename { title },
+                (None, Some(Value::Bool(true))) => Kind::RegenerateTitle,
+                (None, _) => {
                     return Err(not_applied(
                         "`thread.metadata.update` without a title".to_owned(),
                     ));

@@ -8,8 +8,9 @@
 //
 // What it does not get from upstream's server: settings come from Rust (the
 // feed), with secret references resolved by upstream's secret providers,
-// project shells are asked of Rust, and the services `GitManager` holds for
-// Git actions it is not asked to run here (text generation, the provider
+// project shells are asked of Rust, text generation runs on the main
+// runtime's provider instances (`textGeneration.ts`), and the services
+// `GitManager` holds for Git actions it is not asked to run here (the provider
 // registry, setup scripts, the thread and project stores) are absent.
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -44,6 +45,8 @@ import * as ProcessRunner from "#upstream/apps/server/src/processRunner.ts";
 import * as ProjectService from "#upstream/apps/server/src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "#upstream/apps/server/src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "#upstream/apps/server/src/project/RepositoryIdentityResolver.ts";
+import * as ProviderInstallationGate from "#upstream/apps/server/src/provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "#upstream/apps/server/src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "#upstream/apps/server/src/provider/ProviderRegistry.ts";
 import * as PullRequestProviderRegistry from "#upstream/apps/server/src/pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "#upstream/apps/server/src/pullRequest/PullRequestReadCache.ts";
@@ -203,7 +206,19 @@ const absent = (tag: any): Layer.Layer<any> =>
     }),
   );
 
-export const makeSourceControlLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer) => {
+/** Reads a service from the bridge's main runtime, where the provider instances live. */
+export type HostService = <S>(tag: any) => Promise<S>;
+
+/** A service of the main runtime, shared rather than built again. */
+const fromHost = (host: HostService, tag: any): Layer.Layer<any> =>
+  Layer.effect(tag, Effect.promise(() => host(tag)));
+
+export const makeSourceControlLayer = (
+  input: HostInput,
+  feed: SettingsFeed,
+  ask: AskServer,
+  host: HostService,
+) => {
   const hostEnvironment = input.environment ?? process.env;
   const vcs = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
     Layer.provideMerge(VcsProjectConfig.layer),
@@ -232,7 +247,6 @@ export const makeSourceControlLayer = (input: HostInput, feed: SettingsFeed, ask
     Layer.provideMerge(pullRequests),
     Layer.provideMerge(
       Layer.mergeAll(
-        absent(TextGeneration.TextGeneration),
         absent(ProviderRegistry.ProviderRegistry),
         absent(ProjectSetupScriptRunner.ProjectSetupScriptRunner),
         absent(ProjectionStore.ProjectionStoreV2),
@@ -240,9 +254,20 @@ export const makeSourceControlLayer = (input: HostInput, feed: SettingsFeed, ask
       ),
     ),
   );
+  // `TextGeneration` runs on the main runtime's provider instances and installation gate.
+  const textGeneration = TextGeneration.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        fromHost(host, ProviderInstanceRegistry.ProviderInstanceRegistry),
+        fromHost(host, ProviderInstallationGate.ProviderInstallationGate),
+        SecretResolver.layer,
+      ),
+    ),
+  );
   return GitWorkflowService.layer.pipe(
     Layer.provideMerge(checkpointsLayer),
     Layer.provideMerge(gitManager),
+    Layer.provideMerge(textGeneration),
     Layer.provideMerge(registry),
     Layer.provideMerge(settingsLayer(feed)),
     Layer.provideMerge(
@@ -365,12 +390,17 @@ export const sourceControlMethods: Record<
 };
 
 /** The runtime for source control requests, built on the first one. */
-export const makeSourceControlRuntime = (input: HostInput, feed: SettingsFeed, ask: AskServer) => {
+export const makeSourceControlRuntime = (
+  input: HostInput,
+  feed: SettingsFeed,
+  ask: AskServer,
+  host: HostService,
+) => {
   let runtime: ManagedRuntime.ManagedRuntime<any, any> | undefined;
   return {
     get: () => {
       runtime ??= ManagedRuntime.make(
-        makeSourceControlLayer(input, feed, ask) as Layer.Layer<any, any, never>,
+        makeSourceControlLayer(input, feed, ask, host) as Layer.Layer<any, any, never>,
       );
       return runtime;
     },

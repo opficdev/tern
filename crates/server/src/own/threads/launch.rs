@@ -15,9 +15,8 @@
 //! with PR 11; a thread the launch reuses, and a first message with composer context, are
 //! refused too.
 //!
-//! A launch that asks for a generated title queues `thread-title.generate`, as upstream does.
-//! Own mode does not generate titles yet (PR 15): the effect ends as a generation that failed
-//! does, and the thread keeps the title it was launched with.
+//! A launch that asks for a generated title queues `thread-title.generate`, as upstream does,
+//! which `titles` runs.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -559,74 +558,6 @@ fn release(
         }],
         ..Plan::default()
     }))
-}
-
-/// `thread.title.regeneration.complete` for a generation that did not rename the thread: its
-/// `titleRegeneration` ends, unless another request took its place.
-fn title_unchanged(
-    transaction: &Transaction<'_>,
-    thread_id: &str,
-    request_id: &str,
-) -> rusqlite::Result<Option<Result<Plan, Refusal>>> {
-    let Some(Ok(mut thread)) = thread::read(transaction, thread_id)? else {
-        return Ok(None);
-    };
-    let current = thread
-        .get("titleRegeneration")
-        .and_then(|regeneration| regeneration.get("requestId"))
-        .and_then(Value::as_str);
-    // `execute` finds a request another one replaced stale, and completes nothing.
-    if thread.deleted() || current != Some(request_id) {
-        return Ok(None);
-    }
-    let now = iso(Timestamp::now().as_millisecond());
-    thread.set("titleRegeneration", Value::Null);
-    thread.set("updatedAt", json!(now));
-    let Ok(payload) = thread.encode() else {
-        return Ok(Some(Err(Refusal::NotApplied(
-            "a thread Rust cannot write exactly".to_owned(),
-        ))));
-    };
-    Ok(Some(Ok(Plan {
-        events: vec![Event {
-            kind: "thread.metadata-updated",
-            thread_id: thread_id.to_owned(),
-            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
-            occurred_at: now,
-            thread: Some(payload.clone()),
-            payload,
-            ..Event::default()
-        }],
-        ..Plan::default()
-    })))
-}
-
-/// The `thread-title.generate` effect while own mode generates no titles (PR 15): an initial
-/// title ends as a failed generation does, keeping the launch's title. A regeneration, which own
-/// mode does not queue, is left to the worker that generates titles.
-pub(crate) fn complete_title(
-    transaction: &Transaction<'_>,
-    thread_id: &str,
-    command_id: &str,
-    request: &Value,
-) -> rusqlite::Result<Result<(), String>> {
-    if request["kind"]["type"] != "initial" {
-        return Ok(Err(
-            "tern-server does not regenerate titles in own mode yet (PR 15).".to_owned(),
-        ));
-    }
-    let Some(plan) = title_unchanged(transaction, thread_id, command_id)? else {
-        return Ok(Ok(()));
-    };
-    let complete = format!("{command_id}:title-complete");
-    Ok(commit_internal(
-        transaction,
-        &complete,
-        thread_id,
-        "thread.title.regeneration.complete",
-        plan,
-    )?
-    .map(|_| ()))
 }
 
 /// The launches whose preparation is scheduled (`reservePreparation`).

@@ -214,6 +214,17 @@ impl Turns {
         self.bridge.get()
     }
 
+    /// One request to the bridge, which starts it if it is not running.
+    pub(crate) async fn ask_bridge(&self, method: &str, params: Value) -> Result<Value, String> {
+        let bridge = self
+            .bridge()
+            .ok_or_else(|| "the provider bridge is not attached".to_owned())?;
+        bridge
+            .request(method, params)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// The streaming mode of a thread's project (`responseStreamingMode`).
     fn streaming_mode(&self, project_id: &str) -> stream::Mode {
         let settings = self.settings.current();

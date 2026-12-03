@@ -23,6 +23,7 @@ mod opens;
 pub mod purge;
 pub(crate) mod records;
 pub(crate) mod thread;
+mod titles;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -848,7 +849,7 @@ impl Threads {
     }
 
     /// Runs the thread's pending effects now, one at a time in the order they were queued.
-    pub fn run_effects(&self, thread_id: &str) -> rusqlite::Result<()> {
+    pub fn run_effects(self: &Arc<Self>, thread_id: &str) -> rusqlite::Result<()> {
         effects::run(
             &self.db,
             &self.state_dir,
@@ -857,6 +858,7 @@ impl Threads {
             &|command| {
                 self.dispatch_internal(command);
             },
+            &|job| self.generate_title(job),
         )
     }
 

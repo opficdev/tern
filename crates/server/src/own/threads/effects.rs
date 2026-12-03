@@ -22,9 +22,9 @@
 //!   delivery that fails sends `runtime-request.delivery.fail`, which shows it in the timeline.
 //! - `provider-turn.interrupt`: stops the turn and waits for it to settle (`turns`), then sends
 //!   `thread.background-work.settle`.
-//! - `thread-title.generate`: own mode generates no titles yet (PR 15), so a launch's title
-//!   ends as a failed generation does: the thread keeps the title it was launched with
-//!   (`launch`).
+//! - `thread-title.generate`: generates the title through the bridge in the background and
+//!   commits it (`titles`); the thread's other effects go on meanwhile, as upstream's title
+//!   effects keep a lane of their own.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -138,7 +138,7 @@ fn claim(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<Opt
 }
 
 /// `EffectOutbox.succeed`.
-fn succeed(transaction: &Transaction<'_>, effect_id: &str) -> rusqlite::Result<()> {
+pub(super) fn succeed(transaction: &Transaction<'_>, effect_id: &str) -> rusqlite::Result<()> {
     transaction
         .prepare_cached(
             "UPDATE orchestration_v2_effect_outbox SET status = 'succeeded', lease_owner = NULL, \
@@ -150,7 +150,11 @@ fn succeed(transaction: &Transaction<'_>, effect_id: &str) -> rusqlite::Result<(
 }
 
 /// `EffectOutbox.fail`, once an effect cannot finish.
-fn fail(transaction: &Transaction<'_>, effect_id: &str, error: &str) -> rusqlite::Result<()> {
+pub(super) fn fail(
+    transaction: &Transaction<'_>,
+    effect_id: &str,
+    error: &str,
+) -> rusqlite::Result<()> {
     transaction
         .prepare_cached(
             "UPDATE orchestration_v2_effect_outbox SET status = 'failed', lease_owner = NULL, \
@@ -201,6 +205,7 @@ pub fn run(
     thread_id: &str,
     turns: &Arc<Turns>,
     dispatch: &dyn Fn(&Command),
+    title: &dyn Fn(super::titles::Job),
 ) -> rusqlite::Result<()> {
     loop {
         let Some(claimed) = db.write(|transaction| claim(transaction, thread_id))? else {
@@ -220,6 +225,15 @@ pub fn run(
                 )
             })?;
             return Ok(());
+        }
+        if claimed.kind == "thread-title.generate" {
+            title(super::titles::Job {
+                effect_id: claimed.id,
+                command_id: claimed.command_id,
+                thread_id: thread_id.to_owned(),
+                kind: claimed.request["kind"].clone(),
+            });
+            continue;
         }
         let field = |key: &str| claimed.request[key].as_str().unwrap_or_default().to_owned();
         let outcome = match claimed.kind.as_str() {
@@ -297,17 +311,6 @@ pub fn run(
                         &crate::own::turns::queue::Options::default(),
                     )
                     .map(|_| ());
-                }
-                "thread-title.generate" => {
-                    if let Err(error) = super::launch::complete_title(
-                        transaction,
-                        thread_id,
-                        &claimed.command_id,
-                        &claimed.request,
-                    )? {
-                        tracing::warn!(effect = claimed.id, %error, "an effect failed");
-                        return fail(transaction, &claimed.id, &error);
-                    }
                 }
                 _ => {}
             }

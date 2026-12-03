@@ -59,6 +59,7 @@ import {
   watchSettings,
 } from "./host.ts";
 import { checkpointMethods } from "./checkpoints.ts";
+import { textGenerationMethods } from "./textGeneration.ts";
 import * as Providers from "./providers.ts";
 import { makeSourceControlRuntime, sourceControlMethods } from "./sourceControl.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
@@ -433,10 +434,14 @@ const main = async () => {
             Layer.provideMerge(makeHostLayer(input, settingsFeed, ask, current)),
           );
           runtime = ManagedRuntime.make(layer as Layer.Layer<any, never, never>);
+          const main = runtime;
           sourceControl = makeSourceControlRuntime(
             input,
             settingsFeed,
             (askMethod, askParams) => peer.request(askMethod, askParams),
+            (tag) => main.runPromise(Effect.gen(function* () {
+              return yield* tag;
+            })),
           );
           await run(Effect.void);
           void run(watchSettings(settingsFeed)).catch((error) => {
@@ -622,7 +627,8 @@ const main = async () => {
           return null;
         }
         default: {
-          const sourceControlMethod = sourceControlMethods[method] ?? checkpointMethods[method];
+          const sourceControlMethod =
+            sourceControlMethods[method] ?? checkpointMethods[method] ?? textGenerationMethods[method];
           if (sourceControlMethod !== undefined) {
             if (sourceControl === undefined) throw new RpcError(ErrorCode.internal, "initialize first");
             const exit = await sourceControl

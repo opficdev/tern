@@ -705,6 +705,14 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             updated.set("updatedAt", now_value.clone());
             "thread.metadata-updated"
         }
+        Kind::RegenerateTitle => {
+            updated.set(
+                "titleRegeneration",
+                json!({ "requestId": command.command_id, "startedAt": now_iso }),
+            );
+            updated.set("updatedAt", now_value.clone());
+            "thread.metadata-updated"
+        }
         Kind::RuntimeModeSet { runtime_mode } => {
             updated.set("runtimeMode", json!(runtime_mode));
             updated.set("updatedAt", now_value.clone());
@@ -778,6 +786,13 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             command,
             "provider-session.apply-thread-title",
             json!({ "type": "provider-session.apply-thread-title", "title": title }),
+        ));
+    }
+    if matches!(kind, Kind::RegenerateTitle) {
+        plan.effects.push(effect(
+            command,
+            "thread-title.generate",
+            json!({ "type": "thread-title.generate", "kind": { "type": "regenerate" } }),
         ));
     }
     let reason = match kind {
