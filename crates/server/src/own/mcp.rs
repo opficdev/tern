@@ -41,8 +41,8 @@ const SECRET_HEADER: &str = "x-tern-mcp-secret";
 /// `DEFAULT_LIVENESS_WINDOW_MS`: `/mcp` is outside environment auth, so idle tokens stop.
 const LIVENESS: Duration = Duration::from_secs(24 * 60 * 60);
 /// What a thread's credential may do (`McpSessionRegistry.issue`, `agentAccessSettings`).
-/// Previews, devices and background waits are left out while own mode serves none of their
-/// tools, so adapters do not tell agents about them.
+/// Previews and background waits are left out while own mode serves none of their tools, so
+/// adapters do not tell agents about them; devices join when settings let agents use them.
 const THREAD_CAPABILITIES: &[&str] = &["orchestration", "worktree", "pull-requests", "issues"];
 /// What an outside client may do (`layerMcpClientAuthenticator`).
 const CLIENT_CAPABILITIES: &[&str] = &["orchestration", "worktree", "pull-requests"];
@@ -55,6 +55,8 @@ pub struct ThreadCaller {
     pub credential_id: String,
     pub provider_instance_id: String,
     pub subagent: bool,
+    /// Whether the device tools are the thread's (`agentAccessSettings`).
+    pub device: bool,
 }
 
 struct Record {
@@ -72,6 +74,7 @@ pub struct Prepare<'a> {
     pub project_id: Option<&'a str>,
     pub tool_overrides: Option<&'a Value>,
     pub subagent: bool,
+    pub device: bool,
 }
 
 pub struct Mcp {
@@ -152,6 +155,7 @@ impl Mcp {
         thread_id: &str,
         provider_instance_id: &str,
         subagent: bool,
+        device: bool,
     ) -> (String, ThreadCaller) {
         let raw = crate::own::secrets::random(32)
             .map(|bytes| base64url_encode(&bytes))
@@ -161,6 +165,7 @@ impl Mcp {
             credential_id: uuid::Uuid::new_v4().to_string(),
             provider_instance_id: provider_instance_id.to_owned(),
             subagent,
+            device,
         };
         let now = now_ms();
         self.records().insert(
@@ -219,6 +224,7 @@ impl Mcp {
                     && !record.expired
                     && record.caller.provider_instance_id == prepare.provider_instance_id
                     && record.caller.subagent == prepare.subagent
+                    && record.caller.device == prepare.device
             })
             .map(|record| record.caller.clone())
     }
@@ -235,6 +241,7 @@ impl Mcp {
             prepare.thread_id,
             prepare.provider_instance_id,
             prepare.subagent,
+            prepare.device,
         );
         let mut input = json!({
             "environmentId": self.environment_id.get().cloned().unwrap_or_default(),
@@ -244,7 +251,7 @@ impl Mcp {
             "providerInstanceId": prepare.provider_instance_id,
             "endpoint": endpoint,
             "authorizationHeader": format!("Bearer {raw}"),
-            "capabilities": THREAD_CAPABILITIES,
+            "capabilities": thread_capabilities(&caller),
         });
         if let Some(overrides) = prepare.tool_overrides {
             input["toolOverrides"] = overrides.clone();
@@ -378,9 +385,44 @@ fn thread_scope(environment_id: &str, caller: &ThreadCaller, issued_at_ms: i64) 
             "providerInstanceId": caller.provider_instance_id,
             "subagent": caller.subagent,
         },
-        "capabilities": THREAD_CAPABILITIES,
+        "capabilities": thread_capabilities(caller),
         "issuedAt": issued_at_ms,
     })
+}
+
+/// Whether agents of a thread in `project_id` get the device tools (`agentAccessSettings`):
+/// devices on, and agent access on for the project, its override first. A project override
+/// that names agent access makes it off for a thread with no project.
+pub fn device_tools(settings: &Value, project_id: Option<&str>) -> bool {
+    let flag = |value: &Value| value.as_bool().unwrap_or(false);
+    if !flag(&settings["enableDeviceSupport"]) {
+        return false;
+    }
+    let overrides = settings["projectSettingsOverrides"].as_object();
+    let overridden = overrides.is_some_and(|overrides| {
+        overrides
+            .values()
+            .any(|entry| entry.get("enableAgentDeviceAccess").is_some())
+    });
+    match project_id {
+        Some(project_id) => {
+            let own = overrides
+                .and_then(|overrides| overrides.get(project_id))
+                .and_then(|entry| entry.get("enableAgentDeviceAccess"));
+            flag(own.unwrap_or(&settings["enableAgentDeviceAccess"]))
+        }
+        None => !overridden && flag(&settings["enableAgentDeviceAccess"]),
+    }
+}
+
+/// What a thread's credential may do: the device tools only when its settings let agents use
+/// devices.
+fn thread_capabilities(caller: &ThreadCaller) -> Vec<&'static str> {
+    let mut capabilities = THREAD_CAPABILITIES.to_vec();
+    if caller.device {
+        capabilities.push("device");
+    }
+    capabilities
 }
 
 fn client_scope(environment_id: &str, client: &super::access::McpClient) -> Value {
@@ -500,13 +542,14 @@ mod tests {
             project_id: None,
             tool_overrides: None,
             subagent: false,
+            device: false,
         }
     }
 
     #[test]
     fn a_token_resolves_until_revoked_and_an_idle_one_until_touched() {
         let mcp = Mcp::new();
-        let (raw, caller) = mcp.issue("t", "claudeAgent", false);
+        let (raw, caller) = mcp.issue("t", "claudeAgent", false, false);
         assert_eq!(
             mcp.resolve(&raw).map(|(caller, _)| caller.clone()),
             Some(caller.clone())
@@ -525,7 +568,7 @@ mod tests {
         assert!(mcp.resolve(&raw).is_some());
 
         // Revoking another thread keeps it; revoking its thread ends it.
-        let (other, _) = mcp.issue("u", "codex", true);
+        let (other, _) = mcp.issue("u", "codex", true, false);
         mcp.revoke_where(|known| known.thread_id == "u");
         assert!(mcp.resolve(&other).is_none());
         assert!(mcp.resolve(&raw).is_some());
@@ -536,7 +579,7 @@ mod tests {
     #[test]
     fn a_credential_fits_only_its_instance_and_lineage() {
         let mcp = Mcp::new();
-        let (_, caller) = mcp.issue("t", "claudeAgent", false);
+        let (_, caller) = mcp.issue("t", "claudeAgent", false, false);
         assert!(mcp.holds(&prepare("t"), &caller.credential_id));
         let other_instance = Prepare {
             provider_instance_id: "codex",
@@ -548,6 +591,36 @@ mod tests {
             ..prepare("t")
         };
         assert!(!mcp.holds(&subagent, &caller.credential_id));
+        let device = Prepare {
+            device: true,
+            ..prepare("t")
+        };
+        assert!(!mcp.holds(&device, &caller.credential_id));
+    }
+
+    #[test]
+    fn agents_get_devices_when_devices_and_their_project_allow_it() {
+        let settings = |device: bool, agents: bool, overrides: Value| {
+            json!({
+                "enableDeviceSupport": device,
+                "enableAgentDeviceAccess": agents,
+                "projectSettingsOverrides": overrides,
+            })
+        };
+        assert!(device_tools(&settings(true, true, json!({})), Some("p")));
+        assert!(!device_tools(&settings(false, true, json!({})), Some("p")));
+        let off_for_p = json!({ "p": { "enableAgentDeviceAccess": false } });
+        assert!(!device_tools(
+            &settings(true, true, off_for_p.clone()),
+            Some("p")
+        ));
+        assert!(device_tools(
+            &settings(true, true, off_for_p.clone()),
+            Some("q")
+        ));
+        assert!(!device_tools(&settings(true, true, off_for_p), None));
+        let on_for_p = json!({ "p": { "enableAgentDeviceAccess": true } });
+        assert!(device_tools(&settings(true, false, on_for_p), Some("p")));
     }
 
     #[test]
@@ -556,8 +629,13 @@ mod tests {
         assert_eq!(mcp.endpoint(), None);
         mcp.listening("0.0.0.0:4100".parse().unwrap(), Some("env"));
         assert_eq!(mcp.endpoint().as_deref(), Some("http://127.0.0.1:4100/mcp"));
-        let scope = thread_scope("env", &mcp.issue("t", "codex", false).1, 5);
+        let scope = thread_scope("env", &mcp.issue("t", "codex", false, false).1, 5);
         assert_eq!(scope["thread"]["threadId"], "t");
         assert_eq!(scope["capabilities"], json!(THREAD_CAPABILITIES));
+        let scope = thread_scope("env", &mcp.issue("t", "codex", false, true).1, 5);
+        assert_eq!(
+            scope["capabilities"].as_array().unwrap().last(),
+            Some(&json!("device"))
+        );
     }
 }

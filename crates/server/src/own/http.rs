@@ -199,8 +199,28 @@ fn schema_error() -> Response<Body> {
 /// The scope the history route requires.
 const READ_SCOPE: &str = "orchestration:read";
 
+/// `EnvironmentAuthInvalidError` for `refusal`, with the DPoP challenge when the request used
+/// DPoP (`failEnvironmentAuthInvalidForRequest`).
+pub(super) fn refused(
+    headers: &header::HeaderMap,
+    refusal: &crate::auth::Refusal,
+) -> Response<Body> {
+    let dpop = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.get(..5))
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("dpop "));
+    let mut response = respond(access::http::auth_invalid(refusal));
+    if dpop {
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("DPoP"));
+    }
+    response
+}
+
 /// `EnvironmentScopeRequiredError`: a session without the scope a route requires.
-fn scope_required(scope: &str) -> Response<Body> {
+pub(super) fn scope_required(scope: &str) -> Response<Body> {
     let body = serde_json::json!({
         "_tag": "EnvironmentScopeRequiredError",
         "code": "insufficient_scope",
@@ -237,22 +257,7 @@ pub async fn history(
     match verdict {
         Ok(Ok((verified, _))) if verified.scopes.iter().any(|scope| scope == READ_SCOPE) => {}
         Ok(Ok(_)) => return scope_required(READ_SCOPE),
-        Ok(Err(access::Error::Refused(refusal))) => {
-            let dpop = request
-                .headers()
-                .get(header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.get(..5))
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("dpop "));
-            let answer = access::http::auth_invalid(&refusal);
-            let mut response = respond(answer);
-            if dpop {
-                response
-                    .headers_mut()
-                    .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("DPoP"));
-            }
-            return response;
-        }
+        Ok(Err(access::Error::Refused(refusal))) => return refused(request.headers(), &refusal),
         Ok(Err(access::Error::Store(_))) | Err(_) => {
             return respond(access::http::internal("internal_error"));
         }

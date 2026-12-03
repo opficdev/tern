@@ -515,7 +515,14 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
         | "terminal.write"
         | "terminal.resize"
         | "terminal.clear"
-        | "terminal.close" => {
+        | "terminal.close"
+        | "device.configure"
+        | "device.list"
+        | "device.open"
+        | "device.close"
+        | "device.shutdown"
+        | "device.detail"
+        | "device.action" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
             let method = tag.to_owned();
@@ -543,7 +550,8 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
         "provider.auth.subscribe"
         | "provider.install.subscribe"
         | "terminal.attach"
-        | "subscribeTerminalMetadata" => {
+        | "subscribeTerminalMetadata"
+        | "subscribeDeviceState" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
             let method = tag.to_owned();

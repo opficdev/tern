@@ -31,6 +31,7 @@ pub mod command_output;
 mod config;
 pub mod copy;
 pub mod db;
+pub mod devices;
 pub mod environment;
 pub mod folders;
 mod http;
@@ -98,6 +99,7 @@ pub struct Own {
     pub vcs: Arc<vcs::Vcs>,
     pub source_control: Arc<source_control::SourceControl>,
     pub providers: Arc<providers::Providers>,
+    pub devices: Arc<devices::DeviceHub>,
     _lock: lock::OwnerLock,
 }
 
@@ -185,6 +187,7 @@ impl Own {
             vcs,
             source_control,
             providers: providers::Providers::new(),
+            devices: devices::DeviceHub::new(),
             _lock: lock,
         }))
     }
@@ -275,6 +278,7 @@ impl Own {
         self.assets.attach(bridge.clone());
         self.source_control.attach(bridge.clone());
         self.turns.mcp.attach(bridge.clone());
+        self.devices.attach(bridge.clone());
         self.follow_settings(bridge.clone());
         tokio::spawn(async move {
             if let Err(error) = bridge.client().await {
@@ -449,6 +453,17 @@ impl bridge::Handler for Requests {
                             .map_err(joined)?
                             .map_err(|error| failed(error.to_string()))?;
                     Ok(json!({ "id": id }))
+                }
+                // What `device.configure` writes (`bridge/src/devices.ts`): the settings after,
+                // as the bridge reads them.
+                "settings.update" => {
+                    let input = json!({ "patch": params["patch"] });
+                    let settings = own
+                        .settings
+                        .update(&input)
+                        .await
+                        .map_err(|error| failed(error.to_string()))?;
+                    Ok(json!({ "settings": own.settings.for_bridge(&settings) }))
                 }
                 "providerSessions.threads" => Ok(json!(own.turns.threads_with_sessions().await)),
                 "providerSessions.ofThread" => {
@@ -687,6 +702,9 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
                         return Ok::<_, Infallible>(
                             http::auth_route(request, own, peer.ip()).await,
                         );
+                    }
+                    if devices::handles(path) {
+                        return Ok::<_, Infallible>(devices::route(request, own).await);
                     }
                     if path == mcp::PATH {
                         return Ok::<_, Infallible>(mcp::route(request, own).await);

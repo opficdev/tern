@@ -737,6 +737,10 @@ impl Turns {
                         project_id: project_id.as_deref(),
                         tool_overrides: tool_overrides.as_ref(),
                         subagent: *subagent,
+                        device: crate::own::mcp::device_tools(
+                            &self.settings(),
+                            project_id.as_deref(),
+                        ),
                     })
                     .await
             }
