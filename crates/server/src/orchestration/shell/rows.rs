@@ -5,7 +5,7 @@
 //! `presentedShellRunId`, `isBackgroundWakeShellRun`) written out, so a row means here what it
 //! means upstream, index hints included.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use rusqlite::types::Value as Sql;
@@ -630,15 +630,23 @@ pub fn provider_thread_rows(
     rows.collect()
 }
 
-/// Whether `selectShellPendingTurnItemRows` finds any row for these threads. Rust does not port
-/// the pending work those rows describe, so a thread with any is refused.
-pub fn has_pending_turn_items(
+/// A row of `selectShellPendingTurnItemRows`.
+#[derive(Debug, Clone)]
+pub struct PendingItemRow {
+    pub thread_id: String,
+    pub payload_json: String,
+    pub owning_provider_instance_id: Option<String>,
+}
+
+/// `selectShellPendingTurnItemRows`: the turn items that may still be working, for the pending
+/// background work and thread waits of these threads.
+pub fn pending_turn_items(
     snapshot: &Snapshot<'_>,
     thread_ids: &[String],
     active_run_ids: &[String],
-) -> rusqlite::Result<HashSet<String>> {
+) -> rusqlite::Result<Vec<PendingItemRow>> {
     let mut sql = String::from(
-        "SELECT i.thread_id
+        "SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id
       FROM orchestration_v2_projection_turn_items i
         INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx
       LEFT JOIN orchestration_v2_projection_provider_threads p
@@ -650,7 +658,8 @@ pub fn has_pending_turn_items(
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
         AND i.thread_id IN (SELECT value FROM json_each(?1))
       UNION ALL
-      SELECT i.thread_id
+      SELECT i.thread_id, json_set(i.payload_json, '$.status', 'waiting') AS payload_json,
+        NULL AS owning_provider_instance_id
       FROM orchestration_v2_projection_subagents task
         INDEXED BY orchestration_v2_projection_subagents_settled_idx
       CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = task.run_id
@@ -670,7 +679,7 @@ pub fn has_pending_turn_items(
         sql.push_str(
             "
         UNION ALL
-        SELECT i.thread_id
+        SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id
         FROM orchestration_v2_projection_turn_items i
         WHERE i.run_id IN (SELECT value FROM json_each(?2))
           AND i.type IN ('file_change', 'file_search', 'web_search', 'compaction')
@@ -680,11 +689,17 @@ pub fn has_pending_turn_items(
     let mut statement = snapshot.prepare_cached(&sql)?;
     let ids = id_list(thread_ids);
     let runs = id_list(active_run_ids);
-    let thread_id = |row: &Row<'_>| row.get::<_, String>(0);
+    let read = |row: &Row<'_>| {
+        Ok(PendingItemRow {
+            thread_id: row.get(0)?,
+            payload_json: row.get(1)?,
+            owning_provider_instance_id: row.get(2)?,
+        })
+    };
     if active_run_ids.is_empty() {
-        statement.query_map([ids], thread_id)?.collect()
+        statement.query_map([ids], read)?.collect()
     } else {
-        statement.query_map([ids, runs], thread_id)?.collect()
+        statement.query_map([ids, runs], read)?.collect()
     }
 }
 

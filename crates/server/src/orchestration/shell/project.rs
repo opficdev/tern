@@ -144,6 +144,14 @@ fn json_column(
     valid(encode_value(&exact_json(text(cell)?)?))
 }
 
+/// `project`, with a refusal logged by the row's id.
+pub fn read(row: &ProjectRow) -> Result<Project, Unported> {
+    project(row).inspect_err(|why| {
+        let id = row.project_id.text().flatten().unwrap_or_default();
+        super::refused("projection_projects", id, *why);
+    })
+}
+
 /// The row decoded as `ProjectDbRow`, passed through `toShell`, and encoded for the wire.
 pub fn project(row: &ProjectRow) -> Result<Project, Unported> {
     let id = match encode(&TRIMMED, &Value::String(text(&row.project_id)?.to_owned())) {

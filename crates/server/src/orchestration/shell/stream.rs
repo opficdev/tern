@@ -337,7 +337,7 @@ pub fn group(
             Aggregate::Project(id) => match project::row(snapshot, id)? {
                 None => items::project_removed(event.sequence, id),
                 Some(row) => {
-                    let project = match project::project(&row) {
+                    let project = match project::read(&row) {
                         Ok(project) => project,
                         Err(why) => return Ok(Err(why.into())),
                     };

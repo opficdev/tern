@@ -277,6 +277,109 @@ pub const PULL_REQUEST_LINK: Kind = Kind::Struct(&[
     optional("endedWatch", PULL_REQUEST_WATCH),
 ]);
 
+/// `IssueTrackerKind` (`issue.ts`): a trimmed name of at most 64 characters matching
+/// `^[a-z][a-z0-9-]*$`.
+fn issue_tracker(value: &Value) -> Option<Value> {
+    let Some(Value::String(kind)) = encode(&TRIMMED, value) else {
+        return None;
+    };
+    let mut chars = kind.chars();
+    let valid = kind.len() <= 64
+        && chars.next().is_some_and(|first| first.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    valid.then_some(Value::String(kind))
+}
+
+/// `ThreadIssueLink` (`issue.ts`).
+pub const THREAD_ISSUE_LINK: Kind = Kind::Struct(&[
+    required("tracker", Kind::Custom(issue_tracker)),
+    required("host", TRIMMED),
+    required("scope", TRIMMED),
+    required("key", TRIMMED),
+    required("projectId", TRIMMED),
+    required("url", TRIMMED),
+    required("source", Kind::Literal(&["manual", "agent"])),
+    required("linkedAt", ISO),
+    required("displayKey", TRIMMED),
+    required("title", TRIMMED),
+]);
+
+/// `Schema.Literal(true)`.
+fn only_true(value: &Value) -> Option<Value> {
+    (*value == Value::Bool(true)).then(|| value.clone())
+}
+
+/// `OrchestrationV2PendingBackgroundTask`'s members (`orchestrationV2.ts`): the shared
+/// `PendingBackgroundTaskFields`, then each kind's own.
+macro_rules! pending_task {
+    ($kind:literal $(, $extra:expr)*) => {
+        Kind::Struct(&[
+            optional("command", Kind::String),
+            optional("itemId", TRIMMED),
+            optional("sourceThreadId", TRIMMED),
+            required("taskId", TRIMMED),
+            optional("description", TRIMMED),
+            optional("parentTaskId", TRIMMED),
+            optional("nativeItemId", TRIMMED),
+            optional("runId", TRIMMED),
+            optional("awaited", Kind::Custom(only_true)),
+            required("kind", Kind::Literal(&[$kind])),
+            $($extra,)*
+        ])
+    };
+}
+
+/// `OrchestrationV2PendingBackgroundTask` for the kinds it knows.
+pub const PENDING_BACKGROUND_TASK: Kind = Kind::Union(&[
+    pending_task!(
+        "subagent",
+        optional("providerInstanceId", Kind::Slug),
+        optional("childThreadId", TRIMMED)
+    ),
+    pending_task!("command"),
+    pending_task!("monitor"),
+    pending_task!("background_task"),
+]);
+
+/// A stored `OrchestrationV2PendingBackgroundTask` as upstream decodes it: a known kind in full,
+/// and any other kind (or none) as the background task `kindUnionWithFallback` makes of it.
+pub fn decode_pending_task(value: &Value) -> Option<Value> {
+    let object = value.as_object()?;
+    match object.get("kind") {
+        Some(Value::String(kind))
+            if ["subagent", "command", "monitor", "background_task"].contains(&kind.as_str()) =>
+        {
+            encode(&PENDING_BACKGROUND_TASK, value)
+        }
+        None | Some(Value::String(_)) => {
+            let mut task = encode_struct(UNKNOWN_PENDING_TASK, object, Stage::Decode)?;
+            let mut fallback = Map::new();
+            for key in ["taskId", "description", "parentTaskId"] {
+                if let Some(value) = task.remove(key) {
+                    fallback.insert(key.to_owned(), value);
+                }
+            }
+            fallback.insert("kind".to_owned(), json!("background_task"));
+            Some(Value::Object(fallback))
+        }
+        Some(_) => None,
+    }
+}
+
+/// The fallback member's fields: the shared ones, and any `kind`.
+const UNKNOWN_PENDING_TASK: &[Field] = &[
+    optional("command", Kind::String),
+    optional("itemId", TRIMMED),
+    optional("sourceThreadId", TRIMMED),
+    required("taskId", TRIMMED),
+    optional("description", TRIMMED),
+    optional("parentTaskId", TRIMMED),
+    optional("nativeItemId", TRIMMED),
+    optional("runId", TRIMMED),
+    optional("awaited", Kind::Custom(only_true)),
+    optional("kind", Kind::String),
+];
+
 /// `OrchestrationV2ProviderGoal`.
 pub const PROVIDER_GOAL: Kind = Kind::Struct(&[
     required("objective", TRIMMED),

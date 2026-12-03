@@ -10,6 +10,7 @@ pub mod rows;
 pub mod schemas;
 pub mod stream;
 pub mod thread;
+mod tools;
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,8 +18,19 @@ use serde_json::{Map, Value, json};
 
 use self::project::Project;
 use self::rows::{Filter, Location, ThreadRow};
-use self::thread::{Context, ProviderThread, State, Unported};
+use self::thread::{Context, PendingItem, ProviderThread, State, Unported};
 use crate::store::Snapshot;
+
+const THREADS: &str = "orchestration_v2_projection_threads";
+const RUNS: &str = "orchestration_v2_projection_runs";
+const PROVIDER_THREADS: &str = "orchestration_v2_projection_provider_threads";
+const TURN_ITEMS: &str = "orchestration_v2_projection_turn_items";
+
+/// Logs the row a read refused, after the field it refused when a decoder named one, so a
+/// refusal in real data can be traced at debug level.
+pub(crate) fn refused(table: &str, id: &str, why: Unported) {
+    tracing::debug!(table, id, ?why, "shell row not read");
+}
 
 /// `ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION`, which every shell snapshot names.
 pub const SCHEMA_VERSION: i64 = 2;
@@ -88,8 +100,12 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
     let mut context = Context::default();
     if !fork_sources.is_empty() {
         for run in rows::run_rows(snapshot, &fork_sources)? {
-            let Ok(read) = thread::run(run.ordinal, run.rolled_back_at.as_deref()) else {
-                return Ok(Err(Unported::Invalid));
+            let read = match thread::run(run.ordinal, run.rolled_back_at.as_deref()) {
+                Ok(read) => read,
+                Err(why) => {
+                    refused(RUNS, &run.run_id, why);
+                    return Ok(Err(why));
+                }
             };
             context
                 .runs
@@ -110,12 +126,16 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
         context.item_counts = rows::item_counts(snapshot, &order)?;
         for (thread_id, payload) in rows::provider_thread_rows(snapshot, &order)? {
             match ProviderThread::read(&thread_id, &payload) {
-                Ok((key, thread)) => context
+                Ok(Some((key, thread))) => context
                     .provider_threads
                     .entry(key)
                     .or_default()
                     .push(thread),
-                Err(why) => return Ok(Err(why)),
+                Ok(None) => {}
+                Err(why) => {
+                    refused(PROVIDER_THREADS, &thread_id, why);
+                    return Ok(Err(why));
+                }
             }
         }
         let running: Vec<String> = rows
@@ -123,7 +143,19 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
             .filter(|row| row.active_run_status.text() == Some(Some("running")))
             .filter_map(|row| row.active_run_id.text().flatten().map(str::to_owned))
             .collect();
-        context.pending = rows::has_pending_turn_items(snapshot, &order, &running)?;
+        for item in rows::pending_turn_items(snapshot, &order, &running)? {
+            match PendingItem::read(&item.payload_json, item.owning_provider_instance_id) {
+                Ok(read) => context
+                    .pending
+                    .entry(item.thread_id)
+                    .or_default()
+                    .push(read),
+                Err(why) => {
+                    refused(TURN_ITEMS, &item.thread_id, why);
+                    return Ok(Err(why));
+                }
+            }
+        }
     }
 
     let mut states: HashMap<String, State> = HashMap::new();
@@ -131,7 +163,10 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
     for row in &rows {
         let state = match thread::state(row, &context) {
             Ok(state) => state,
-            Err(why) => return Ok(Err(why)),
+            Err(why) => {
+                refused(THREADS, &row.thread_id, why);
+                return Ok(Err(why));
+            }
         };
         if target_ids.contains(&row.thread_id) {
             shell_order.push(state.id.clone());
@@ -145,7 +180,10 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
         let visible = thread::visible_item_count(id, &states, &HashSet::new());
         let shell = match thread::shell(state, visible) {
             Ok(shell) => shell,
-            Err(why) => return Ok(Err(why)),
+            Err(why) => {
+                refused(THREADS, id, why);
+                return Ok(Err(why));
+            }
         };
         if state.archived {
             archived_threads.push(shell);
@@ -162,10 +200,7 @@ pub fn threads(snapshot: &Snapshot<'_>, filter: &Filter<'_>) -> rusqlite::Result
 
 /// Every project not deleted, oldest first, without repository identities.
 pub fn projects(snapshot: &Snapshot<'_>) -> rusqlite::Result<Read<Vec<Project>>> {
-    Ok(project::rows(snapshot)?
-        .iter()
-        .map(project::project)
-        .collect())
+    Ok(project::rows(snapshot)?.iter().map(project::read).collect())
 }
 
 /// What `getArchivedShellSnapshot` reads in one transaction (`loadShellSnapshotParts`).
