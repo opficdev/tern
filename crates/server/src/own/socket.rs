@@ -285,6 +285,30 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "vcs.listRefs" | "vcs.refreshStatus" | "vcs.switchRef" | "vcs.createRef" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let vcs = socket.own.vcs.clone();
+                let answer = tokio::task::spawn_blocking(move || {
+                    let input = input.as_ref();
+                    match method.as_str() {
+                        "vcs.listRefs" => vcs.list_refs(input),
+                        "vcs.refreshStatus" => vcs.refresh_status(input),
+                        "vcs.switchRef" => vcs.switch_ref(input),
+                        _ => vcs.create_ref(input),
+                    }
+                })
+                .await;
+                match answer {
+                    Ok(threads::Answer::Exit(outcome)) => socket.finish(&id, outcome).await,
+                    Ok(threads::Answer::Defect(defect)) => socket.finish_defect(&id, &defect).await,
+                    Err(_) => {}
+                }
+            })
+            .await;
+        }
         "orchestration.subscribeShell" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());

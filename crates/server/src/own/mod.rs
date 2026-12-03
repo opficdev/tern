@@ -15,7 +15,9 @@
 //! `http`), each importing a pending V1 transcript first (`legacy`), and
 //! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
 //! `orchestration.searchThreads` and `orchestration.subscribeShell` with project enrichment
-//! (`shell`), and attachment uploads and asset URLs with their routes (`assets`). Every other
+//! (`shell`), attachment uploads and asset URLs with their routes (`assets`), and a folder's
+//! branches and status with `vcs.listRefs`, `vcs.refreshStatus`, `vcs.switchRef` and
+//! `vcs.createRef` (`vcs`). Every other
 //! method is answered as upstream answers a method it does not have.
 //!
 //! Sockets and routes authenticate with the sessions own mode issues (`access`): pairing codes
@@ -44,6 +46,7 @@ pub mod shell;
 mod socket;
 pub mod threads;
 pub mod turns;
+pub mod vcs;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -87,6 +90,7 @@ pub struct Own {
     pub shell: Arc<shell::Shell>,
     pub legacy: Arc<legacy::Legacy>,
     pub assets: Arc<assets::Assets>,
+    pub vcs: Arc<vcs::Vcs>,
     _lock: lock::OwnerLock,
 }
 
@@ -151,6 +155,7 @@ impl Own {
             enrichment.clone(),
         );
         let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
+        let vcs = vcs::Vcs::new(db.clone(), settings.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -165,6 +170,7 @@ impl Own {
             shell,
             legacy,
             assets,
+            vcs,
             _lock: lock,
         }))
     }
