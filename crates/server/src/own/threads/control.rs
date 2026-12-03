@@ -692,7 +692,9 @@ pub fn stop(
             rusqlite::params![thread_id, target.and_then(|run| text(run, "id"))],
             |row| row.get(0),
         )?;
-    if background {
+    // A run under way is interrupted and its background work settled after it; work left with
+    // nothing running is not stopped yet.
+    if background && target.is_none() {
         return Ok(Err(not_applied("stopping background work", "PR 16")));
     }
     let Some(run) = target else {
@@ -1639,33 +1641,110 @@ fn settle_background_work(
     Ok(())
 }
 
-/// `thread.background-work.settle` after an interrupt: own mode's runs settle through their
-/// stream, and it tracks no background work, so this only records the command. A run its
-/// provider did not settle stays running (PR 16).
+/// `thread.background-work.settle` after an interrupt (`dispatchBackgroundWorkSettle`): a run
+/// the interrupt did not settle through its stream settles here, then the background work of
+/// the runs up to it is interrupted, unless a newer run started since. Own mode tracks no native
+/// subagents, so a subagent's settle is not sent. A stopped provider thread's task list is
+/// cleared without asking its session whether work is left, since Stop asked it to restart its
+/// runtime.
 pub fn background_settle(
     transaction: &Transaction<'_>,
     command: &Command,
+    provider_thread_id: &str,
     provider_turn_id: &str,
+    live_sessions: &HashSet<String>,
+    now: i64,
 ) -> rusqlite::Result<Decided> {
     if let Err(refusal) = load(transaction, &command.thread_id)? {
         return Ok(Err(refusal));
     }
-    let still_running: bool = transaction
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn \
-             JOIN orchestration_v2_projection_run_attempts AS attempt \
-               ON attempt.attempt_id = turn.run_attempt_id \
-             JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id \
-             WHERE turn.thread_id = ?1 AND turn.provider_turn_id = ?2 AND run.status = 'running')",
-        )?
-        .query_row([command.thread_id.as_str(), provider_turn_id], |row| {
-            row.get(0)
-        })?;
-    if still_running {
-        tracing::warn!(
-            thread = command.thread_id,
-            "a stopped run is still running; own mode does not settle it yet"
-        );
+    let thread_id = command.thread_id.as_str();
+    let provider_turn = payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_provider_turns \
+         WHERE thread_id = ?1 AND provider_turn_id = ?2",
+        [thread_id, provider_turn_id],
+    )?;
+    let attempt_id = provider_turn
+        .as_ref()
+        .and_then(|turn| text(turn, "runAttemptId"))
+        .unwrap_or_default();
+    let stopped_run_id = attempt(transaction, attempt_id)?
+        .and_then(|attempt| text(&attempt, "runId").map(str::to_owned));
+    let runs = runs(transaction, thread_id)?;
+    let Some(stopped) = runs
+        .iter()
+        .find(|run| stopped_run_id.is_some() && text(run, "id") == stopped_run_id.as_deref())
+    else {
+        return Ok(Ok(Plan::default()));
+    };
+    if is_active(stopped) && text(stopped, "activeAttemptId") != Some(attempt_id) {
+        return Ok(Ok(Plan::default()));
     }
-    Ok(Ok(Plan::default()))
+    let now_iso = iso(now);
+    let mut events = Vec::new();
+    let mut effects = Vec::new();
+    if let Some(provider_turn) = &provider_turn
+        && text(stopped, "status") == Some("running")
+    {
+        let root = match text(stopped, "rootNodeId") {
+            Some(id) => node(transaction, id)?,
+            None => None,
+        };
+        let provider_thread = match text(stopped, "providerThreadId") {
+            Some(id) => provider_thread(transaction, id)?,
+            None => None,
+        };
+        if let (Some(root), Some(provider_thread)) = (root, provider_thread) {
+            // `runInterruptReason`: the reason Stop gave.
+            let reason: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT json_extract(payload_json, '$.message') \
+                     FROM orchestration_v2_projection_turn_items \
+                     WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request' \
+                     ORDER BY ordinal DESC LIMIT 1",
+                )?
+                .query_row(
+                    [thread_id, text(stopped, "id").unwrap_or_default()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            settle_interrupted(
+                transaction,
+                Settling {
+                    thread_id,
+                    run: stopped,
+                    root: &root,
+                    provider_turn,
+                    provider_thread: &provider_thread,
+                    reason: reason.as_deref().unwrap_or(STOPPED_BY_USER),
+                    now: &now_iso,
+                },
+                &mut events,
+                &mut effects,
+            )?;
+        }
+    }
+    // A new turn may have started since Stop; its work is not this Stop's.
+    let newer = runs
+        .iter()
+        .any(|run| text(run, "id") != text(stopped, "id") && is_active(run));
+    if !newer {
+        settle_background_work(
+            transaction,
+            thread_id,
+            &runs,
+            Some(provider_thread_id),
+            stopped.get("ordinal").and_then(Value::as_i64).unwrap_or(0),
+            live_sessions,
+            &now_iso,
+            &mut events,
+        )?;
+    }
+    Ok(Ok(Plan {
+        events,
+        effects,
+        ..Plan::default()
+    }))
 }
