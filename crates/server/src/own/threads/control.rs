@@ -976,6 +976,120 @@ pub(crate) fn cancellation(
     Ok(events)
 }
 
+/// What archiving a thread cancels (`thread.archive`): its queued and preparing runs, the
+/// workspace preparation still running for one, and their attempts and nodes under way.
+pub(crate) fn archive_cancellation(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    now: &str,
+) -> rusqlite::Result<Vec<Event>> {
+    let runs = runs(transaction, thread_id)?;
+    let cancelled: Vec<&Map<String, Value>> = runs
+        .iter()
+        .filter(|run| matches!(text(run, "status"), Some("queued" | "preparing")))
+        .collect();
+    let ids: Vec<&str> = cancelled.iter().filter_map(|run| text(run, "id")).collect();
+    let instance_of = |run_id: Option<&str>| {
+        cancelled
+            .iter()
+            .find(|run| text(run, "id") == run_id)
+            .and_then(|run| text(run, "providerInstanceId"))
+    };
+    let mut events = Vec::new();
+    for run in &cancelled {
+        let mut payload = (*run).clone();
+        payload.insert("status".into(), json!("cancelled"));
+        payload.insert("queuePosition".into(), Value::Null);
+        payload.insert("completedAt".into(), json!(now));
+        events.push(scoped(
+            "run.updated",
+            thread_id,
+            text(run, "id"),
+            None,
+            text(run, "providerInstanceId"),
+            now,
+            payload,
+        ));
+    }
+    let listed = json!(ids).to_string();
+    let rows = |sql: &str| -> rusqlite::Result<Vec<Map<String, Value>>> {
+        transaction
+            .prepare_cached(sql)?
+            .query_map(rusqlite::params![thread_id, listed], |row| {
+                row.get::<_, String>(0)
+            })?
+            .map(|row| row.map(|payload| serde_json::from_str(&payload).unwrap_or_default()))
+            .collect()
+    };
+    for run in cancelled
+        .iter()
+        .filter(|run| text(run, "status") == Some("preparing"))
+    {
+        let run_id = text(run, "id");
+        let item = rows(
+            "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND run_id IN (SELECT value FROM json_each(?2)) \
+               AND type = 'command_execution' ORDER BY ordinal ASC, turn_item_id ASC",
+        )?
+        .into_iter()
+        .find(|item| {
+            text(item, "runId") == run_id
+                && text(item, "input")
+                    == Some(crate::own::turns::intake::WORKSPACE_PREPARATION_INPUT)
+                && text(item, "status") == Some("running")
+        });
+        if let Some(mut item) = item {
+            let node_id = text(&item, "nodeId").map(str::to_owned);
+            item.insert("status".into(), json!("cancelled"));
+            item.insert("title".into(), json!("Workspace preparation cancelled"));
+            item.insert("completedAt".into(), json!(now));
+            item.insert("updatedAt".into(), json!(now));
+            events.push(scoped(
+                "turn-item.updated",
+                thread_id,
+                run_id,
+                node_id.as_deref(),
+                text(run, "providerInstanceId"),
+                now,
+                item,
+            ));
+        }
+    }
+    for attempt in rows(
+        "SELECT payload_json FROM orchestration_v2_projection_run_attempts \
+         WHERE thread_id = ?1 AND run_id IN (SELECT value FROM json_each(?2)) \
+           AND status IN ('pending', 'running') ORDER BY run_id ASC, attempt_ordinal ASC",
+    )? {
+        let run_id = text(&attempt, "runId").map(str::to_owned);
+        events.push(scoped(
+            "run-attempt.updated",
+            thread_id,
+            run_id.as_deref(),
+            text(&attempt, "rootNodeId"),
+            instance_of(run_id.as_deref()),
+            now,
+            settled(&attempt, "cancelled", now),
+        ));
+    }
+    for node in rows(
+        "SELECT payload_json FROM orchestration_v2_projection_nodes \
+         WHERE thread_id = ?1 AND run_id IN (SELECT value FROM json_each(?2)) \
+           AND status IN ('pending', 'running', 'waiting') ORDER BY rowid ASC",
+    )? {
+        let run_id = text(&node, "runId").map(str::to_owned);
+        events.push(scoped(
+            "node.updated",
+            thread_id,
+            run_id.as_deref(),
+            text(&node, "id"),
+            instance_of(run_id.as_deref()),
+            now,
+            settled(&node, "cancelled", now),
+        ));
+    }
+    Ok(events)
+}
+
 /// `dispatchQueuedRunEdit` of the text.
 pub fn queued_edit(
     transaction: &Transaction<'_>,
