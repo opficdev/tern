@@ -236,16 +236,31 @@ impl Turns {
             return Ok(());
         };
         match self.start_run(context).await {
-            Ok(()) => Ok(()),
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.idle_without_turn(thread_id).await;
+                Ok(())
+            }
             Err(Failure::BeforeRunning(message)) => {
+                self.idle_without_turn(thread_id).await;
                 self.settle_start_failure(thread_id, run_id, &message).await;
                 Err(message)
             }
+            // The run's stream settles it and lets the session go idle.
             Err(Failure::Running(message)) => Err(message),
         }
     }
 
-    async fn start_run(self: &Arc<Self>, context: Context) -> Result<(), Failure> {
+    /// A session that was kept for a turn that did not start goes idle again.
+    async fn idle_without_turn(self: &Arc<Self>, thread_id: &str) {
+        let session = self.sessions.lock().await.get(thread_id).cloned();
+        if let Some(session) = session {
+            self.mark_idle(thread_id, &session);
+        }
+    }
+
+    /// Starts the run's turn; whether its events are ingested, which settles it.
+    async fn start_run(self: &Arc<Self>, context: Context) -> Result<bool, Failure> {
         let Some(bridge) = self.bridge().cloned() else {
             return Err(Failure::BeforeRunning(
                 "The provider bridge is not running.".into(),
@@ -269,6 +284,7 @@ impl Turns {
             )
             .await
             .map_err(Failure::BeforeRunning)?;
+        self.mark_busy(&session);
 
         // Load the provider thread into the session.
         let provider_thread_id = text(&context.provider_thread, "id").to_owned();
@@ -451,7 +467,7 @@ impl Turns {
             })
             .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
         let Some((native_thread_has_turns, app_thread)) = written else {
-            return Ok(());
+            return Ok(false);
         };
 
         // Ingest the session's events, then start the turn.
@@ -530,7 +546,7 @@ impl Turns {
             }
             return Err(Failure::Running(message));
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The thread's live session, or a new one: `session.open`, then `provider-session.attached`.
@@ -560,18 +576,29 @@ impl Turns {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.clone(), route);
+        let mut input = json!({
+            "threadId": thread_id,
+            "providerSessionId": session_id,
+            "modelSelection": model_selection,
+            "runtimePolicy": runtime_policy,
+        });
+        // A session opened again for a thread it served before, once a detach or the idle
+        // release closed it, loads the native thread as it opens. The ACP drivers read no
+        // `resumeFromSession`, so it is not sent.
+        let provider_thread = &context.provider_thread;
+        if provider_thread["status"] != "error"
+            && let Some(native) = provider_thread["nativeThreadRef"]["nativeId"].as_str()
+        {
+            input["initialNativeThreadId"] = json!(native);
+        }
+        let version = &provider_thread["nativeMetadata"]["itemIdentityVersion"];
+        if !version.is_null() {
+            input["initialProviderItemIdentityVersion"] = version.clone();
+        }
         let opened = bridge
             .request(
                 "session.open",
-                json!({
-                    "instanceId": instance_id,
-                    "input": {
-                        "threadId": thread_id,
-                        "providerSessionId": session_id,
-                        "modelSelection": model_selection,
-                        "runtimePolicy": runtime_policy,
-                    },
-                }),
+                json!({ "instanceId": instance_id, "input": input }),
             )
             .await;
         let opened = match opened {
@@ -598,8 +625,16 @@ impl Turns {
             instance_id: instance_id.to_owned(),
             driver: driver.clone(),
             provider_session: provider_session.clone(),
+            operations: opened["operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect(),
             loaded: Default::default(),
             events: tokio::sync::Mutex::new(events),
+            busy: Default::default(),
+            idle_release: Default::default(),
         });
         let now = iso(Timestamp::now().as_millisecond());
         let mut attached = [Domain {

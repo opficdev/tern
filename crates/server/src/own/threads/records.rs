@@ -34,10 +34,6 @@ pub struct Request {
 pub struct Work {
     pub runs: Vec<Run>,
     pub pending_requests: Vec<Request>,
-    /// Provider sessions bound to the thread that are not `stopped` or `error`.
-    pub live_sessions: usize,
-    /// Provider sessions bound to the thread that are not `stopped`.
-    pub unstopped_sessions: usize,
     /// App-owned delegated tasks whose child thread still works.
     pub running_delegated_tasks: bool,
     /// App-owned delegated tasks that belong to a run, whose cohort a delete or archive disposes.
@@ -72,13 +68,6 @@ fn exists(transaction: &Transaction<'_>, sql: &str, thread_id: &str) -> rusqlite
         .is_some())
 }
 
-fn count(transaction: &Transaction<'_>, sql: &str, thread_id: &str) -> rusqlite::Result<usize> {
-    transaction
-        .prepare_cached(sql)?
-        .query_row([thread_id], |row| row.get::<_, i64>(0))
-        .map(|count| count as usize)
-}
-
 pub fn read(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<Work> {
     let runs = transaction
         .prepare_cached(
@@ -109,27 +98,9 @@ pub fn read(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let sessions = |filter: &str| {
-        format!(
-            "SELECT COUNT(*) FROM orchestration_v2_projection_provider_sessions AS sessions \
-             INNER JOIN orchestration_v2_projection_provider_session_bindings AS bindings \
-             ON bindings.provider_session_id = sessions.provider_session_id \
-             WHERE bindings.thread_id = ?1 AND {filter}"
-        )
-    };
     Ok(Work {
         runs,
         pending_requests,
-        live_sessions: count(
-            transaction,
-            &sessions("sessions.status NOT IN ('stopped', 'error')"),
-            thread_id,
-        )?,
-        unstopped_sessions: count(
-            transaction,
-            &sessions("sessions.status <> 'stopped'"),
-            thread_id,
-        )?,
         running_delegated_tasks: exists(
             transaction,
             "SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1 \
@@ -160,6 +131,128 @@ pub fn read(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<
             thread_id,
         )?,
     })
+}
+
+/// A provider session bound to a thread, as the detach decisions read it
+/// (`getThreadProviderContext`'s `providerSessions`).
+#[derive(Debug, Clone)]
+pub struct BoundSession {
+    pub id: String,
+    pub driver: String,
+    pub provider_instance_id: String,
+    pub status: String,
+    /// `capabilities.sessions.supportsRuntimeModeSwitchInSession`.
+    pub switches_runtime_mode: bool,
+}
+
+/// The thread's bound provider sessions, by `updated_at` then id.
+pub fn bound_sessions(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<Vec<BoundSession>> {
+    transaction
+        .prepare_cached(
+            "SELECT session.provider_session_id, session.driver, session.provider_instance_id, \
+             session.status, \
+             json_extract(session.payload_json, \
+               '$.capabilities.sessions.supportsRuntimeModeSwitchInSession') IS 1 \
+             FROM orchestration_v2_projection_provider_sessions AS session \
+             JOIN orchestration_v2_projection_provider_session_bindings AS binding \
+               ON binding.provider_session_id = session.provider_session_id \
+             WHERE binding.thread_id = ?1 \
+             ORDER BY session.updated_at ASC, session.provider_session_id ASC",
+        )?
+        .query_map([thread_id], |row| {
+            Ok(BoundSession {
+                id: row.get(0)?,
+                driver: row.get(1)?,
+                provider_instance_id: row.get(2)?,
+                status: row.get(3)?,
+                switches_runtime_mode: row.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+/// What deleting the thread frees of the attachments folder, or what own mode cannot read yet.
+pub enum Attachments {
+    Ids(Vec<String>),
+    NotApplied(&'static str, &'static str),
+}
+
+/// `getThreadAttachmentIds` for a thread that is not a run fork and has no live run forks and no
+/// guest share: the files its messages carry, then those its answered questions carry, each id
+/// once. HTML renders, MCP apps and preview recordings, which the agent tools make, are left to
+/// PR 13.
+pub fn attachment_ids(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<Attachments> {
+    let forks = exists(
+        transaction,
+        "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1 \
+           AND json_extract(payload_json, '$.forkedFrom.type') = 'run' \
+         UNION ALL SELECT 1 FROM orchestration_v2_projection_context_transfers \
+           WHERE source_thread_id = ?1 AND type = 'fork' \
+         LIMIT 1",
+        thread_id,
+    )?;
+    if forks {
+        return Ok(Attachments::NotApplied(
+            "deleting the attachment files of a run fork or its source",
+            "PR 10, with forks",
+        ));
+    }
+    let guest = exists(
+        transaction,
+        "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1 \
+           AND json_type(payload_json, '$.guestShare') = 'object'",
+        thread_id,
+    )?;
+    if guest {
+        return Ok(Attachments::NotApplied(
+            "deleting the files a guest share holds",
+            "guest links are not ported",
+        ));
+    }
+    let renders = exists(
+        transaction,
+        "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 \
+           AND type = 'dynamic_tool' \
+           AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%' \
+             OR payload_json LIKE '%preview_recording_stop%') \
+         LIMIT 1",
+        thread_id,
+    )?;
+    if renders {
+        return Ok(Attachments::NotApplied(
+            "deleting the files an agent tool rendered",
+            "PR 13",
+        ));
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for sql in [
+        "SELECT DISTINCT json_extract(attachment.value, '$.id') \
+         FROM orchestration_v2_projection_messages AS message, \
+           json_each(message.payload_json, '$.attachments') AS attachment \
+         WHERE message.thread_id = ?1",
+        "SELECT DISTINCT json_extract(attachment.value, '$.id') \
+         FROM orchestration_v2_projection_turn_items AS item, \
+           json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS question, \
+           json_each(question.value) AS attachment \
+         WHERE item.thread_id = ?1 AND item.type = 'user_input_request'",
+    ] {
+        let found = transaction
+            .prepare_cached(sql)?
+            .query_map([thread_id], |row| row.get::<_, Option<String>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in found.into_iter().flatten() {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(Attachments::Ids(ids))
 }
 
 /// A queued run's message, as the settle and snooze decisions read it.
@@ -204,24 +297,6 @@ pub fn live_side_chats(transaction: &Transaction<'_>, thread_id: &str) -> rusqli
          WHERE transfer.source_thread_id = ?1 AND transfer.type = 'fork' \
            AND json_extract(child.payload_json, '$.lineage.sideChat') = 1 \
            AND child.deleted_at IS NULL LIMIT 1",
-        thread_id,
-    )
-}
-
-/// Whether deleting the thread would remove attachment files: messages with attachments,
-/// files a guest left waiting, or a run fork that may release its deleted source's files.
-pub fn may_hold_attachments(
-    transaction: &Transaction<'_>,
-    thread_id: &str,
-) -> rusqlite::Result<bool> {
-    exists(
-        transaction,
-        "SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ?1 \
-           AND json_array_length(payload_json, '$.attachments') > 0 \
-         UNION ALL SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1 \
-           AND (json_type(payload_json, '$.guestShare') = 'object' \
-             OR json_extract(payload_json, '$.forkedFrom.type') = 'run') \
-         LIMIT 1",
         thread_id,
     )
 }

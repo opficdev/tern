@@ -6,11 +6,13 @@
 //! and records each as upstream does: claimed (`running`, one attempt, a lease), then
 //! `succeeded` with the lease cleared.
 //!
-//! What each effect does in own mode, which has no terminals, previews, devices or provider
-//! sessions yet:
+//! What each effect does in own mode, which has no terminals, previews or devices yet:
 //!
 //! - `terminal.cleanup` and `preview.cleanup`: nothing to close (PR 11 and 13 bring them).
-//! - `provider-session.apply-thread-title`: a live session keeps its title (PR 9a, titles).
+//! - `provider-session.apply-thread-title`: gives the thread's live session the new title, when
+//!   its driver takes one (`turns`).
+//! - `provider-session.detach`: takes the thread off its live session and releases it (`turns`).
+//! - `attachment.cleanup`: removes a deleted thread's attachment files and their text.
 //! - `provider-turn.start`: starts the run's turn through the bridge (`turns`). A turn that
 //!   cannot start settles its run as failed, and the effect fails with why.
 //! - `checkpoint.capture`: records the run's checkpoint (`turns`).
@@ -168,6 +170,8 @@ const RUNS: &[&str] = &[
     "terminal.cleanup",
     "preview.cleanup",
     "provider-session.apply-thread-title",
+    "provider-session.detach",
+    "attachment.cleanup",
     "scheduled-tasks.cleanup",
     "thread-content.purge",
     "provider-turn.start",
@@ -180,7 +184,7 @@ const RUNS: &[&str] = &[
 /// It blocks, so call it off the async threads, inside the runtime.
 pub fn run(
     db: &Database,
-    _state_dir: &Path,
+    state_dir: &Path,
     thread_id: &str,
     turns: &Arc<Turns>,
 ) -> rusqlite::Result<()> {
@@ -211,6 +215,24 @@ pub fn run(
             "checkpoint.capture" => turns
                 .capture_checkpoint(thread_id, &field("runId"), &field("scopeId"))
                 .map_err(|error| error.to_string()),
+            "provider-session.detach" => {
+                tokio::runtime::Handle::current()
+                    .block_on(turns.detach(thread_id, &field("providerSessionId")));
+                Ok(())
+            }
+            "provider-session.apply-thread-title" => tokio::runtime::Handle::current()
+                .block_on(turns.apply_title(thread_id, &field("title"))),
+            "attachment.cleanup" => {
+                let ids: Vec<String> = claimed.request["attachmentIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned))
+                    .collect();
+                let attachments = state_dir.join("attachments");
+                crate::own::assets::names::cleanup(&attachments.to_string_lossy(), &ids)
+                    .map_err(|error| error.to_string())
+            }
             _ => Ok(()),
         };
         if let Err(error) = outcome {

@@ -5,9 +5,11 @@
 //!
 //! A decision reads the projection in the command's transaction and returns the events and
 //! effects to commit, or why upstream refuses the command, word for word. Where upstream would
-//! change state own mode does not hold yet (runs it would cancel, provider sessions it would
-//! detach, side chats it would cascade to, attachment files it would delete), the command is
-//! not applied and nothing is written; each such case names the PR that brings it.
+//! change state own mode does not hold yet (runs it would cancel, side chats it would cascade
+//! to, files an agent tool rendered), the command is not applied and nothing is written; each
+//! such case names the PR that brings it. Provider sessions a command detaches get a
+//! `provider-session.detached` event and a `provider-session.detach` effect, which releases
+//! the bridge's session (`turns`).
 
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
@@ -124,6 +126,50 @@ fn thread_event(kind: &'static str, updated: &Thread, now: &str) -> Result<Event
 fn effect(command: &Command, kind: &str, request: Value) -> Effect {
     Effect {
         id: format!("effect:{}:{kind}", command.command_id),
+        request,
+    }
+}
+
+/// `provider-session.detached` for a session the command detaches from the thread.
+fn detached_event(
+    thread_id: &str,
+    session: &records::BoundSession,
+    now: &str,
+    reason: &str,
+) -> Event {
+    let mut payload = Map::new();
+    payload.insert("providerSessionId".into(), json!(session.id));
+    payload.insert("detachedAt".into(), json!(now));
+    payload.insert("reason".into(), json!(reason));
+    Event {
+        kind: "provider-session.detached",
+        thread_id: thread_id.to_owned(),
+        provider_instance_id: Some(session.provider_instance_id.clone()),
+        driver: Some(session.driver.clone()),
+        occurred_at: now.to_owned(),
+        payload,
+        ..Event::default()
+    }
+}
+
+/// The `provider-session.detach` effect that releases the session the event detached. A
+/// terminal detach (archive, delete) revokes the thread's MCP credential.
+fn detach_effect(
+    command_id: &str,
+    session: &records::BoundSession,
+    detail: &str,
+    revoke: bool,
+) -> Effect {
+    let mut request = json!({
+        "type": "provider-session.detach",
+        "providerSessionId": session.id,
+        "detail": detail,
+    });
+    if revoke {
+        request["revokeMcpCredential"] = json!(true);
+    }
+    Effect {
+        id: format!("effect:{command_id}:provider-session.detach:{}", session.id),
         request,
     }
 }
@@ -349,16 +395,25 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     {
         return Ok(Err(refusal));
     }
-    // Archive and settle detach the thread's provider sessions, and a runtime mode change
-    // detaches the ones that cannot switch in place: provider sessions come with PR 9a.
-    let detaches = matches!(
-        kind,
-        Kind::Archive | Kind::Settle { .. } | Kind::RuntimeModeSet { .. }
-    );
-    if detaches && work.live_sessions > 0 {
+    // Archive and settle detach every session bound to the thread, and a runtime mode change
+    // the ones that cannot switch in place.
+    let detached: Vec<records::BoundSession> = match kind {
+        Kind::Archive | Kind::Settle { .. } => records::bound_sessions(transaction, id)?,
+        Kind::RuntimeModeSet { .. } => records::bound_sessions(transaction, id)?
+            .into_iter()
+            .filter(|session| !session.switches_runtime_mode)
+            .collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|session| session.status != "stopped" && session.status != "error")
+    .collect();
+    // Upstream asks the live session whether background work would end; own mode reads the
+    // projection's, which the bridge's sessions report.
+    if matches!(kind, Kind::RuntimeModeSet { .. }) && !detached.is_empty() && work.background_work {
         return Ok(Err(not_applied(
-            "detaching a thread's live provider sessions",
-            "PR 9a",
+            "detaching a session that runs background work",
+            "PR 9b",
         )));
     }
     let now_iso = iso(now);
@@ -648,6 +703,21 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             json!({ "type": "provider-session.apply-thread-title", "title": title }),
         ));
     }
+    let reason = match kind {
+        Kind::Archive => "Thread archived.",
+        Kind::Settle { .. } => "Thread settled.",
+        _ => "Runtime mode changed.",
+    };
+    for session in &detached {
+        plan.events
+            .push(detached_event(id, session, &now_iso, reason));
+        plan.effects.push(detach_effect(
+            &command.command_id,
+            session,
+            reason,
+            matches!(kind, Kind::Archive),
+        ));
+    }
     if let Kind::Archive = kind {
         plan.effects.push(effect(
             command,
@@ -843,19 +913,15 @@ pub fn plan_deletion(
             "PR 9b",
         )));
     }
-    if work.unstopped_sessions > 0 {
-        return Ok(Err(not_applied(
-            "deleting a thread with provider sessions to detach",
-            "PR 9a-3",
-        )));
-    }
-    if records::may_hold_attachments(transaction, thread.id())? {
-        return Ok(Err(not_applied(
-            "deleting a thread's attachment files",
-            // A thread whose messages carry files has run, so its sessions come first.
-            "PR 9a-3, with detaching sessions",
-        )));
-    }
+    let attachment_ids = match records::attachment_ids(transaction, thread.id())? {
+        records::Attachments::Ids(ids) => ids,
+        records::Attachments::NotApplied(what, pr) => return Ok(Err(not_applied(what, pr))),
+    };
+    // An errored session can still own a reusable live runtime.
+    let sessions: Vec<records::BoundSession> = records::bound_sessions(transaction, thread.id())?
+        .into_iter()
+        .filter(|session| session.status != "stopped")
+        .collect();
     let now_iso = iso(now);
     let mut deleted = thread.clone();
     if !thread.deleted() {
@@ -867,18 +933,41 @@ pub fn plan_deletion(
         Ok(event) => event,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let effect = |kind: &str| Effect {
+    let effect = |kind: &str, request: Value| Effect {
         id: format!("effect:{command_id}:{kind}"),
-        request: json!({ "type": kind }),
+        request,
     };
+    let mut events = vec![event];
+    let mut effects = Vec::new();
+    for session in &sessions {
+        events.push(detached_event(
+            thread.id(),
+            session,
+            &now_iso,
+            "Thread deleted.",
+        ));
+        effects.push(detach_effect(command_id, session, "Thread deleted.", true));
+    }
+    for kind in [
+        "scheduled-tasks.cleanup",
+        "terminal.cleanup",
+        "preview.cleanup",
+    ] {
+        effects.push(effect(kind, json!({ "type": kind })));
+    }
+    if !attachment_ids.is_empty() {
+        effects.push(effect(
+            "attachment.cleanup",
+            json!({ "type": "attachment.cleanup", "attachmentIds": attachment_ids }),
+        ));
+    }
+    effects.push(effect(
+        "thread-content.purge",
+        json!({ "type": "thread-content.purge" }),
+    ));
     Ok(Ok(Plan {
-        events: vec![event],
-        effects: vec![
-            effect("scheduled-tasks.cleanup"),
-            effect("terminal.cleanup"),
-            effect("preview.cleanup"),
-            effect("thread-content.purge"),
-        ],
+        events,
+        effects,
         cancel_unsettled: None,
     }))
 }

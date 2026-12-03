@@ -2,7 +2,8 @@
 //! starts a run (`intake`), the `provider-turn.start` effect opens a provider session through the
 //! bridge and starts the turn (`start`), the session's events are ingested as the run's events
 //! (`run`, `ingest`, `stream`, `batch`) until the turn ends and the run is settled, and the
-//! `checkpoint.capture` effect records the run's checkpoint (`checkpoint`).
+//! `checkpoint.capture` effect records the run's checkpoint (`checkpoint`). A session is let go
+//! of when a command detaches it or once it stayed idle (`sessions`).
 //!
 //! Ported from `Orchestrator.ts` (`dispatchMessage`), `ProviderTurnStartService.ts`,
 //! `RunExecutionService.ts`, `ProviderEventIngestor.ts`, `ProviderCommitBatch.ts`,
@@ -16,6 +17,7 @@ mod ingest;
 pub mod intake;
 mod run;
 pub mod schemas;
+mod sessions;
 mod start;
 pub mod stream;
 pub mod write;
@@ -41,10 +43,16 @@ pub(crate) struct Session {
     pub driver: String,
     /// What the adapter reported when the session opened.
     pub provider_session: Map<String, Value>,
+    /// The bridge methods its runtime has (`session.open`'s `operations`).
+    pub operations: Vec<String>,
     /// The provider threads this session has loaded.
     pub loaded: Mutex<HashSet<String>>,
     /// The session's events, which the run under way takes.
     pub events: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
+    /// A turn runs on it (`busyTurns`), which keeps it from the idle release.
+    pub busy: std::sync::atomic::AtomicBool,
+    /// The idle release scheduled once its last turn ended.
+    pub idle_release: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// Runs a thread's pending effects.
@@ -62,6 +70,8 @@ pub struct Turns {
     routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
     /// Runs a thread's pending effects, once something queued one.
     run_effects: OnceLock<EffectsRunner>,
+    /// How long an idle session stays, when set for every driver (`sessions`).
+    idle_timeout: Mutex<Option<std::time::Duration>>,
 }
 
 impl Turns {
@@ -74,6 +84,7 @@ impl Turns {
             sessions: tokio::sync::Mutex::default(),
             routes: Arc::default(),
             run_effects: OnceLock::new(),
+            idle_timeout: Mutex::new(None),
         })
     }
 

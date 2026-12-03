@@ -243,6 +243,7 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
             tracing::warn!(run = run.id(), %error, "a run could not be settled");
         }
     }
+    turns.mark_idle(&run.thread_id, &session);
     if lock(&state).queued_effects {
         turns.run_effects_later(&run.thread_id);
     }

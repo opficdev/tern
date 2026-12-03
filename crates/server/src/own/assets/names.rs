@@ -203,6 +203,25 @@ pub fn resolve_by_id(attachments_dir: &str, id: &str) -> Option<String> {
         .find(|path| Path::new(path).exists())
 }
 
+/// `ResourceCleanupService.cleanupAttachments`: removes each attachment's file and the text
+/// extracted beside it. An id that names no file leaves nothing to remove.
+pub fn cleanup(attachments_dir: &str, ids: &[String]) -> std::io::Result<()> {
+    for id in ids {
+        let path = resolve_by_id(attachments_dir, id).or_else(|| {
+            let extension = parse(id)?.extension?;
+            resolve_relative(attachments_dir, &format!("{id}.{extension}"))
+        });
+        let Some(path) = path else { continue };
+        for file in [path.clone(), format!("{path}.txt")] {
+            match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `planAttachmentClaim`: where a pending upload goes when a message to `thread_id` sends it.
 pub struct Claim {
     pub final_id: String,
