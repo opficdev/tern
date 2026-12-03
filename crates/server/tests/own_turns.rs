@@ -45,6 +45,7 @@ use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
 const SUBSCRIBE: &str = "orchestration.subscribeThread";
+const LAUNCH: &str = "orchestration.launchThread";
 
 /// The threads the script runs: the Replay scenario and how many messages each gets.
 const THREADS: &[(&str, &str, usize)] = &[
@@ -222,7 +223,49 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         .await;
         replies.push(json!({ "step": format!("prompt suggestion of {thread}"), "items": streamed.items, "exit": streamed.exit }));
     }
+    // Launches: a thread with its first message, whose run is prepared and then runs; the same
+    // launch again; one without a message; one into a project that is gone.
+    for (step, thread, project, first) in [
+        ("l-launch", "t-launch", "p-main", true),
+        ("l-launch", "t-launch", "p-main", true),
+        ("l-empty", "t-empty", "p-main", false),
+        ("l-missing", "t-missing", "p-missing", true),
+    ] {
+        id += 1;
+        let exit = call(
+            &mut socket,
+            id,
+            LAUNCH,
+            &launch(step, thread, project, first),
+        )
+        .await;
+        replies.push(json!({ "step": format!("launch {step}"), "exit": exit }));
+        quiet(db, thread, usize::from(first && project == "p-main")).await;
+    }
     (replies, streams)
+}
+
+/// An `orchestration.launchThread` into the project's own folder.
+fn launch(command: &str, thread: &str, project: &str, first: bool) -> Value {
+    let mut input = json!({
+        "commandId": command,
+        "threadId": thread,
+        "projectId": project,
+        "title": format!("Launch {thread}"),
+        "generateTitle": false,
+        "modelSelection": { "instanceId": "devReplay", "model": "multi-turn" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "workspaceStrategy": { "type": "root" },
+    });
+    if first {
+        input["initialMessage"] = json!({
+            "messageId": format!("m-{thread}"),
+            "text": format!("First message to {thread}"),
+            "attachments": [],
+        });
+    }
+    input
 }
 
 /// The commands that detach sessions: a rename, which only gives a live session the title, a
@@ -621,4 +664,81 @@ async fn idle_release() {
     );
     assert_eq!(session(&db).1, 2);
     wait_for("stopped", db.clone()).await;
+}
+
+/// Own mode alone: a launch that asks for a generated title keeps the one it was launched with,
+/// as a generation that failed does, since own mode generates no titles yet; its run still
+/// runs. A launch into a worktree is refused before anything is written.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn launch_titles() {
+    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
+    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
+    let scratch = scratch_dir();
+    let root = scratch.join("workspace");
+    std::fs::create_dir_all(root.join("main")).unwrap();
+    let base = scratch.join("own");
+    std::fs::create_dir_all(base.join("userdata")).unwrap();
+    std::fs::write(
+        base.join("userdata/settings.json"),
+        turn_settings(&node, &checkout).to_string(),
+    )
+    .unwrap();
+    let (own, address): (Arc<Own>, String) = start_own(&base).await;
+    own.attach_bridge(bridge_command(&node, &checkout, &scratch));
+    let db = own.db.path().to_owned();
+    let mut socket = open(&address).await;
+    let project = json!({ "type": "project.create", "commandId": "s-p-main", "projectId": "p-main", "title": "Main", "workspaceRoot": root.join("main") });
+    assert_eq!(
+        call(&mut socket, 1, "projects.mutate", &project).await["_tag"],
+        "Success"
+    );
+
+    let mut input = launch("l-title", "t-title", "p-main", true);
+    input["generateTitle"] = json!(true);
+    let exit = call(&mut socket, 2, LAUNCH, &input).await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    assert!(
+        exit.to_string()
+            .contains(r#""titleRegeneration":{"requestId":"l-title""#),
+        "{exit}"
+    );
+    quiet(&db, "t-title", 1).await;
+    let (title, regeneration, run, effect): (String, Option<String>, String, String) =
+        Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT json_extract(thread.payload_json, '$.title'), \
+                 json_extract(thread.payload_json, '$.titleRegeneration'), \
+                 (SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = 't-title'), \
+                 (SELECT status FROM orchestration_v2_effect_outbox \
+                   WHERE effect_id = 'effect:l-title:thread-title.generate') \
+                 FROM orchestration_v2_projection_threads AS thread WHERE thread_id = 't-title'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+    assert_eq!(
+        (title.as_str(), regeneration, run.as_str(), effect.as_str()),
+        ("Launch t-title", None, "completed", "succeeded")
+    );
+
+    let mut input = launch("l-worktree", "t-worktree", "p-main", true);
+    input["workspaceStrategy"] = json!({ "type": "worktree", "baseRef": "main" });
+    let exit = call(&mut socket, 3, LAUNCH, &input).await;
+    assert_ne!(exit["_tag"], "Success");
+    assert!(
+        exit.to_string()
+            .contains("tern-server does not apply a launch in a worktree (PR 11) in own mode yet."),
+        "{exit}"
+    );
+    let threads: i64 = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM orchestration_v2_projection_threads WHERE thread_id = 't-worktree'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(threads, 0);
 }
