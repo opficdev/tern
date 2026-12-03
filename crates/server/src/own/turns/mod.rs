@@ -13,6 +13,7 @@
 pub mod batch;
 pub mod boundary;
 mod checkpoint;
+pub mod commands;
 pub mod continuation;
 mod control;
 mod diff;

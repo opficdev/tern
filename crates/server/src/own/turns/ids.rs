@@ -108,6 +108,14 @@ pub fn provider_item(driver: &str, native_item_id: &str) -> String {
     )
 }
 
+/// `derive.providerTurn`.
+pub fn provider_turn(driver: &str, native_turn_id: &str) -> String {
+    join(
+        "provider-turn",
+        &["provider", driver, "native-turn", native_turn_id],
+    )
+}
+
 /// The checkpoint's turn item: the native item `checkpoint:<id>`.
 pub fn checkpoint_item(driver: &str, checkpoint_id: &str) -> String {
     provider_item(driver, &format!("checkpoint:{checkpoint_id}"))

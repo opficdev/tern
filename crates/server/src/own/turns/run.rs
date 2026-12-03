@@ -628,6 +628,18 @@ fn finalize(
             &[("level", json!("warning")), ("message", json!(reason))],
         ));
     }
+    if status == "failed" && terminal["failureItemPersisted"] == false {
+        events.push(run_scoped(
+            "turn-item.updated",
+            ingest::failure_item(
+                &run.thread_id,
+                run.id(),
+                run.root_id(),
+                terminal,
+                &completed_at,
+            ),
+        ));
+    }
     events.extend([
         run_scoped("run.updated", finished_run),
         run_scoped("node.updated", root),
