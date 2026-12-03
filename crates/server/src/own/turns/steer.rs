@@ -467,6 +467,7 @@ pub fn promote(
         delivery_intent: None,
         notification: None,
         restart_continuation_of: None,
+        switch: None,
     };
     restart(
         transaction,

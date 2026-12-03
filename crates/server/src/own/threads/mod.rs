@@ -473,7 +473,7 @@ pub fn delete_project_threads(
             Err(Refusal::NotApplied(what)) => return Ok(Err(CascadeRefusal::NotApplied(what))),
             Err(Refusal::Dispatch(cause)) => return Ok(Err(CascadeRefusal::Failed(cause))),
             Err(Refusal::Missing) => continue,
-            Err(Refusal::Failed { message, .. }) => {
+            Err(Refusal::Failed { message, .. } | Refusal::Caused { message, .. }) => {
                 return Ok(Err(CascadeRefusal::Failed(message)));
             }
         };
@@ -589,6 +589,20 @@ impl Threads {
                         &command.command_id,
                         command.kind_name(),
                         &what,
+                    )));
+                }
+            }
+        }
+        // A message after a provider switch carries a handoff the bridge prepares.
+        if let Kind::Message(message) = &mut command.kind {
+            match self.turns.prepare_switch(&command.thread_id).await {
+                Ok(prepared) => message.switch = prepared,
+                Err(error) => {
+                    let cause = Cause::dispatch(&command, Some(error));
+                    return Answer::Exit(Err(dispatch_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &cause.to_json(),
                     )));
                 }
             }
@@ -845,6 +859,15 @@ impl Threads {
                     name,
                     message,
                     cause: None,
+                },
+                Err(Refusal::Caused {
+                    name,
+                    message,
+                    cause,
+                }) => Cause {
+                    name,
+                    message,
+                    cause: Some(cause),
                 },
             };
             // `commitRejectedCommand`, with the error's own message.

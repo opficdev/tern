@@ -218,5 +218,6 @@ pub fn message(
             "detail": CONTINUE_PROMPT,
         })),
         restart_continuation_of: Some(source_run_id.to_owned()),
+        switch: None,
     }))
 }

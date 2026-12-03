@@ -56,6 +56,8 @@ pub struct Message {
     pub notification: Option<Value>,
     /// `restartContinuationOfRunId`: the run a restart cut short that the message continues.
     pub restart_continuation_of: Option<String>,
+    /// The handoff a message after a provider switch carries, prepared before it is decided.
+    pub switch: Option<super::switch::Prepared>,
 }
 
 /// `WORKSPACE_PREPARATION_INPUT`: the command a preparing run shows.
@@ -253,6 +255,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         delivery_intent,
         notification: None,
         restart_continuation_of: None,
+        switch: None,
     })
 }
 
@@ -573,17 +576,18 @@ pub fn message(
     } else {
         active_run
     };
+    // Own mode hands context over only between a thread's own provider threads.
     let blocked = transaction
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
-               WHERE target_thread_id = ?1 OR source_thread_id = ?1) \
-             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ?1) \
+               WHERE (target_thread_id = ?1 OR source_thread_id = ?1) \
+                 AND (type <> 'provider_handoff' OR target_thread_id <> source_thread_id)) \
              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
         )?
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
     if blocked {
         return Ok(Err(not_applied(
-            "a thread with handoffs or subagents (PR 10)",
+            "a thread with forks, merges or subagents (PR 10)",
         )));
     }
     let mut queued_messages = Vec::new();
@@ -642,7 +646,9 @@ pub fn message(
         )));
     }
 
-    // The thread's active provider thread is reused, with the defaults decoding adds.
+    // The thread's active provider thread is reused, with the defaults decoding adds; after a
+    // provider switch the run goes to a provider thread of the selected instance (`switch`).
+    let mut switching = false;
     let active = match thread.text("activeProviderThreadId") {
         None => None,
         Some(id) => {
@@ -661,9 +667,8 @@ pub fn message(
                     Some(decoded)
                 }
                 Some(_) => {
-                    return Ok(Err(not_applied(
-                        "a message after a provider switch (PR 10)",
-                    )));
+                    switching = true;
+                    None
                 }
                 None => {
                     return Ok(Err(not_applied(
@@ -763,6 +768,11 @@ pub fn message(
             released += 1;
         }
     }
+    if switching && (queue_behind.is_some() || message.prepare.is_some()) {
+        return Ok(Err(not_applied(
+            "a provider switch for a message that waits (PR 10h)",
+        )));
+    }
     if let Some(behind) = queue_behind {
         if message.restart_continuation_of.is_some() {
             return Ok(Err(not_applied(
@@ -797,7 +807,52 @@ pub fn message(
             effects,
         );
     }
-    let (provider_thread_id, provider_thread) = match active {
+    let switch = if switching {
+        let switch = super::switch::read(transaction, thread_id, &instance)?;
+        let target_id = match &switch.target {
+            Some(target) => target["id"].as_str().unwrap_or_default().to_owned(),
+            None => ids::provider_thread(&driver, &format!("pending:{run_id}")),
+        };
+        let prepared = match &message.switch {
+            _ if switch.covered.is_empty() => None,
+            Some(prepared) if prepared.matches(ordinal, &switch, &target_id) => Some(prepared),
+            _ => {
+                return Ok(Err(not_applied(
+                    "a provider switch whose thread changed while its handoff was prepared",
+                )));
+            }
+        };
+        Some((switch, prepared))
+    } else {
+        None
+    };
+    let target = match switch
+        .as_ref()
+        .and_then(|(switch, _)| switch.target.as_ref())
+    {
+        None => None,
+        Some(target) => match schemas::provider_thread(target) {
+            Some(decoded) => Some(decoded),
+            None => {
+                return Ok(Err(not_applied(
+                    "a provider thread Rust cannot write back exactly",
+                )));
+            }
+        },
+    };
+    let (provider_thread_id, mut provider_thread) = match active.or(target) {
+        Some(mut reused) if switching => {
+            // `ensuredProviderThread` on the selected instance.
+            reused.insert("providerInstanceId".into(), json!(instance));
+            if reused["providerSessionId"].is_null() {
+                reused.insert(
+                    "providerSessionId".into(),
+                    json!(ids::provider_session(&instance, thread_id)),
+                );
+            }
+            reused.insert("updatedAt".into(), json!(now));
+            (reused["id"].as_str().unwrap_or_default().to_owned(), reused)
+        }
         Some(mut reused) => {
             reused.insert("lastRunOrdinal".into(), json!(ordinal));
             reused.insert("updatedAt".into(), json!(now));
@@ -831,6 +886,31 @@ pub fn message(
     if provider_thread["providerSessionId"].is_null() {
         return Ok(Err(not_applied("a provider thread without a session")));
     }
+    let handoff = switch
+        .as_ref()
+        .and_then(|(_, prepared)| prepared.as_ref())
+        .map(|prepared| prepared.handoff.clone());
+    if switching {
+        let status = if provider_thread["status"] == "error" {
+            "error"
+        } else {
+            "active"
+        };
+        provider_thread.insert("status".into(), json!(status));
+        if provider_thread
+            .get("firstRunOrdinal")
+            .is_none_or(Value::is_null)
+        {
+            provider_thread.insert("firstRunOrdinal".into(), json!(ordinal));
+        }
+        provider_thread.insert("lastRunOrdinal".into(), json!(ordinal));
+        if let Some(handoff) = &handoff
+            && let Some(Value::Array(ids)) = provider_thread.get_mut("handoffIds")
+        {
+            ids.push(handoff["id"].clone());
+        }
+        provider_thread.insert("updatedAt".into(), json!(now));
+    }
     let attempt_id = ids::run_attempt(&run_id, 1);
     let root_node_id = ids::root_node(&run_id);
     let scope_id = ids::root_scope(thread_id);
@@ -848,12 +928,66 @@ pub fn message(
     events.push(Event {
         kind: "provider-thread.updated",
         thread_id: thread_id.to_owned(),
-        driver: Some(driver.clone()),
+        // The switch's path names no driver.
+        driver: (!switching).then(|| driver.clone()),
         provider_instance_id: instance_value.clone(),
         occurred_at: now.clone(),
         payload: provider_thread,
         ..Event::default()
     });
+    if let Some((switch, Some(prepared))) = &switch {
+        let latest = switch.latest.as_ref().expect("covered runs have a latest");
+        let base_point = match &switch.target_last {
+            Some(run) => super::switch::source_point(transaction, thread_id, run)?,
+            None => Value::Null,
+        };
+        let resolution = if prepared.handoff["strategy"] == "full_thread_summary" {
+            "portable_context"
+        } else {
+            "delta_context"
+        };
+        let transfer = ordered(&[
+            ("id", prepared.transfer_id.clone()),
+            ("type", json!("provider_handoff")),
+            ("sourceThreadId", json!(thread_id)),
+            ("targetThreadId", json!(thread_id)),
+            (
+                "sourcePoint",
+                super::switch::source_point(transaction, thread_id, latest)?,
+            ),
+            ("basePoint", base_point),
+            (
+                "sourceProviderInstanceId",
+                latest["providerInstanceId"].clone(),
+            ),
+            ("targetProviderInstanceId", json!(instance)),
+            ("targetRunId", json!(run_id)),
+            ("status", json!("consumed")),
+            (
+                "resolution",
+                json!({ "strategy": resolution, "contextHandoffId": prepared.handoff["id"] }),
+            ),
+            ("createdBy", json!(message.created_by)),
+            ("error", Value::Null),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+            ("consumedAt", json!(now)),
+        ]);
+        let run_event = |kind: &'static str, payload: Map<String, Value>| Event {
+            kind,
+            thread_id: thread_id.to_owned(),
+            run_id: Some(run_id.clone()),
+            provider_instance_id: instance_value.clone(),
+            occurred_at: now.clone(),
+            payload,
+            ..Event::default()
+        };
+        events.push(run_event("context-transfer.created", transfer));
+        events.push(run_event(
+            "context-handoff.updated",
+            prepared.handoff.as_object().cloned().unwrap_or_default(),
+        ));
+    }
     events.push(run_scoped(
         "run.created",
         ordered(&[
@@ -879,7 +1013,12 @@ pub fn message(
             ("startedAt", Value::Null),
             ("completedAt", Value::Null),
             ("checkpointId", Value::Null),
-            ("contextHandoffId", Value::Null),
+            (
+                "contextHandoffId",
+                handoff
+                    .as_ref()
+                    .map_or(Value::Null, |handoff| handoff["id"].clone()),
+            ),
             (
                 "workspacePreparation",
                 message.prepare.clone().unwrap_or(Value::Null),
@@ -982,6 +1121,67 @@ pub fn message(
     if message.prepare.is_none() {
         events.push(scope);
     }
+    if let (Some((switch, _)), Some(handoff)) = (&switch, &handoff) {
+        // The handoff's row, ahead of the message.
+        let mut from_instances: Vec<Value> = Vec::new();
+        let mut from_models: Vec<Value> = Vec::new();
+        for run in &switch.covered {
+            let instance = &run["providerInstanceId"];
+            if !from_instances.contains(instance) {
+                from_instances.push(instance.clone());
+            }
+            let selection = &run["modelSelection"];
+            match from_models.iter().position(|model| {
+                model["instanceId"] == selection["instanceId"]
+                    && model["model"] == selection["model"]
+            }) {
+                // A `Map` keeps the first key's place and the last value.
+                Some(at) => from_models[at] = selection.clone(),
+                None => from_models.push(selection.clone()),
+            }
+        }
+        events.push(run_scoped(
+            "turn-item.updated",
+            ordered(&[
+                (
+                    "id",
+                    json!(ids::run_signal_item(
+                        &run_id,
+                        &format!(
+                            "context-handoff:{}",
+                            handoff["id"].as_str().unwrap_or_default()
+                        )
+                    )),
+                ),
+                ("threadId", json!(thread_id)),
+                ("runId", json!(run_id)),
+                ("nodeId", json!(root_node_id)),
+                ("providerThreadId", json!(provider_thread_id)),
+                ("providerTurnId", Value::Null),
+                ("nativeItemRef", Value::Null),
+                ("parentItemId", Value::Null),
+                ("ordinal", json!(0)),
+                ("status", json!("completed")),
+                ("title", json!("Provider handoff")),
+                ("startedAt", json!(now)),
+                ("completedAt", json!(now)),
+                ("updatedAt", json!(now)),
+                ("type", json!("handoff")),
+                ("contextHandoffId", handoff["id"].clone()),
+                (
+                    "fromProviderThreadIds",
+                    handoff["fromProviderThreadIds"].clone(),
+                ),
+                ("toProviderThreadId", handoff["toProviderThreadId"].clone()),
+                ("fromProviderInstanceIds", json!(from_instances)),
+                ("toProviderInstanceId", json!(instance)),
+                ("fromModelSelections", json!(from_models)),
+                ("toModel", model_selection["model"].clone()),
+                ("strategy", handoff["strategy"].clone()),
+                ("summary", handoff["summaryText"].clone()),
+            ]),
+        ));
+    }
     events.push(run_scoped(
         "message.updated",
         ordered(&[
@@ -1032,7 +1232,14 @@ pub fn message(
             ("inputIntent", json!("turn_start")),
             ("text", json!(text)),
             ("attachments", json!(message.attachments)),
-            ("modelSwitch", model_switch),
+            (
+                "modelSwitch",
+                if handoff.is_some() {
+                    Value::Null
+                } else {
+                    model_switch
+                },
+            ),
         ]),
     ));
     if let Some(item) = events.last_mut()
@@ -1092,6 +1299,30 @@ pub fn message(
             ]),
         ));
     } else {
+        if switching {
+            // `create_with_handoff` releases the live sessions of other instances. Upstream keeps
+            // one that runs background work; own mode reads that work from the projection, for
+            // the thread as a whole.
+            let background =
+                crate::own::threads::records::read(transaction, thread_id)?.background_work;
+            let reason = "Provider or model selection changed.";
+            for session in crate::own::threads::records::bound_sessions(transaction, thread_id)?
+                .iter()
+                .filter(|session| {
+                    session.provider_instance_id != instance
+                        && session.status != "stopped"
+                        && session.status != "error"
+                })
+                .filter(|_| !background)
+            {
+                events.push(crate::own::threads::decide::detached_event(
+                    thread_id, session, &now, reason,
+                ));
+                effects.push(crate::own::threads::decide::detach_effect(
+                    command_id, session, reason, false,
+                ));
+            }
+        }
         effects.push(Effect {
             id: format!("effect:{command_id}:provider-turn.start:{run_id}"),
             request: json!({ "type": "provider-turn.start", "runId": run_id }),

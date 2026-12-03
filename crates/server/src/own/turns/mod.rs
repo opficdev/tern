@@ -29,6 +29,7 @@ mod sessions;
 mod start;
 pub mod steer;
 pub mod stream;
+pub mod switch;
 pub mod write;
 
 use std::collections::HashMap;

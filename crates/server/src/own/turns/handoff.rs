@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
 
 use super::batch::Batch;
@@ -49,7 +49,6 @@ fn records(
 
 /// What the starting run carries over to its fresh session.
 pub(super) struct Recovery {
-    pub handoff: Value,
     pub item: Record,
 }
 
@@ -310,7 +309,7 @@ impl Turns {
         if !self.write_if_starting(&thread_id, &run_id, &attempt_id, &mut events)? {
             return Ok(None);
         }
-        Ok(Some((replacement, Recovery { handoff, item })))
+        Ok(Some((replacement, Recovery { item })))
     }
 
     /// `writeIfRunCurrent` while the run is starting.
@@ -363,6 +362,99 @@ impl Turns {
             tracing::warn!(%error, "a context handoff's delivery was not recorded");
         }
     }
+}
+
+/// The handoffs a starting run delivers (`isPendingForRun`): ready ones for the run, and ones for
+/// its provider thread whose run ended before taking them. Own mode refuses slash commands and
+/// side chats, so their clauses never apply. With them, the items earlier deliveries already
+/// gave the native thread (`deliveredItemIds`).
+pub(super) fn pending(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run: &Record,
+    provider_thread: &Record,
+) -> rusqlite::Result<(Vec<Value>, Vec<Value>)> {
+    let handoffs = records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_context_handoffs \
+         WHERE thread_id = ?1 ORDER BY rowid ASC",
+        [thread_id],
+    )?;
+    let run_id = text(run, "id");
+    let provider_thread_id = text(run, "providerThreadId");
+    let mut pending = Vec::new();
+    for handoff in &handoffs {
+        if text(handoff, "status") != Some("ready") {
+            continue;
+        }
+        let target = text(handoff, "targetRunId");
+        let carried = target != run_id
+            && text(handoff, "toProviderThreadId") == provider_thread_id
+            && match target {
+                None => false,
+                Some(target) => {
+                    let status: Option<String> = transaction
+                        .prepare_cached(
+                            "SELECT status FROM orchestration_v2_projection_runs \
+                             WHERE thread_id = ?1 AND run_id = ?2",
+                        )?
+                        .query_row([thread_id, target], |row| row.get(0))
+                        .optional()?;
+                    let ended = matches!(
+                        status.as_deref(),
+                        Some("failed" | "interrupted" | "cancelled")
+                    );
+                    let settled = matches!(
+                        handoff
+                            .get("delivery")
+                            .and_then(|delivery| delivery["status"].as_str()),
+                        Some("injected" | "inline")
+                    );
+                    let from: Vec<&str> = handoff
+                        .get("fromProviderThreadIds")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    let mut sources_kept = !from.is_empty();
+                    for id in &from {
+                        sources_kept &= transaction
+                            .prepare_cached(
+                                "SELECT EXISTS (SELECT 1 FROM \
+                                 orchestration_v2_projection_provider_threads \
+                                 WHERE thread_id = ?1 AND provider_thread_id = ?2)",
+                            )?
+                            .query_row([thread_id, id], |row| row.get::<_, bool>(0))?;
+                    }
+                    ended && !(settled && sources_kept)
+                }
+            };
+        if target == run_id || carried {
+            pending.push(Value::Object(handoff.clone()));
+        }
+    }
+    let native_id = provider_thread
+        .get("nativeThreadRef")
+        .and_then(|reference| reference["nativeId"].as_str());
+    let delivered = handoffs
+        .iter()
+        .filter(|handoff| {
+            let delivery = handoff.get("delivery");
+            text(handoff, "toProviderThreadId") == text(provider_thread, "id")
+                && delivery
+                    .and_then(|delivery| delivery["nativeThreadId"].as_str())
+                    .is_some_and(|id| Some(id) == native_id)
+                && delivery.and_then(|delivery| delivery["status"].as_str()) != Some("pending")
+        })
+        .flat_map(|handoff| {
+            handoff["delivery"]["itemIds"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    Ok((pending, delivered))
 }
 
 /// `withInlineContext`.

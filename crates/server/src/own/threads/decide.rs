@@ -87,6 +87,12 @@ pub enum Refusal {
     NotApplied(String),
     /// Another of the orchestrator's errors, by name, with its message.
     Failed { name: &'static str, message: String },
+    /// One that wraps another error, its cause.
+    Caused {
+        name: &'static str,
+        message: String,
+        cause: Value,
+    },
 }
 
 pub(super) type Decided = Result<Plan, Refusal>;
@@ -136,7 +142,7 @@ fn effect(command: &Command, kind: &str, request: Value) -> Effect {
 }
 
 /// `provider-session.detached` for a session the command detaches from the thread.
-fn detached_event(
+pub(crate) fn detached_event(
     thread_id: &str,
     session: &records::BoundSession,
     now: &str,
@@ -159,7 +165,7 @@ fn detached_event(
 
 /// The `provider-session.detach` effect that releases the session the event detached. A
 /// terminal detach (archive, delete) revokes the thread's MCP credential.
-fn detach_effect(
+pub(crate) fn detach_effect(
     command_id: &str,
     session: &records::BoundSession,
     detail: &str,
@@ -402,27 +408,28 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     }
     // Archive and settle detach every session bound to the thread, and a runtime mode change
     // the ones that cannot switch in place.
-    if let Kind::ModelSelectionSet {
-        model_selection,
-        plan,
-    } = kind
-    {
-        if thread
-            .get("modelSelection")
-            .map(|current| &current["instanceId"])
-            != Some(&model_selection["instanceId"])
-        {
-            return Ok(Err(not_applied(
-                "a model selection on another provider instance, a provider switch",
-                "PR 10",
-            )));
-        }
+    if let Kind::ModelSelectionSet { plan, .. } = kind {
         let Some(plan) = plan else {
             return Ok(Err(not_applied(
                 "a model selection the provider did not plan",
                 "PR 9a-3",
             )));
         };
+        if let Some(instance) = &plan.missing_adapter {
+            return Ok(Err(Refusal::Caused {
+                name: "OrchestratorProviderAdapterError",
+                message: format!(
+                    "Provider adapter failed while dispatching orchestration command {}.",
+                    command.command_id
+                ),
+                cause: json!({
+                    "name": "ProviderAdapterRegistryLookupError",
+                    "message": format!(
+                        "No orchestration provider adapter is registered for {instance}."
+                    ),
+                }),
+            }));
+        }
         match &plan.transition {
             Transition::Reject(reason) => {
                 return Ok(Err(not_applied(
@@ -430,18 +437,33 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
                     "the provider switch errors come with PR 10",
                 )));
             }
-            Transition::CreateWithHandoff if plan.has_current => {
+            Transition::CreateWithHandoff if plan.has_current && !plan.instance_changed => {
                 return Ok(Err(not_applied(
                     "a model change that hands the conversation to a new provider thread",
-                    "PR 10",
+                    "PR 10h",
                 )));
             }
             _ => {}
         }
+        if (plan.instance_changed || !plan.release.is_empty())
+            && work.runs.iter().any(|run| {
+                matches!(
+                    run.status.as_str(),
+                    "preparing" | "starting" | "running" | "waiting"
+                )
+            })
+        {
+            return Ok(Err(Refusal::Failed {
+                name: "OrchestratorProviderSelectionBusyError",
+                message: format!(
+                    "Thread {id} has an active turn. Wait for it to finish, then retry the provider selection change."
+                ),
+            }));
+        }
         if work.unfinished() {
             return Ok(Err(not_applied(
                 "a model change while a run is queued or under way",
-                "PR 10",
+                "PR 10h",
             )));
         }
     }
@@ -726,10 +748,15 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         Kind::ModelSelectionSet {
             model_selection, ..
         } => {
+            let switched = thread.provider_instance_id() != model_selection["instanceId"].as_str();
             updated.set("providerInstanceId", model_selection["instanceId"].clone());
             updated.set("modelSelection", model_selection.clone());
             updated.set("updatedAt", now_value.clone());
-            "thread.model-selection-updated"
+            if switched {
+                "thread.provider-switched"
+            } else {
+                "thread.model-selection-updated"
+            }
         }
         Kind::Visit { .. }
         | Kind::Delete { .. }

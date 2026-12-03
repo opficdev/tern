@@ -603,20 +603,28 @@ impl Turns {
         let user_text = message["text"].as_str().unwrap_or_default().to_owned();
         let mut prompt = user_text.clone();
         let mut delivered = Vec::new();
-        if let Some((_, recovered)) = &recovery {
+        let (handoffs, delivered_items) = self
+            .db
+            .read(|transaction| {
+                super::handoff::pending(transaction, &thread_id, &context.run, &running_thread)
+            })
+            .map_err(|error| Failure::Running(error.to_string()))?;
+        if !handoffs.is_empty() {
+            // The native context estimate only counts against a known model window, which the
+            // providers own mode runs do not report.
             let delivery = bridge
                 .request(
                     "handoffs.deliver",
                     json!({
                         "sessionId": session.id,
-                        "handoffs": [recovered.handoff],
+                        "handoffs": handoffs,
                         "providerThread": running_thread,
                         "modelSelection": model_selection,
                         "cwd": context.cwd,
                         "userText": user_text,
                         "attachments": message["attachments"],
                         "nativeContextEstimate": 0,
-                        "alreadyDeliveredItemIds": [],
+                        "alreadyDeliveredItemIds": delivered_items,
                         "deferInline": false,
                     }),
                 )

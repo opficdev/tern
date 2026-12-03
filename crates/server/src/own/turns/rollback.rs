@@ -43,7 +43,7 @@ fn text<'a>(record: &'a Record, key: &str) -> Option<&'a str> {
     record.get(key).and_then(Value::as_str)
 }
 
-fn records(
+pub(super) fn records(
     transaction: &Transaction<'_>,
     sql: &str,
     params: impl rusqlite::Params,
@@ -57,7 +57,7 @@ fn records(
         .collect())
 }
 
-fn record(
+pub(super) fn record(
     transaction: &Transaction<'_>,
     sql: &str,
     params: impl rusqlite::Params,
@@ -113,7 +113,7 @@ fn session_capabilities(
 
 /// `providerTurnForRun`: the latest provider turn of the run's active attempt, or the one the
 /// attempt names.
-fn provider_turn_for_run(
+pub(super) fn provider_turn_for_run(
     transaction: &Transaction<'_>,
     thread_id: &str,
     run: &Record,

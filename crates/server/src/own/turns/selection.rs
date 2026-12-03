@@ -25,6 +25,10 @@ pub struct Plan {
     pub transition: Transition,
     /// Whether the thread had a session or a native provider thread on its instance.
     pub has_current: bool,
+    /// Whether the change moves the thread to another provider instance.
+    pub instance_changed: bool,
+    /// The target instance, when no adapter is registered for it.
+    pub missing_adapter: Option<String>,
     pub release: Vec<String>,
 }
 
@@ -118,8 +122,9 @@ fn read(
 }
 
 impl Turns {
-    /// `ProviderSwitchService.plan` for a change to `target` on the thread's instance. `None`
-    /// when the thread is missing or changes instance, which the decision refuses.
+    /// `ProviderSwitchService.plan` for a change to `target`. `None` when the thread is missing,
+    /// which the decision refuses. A change to another instance hands the conversation over:
+    /// each instance continues its own native conversations.
     pub async fn plan_selection(
         &self,
         thread_id: &str,
@@ -134,10 +139,49 @@ impl Turns {
         let Some(context) = context else {
             return Ok(None);
         };
-        if context.current["instanceId"] != target["instanceId"] {
-            return Ok(None);
-        }
         let instance = target["instanceId"].as_str().unwrap_or_default();
+        if context.current["instanceId"] != target["instanceId"] {
+            use super::intake::Providers;
+            // `providerAdapters.get`: the bridge's registry is upstream's.
+            let Some(bridge) = self.bridge() else {
+                return Err("the provider bridge is not running".to_owned());
+            };
+            if let Err(error) = bridge
+                .request("provider.capabilities", json!({ "instanceId": instance }))
+                .await
+                && error.to_string().contains("no provider instance")
+            {
+                return Ok(Some(Plan {
+                    transition: Transition::Reject(String::new()),
+                    has_current: true,
+                    instance_changed: true,
+                    missing_adapter: Some(instance.to_owned()),
+                    release: Vec::new(),
+                }));
+            }
+            let transition = match self.driver(instance) {
+                Ok(_) => Transition::CreateWithHandoff,
+                Err(_) => {
+                    Transition::Reject("The target provider instance is unavailable.".to_owned())
+                }
+            };
+            let release = match transition {
+                Transition::CreateWithHandoff => context
+                    .sessions
+                    .iter()
+                    .filter(|session| session.live && session.instance_id != instance)
+                    .map(|session| session.id.clone())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            return Ok(Some(Plan {
+                transition,
+                has_current: true,
+                instance_changed: true,
+                missing_adapter: None,
+                release,
+            }));
+        }
         let on_instance: Vec<&Bound> = context
             .sessions
             .iter()
@@ -205,6 +249,8 @@ impl Turns {
         Ok(Some(Plan {
             transition,
             has_current,
+            instance_changed: false,
+            missing_adapter: None,
             release,
         }))
     }

@@ -278,6 +278,7 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             delivery_intent: None,
             notification: None,
             restart_continuation_of: None,
+            switch: None,
         }),
     };
     // `launchBranch` and the worktree a launch starts in; a root launch without a branch takes
@@ -443,7 +444,7 @@ pub(crate) fn commit_internal(
             format!("No orchestration projection exists for thread {thread_id}.")
         }
         Err(Refusal::Dispatch(cause)) => cause,
-        Err(Refusal::Failed { message, .. }) => message,
+        Err(Refusal::Failed { message, .. } | Refusal::Caused { message, .. }) => message,
     };
     let sequence = records::latest_sequence(transaction, thread_id)?;
     insert_receipt(
@@ -846,7 +847,9 @@ impl Threads {
                 }
                 Err(refusal) => {
                     let message = match refusal {
-                        Refusal::Failed { message, .. } => message,
+                        Refusal::Failed { message, .. } | Refusal::Caused { message, .. } => {
+                            message
+                        }
                         Refusal::Dispatch(cause) => cause,
                         _ => format!(
                             "No orchestration projection exists for thread {}.",
