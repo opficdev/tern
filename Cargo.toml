@@ -92,6 +92,12 @@ codegen-units = 1
 # (vendor/markdown/TERN.md). It replaces the crate for gpui-kit's text view too.
 [patch.crates-io]
 markdown = { path = "vendor/markdown" }
-# gpui-component 0.11.0 with tooltips that move without a transition
-# (vendor/gpui-component/TERN.md).
-gpui-component = { path = "vendor/gpui-component" }
+# GPUI Kit 0.11.0 with tooltips that move without a transition, from tern's
+# fork: branch tern/v0.11.0 of https://github.com/terndotdev/gpui-kit. Every
+# crate of that workspace comes from the fork, so there is one copy of each.
+# Rebase the branch onto the new tag when gpui-kit is bumped.
+gpui-kit = { git = "https://github.com/terndotdev/gpui-kit", rev = "994853fdb9cab97c5056b1d5ae8006dc7ef839e3" }
+gpui-base = { git = "https://github.com/terndotdev/gpui-kit", rev = "994853fdb9cab97c5056b1d5ae8006dc7ef839e3" }
+gpui-component = { git = "https://github.com/terndotdev/gpui-kit", rev = "994853fdb9cab97c5056b1d5ae8006dc7ef839e3" }
+gpui-component-macros = { git = "https://github.com/terndotdev/gpui-kit", rev = "994853fdb9cab97c5056b1d5ae8006dc7ef839e3" }
+gpui-kit-assets = { git = "https://github.com/terndotdev/gpui-kit", rev = "994853fdb9cab97c5056b1d5ae8006dc7ef839e3" }

@@ -2185,8 +2185,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "604d277dd339c63d13a3016d22a84622cc7511fdfd8e88573c0709088ede3500"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2228,6 +2227,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.11.0"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
 dependencies = [
  "anyhow",
  "core-text",
@@ -2287,8 +2287,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b7cd4c54d1521c9453a0d45a8101a642773f78774961fc54d9e8b62a2bdd66d"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2624,8 +2623,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60c0655c4af9fe268693531ebfe6d322809e7771e8a5cd5faceca358d479dd90"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -2640,8 +2638,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "003d6a55cfa4fff4f44247a162443a48a949faaa19e8687c51c4fe5ed793a539"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
 dependencies = [
  "anyhow",
  "gpui-pre",
