@@ -625,7 +625,7 @@ pub fn promote(
     }
     if queued_message.contains_key("scheduledTaskId") {
         return Ok(Err(Refusal::NotApplied(
-            "a scheduled task's prompt promoted to steer (PR 10)".to_owned(),
+            "a scheduled task's prompt promoted to steer (PR 16)".to_owned(),
         )));
     }
     let model_selection = queued_selection(transaction, thread_id, &thread, queued)?;
@@ -649,7 +649,7 @@ pub fn promote(
         super::commands::is_compaction(&stored_text(message), &stored_attachments(message))
     }) {
         return Ok(Err(refused(
-            "skipping a compaction to send a queued message (PR 10m)",
+            "skipping a compaction to send a queued message (PR 16)",
         )));
     }
     if queued.get("freshContext") == Some(&json!(true)) {

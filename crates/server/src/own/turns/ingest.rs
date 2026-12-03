@@ -11,7 +11,7 @@
 //!
 //! What own mode does not ingest yet, which the Replay provider's turns do not send: native
 //! subagents (`subagent.updated`, `app_thread.created`, `thread_model_selection.updated`),
-//! rewinds (`retainedNativeTurnIds`), steering (`steer.updated`, PR 10 with steering) and the
+//! rewinds (`retainedNativeTurnIds`), steering (`steer.updated`, PR 16) and the
 //! image bytes upstream strips from dynamic tool output. Each is logged and dropped.
 
 use jiff::Timestamp;

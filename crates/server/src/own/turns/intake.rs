@@ -772,7 +772,7 @@ pub fn message(
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
     if blocked {
         return Ok(Err(not_applied(
-            "a thread with merges or subagents (PR 10m)",
+            "a thread with merges or subagents (PR 16; the delegation tools are not ported)",
         )));
     }
     // `pendingForkTransferForThread`: a fork's first message carries its source's history.
@@ -799,7 +799,7 @@ pub fn message(
             }
             _ => {
                 return Ok(Err(not_applied(
-                    "a message to a thread whose queue holds an automatic message (PR 10)",
+                    "a message to a thread whose queue holds an automatic message (PR 16)",
                 )));
             }
         }
@@ -820,7 +820,7 @@ pub fn message(
         })
     {
         return Ok(Err(not_applied(
-            "a message queued behind a run on another model (PR 10)",
+            "a message queued behind a run on another model (PR 16)",
         )));
     }
     let model_switch = model_switch_since(transaction, thread_id, &model_selection)?;
@@ -1056,7 +1056,7 @@ pub fn message(
     }
     if switching && (queue_behind.is_some() || message.prepare.is_some()) {
         return Ok(Err(not_applied(
-            "a provider switch for a message that waits (PR 10m)",
+            "a provider switch for a message that waits (PR 16)",
         )));
     }
     if let Some(behind) = queue_behind {
@@ -1912,7 +1912,7 @@ fn queue(
     };
     if provider_thread["providerInstanceId"].as_str() != Some(instance) {
         return Ok(Err(not_applied(
-            "a message queued for another provider (PR 10)",
+            "a message queued for another provider (PR 16)",
         )));
     }
     // `ensureQueuedMessages`, from the session the provider thread runs in.
