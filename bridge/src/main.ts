@@ -38,6 +38,7 @@ import {
   type ProviderAdapterV2SessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -316,6 +317,9 @@ interface OpenSession {
   readonly scope: Scope.Closeable;
 }
 
+/** The operations that start a turn, whose failures carry the text a person sees. */
+const TURN_STARTS = new Set(["turn.start", "thread.compact"]);
+
 const encodeEvent = Schema.encodeUnknownEffect(Schema.toCodecJson(ProviderAdapterV2Event));
 const encodeAdapterError = Schema.encodeUnknownSync(Schema.toCodecJson(ProviderAdapterV2Error));
 
@@ -569,6 +573,8 @@ const main = async () => {
             }),
             signal,
           );
+        case "provider.tryHandlePromptCommand":
+          return run(Providers.tryHandlePromptCommand(fields.input), signal);
         case "provider.planSelectionTransition":
           return run(
             Effect.gen(function* () {
@@ -702,10 +708,13 @@ const main = async () => {
           if (typeof call !== "function") {
             throw new RpcError(ErrorCode.unsupported, `${open.runtime.driver} has no ${method}`);
           }
-          return run(
+          let refusal: { readonly cause: unknown } | undefined;
+          const answer = run(
             Effect.gen(function* () {
               const input = yield* decode(method, operation.input, fields.input);
-              const result = yield* call.call(open.runtime, input);
+              const result = yield* call
+                .call(open.runtime, input)
+                .pipe(Effect.tapError((cause) => Effect.sync(() => void (refusal = { cause }))));
               if (result === undefined) return null;
               return operation.output === undefined
                 ? result
@@ -713,6 +722,16 @@ const main = async () => {
             }),
             signal,
           );
+          if (!TURN_STARTS.has(method)) return answer;
+          // A turn that did not start fails with the text upstream shows for it (`makeProviderFailure`).
+          return answer.catch((error: unknown) => {
+            if (refusal === undefined || !(error instanceof RpcError)) throw error;
+            const data = typeof error.data === "object" && error.data !== null ? error.data : {};
+            throw new RpcError(error.code, error.message, {
+              ...data,
+              providerFailure: makeProviderFailure({ cause: refusal.cause, class: "provider_error" }),
+            });
+          });
         }
       }
     },

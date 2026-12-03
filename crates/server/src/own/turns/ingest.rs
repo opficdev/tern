@@ -236,43 +236,11 @@ pub fn normalize(
                 input.thread_id,
                 &now,
             )?;
-            if event["status"] != "failed" {
+            // A turn that did not start has its failure written when the run settles.
+            if event["status"] != "failed" || event["failureItemPersisted"] == false {
                 return Ok(events);
             }
-            let failure = event["failure"].clone();
-            let driver = event["driver"].as_str().unwrap_or_default();
-            let provider_turn = event["providerTurnId"].as_str().unwrap_or_default();
-            let id = event["failureItemId"].as_str().map_or_else(
-                || ids::provider_item(driver, &format!("terminal-failure:{provider_turn}")),
-                str::to_owned,
-            );
-            let title = if failure["class"] == "usage_limit" {
-                "Usage limit reached"
-            } else {
-                "Provider error"
-            };
-            let started = event["retryStartedAt"].as_str().unwrap_or(&now).to_owned();
-            let mut item = schemas::ordered(&[
-                ("id", json!(id)),
-                ("threadId", json!(input.thread_id)),
-                ("runId", json!(input.run_id)),
-                ("nodeId", json!(input.node_id)),
-                ("providerThreadId", event["providerThreadId"].clone()),
-                ("providerTurnId", json!(provider_turn)),
-                ("nativeItemRef", Value::Null),
-                ("parentItemId", Value::Null),
-                ("ordinal", event["failureItemOrdinal"].clone()),
-                ("status", json!("failed")),
-                ("title", json!(title)),
-                ("startedAt", json!(started)),
-                ("completedAt", json!(now)),
-                ("updatedAt", json!(now)),
-                ("type", json!("error")),
-                ("failure", failure),
-            ]);
-            if let Some(retry) = event.get("retry") {
-                item.insert("retry".into(), retry.clone());
-            }
+            let item = failure_item(input.thread_id, input.run_id, input.node_id, event, &now);
             events.push(domain(
                 input,
                 event,
@@ -559,6 +527,51 @@ fn with_step_durations(
     }
     plan.insert("steps".into(), Value::Array(out));
     plan
+}
+
+/// `makeProviderFailureTurnItem`: the error item a failed turn's terminal leaves.
+pub(super) fn failure_item(
+    thread_id: &str,
+    run_id: &str,
+    node_id: &str,
+    event: &Value,
+    now: &str,
+) -> Map<String, Value> {
+    let failure = event["failure"].clone();
+    let driver = event["driver"].as_str().unwrap_or_default();
+    let provider_turn = event["providerTurnId"].as_str().unwrap_or_default();
+    let id = event["failureItemId"].as_str().map_or_else(
+        || ids::provider_item(driver, &format!("terminal-failure:{provider_turn}")),
+        str::to_owned,
+    );
+    let title = if failure["class"] == "usage_limit" {
+        "Usage limit reached"
+    } else {
+        "Provider error"
+    };
+    let started = event["retryStartedAt"].as_str().unwrap_or(now);
+    let mut item = schemas::ordered(&[
+        ("id", json!(id)),
+        ("threadId", json!(thread_id)),
+        ("runId", json!(run_id)),
+        ("nodeId", json!(node_id)),
+        ("providerThreadId", event["providerThreadId"].clone()),
+        ("providerTurnId", json!(provider_turn)),
+        ("nativeItemRef", Value::Null),
+        ("parentItemId", Value::Null),
+        ("ordinal", event["failureItemOrdinal"].clone()),
+        ("status", json!("failed")),
+        ("title", json!(title)),
+        ("startedAt", json!(started)),
+        ("completedAt", json!(now)),
+        ("updatedAt", json!(now)),
+        ("type", json!("error")),
+        ("failure", failure),
+    ]);
+    if let Some(retry) = event.get("retry") {
+        item.insert("retry".into(), retry.clone());
+    }
+    item
 }
 
 #[cfg(test)]

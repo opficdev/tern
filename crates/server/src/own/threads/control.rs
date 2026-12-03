@@ -1017,22 +1017,40 @@ pub fn queued_edit(
             "A guest's message cannot be edited. Cancel it instead.".to_owned(),
         )));
     }
-    if js_trim(new_text).starts_with('/') {
-        return Ok(Err(not_applied("a slash command", "PR 10")));
-    }
-    if run.contains_key("steerWhenReadyRunId") || run.contains_key("outputSchema") {
+    if run.contains_key("outputSchema") {
         return Ok(Err(not_applied(
-            "editing a run that waits to steer or owes a result",
-            "PR 10",
+            "editing a run that owes a result",
+            "PR 10m",
         )));
     }
     let now_iso = iso(now);
     let instance = text(&run, "providerInstanceId");
     let root_id = text(&run, "rootNodeId");
+    let mut events = Vec::new();
+    // A parked steer edited into a command waits for its own turn instead.
+    let attachments = queued_message
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if run.contains_key("steerWhenReadyRunId")
+        && crate::own::turns::commands::is_slash_command(new_text, attachments)
+    {
+        let mut unparked = run.clone();
+        unparked.shift_remove("steerWhenReadyRunId");
+        events.push(scoped(
+            "run.updated",
+            thread_id,
+            Some(run_id),
+            root_id,
+            instance,
+            &now_iso,
+            unparked,
+        ));
+    }
     let mut edited = queued_message.clone();
     edited.insert("text".into(), json!(new_text));
     edited.insert("updatedAt".into(), json!(now_iso));
-    let mut events = vec![scoped(
+    events.push(scoped(
         "message.updated",
         thread_id,
         Some(run_id),
@@ -1040,7 +1058,7 @@ pub fn queued_edit(
         instance,
         &now_iso,
         edited,
-    )];
+    ));
     let item = payload(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_turn_items \

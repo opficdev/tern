@@ -377,6 +377,21 @@ const decodePayload = (tag: string, payload: unknown) =>
     Effect.mapError((error) => new RpcError(ErrorCode.invalidParams, `${tag}: ${String(error)}`)),
   );
 
+/**
+ * `ProviderAuthService.tryHandlePromptCommand` for a turn whose message is a command: whether it
+ * signed the provider out, or why it could not.
+ */
+export const tryHandlePromptCommand = (input: unknown) =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(auth((service) => service.tryHandlePromptCommand(input as never)));
+    if (Exit.isSuccess(exit)) return { handled: exit.value };
+    const error = Cause.findErrorOption(exit.cause);
+    if (Option.isSome(error) && error.value instanceof ProviderSetupError) {
+      return { failure: error.value.detail };
+    }
+    return yield* Effect.failCause(exit.cause);
+  });
+
 /** A failure encoded with the RPC's error schema, or the cause when it has no such error. */
 const encodeFailure = (tag: string, cause: Cause.Cause<unknown>) =>
   Option.match(Cause.findErrorOption(cause), {

@@ -19,6 +19,7 @@ use super::schemas::{self, PROVIDER_THREAD};
 use super::write::{self, Domain, Writer};
 use super::{Session, Turns};
 use crate::own::threads::thread::{self, iso};
+use crate::shadow::schema::js_trim;
 
 /// What the start reads of a starting run.
 pub(super) struct Context {
@@ -277,6 +278,17 @@ impl Turns {
             }
             // The run's stream settles it and lets the session go idle.
             Err(Failure::Running(message)) => Err(message),
+            Err(Failure::Settled { failed }) => {
+                self.idle_without_turn(thread_id).await;
+                let options = super::queue::Options {
+                    failed_run_id: failed.then(|| run_id.to_owned()),
+                    ..Default::default()
+                };
+                let (turns, thread) = (self.clone(), thread_id.to_owned());
+                let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread, &options))
+                    .await;
+                Ok(())
+            }
         }
     }
 
@@ -307,6 +319,30 @@ impl Turns {
         };
         let thread_id = text(&context.thread, "id").to_owned();
         let instance_id = text(&context.run, "providerInstanceId").to_owned();
+        let user_text = context.message["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let attachments = context.message["attachments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        // A command the server answers itself settles the run before anything starts.
+        if attachments.is_empty()
+            && user_text
+                .trim_start_matches(crate::shadow::schema::is_js_whitespace)
+                .starts_with('/')
+            && let Some(settle) = self
+                .command_before_start(&bridge, &context, &user_text)
+                .await?
+        {
+            let failed = settle.status == "failed";
+            self.settle_before_start(&thread_id, text(&context.run, "id"), settle)
+                .await;
+            return Err(Failure::Settled { failed });
+        }
+        let compact = super::commands::is_compaction(&user_text, &attachments);
+        let slash_command = super::commands::is_slash_command_message(&user_text);
         let runtime_policy = json!({
             "runtimeMode": context.thread["runtimeMode"],
             "interactionMode": context.thread["interactionMode"],
@@ -349,6 +385,56 @@ impl Turns {
             .await
             .map_err(Failure::BeforeRunning)?;
         self.mark_busy(&session);
+        let (pending_handoffs, _) = self
+            .db
+            .read(|transaction| {
+                super::handoff::pending(
+                    transaction,
+                    &thread_id,
+                    &context.run,
+                    &context.provider_thread,
+                )
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        // A compaction carries no inline history, so with a full summary still pending the native
+        // session holds none of the conversation: compacting it would summarize nothing.
+        let native_id = context.provider_thread["nativeThreadRef"]["nativeId"].as_str();
+        if compact
+            && !session.has_operation("thread.injectHistory")
+            && pending_handoffs.iter().any(|handoff| {
+                let delivery = &handoff["delivery"];
+                handoff["strategy"] == "full_thread_summary"
+                    && (native_id.is_none()
+                        || delivery["nativeThreadId"].as_str() != native_id
+                        || delivery["status"] == "pending")
+            })
+        {
+            self.settle_before_start(
+                &thread_id,
+                text(&context.run, "id"),
+                Settle {
+                    signal: "empty-compaction",
+                    status: "failed",
+                    started: true,
+                    provider_instance_id: None,
+                    item_provider_thread_id: None,
+                    item: vec![
+                        ("title", json!("Nothing to compact yet")),
+                        ("type", json!("compaction")),
+                        ("driver", json!(session.driver)),
+                        (
+                            "summary",
+                            json!(
+                                "This thread's earlier conversation reaches the agent with your next message. Send a message before compacting."
+                            ),
+                        ),
+                    ],
+                    provider_thread_update: true,
+                },
+            )
+            .await;
+            return Err(Failure::Settled { failed: true });
+        }
 
         // A provider that cannot truncate lost the kept conversation in a rewind: the run moves
         // to a fresh native session with it handed over (`handoff`).
@@ -610,19 +696,79 @@ impl Turns {
         // The turn starts once the baseline is captured.
         let _ = baseline.await;
         let message = &context.message;
-        // `startWithHandoffs`: the handed over conversation rides ahead of the user's text.
+        // `startWithHandoffs`: the handed over conversation rides ahead of the user's text; a
+        // command's turn leaves it for the next turn.
         let user_text = with_sender_note(
-            &message["scheduledTaskId"],
-            message["text"].as_str().unwrap_or_default(),
+            message.get("scheduledTaskId").unwrap_or(&Value::Null),
+            &user_text,
         );
         let mut prompt = user_text.clone();
         let mut delivered = Vec::new();
-        let (handoffs, delivered_items) = self
+        let (mut handoffs, delivered_items) = self
             .db
             .read(|transaction| {
                 super::handoff::pending(transaction, &thread_id, &context.run, &running_thread)
             })
             .map_err(|error| Failure::Running(error.to_string()))?;
+        // `prepareRetryHandoff`: what earlier runs that never reached the provider said. A
+        // recovered session already starts from a summary of every earlier run.
+        let missed = if recovery.is_none() {
+            let native = running_thread["nativeThreadRef"]["nativeId"]
+                .as_str()
+                .map(str::to_owned);
+            self.db
+                .read(|transaction| {
+                    super::handoff::missed(
+                        transaction,
+                        &thread_id,
+                        &context.run,
+                        &context.provider_thread,
+                        native.as_deref(),
+                    )
+                })
+                .map_err(|error| Failure::Running(error.to_string()))?
+        } else {
+            None
+        };
+        let mut attachments = attachments;
+        if let Some(missed) = missed {
+            if !missed.items.is_empty() {
+                let prepared = bridge
+                    .request(
+                        "handoffs.prepare",
+                        json!({
+                            "threadId": thread_id,
+                            "targetRunId": run_id,
+                            "fromProviderThreadIds": [context.provider_thread["id"]],
+                            "toProviderThreadId": context.provider_thread["id"],
+                            "fromProviderInstanceId": instance_id,
+                            "toProviderInstanceId": instance_id,
+                            "coveredRunOrdinals": { "from": missed.from, "to": missed.to },
+                            "strategy": "delta_since_target_last_seen",
+                            "runs": missed.runs,
+                            "items": missed.items,
+                            "createdAt": iso(Timestamp::now().as_millisecond()),
+                        }),
+                    )
+                    .await
+                    .map_err(|error| Failure::Running(error.to_string()))?;
+                handoffs.push(prepared["handoff"].clone());
+            }
+            // Missed images ride on the prompt, as history delivery is text only.
+            if !compact && !slash_command {
+                let current: Vec<Value> = attachments
+                    .iter()
+                    .map(|attachment| attachment["id"].clone())
+                    .collect();
+                let mut carried: Vec<Value> = missed
+                    .attachments
+                    .into_iter()
+                    .filter(|attachment| !current.contains(&attachment["id"]))
+                    .collect();
+                carried.append(&mut attachments);
+                attachments = carried;
+            }
+        }
         if !handoffs.is_empty() {
             // The native context estimate only counts against a known model window, which the
             // providers own mode runs do not report.
@@ -636,10 +782,10 @@ impl Turns {
                         "modelSelection": model_selection,
                         "cwd": context.cwd,
                         "userText": user_text,
-                        "attachments": message["attachments"],
+                        "attachments": attachments,
                         "nativeContextEstimate": 0,
                         "alreadyDeliveredItemIds": delivered_items,
-                        "deferInline": false,
+                        "deferInline": compact || slash_command,
                     }),
                 )
                 .await;
@@ -648,10 +794,12 @@ impl Turns {
                     let list = |key: &str| delivery[key].as_array().cloned().unwrap_or_default();
                     self.persist_handoffs(&thread_id, &context.run, &list("persisted"));
                     delivered = list("delivered");
-                    prompt = super::handoff::with_inline_context(
-                        delivery["context"].as_str().unwrap_or_default(),
-                        &user_text,
-                    );
+                    if !slash_command {
+                        prompt = super::handoff::with_inline_context(
+                            delivery["context"].as_str().unwrap_or_default(),
+                            &user_text,
+                        );
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the kept conversation could not be handed over");
@@ -671,7 +819,7 @@ impl Turns {
             "message": {
                 "messageId": message["id"],
                 "text": prompt,
-                "attachments": message["attachments"],
+                "attachments": attachments,
                 "createdBy": message["createdBy"],
                 "creationSource": message["creationSource"],
             },
@@ -682,29 +830,38 @@ impl Turns {
             input["inlineContextLength"] =
                 json!(prompt.encode_utf16().count() - user_text.encode_utf16().count());
         }
-        if let Err(error) = bridge
-            .request(
-                "turn.start",
-                json!({ "sessionId": session.id, "input": input }),
-            )
-            .await
-        {
-            // The run is running: end it through its stream, as a turn that failed.
-            let message = error.to_string();
+        // `/compact` alone runs the provider's compaction, which a session may not have.
+        let operation = if !compact {
+            Some("turn.start")
+        } else {
+            session
+                .has_operation("thread.compact")
+                .then_some("thread.compact")
+        };
+        let started = match operation {
+            Some(operation) => bridge
+                .request(
+                    operation,
+                    json!({ "sessionId": session.id, "input": input }),
+                )
+                .await
+                .map(|_| ())
+                .map_err(|error| described(&error).unwrap_or_else(|| failure(&error.to_string()))),
+            None => Err(failure(COMPACTION_UNSUPPORTED)),
+        };
+        if let Err(failure) = started {
+            // The run is running: end it through its stream, as a turn that failed, the failure
+            // written when the run settles. The effect that started it succeeded.
             let terminal = json!({
                 "type": "turn.terminal",
                 "driver": session.driver,
                 "status": "failed",
                 "providerThreadId": provider_thread_id,
-                "providerTurnId": format!("start-failure:{run_id}"),
+                "providerTurnId": ids::provider_turn(&session.driver, &format!("failed:{attempt_id}")),
                 "failureItemOrdinal": context.provider_turn_ordinal * 100 + 1,
                 "threadDisposition": "reusable",
-                "failure": {
-                    "class": "provider_error",
-                    "message": message,
-                    "code": null,
-                    "retryable": null,
-                },
+                "failure": failure,
+                "failureItemPersisted": false,
             });
             if let Some(route) = self
                 .routes
@@ -714,7 +871,7 @@ impl Turns {
             {
                 let _ = route.send(terminal);
             }
-            return Err(Failure::Running(message));
+            return Ok(true);
         }
         // After the provider accepted the turn, the handed over conversation is delivered.
         self.persist_handoffs(&thread_id, &context.run, &delivered);
@@ -902,9 +1059,34 @@ impl Turns {
     /// `settleRunBeforeStart` for a turn that could not start: an error item, then the run, its
     /// attempt and its root node failed, if the run is still starting.
     async fn settle_start_failure(&self, thread_id: &str, run_id: &str, message: &str) {
+        self.settle_before_start(
+            thread_id,
+            run_id,
+            Settle {
+                signal: "provider-turn-start-failure",
+                status: "failed",
+                started: false,
+                provider_instance_id: None,
+                item_provider_thread_id: None,
+                item: vec![
+                    ("title", json!("Turn failed to start")),
+                    ("type", json!("error")),
+                    (
+                        "failure",
+                        json!({ "class": "unknown", "message": message, "code": null, "retryable": null }),
+                    ),
+                ],
+                provider_thread_update: false,
+            },
+        )
+        .await;
+    }
+
+    /// `settleRunBeforeStart`: an item, then the run, its attempt and its root node settled, and
+    /// the provider thread let go when asked, if the run is still starting.
+    async fn settle_before_start(&self, thread_id: &str, run_id: &str, settle: Settle) {
         let db = self.db.clone();
-        let (thread_id, run_id, message) =
-            (thread_id.to_owned(), run_id.to_owned(), message.to_owned());
+        let (thread_id, run_id) = (thread_id.to_owned(), run_id.to_owned());
         let settled = tokio::task::spawn_blocking(move || {
             db.write(|transaction| {
                 let Some(context) = read(transaction, &thread_id, &run_id)? else {
@@ -918,50 +1100,81 @@ impl Turns {
                     )?
                     .query_row([&run_id], |row| row.get(0))?;
                 let root_id = text(&context.root_node, "id").to_owned();
-                let item = schemas::ordered(&[
-                    ("id", json!(ids::run_signal_item(&run_id, "provider-turn-start-failure"))),
+                let mut item = vec![
+                    ("id", json!(ids::run_signal_item(&run_id, settle.signal))),
                     ("threadId", json!(thread_id)),
                     ("runId", json!(run_id)),
                     ("nodeId", json!(root_id)),
-                    ("providerThreadId", context.run["providerThreadId"].clone()),
+                    (
+                        "providerThreadId",
+                        settle
+                            .item_provider_thread_id
+                            .clone()
+                            .map_or_else(|| context.run["providerThreadId"].clone(), Value::from),
+                    ),
                     ("providerTurnId", Value::Null),
                     ("nativeItemRef", Value::Null),
                     ("parentItemId", Value::Null),
                     ("ordinal", json!(ordinal)),
-                    ("status", json!("failed")),
-                    ("title", json!("Turn failed to start")),
+                    ("status", json!(settle.status)),
                     ("startedAt", json!(now)),
                     ("completedAt", json!(now)),
                     ("updatedAt", json!(now)),
-                    ("type", json!("error")),
-                    (
-                        "failure",
-                        json!({ "class": "unknown", "message": message, "code": null, "retryable": null }),
-                    ),
-                ]);
-                let failed = |mut payload: Map<String, Value>| {
-                    payload.insert("status".into(), json!("failed"));
+                ];
+                // The item's own fields follow, its title where upstream's spread puts it.
+                for (key, value) in &settle.item {
+                    if *key == "title" {
+                        item.insert(10, (key, value.clone()));
+                    } else {
+                        item.push((key, value.clone()));
+                    }
+                }
+                let item = schemas::ordered(&item);
+                let settled = |mut payload: Map<String, Value>| {
+                    payload.insert("status".into(), json!(settle.status));
+                    if settle.started {
+                        payload.insert("startedAt".into(), json!(now));
+                    }
                     payload.insert("completedAt".into(), json!(now));
                     payload
                 };
+                let instance = settle.provider_instance_id.clone().or_else(|| {
+                    context.run["providerInstanceId"]
+                        .as_str()
+                        .map(str::to_owned)
+                });
                 let event = |kind: &'static str, payload: Map<String, Value>| Domain {
                     kind,
                     thread_id: thread_id.clone(),
                     run_id: Some(run_id.clone()),
                     node_id: Some(root_id.clone()),
-                    provider_instance_id: context.run["providerInstanceId"].as_str().map(str::to_owned),
+                    provider_instance_id: instance.clone(),
                     occurred_at: now.clone(),
                     payload,
                     ..Domain::default()
                 };
-                let mut events = [
+                let mut events = vec![
                     event("turn-item.updated", item),
-                    event("run.updated", failed(context.run.clone())),
-                    event("run-attempt.updated", failed(context.attempt.clone())),
-                    event("node.updated", failed(context.root_node.clone())),
+                    event("run.updated", settled(context.run.clone())),
+                    event("run-attempt.updated", settled(context.attempt.clone())),
+                    event("node.updated", settled(context.root_node.clone())),
                 ];
+                if settle.provider_thread_update {
+                    let mut thread = context.provider_thread.clone();
+                    let status = if thread.get("status") == Some(&json!("error")) {
+                        "error"
+                    } else if thread.get("nativeThreadRef").is_none_or(Value::is_null) {
+                        "not_loaded"
+                    } else {
+                        "idle"
+                    };
+                    thread.insert("status".into(), json!(status));
+                    thread.insert("updatedAt".into(), json!(now));
+                    events.push(event("provider-thread.updated", thread));
+                }
+                let writers = vec![Writer::default(); events.len()];
                 let mut batch = Batch::default();
-                write_events(transaction, &mut batch, &mut events, &[Writer::default(); 4])?;
+                write_events(transaction, &mut batch, &mut events, &writers)?;
                 batch.finish(transaction)
             })
         })
@@ -972,11 +1185,205 @@ impl Turns {
     }
 }
 
+/// `makeProviderFailure` for a turn that did not start, from a failure the bridge did not
+/// describe.
+fn failure(message: &str) -> Value {
+    json!({ "class": "provider_error", "message": message, "code": null, "retryable": null })
+}
+
+/// The failure the bridge described for a turn that did not start.
+fn described(error: &crate::bridge::BridgeError) -> Option<Value> {
+    let crate::bridge::BridgeError::Call(crate::bridge::CallError::Failed(failed)) = error else {
+        return None;
+    };
+    let failure = failed.data.as_ref()?.get("providerFailure")?;
+    failure.is_object().then(|| failure.clone())
+}
+
+/// `ProviderCompactionUnsupportedError`.
+const COMPACTION_UNSUPPORTED: &str =
+    "This provider does not support /compact. Start a new thread to continue with a fresh context.";
+
+/// Whether the thread has a user message other than `/compact`.
+fn has_conversation(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<bool> {
+    let mut statement = transaction.prepare_cached(
+        "SELECT json_extract(payload_json, '$.text'), json_extract(payload_json, '$.attachments') \
+         FROM orchestration_v2_projection_messages WHERE thread_id = ?1 AND role = 'user'",
+    )?;
+    let mut rows = statement.query([thread_id])?;
+    while let Some(row) = rows.next()? {
+        let text: Option<String> = row.get(0)?;
+        let attachments: Option<String> = row.get(1)?;
+        let attachments: Vec<Value> = attachments
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if !super::commands::is_compaction(text.as_deref().unwrap_or_default(), &attachments) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The native thread an account command targets: the provider thread of the latest earlier run
+/// with a native conversation, else the thread's active one, else the run's; and its instance.
+fn command_target(
+    transaction: &Transaction<'_>,
+    context: &Context,
+) -> rusqlite::Result<(Option<String>, Option<String>)> {
+    let thread_id = text(&context.thread, "id");
+    let native: Vec<(String, String)> = transaction
+        .prepare_cached(
+            "SELECT provider_thread_id, json_extract(payload_json, '$.providerInstanceId') \
+             FROM orchestration_v2_projection_provider_threads \
+             WHERE thread_id = ?1 AND owner_node_id IS NULL \
+               AND json_type(payload_json, '$.nativeThreadRef') = 'object'",
+        )?
+        .query_map([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let ordinal = context.run["ordinal"].as_i64().unwrap_or(0);
+    let previous: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.providerThreadId') \
+             FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND ordinal < ?2 \
+             ORDER BY ordinal DESC",
+        )?
+        .query_map(rusqlite::params![thread_id, ordinal], |row| {
+            row.get::<_, Option<String>>(0)
+        })?
+        .filter_map(Result::ok)
+        .flatten()
+        .find(|id| native.iter().any(|(native_id, _)| native_id == id));
+    let wanted = previous
+        .or_else(|| {
+            context.thread["activeProviderThreadId"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| text(&context.provider_thread, "id").to_owned());
+    Ok(native
+        .into_iter()
+        .find(|(id, _)| *id == wanted)
+        .map_or((None, None), |(id, instance)| (Some(id), Some(instance))))
+}
+
+impl Turns {
+    /// What the server does itself with a turn whose message opens with `/`, before it starts: an
+    /// empty thread's `/compact` fails, and a provider's sign-out command signs it out
+    /// (`tryHandlePromptCommand`). `None` when the provider takes the command.
+    async fn command_before_start(
+        &self,
+        bridge: &Arc<crate::bridge::Bridge>,
+        context: &Context,
+        user_text: &str,
+    ) -> Result<Option<Settle>, Failure> {
+        let thread_id = text(&context.thread, "id");
+        let ((native_thread, native_instance), conversation) = self
+            .db
+            .read(|transaction| {
+                Ok::<_, rusqlite::Error>((
+                    command_target(transaction, context)?,
+                    has_conversation(transaction, thread_id)?,
+                ))
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        let instance =
+            native_instance.unwrap_or_else(|| text(&context.run, "providerInstanceId").to_owned());
+        let settle = |signal, status, item| Settle {
+            signal,
+            status,
+            started: true,
+            provider_instance_id: Some(instance.clone()),
+            item_provider_thread_id: Some(
+                native_thread
+                    .clone()
+                    .unwrap_or_else(|| text(&context.provider_thread, "id").to_owned()),
+            ),
+            item,
+            provider_thread_update: true,
+        };
+        let failure = |title: &str, class: &str, message: &str| {
+            vec![
+                ("title", json!(title)),
+                ("type", json!("error")),
+                (
+                    "failure",
+                    json!({ "class": class, "message": message, "code": null, "retryable": null }),
+                ),
+            ]
+        };
+        if super::commands::is_compaction(user_text, &[]) && !conversation {
+            return Ok(Some(settle(
+                "empty-compaction",
+                "failed",
+                failure(
+                    "Cannot compact an empty thread",
+                    "validation_error",
+                    "Start a conversation before compacting this thread.",
+                ),
+            )));
+        }
+        let message = &context.message;
+        let answer = bridge
+            .request(
+                "provider.tryHandlePromptCommand",
+                json!({
+                    "input": {
+                        "instanceId": instance,
+                        "text": user_text,
+                        "hasAttachments": false,
+                        "sentByPerson": message["createdBy"] == "user"
+                            && message.get("scheduledTaskId").is_none(),
+                    },
+                }),
+            )
+            .await
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        if let Some(detail) = answer["failure"].as_str() {
+            return Ok(Some(settle(
+                "provider-sign-out",
+                "failed",
+                failure("Provider sign-out failed", "permission_error", detail),
+            )));
+        }
+        if answer["handled"] == true {
+            return Ok(Some(settle(
+                "provider-sign-out",
+                "completed",
+                vec![
+                    ("title", json!("Provider signed out")),
+                    ("type", json!("command_execution")),
+                    ("input", json!(js_trim(user_text))),
+                    ("output", json!("Provider signed out")),
+                    ("exitCode", json!(0)),
+                ],
+            )));
+        }
+        Ok(None)
+    }
+}
+
+/// How `settle_before_start` settles a run.
+struct Settle {
+    signal: &'static str,
+    status: &'static str,
+    /// The run, attempt and node get `startedAt`.
+    started: bool,
+    provider_instance_id: Option<String>,
+    item_provider_thread_id: Option<String>,
+    /// The item's type and its own fields.
+    item: Vec<(&'static str, Value)>,
+    provider_thread_update: bool,
+}
+
 /// How a start failed: before the running transition, which settles the run here, or after,
 /// which its stream settles.
 enum Failure {
     BeforeRunning(String),
     Running(String),
+    /// Settled before it started, by the server: with whether it failed.
+    Settled {
+        failed: bool,
+    },
 }
 
 /// `LEADING_COMMAND`: a slash command or a skill mention such as `$deploy`, which providers read

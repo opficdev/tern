@@ -140,11 +140,34 @@ fn steer_mode(
         _ if session_turns["supportsSteeringByInterruptRestart"] == true => Mode::Restart,
         _ => Mode::Queue,
     };
-    // A provider that can neither steer nor restart its turn takes the message after the turn.
+    // Compaction and sign-out cannot take a steer, and a provider that can neither steer nor
+    // restart its turn takes the message after the turn.
+    let target_message = match run.get("userMessageId").and_then(Value::as_str) {
+        Some(id) => control::message(transaction, thread_id, id)?,
+        None => None,
+    };
+    let target_refusal = target_message.as_ref().and_then(|stored| {
+        super::commands::target_refusal(
+            stored
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            stored
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice),
+        )
+    });
     if mode == Mode::Steer
-        && session_turns.is_object()
-        && session_turns["supportsActiveSteering"] != true
-        && waits_for_turn(&session_turns)
+        && (target_refusal.is_some()
+            || (session_turns.is_object()
+                && session_turns["supportsActiveSteering"] != true
+                && waits_for_turn(&session_turns)))
+    {
+        mode = Mode::Queue;
+    }
+    // A provider runs a steered command in place of the turn's task, so commands wait.
+    if mode == Mode::Steer && super::commands::is_slash_command(&message.text, &message.attachments)
     {
         mode = Mode::Queue;
     }
@@ -174,7 +197,10 @@ fn steer_mode(
     if stopped && (intent == "auto" || mode == Mode::Restart) {
         mode = Mode::Queue;
     }
+    let maintenance = super::commands::is_maintenance(&message.text, &message.attachments);
     if mode == Mode::Restart
+        && !maintenance
+        && target_refusal.is_none()
         && status == "running"
         && session_turns["supportsInterrupt"] == true
         && session_turns["supportsQueuedMessages"] == true
@@ -201,12 +227,26 @@ fn steer_mode(
             Ok(turns) => turns,
             Err(error) => return Ok(Err(Refusal::Dispatch(error.clone()))),
         };
-        return Ok(steering_execution(adapter_turns, false).map(|()| Steer::Park));
+        if let Err(refusal) = steering_execution(adapter_turns, false) {
+            return Ok(Err(refusal));
+        }
+        if let Some(cause) = super::commands::steering_refusal(&message.text, &message.attachments)
+        {
+            return Ok(Err(Refusal::Dispatch(cause.to_owned())));
+        }
+        return Ok(Ok(Steer::Park));
     }
     if mode == Mode::Queue {
         return Ok(Ok(Steer::Queue));
     }
     let dispatch = |cause: String| Ok(Err(Refusal::Dispatch(cause)));
+    // `ensureSteeringMessage`, then the target's own command.
+    if let Some(cause) = super::commands::steering_refusal(&message.text, &message.attachments) {
+        return dispatch(cause.to_owned());
+    }
+    if let Some(cause) = target_refusal {
+        return dispatch(cause.to_owned());
+    }
     if status != "running" {
         return dispatch(format!(
             "Target run {run_id} is {status} and cannot be steered."
@@ -666,10 +706,7 @@ pub fn message(
         )));
     }
     let text = message.text.as_str();
-    let command_text = js_trim(text);
-    if command_text.starts_with('/') {
-        return Ok(Err(not_applied("a slash command (PR 10)")));
-    }
+    let maintenance = super::commands::is_maintenance(text, &message.attachments);
     if text.encode_utf16().count() > MAX_INPUT_CHARS {
         return Ok(Err(not_applied("a message longer than a turn takes")));
     }
@@ -766,6 +803,17 @@ pub fn message(
         Ok(driver) => driver,
         Err(what) => return Ok(Err(not_applied(what))),
     };
+    // `goalDriverFor`: these drivers track a goal the command sets or ends.
+    if super::commands::is_goal(text, &message.attachments)
+        && matches!(
+            driver.as_str(),
+            "codex" | "claudeAgent" | "opencode" | "antigravity"
+        )
+    {
+        return Ok(Err(not_applied(
+            "a /goal command to a provider that tracks goals (PR 16)",
+        )));
+    }
     let Some((cwd, tracks_folders)) = workspace(transaction, &thread)? else {
         return Ok(Err(not_applied("a thread whose project is gone")));
     };
@@ -819,7 +867,7 @@ pub fn message(
     let switching = instance_changed && !fresh;
     let mut events = Vec::new();
     let instance_value = Some(instance.clone());
-    if !thread.has("lastVisitedAt") {
+    if !thread.has("lastVisitedAt") && !maintenance {
         // Offset so a completion in the same millisecond is still unread.
         let visited = iso(now - 1);
         thread.set("lastVisitedAt", json!(visited));
@@ -916,12 +964,24 @@ pub fn message(
     }
     let mut effects = Vec::new();
     // A thread seeded with its first message gets its title generated, unless it was named
-    // before on purpose.
-    if let Some(seed) = &message.title_seed
-        && message_count(transaction, thread_id)? == 0
-        && !title_set_before_first_message(&thread, seed)
+    // before on purpose; so does one whose messages so far were only `/compact` or `/logout`,
+    // unless someone named it.
+    let seeds = match &message.title_seed {
+        Some(seed) => {
+            message_count(transaction, thread_id)? == 0
+                && !title_set_before_first_message(&thread, seed)
+        }
+        None => false,
+    };
+    if !maintenance
+        && (seeds
+            || (message.created_by == "user"
+                && thread.get("titleRenamed") != Some(&json!(true))
+                && only_maintenance_history(transaction, thread_id)?))
     {
-        thread.set("title", json!(seed));
+        if let Some(seed) = &message.title_seed {
+            thread.set("title", json!(seed));
+        }
         thread.set(
             "titleRegeneration",
             json!({ "requestId": command_id, "startedAt": iso(now) }),
@@ -1904,6 +1964,31 @@ pub(crate) fn session_turn_capabilities(
     Ok(capabilities
         .and_then(|capabilities| serde_json::from_str(&capabilities).ok())
         .unwrap_or(Value::Null))
+}
+
+/// `onlyMaintenanceHistory`: the thread has user messages, and each is `/compact` or `/logout`.
+fn only_maintenance_history(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<bool> {
+    let mut statement = transaction.prepare_cached(
+        "SELECT json_extract(payload_json, '$.text'), json_extract(payload_json, '$.attachments') \
+         FROM orchestration_v2_projection_messages WHERE thread_id = ?1 AND role = 'user'",
+    )?;
+    let mut rows = statement.query([thread_id])?;
+    let mut any = false;
+    while let Some(row) = rows.next()? {
+        let text: Option<String> = row.get(0)?;
+        let attachments: Option<String> = row.get(1)?;
+        let attachments: Vec<Value> = attachments
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if !super::commands::is_maintenance(text.as_deref().unwrap_or_default(), &attachments) {
+            return Ok(false);
+        }
+        any = true;
+    }
+    Ok(any)
 }
 
 /// `getMessageCount`.

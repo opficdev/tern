@@ -47,7 +47,8 @@ const encodeHandoffs = Schema.encodeUnknownEffect(json(Schema.Array(Orchestratio
 const PrepareInput = Schema.Struct({
   threadId: ThreadId,
   targetRunId: RunId,
-  transferType: Schema.String,
+  /** None for a handoff no transfer records, as a retry of missed runs. */
+  transferType: Schema.optional(Schema.String),
   fromProviderThreadIds: Schema.Array(ProviderThreadId),
   toProviderThreadId: ProviderThreadId,
   fromProviderInstanceId: ProviderInstanceId,
@@ -80,11 +81,14 @@ export const prepare = (fields: unknown) =>
     const input = yield* decode("handoffs.prepare", PrepareInput, fields);
     const ids = yield* IdAllocator.IdAllocatorV2;
     const service = yield* ContextHandoffService.ContextHandoffServiceV2;
-    const transferId = yield* ids.allocate.contextTransfer({
-      sourceThreadId: input.threadId,
-      targetThreadId: input.threadId,
-      type: input.transferType,
-    });
+    const transferId =
+      input.transferType === undefined
+        ? null
+        : yield* ids.allocate.contextTransfer({
+            sourceThreadId: input.threadId,
+            targetThreadId: input.threadId,
+            type: input.transferType,
+          });
     const handoff = yield* service.prepareProviderHandoff({
       threadId: input.threadId,
       targetRunId: input.targetRunId,

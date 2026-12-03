@@ -632,6 +632,26 @@ pub fn promote(
     let target = runs
         .iter()
         .find(|run| text(run, "id").as_deref() == Some(target_run_id));
+    let stored_text = |message: &Map<String, Value>| text(message, "text").unwrap_or_default();
+    let stored_attachments = |message: &Map<String, Value>| {
+        message
+            .get("attachments")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let target_message = match target.and_then(|target| text(target, "userMessageId")) {
+        Some(id) => control::message(transaction, thread_id, &id)?,
+        None => None,
+    };
+    // Upstream stops the compaction and sends the message first.
+    if target_message.as_ref().is_some_and(|message| {
+        super::commands::is_compaction(&stored_text(message), &stored_attachments(message))
+    }) {
+        return Ok(Err(refused(
+            "skipping a compaction to send a queued message (PR 10m)",
+        )));
+    }
     if queued.get("freshContext") == Some(&json!(true)) {
         return dispatch(
             "A message that starts a fresh session can't steer the current turn.".to_owned(),
@@ -641,6 +661,17 @@ pub fn promote(
         return dispatch(
             "A message that asks for a result can't steer the current turn.".to_owned(),
         );
+    }
+    // A steered command replaces the turn's task, so promoting one only moves it first.
+    if super::commands::is_slash_command(
+        &stored_text(&queued_message),
+        &stored_attachments(&queued_message),
+    ) {
+        let now = crate::own::threads::thread::iso(providers_now);
+        return Ok(Ok(Plan {
+            events: move_first(thread_id, &runs, queued, &now),
+            ..Plan::default()
+        }));
     }
     let status = target
         .and_then(|target| text(target, "status"))
@@ -905,4 +936,52 @@ impl super::Turns {
             }
         });
     }
+}
+
+/// The queued run first in the queue, and the others after it in their order
+/// (`stopRunForQueuedCommand` without a run to stop).
+fn move_first(
+    thread_id: &str,
+    runs: &[Map<String, Value>],
+    first: &Map<String, Value>,
+    now: &str,
+) -> Vec<Event> {
+    let position = |run: &Map<String, Value>| {
+        let ordinal = run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+        (
+            run.get("queuePosition")
+                .and_then(Value::as_i64)
+                .unwrap_or(ordinal),
+            ordinal,
+        )
+    };
+    let update = |run: &Map<String, Value>, queue_position: i64| {
+        let text = |key: &str| run.get(key).and_then(Value::as_str).map(str::to_owned);
+        Event {
+            kind: "run.updated",
+            thread_id: thread_id.to_owned(),
+            run_id: text("id"),
+            node_id: text("rootNodeId"),
+            provider_instance_id: text("providerInstanceId"),
+            occurred_at: now.to_owned(),
+            payload: schemas::with(run, &[("queuePosition", json!(queue_position))], RUN),
+            ..Event::default()
+        }
+    };
+    let mut events = vec![update(first, 1)];
+    let mut others: Vec<&Map<String, Value>> = runs
+        .iter()
+        .filter(|run| {
+            run.get("status").and_then(Value::as_str) == Some("queued")
+                && run.get("id") != first.get("id")
+        })
+        .collect();
+    others.sort_by_key(|run| position(run));
+    for (index, run) in others.into_iter().enumerate() {
+        let queue_position = index as i64 + 2;
+        if run.get("queuePosition").and_then(Value::as_i64) != Some(queue_position) {
+            events.push(update(run, queue_position));
+        }
+    }
+    events
 }

@@ -368,8 +368,8 @@ impl Turns {
 }
 
 /// The handoffs a starting run delivers (`isPendingForRun`): ready ones for the run, and ones for
-/// its provider thread whose run ended before taking them. Own mode refuses slash commands and
-/// side chats, so their clauses never apply. With them, the items earlier deliveries already
+/// its provider thread whose run ended before taking them or ran a slash command. Own mode has no
+/// side chats, so their clause never applies. With them, the items earlier deliveries already
 /// gave the native thread (`deliveredItemIds`).
 pub(super) fn pending(
     transaction: &Transaction<'_>,
@@ -396,13 +396,25 @@ pub(super) fn pending(
             && match target {
                 None => false,
                 Some(target) => {
-                    let status: Option<String> = transaction
+                    let source: Option<(String, Option<String>)> = transaction
                         .prepare_cached(
-                            "SELECT status FROM orchestration_v2_projection_runs \
-                             WHERE thread_id = ?1 AND run_id = ?2",
+                            "SELECT run.status, json_extract(message.payload_json, '$.text') \
+                             FROM orchestration_v2_projection_runs AS run \
+                             LEFT JOIN orchestration_v2_projection_messages AS message \
+                               ON message.thread_id = run.thread_id AND message.role = 'user' \
+                              AND message.message_id = \
+                                json_extract(run.payload_json, '$.userMessageId') \
+                             WHERE run.thread_id = ?1 AND run.run_id = ?2",
                         )?
-                        .query_row([thread_id, target], |row| row.get(0))
+                        .query_row([thread_id, target], |row| Ok((row.get(0)?, row.get(1)?)))
                         .optional()?;
+                    let (status, source_text) = source.unzip();
+                    // Slash command turns defer history to the next turn.
+                    let deferred = status.as_deref() == Some("completed")
+                        && !handoff.contains_key("delivery")
+                        && source_text
+                            .flatten()
+                            .is_some_and(|text| super::commands::is_slash_command_message(&text));
                     let ended = matches!(
                         status.as_deref(),
                         Some("failed" | "interrupted" | "cancelled")
@@ -430,7 +442,7 @@ pub(super) fn pending(
                             )?
                             .query_row([thread_id, id], |row| row.get::<_, bool>(0))?;
                     }
-                    ended && !(settled && sources_kept)
+                    (ended && !(settled && sources_kept)) || deferred
                 }
             };
         if target == run_id || carried {
@@ -467,4 +479,165 @@ pub(super) fn with_inline_context(context: &str, user_text: &str) -> String {
     } else {
         format!("{context}\n\nUser message:\n{user_text}")
     }
+}
+
+/// What a run hands its provider thread of earlier runs that never reached it
+/// (`prepareRetryHandoff`): the items of runs that failed, were interrupted, or were cancelled
+/// with their prompt dropped, before the provider took them, less what handoffs already gave the
+/// native thread; and the images of their prompts after the last one the provider took.
+pub(super) struct Missed {
+    pub items: Vec<Value>,
+    pub from: i64,
+    pub to: i64,
+    pub runs: Vec<Value>,
+    pub attachments: Vec<Value>,
+}
+
+pub(super) fn missed(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run: &Record,
+    provider_thread: &Record,
+    native_id: Option<&str>,
+) -> rusqlite::Result<Option<Missed>> {
+    let provider_thread_id = text(provider_thread, "id");
+    let ordinal = run["ordinal"].as_i64().unwrap_or(0);
+    let mut delivered = std::collections::HashSet::new();
+    let mut dropped = std::collections::HashSet::new();
+    for turn in records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE thread_id = ?1",
+        [thread_id],
+    )? {
+        let Some(attempt) = text(&turn, "runAttemptId") else {
+            continue;
+        };
+        if turn.get("promptDropped") == Some(&Value::Bool(true)) {
+            dropped.insert(attempt.to_owned());
+        } else {
+            delivered.insert(attempt.to_owned());
+        }
+    }
+    let runs = records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ?1 \
+         ORDER BY ordinal ASC",
+        [thread_id],
+    )?;
+    let missed_runs: Vec<&Record> = runs
+        .iter()
+        .filter(|source| {
+            let attempt = text(source, "activeAttemptId").unwrap_or_default();
+            source["ordinal"].as_i64().unwrap_or(0) < ordinal
+                && text(source, "providerThreadId") == provider_thread_id
+                && (matches!(text(source, "status"), Some("failed" | "interrupted"))
+                    || (text(source, "status") == Some("cancelled") && dropped.contains(attempt)))
+                && !delivered.contains(attempt)
+        })
+        .collect();
+    if missed_runs.is_empty() {
+        return Ok(None);
+    }
+    let missed_ids: Vec<&str> = missed_runs
+        .iter()
+        .filter_map(|source| text(source, "id"))
+        .collect();
+    let mut covered = std::collections::HashSet::new();
+    for handoff in records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_context_handoffs \
+         WHERE thread_id = ?1",
+        [thread_id],
+    )? {
+        let delivery = handoff.get("delivery").unwrap_or(&Value::Null);
+        if text(&handoff, "toProviderThreadId") == provider_thread_id
+            && delivery["nativeThreadId"].as_str() == native_id
+            && delivery.is_object()
+            && delivery["status"] != "pending"
+        {
+            for key in ["itemIds", "omittedItemIds"] {
+                for id in delivery[key].as_array().into_iter().flatten() {
+                    if let Some(id) = id.as_str() {
+                        covered.insert(id.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let history: Vec<Record> = records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 \
+           AND type IN ('user_message','assistant_message','command_execution','error', \
+             'run_interrupt_result','file_change','proposed_plan') \
+         ORDER BY ordinal ASC, turn_item_id ASC",
+        [thread_id],
+    )?
+    .into_iter()
+    .filter(|item| text(item, "runId").is_some_and(|id| missed_ids.contains(&id)))
+    .collect();
+    // Slash command starts carry no images, and a missed run's own accepted attempt predates
+    // its unsent input.
+    let mut last_prompt = 0;
+    for attempt in records(
+        transaction,
+        "SELECT attempt.payload_json FROM orchestration_v2_projection_run_attempts AS attempt \
+         JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id \
+         WHERE run.thread_id = ?1",
+        [thread_id],
+    )? {
+        let id = text(&attempt, "runId").unwrap_or_default();
+        if !text(&attempt, "id").is_some_and(|id| delivered.contains(id))
+            || text(&attempt, "providerThreadId") != provider_thread_id
+            || missed_ids.contains(&id)
+        {
+            continue;
+        }
+        let Some(source) = runs.iter().find(|source| text(source, "id") == Some(id)) else {
+            continue;
+        };
+        let command = match text(source, "userMessageId") {
+            Some(message) => {
+                crate::own::threads::control::message(transaction, thread_id, message)?
+                    .and_then(|message| {
+                        message
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .is_some_and(|text| super::commands::is_slash_command_message(&text))
+            }
+            None => false,
+        };
+        if !command {
+            last_prompt = last_prompt.max(source["ordinal"].as_i64().unwrap_or(0));
+        }
+    }
+    let ordinal_of = |run_id: &str| {
+        runs.iter()
+            .find(|source| text(source, "id") == Some(run_id))
+            .and_then(|source| source["ordinal"].as_i64())
+            .unwrap_or(0)
+    };
+    let attachments = history
+        .iter()
+        .filter(|item| {
+            text(item, "type") == Some("user_message")
+                && text(item, "runId").is_some_and(|id| ordinal_of(id) > last_prompt)
+        })
+        .flat_map(|item| item["attachments"].as_array().cloned().unwrap_or_default())
+        .collect();
+    let items = history
+        .into_iter()
+        .filter(|item| !text(item, "id").is_some_and(|id| covered.contains(id)))
+        .map(Value::Object)
+        .collect();
+    Ok(Some(Missed {
+        items,
+        from: missed_runs[0]["ordinal"].as_i64().unwrap_or(0),
+        to: missed_runs[missed_runs.len() - 1]["ordinal"]
+            .as_i64()
+            .unwrap_or(0),
+        runs: runs.into_iter().map(Value::Object).collect(),
+        attachments,
+    }))
 }
