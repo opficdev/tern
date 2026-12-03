@@ -101,6 +101,11 @@ pub struct Upgrade {
 }
 
 impl Upgrade {
+    /// The request's URL, as `requestUrl` builds it.
+    pub fn url(&self) -> Option<&url::Url> {
+        self.url.as_ref()
+    }
+
     pub fn read(headers: &HeaderMap, path_and_query: &str) -> Self {
         let mut unreadable = false;
         let mut text = |value: &HeaderValue| match value.to_str() {
@@ -212,13 +217,18 @@ pub enum Cause {
     /// DPoP authorization with a token bound to no key.
     UnboundToken,
     Proof(ProofError),
+    /// A DPoP proof used before; only own mode records proofs.
+    Replay,
+    /// A renewal of a token not issued as renewable, or for another key.
+    NotRenewable,
 }
 
 impl Refusal {
-    fn new(cause: Cause) -> Self {
+    pub fn new(cause: Cause) -> Self {
         let dpop = match cause {
             Cause::ProofRequired | Cause::UnboundToken => Some(DpopFailure::InvalidProof),
             Cause::Proof(error) => Some(error.failure()),
+            Cause::Replay => Some(DpopFailure::Replay),
             _ => None,
         };
         Self { cause, dpop }
@@ -346,6 +356,37 @@ pub fn verify(
     sessions: &impl Sessions,
     now_ms: i64,
 ) -> Result<Verified, Failure> {
+    verify_proven(upgrade, sessions, now_ms).map(|(verified, _)| verified)
+}
+
+/// [`verify`], with the DPoP proof it checked, which own mode records so it cannot be used
+/// again (`authenticateWebSocketUpgrade`).
+pub fn verify_proven(
+    upgrade: &Upgrade,
+    sessions: &impl Sessions,
+    now_ms: i64,
+) -> Result<(Verified, Option<dpop::Proof>), Failure> {
+    check(upgrade, sessions, now_ms, "GET", true)
+}
+
+/// Verifies the credential of an HTTP request to `method` as `authenticateRequest` does: a
+/// bearer or DPoP token, never a WebSocket ticket, with the proof a DPoP token needs.
+pub fn verify_request(
+    upgrade: &Upgrade,
+    sessions: &impl Sessions,
+    now_ms: i64,
+    method: &str,
+) -> Result<(Verified, Option<dpop::Proof>), Failure> {
+    check(upgrade, sessions, now_ms, method, false)
+}
+
+fn check(
+    upgrade: &Upgrade,
+    sessions: &impl Sessions,
+    now_ms: i64,
+    method: &str,
+    tickets: bool,
+) -> Result<(Verified, Option<dpop::Proof>), Failure> {
     if upgrade.unreadable {
         return Err(Failure::Undecided(Undecided::Unreadable));
     }
@@ -363,9 +404,9 @@ pub fn verify(
         dpop::verify(
             proof,
             &dpop::Expected {
-                method: "GET",
+                method,
                 url,
-                thumbprint,
+                thumbprint: Some(thumbprint),
                 access_token: token,
                 now_seconds: now_ms.div_euclid(1000),
             },
@@ -373,7 +414,8 @@ pub fn verify(
         .map_err(|error| Failure::Refused(Refusal::new(Cause::Proof(error))))
     };
 
-    if let Some(ticket) = query("wsTicket").filter(|ticket| !js_trim(ticket).is_empty()) {
+    if let Some(ticket) = query("wsTicket").filter(|ticket| tickets && !js_trim(ticket).is_empty())
+    {
         let session = verify_ticket(&ticket, sessions, now_ms)?;
         if session.subject == MCP_CLIENT_SUBJECT {
             return refuse(Cause::McpClient);
@@ -385,6 +427,7 @@ pub fn verify(
         {
             return refuse(Cause::WrongUse);
         }
+        let mut proven = None;
         if let Some(thumbprint) = &session.thumbprint {
             // Browsers cannot set headers on a socket, so the proof may
             // come in the query.
@@ -392,9 +435,9 @@ pub fn verify(
             if proof.as_deref().is_none_or(str::is_empty) {
                 return refuse(Cause::ProofRequired);
             }
-            proof_check(proof.as_deref(), thumbprint, &ticket)?;
+            proven = Some(proof_check(proof.as_deref(), thumbprint, &ticket)?);
         }
-        return Ok(session.verified);
+        return Ok((session.verified, proven));
     }
 
     if upgrade.session_cookie {
@@ -417,15 +460,15 @@ pub fn verify(
     if session.subject == MCP_CLIENT_SUBJECT {
         return refuse(Cause::McpClient);
     }
-    match (&session.thumbprint, dpop_token) {
+    let proven = match (&session.thumbprint, dpop_token) {
         (Some(thumbprint), Some(dpop_token)) if dpop_token == token => {
-            proof_check(upgrade.dpop.as_deref(), thumbprint, &token)?;
+            Some(proof_check(upgrade.dpop.as_deref(), thumbprint, &token)?)
         }
         (Some(_), _) => return refuse(Cause::ProofRequired),
         (None, Some(_)) => return refuse(Cause::UnboundToken),
-        (None, None) => {}
-    }
-    Ok(session.verified)
+        (None, None) => None,
+    };
+    Ok((session.verified, proven))
 }
 
 /// A verified token or ticket, before the checks the upgrade adds.
@@ -504,16 +547,22 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-/// `SessionStore.verify`: a session token.
-fn verify_token(token: &str, sessions: &impl Sessions, now_ms: i64) -> Result<Checked, Failure> {
-    struct Claims {
-        session_id: String,
-        subject: String,
-        jkt: Option<String>,
-        peer_link: bool,
-        exp: f64,
-    }
-    let claims = signed_claims(token, sessions)?.and_then(|claims| {
+/// A session token's claims, once its signature and payload hold.
+pub struct SessionClaims {
+    pub session_id: String,
+    pub subject: String,
+    pub jkt: Option<String>,
+    pub peer_link: bool,
+    /// `rnw`: issued as renewable.
+    pub renewable: bool,
+    pub exp: f64,
+    /// Every claim, in the order they were signed, for a renewal to sign again.
+    pub claims: Map<String, Value>,
+}
+
+/// Decodes a session token as `SessionStore.verify` and `renew` do, before they read its row.
+pub fn session_claims(token: &str, sessions: &impl Sessions) -> Result<SessionClaims, Failure> {
+    let decoded = signed_claims(token, sessions)?.and_then(|claims| {
         let (session_id, exp) = common(&claims, "session", &[1.0, 2.0])?;
         let subject = claims.get("sub")?.as_str()?.to_owned();
         scopes(claims.get("scopes")?)?;
@@ -523,20 +572,25 @@ fn verify_token(token: &str, sessions: &impl Sessions, now_ms: i64) -> Result<Ch
         let peer_link = optional(&claims, "plk", |value| {
             (value.as_f64()? == 1.0).then_some(())
         })?;
-        optional(&claims, "rnw", |value| {
+        let renewable = optional(&claims, "rnw", |value| {
             (value.as_f64()? == 1.0).then_some(())
         })?;
-        Some(Claims {
+        Some(SessionClaims {
             session_id,
             subject,
             jkt,
             peer_link: peer_link.is_some(),
+            renewable: renewable.is_some(),
             exp,
+            claims: claims.clone(),
         })
     });
-    let Some(claims) = claims else {
-        return refuse(Cause::BadPayload);
-    };
+    decoded.ok_or(Failure::Refused(Refusal::new(Cause::BadPayload)))
+}
+
+/// `SessionStore.verify`: a session token.
+fn verify_token(token: &str, sessions: &impl Sessions, now_ms: i64) -> Result<Checked, Failure> {
+    let claims = session_claims(token, sessions)?;
     if claims.exp.abs() > MAX_DATE_MS {
         return refuse(Cause::BadExpiration);
     }

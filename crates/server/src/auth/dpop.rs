@@ -1,9 +1,10 @@
 //! DPoP proofs, checked as upstream's `verifyDpopProof`
 //! (`packages/shared/src/dpop.ts`) checks them.
 //!
-//! Upstream also records each proof's `jti` so it cannot be used twice. Rust
-//! checks a proof only after upstream accepted the upgrade and recorded it,
-//! so it checks everything but replay and records nothing.
+//! Upstream also records each proof's `jti` so it cannot be used twice. In
+//! proxy mode Rust checks a proof only after upstream accepted the upgrade
+//! and recorded it, so it checks everything but replay and records nothing;
+//! own mode records the [`Proof`] a check returns (`own::access`).
 
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::{Map, Value};
@@ -37,6 +38,8 @@ pub enum DpopFailure {
     RequestMismatch,
     TokenMismatch,
     InvalidProof,
+    /// The proof was used before. Only own mode, which records proofs, reports it.
+    Replay,
 }
 
 impl DpopFailure {
@@ -47,6 +50,7 @@ impl DpopFailure {
             Self::RequestMismatch => "request_mismatch",
             Self::TokenMismatch => "token_mismatch",
             Self::InvalidProof => "invalid_proof",
+            Self::Replay => "replay",
         }
     }
 }
@@ -71,9 +75,19 @@ pub struct Expected<'a> {
     pub method: &'a str,
     /// The request's URL, as upstream's `requestUrl` builds it.
     pub url: &'a url::Url,
-    pub thumbprint: &'a str,
+    /// The key the proof must be signed with; `None` takes any key.
+    pub thumbprint: Option<&'a str>,
+    /// The token the proof must name; empty names none.
     pub access_token: &'a str,
     pub now_seconds: i64,
+}
+
+/// A proof that passed: what own mode records against replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proof {
+    pub thumbprint: String,
+    pub jti: String,
+    pub iat: i64,
 }
 
 /// A proof's parts that decoded.
@@ -83,11 +97,12 @@ struct Decoded {
     htm: String,
     htu: String,
     ath: Option<String>,
+    jti: String,
     iat: i64,
 }
 
 /// Checks `proof` against `expected`, in upstream's order.
-pub fn verify(proof: Option<&str>, expected: &Expected<'_>) -> Result<(), ProofError> {
+pub fn verify(proof: Option<&str>, expected: &Expected<'_>) -> Result<Proof, ProofError> {
     let proof = proof
         .filter(|proof| !js_trim(proof).is_empty())
         .ok_or(ProofError::Missing)?;
@@ -104,7 +119,11 @@ pub fn verify(proof: Option<&str>, expected: &Expected<'_>) -> Result<(), ProofE
     let payload = json_object(payload).ok_or(ProofError::Invalid)?;
     let decoded = decode(header.as_ref(), payload.as_ref())?;
 
-    if thumbprint(&decoded.x, &decoded.y) != expected.thumbprint {
+    let thumbprint = thumbprint(&decoded.x, &decoded.y);
+    if expected
+        .thumbprint
+        .is_some_and(|expected| expected != thumbprint)
+    {
         return Err(ProofError::KeyMismatch);
     }
     if decoded.htm.to_uppercase() != expected.method.to_uppercase() {
@@ -140,7 +159,11 @@ pub fn verify(proof: Option<&str>, expected: &Expected<'_>) -> Result<(), ProofE
     if (expected.now_seconds - decoded.iat).abs() > MAX_CLOCK_SKEW_SECONDS {
         return Err(ProofError::TimeWindow);
     }
-    Ok(())
+    Ok(Proof {
+        thumbprint,
+        jti: decoded.jti,
+        iat: decoded.iat,
+    })
 }
 
 /// A base64url JSON text, `None` when it is not base64url (upstream throws).
@@ -195,15 +218,16 @@ fn decode(
     let (Some(htm), Some(htu)) = (non_empty(payload, "htm"), non_empty(payload, "htu")) else {
         return Err(ProofError::Malformed);
     };
-    if non_empty(payload, "jti").is_none() {
+    let Some(jti) = non_empty(payload, "jti") else {
         return Err(ProofError::Malformed);
-    }
+    };
     Ok(Decoded {
         x,
         y,
         htm,
         htu,
         ath,
+        jti,
         iat: iat as i64,
     })
 }

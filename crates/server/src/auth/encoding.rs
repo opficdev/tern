@@ -65,6 +65,15 @@ pub fn sha256_base64url(bytes: &[u8]) -> String {
     base64url_encode(digest::digest(&digest::SHA256, bytes).as_ref())
 }
 
+/// SHA-256 of `bytes`, as lower-case hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    digest::digest(&digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
