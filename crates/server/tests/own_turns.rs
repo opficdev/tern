@@ -1,6 +1,8 @@
 //! Own mode's turns against upstream's: `thread.create`, then users' messages that run turns of
 //! the dev Replay agent through the provider bridge, compared table by table, answer by answer
-//! and item by item of `orchestration.subscribeThread`.
+//! and item by item of `orchestration.subscribeThread`. After the turns, commands that detach the
+//! threads' sessions (a runtime mode change, a settle, an archive, deletes) and a message that
+//! opens a detached thread's session again.
 //!
 //! `differential` starts a scratch upstream server whose only provider is the Replay agent, with
 //! `responseStreamingMode: "turn"`, so what a turn stores does not depend on timing. It copies
@@ -169,7 +171,46 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         let streamed = watcher.1.await.unwrap();
         streams.insert((*thread).to_owned(), streamed.items);
     }
+    // Commands that let go of the threads' live sessions, then a message that opens one again.
+    for (step, kind, thread, fields) in detaches() {
+        id += 1;
+        let mut payload = json!({ "type": kind, "commandId": step, "threadId": thread });
+        for (key, value) in fields.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        let exit = call(&mut socket, id, DISPATCH, &payload).await;
+        replies.push(json!({ "step": step, "exit": exit }));
+        quiet(db, thread, 0).await;
+    }
+    id += 1;
+    let exit = call(&mut socket, id, DISPATCH, &message("t-todo", 1)).await;
+    replies.push(json!({ "step": "message 1 to t-todo", "exit": exit }));
+    quiet(db, "t-todo", 2).await;
     (replies, streams)
+}
+
+/// The commands that detach sessions: a rename, which only gives a live session the title, a
+/// runtime mode change, a settle and an archive, each on a thread whose session is live, then a
+/// delete of a thread with a live session and of the archived one.
+fn detaches() -> Vec<(&'static str, &'static str, &'static str, Value)> {
+    vec![
+        (
+            "d-rename",
+            "thread.metadata.update",
+            "t-show",
+            json!({ "title": "Renamed show" }),
+        ),
+        (
+            "d-runtime",
+            "thread.runtime-mode.set",
+            "t-todo",
+            json!({ "runtimeMode": "approval-required" }),
+        ),
+        ("d-settle", "thread.settle", "t-command", json!({})),
+        ("d-archive", "thread.archive", "t-multi", json!({})),
+        ("d-delete-live", "thread.delete", "t-show", json!({})),
+        ("d-delete-archived", "thread.delete", "t-multi", json!({})),
+    ]
 }
 
 /// A stream's items as comparable text: the opening snapshot's events and each live event.
@@ -459,4 +500,89 @@ async fn measure() {
     measure_server("own mode", &own_address, own.db.path()).await;
     eprintln!("resident memory: upstream {} KB", rss_kb(upstream.pid()));
     drop(upstream);
+}
+
+/// Own mode alone: a session whose turn ended is released once it stayed idle, its record
+/// `stopped`, and the thread's next message opens it again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn idle_release() {
+    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
+    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
+    let scratch = scratch_dir();
+    let root = scratch.join("workspace");
+    std::fs::create_dir_all(root.join("main")).unwrap();
+    let base = scratch.join("own");
+    std::fs::create_dir_all(base.join("userdata")).unwrap();
+    std::fs::write(
+        base.join("userdata/settings.json"),
+        turn_settings(&node, &checkout).to_string(),
+    )
+    .unwrap();
+    let (own, address): (Arc<Own>, String) = start_own(&base).await;
+    own.attach_bridge(bridge_command(&node, &checkout, &scratch));
+    own.turns.set_session_idle_timeout(Duration::from_secs(1));
+    let db = own.db.path().to_owned();
+    let mut socket = open(&address).await;
+    let project = json!({ "type": "project.create", "commandId": "s-p-main", "projectId": "p-main", "title": "Main", "workspaceRoot": root.join("main") });
+    assert_eq!(
+        call(&mut socket, 1, "projects.mutate", &project).await["_tag"],
+        "Success"
+    );
+    let exit = call(
+        &mut socket,
+        2,
+        DISPATCH,
+        &create_thread("t-idle", "multi-turn"),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    let session = |db: &Path| -> (String, i64) {
+        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM orchestration_events \
+                   WHERE stream_id = 't-idle' AND event_type = 'provider-session.attached') \
+                 FROM orchestration_v2_projection_provider_sessions WHERE thread_id = 't-idle'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap_or_default()
+    };
+    let wait_for = |status: &'static str, db: PathBuf| async move {
+        let started = Instant::now();
+        while session(&db).0 != status {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the session never became {status}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+
+    let exit = call(&mut socket, 3, DISPATCH, &message("t-idle", 0)).await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    quiet(&db, "t-idle", 1).await;
+    wait_for("stopped", db.clone()).await;
+    assert_eq!(session(&db).1, 1);
+
+    let exit = call(&mut socket, 4, DISPATCH, &message("t-idle", 1)).await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    quiet(&db, "t-idle", 2).await;
+    let completed: i64 =
+        Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM orchestration_v2_projection_runs \
+             WHERE thread_id = 't-idle' AND status = 'completed'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(
+        completed, 2,
+        "the second turn ran on the session opened again"
+    );
+    assert_eq!(session(&db).1, 2);
+    wait_for("stopped", db.clone()).await;
 }

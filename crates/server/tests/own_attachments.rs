@@ -764,6 +764,20 @@ async fn script(server: &Server, root: &Path) -> (Vec<(String, Value)>, Vec<Valu
         Duration::from_secs(5),
     )
     .await;
+    drop(socket);
+
+    // Deleting the thread, whose session is live, removes its files.
+    run.call(
+        "delete the thread",
+        DISPATCH,
+        json!({ "type": "thread.delete", "commandId": "c-delete", "threadId": "t-att" }),
+    )
+    .await;
+    quiet(&server.db, "t-att", 0).await;
+    run.steps.push((
+        "attachments folder after the delete".to_owned(),
+        json!(folder(server)),
+    ));
     (run.steps, streamed.items)
 }
 
