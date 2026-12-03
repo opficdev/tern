@@ -222,20 +222,20 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| `provider.auth.cancel` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.auth.logout` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.auth.removeMethod` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.auth.respond` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.auth.start` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.auth.subscribe` | stream | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 |
-| `provider.consumeResetCredit` | unary | `providers:manage` | tern (backend), web | Reads a provider instance and its credential; spends a usage limit reset | Cutover | 15 |
-| `provider.install.cancel` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
-| `provider.install.remove` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
-| `provider.install.start` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
-| `provider.install.subscribe` | stream | `orchestration:read` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 |
-| `provider.mcpSignIn.complete` | unary | `providers:manage` | tern (backend), web | Completes an MCP server sign-in | Cutover | 15 |
-| `provider.mcpSignIn.start` | unary | `providers:manage` | tern (backend), web | Starts an MCP server sign-in through the provider; stores its credential | Cutover | 15 |
-| `server.refreshProviders` | unary | `orchestration:read` | tern (backend), web | Refreshes the provider registry, models and usage limits | Cutover | 15 |
+| `provider.auth.cancel` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.auth.logout` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.auth.removeMethod` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.auth.respond` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.auth.start` | unary | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.auth.subscribe` | stream | `providers:manage` | tern (backend), web | In-memory sign-in flows per session; writes provider credentials and settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.consumeResetCredit` | unary | `providers:manage` | tern (backend), web | Reads a provider instance and its credential; spends a usage limit reset | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.install.cancel` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.install.remove` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.install.start` | unary | `providers:manage` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.install.subscribe` | stream | `orchestration:read` | tern (backend), web | Installs or removes a provider CLI; in-memory progress; writes settings | Cutover | 15 (own mode: 15a, through the bridge) |
+| `provider.mcpSignIn.complete` | unary | `providers:manage` | tern (backend), web | Completes an MCP server sign-in | Cutover | 15 (own mode: 15a, the session's provider through the bridge) |
+| `provider.mcpSignIn.start` | unary | `providers:manage` | tern (backend), web | Starts an MCP server sign-in through the provider; stores its credential | Cutover | 15 (own mode: 15a, the session's provider through the bridge) |
+| `server.refreshProviders` | unary | `orchestration:read` | tern (backend), web | Refreshes the provider registry, models and usage limits | Cutover | 15 (own mode: 15a, through the bridge) |
 | `mcpApps.callTool` | unary | `orchestration:operate` | web | A provider session's MCP apps | Not ported | — |
 | `mcpApps.readResource` | unary | `orchestration:read` | web | A provider session's MCP apps | Not ported | — |
 | `mcpApps.toolInfo` | unary | `orchestration:read` | web | A provider session's MCP apps | Not ported | — |
@@ -265,9 +265,9 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `server.getHostResources` | unary | `orchestration:read` | web | Reads host load and the disk where upstream keeps its data | Rust | 2 (done) |
 | `server.probe` | unary | `orchestration:read` | web | Nothing; answers the server time | Rust | 1 (server.md, done) |
-| `server.reportClientActivity` | unary | `orchestration:read` | tern (backend), web, mobile | Writes in-memory client activity leases (`BackgroundPolicy`) that gate background work | Cutover | 15 |
+| `server.reportClientActivity` | unary | `orchestration:read` | tern (backend), web, mobile | Writes in-memory client activity leases (`BackgroundPolicy`) that gate background work | Cutover | 15 (own mode: 15a, through the bridge) |
 | `server.updateSettings` | unary | `settings:write` † | tern (backend), web, MCP: environment (`t3_environment_preferences_update`) | Writes `settings.json`; providers, devices and background work read it again | Cutover | 8 (own mode: the changes tern sends) |
-| `subscribeServerConfig` | stream | `orchestration:read` | tern (backend), web, MCP: environment, theme | Reads `settings.json`, `keybindings.json`, provider statuses, usage limit sources, themes and host pressure | Cutover | 8 (own mode: snapshot and settings), 14, 15 |
+| `subscribeServerConfig` | stream | `orchestration:read` | tern (backend), web, MCP: environment, theme | Reads `settings.json`, `keybindings.json`, provider statuses, usage limit sources, themes and host pressure | Cutover | 8 (own mode: snapshot and settings), 14, 15 (own mode: 15a, provider statuses and secrets) |
 | `cloud.getRelayClientStatus` | unary | `relay:read` | web | Reads the relay client install | Not ported | — |
 | `cloud.installRelayClient` | stream | `relay:write` | web | Installs the relay client | Not ported | — |
 | `server.checkOtlpEndpoint` | unary | `settings:write` | web | Calls an OTLP endpoint | Not ported | — |
