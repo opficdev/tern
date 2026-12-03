@@ -4,9 +4,10 @@
 //!
 //! Upstream reads a thread with no fork through a window of rows near the cursor
 //! (`openLocalTimeline`), built to select the page the whole index selects; Rust reads the
-//! index, which is only the index columns of the thread's items.
+//! index, which is only the index columns of the thread's items. A fork's index starts with
+//! its source's rows through the run it was forked from, then a marker row.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rusqlite::Transaction;
@@ -53,8 +54,12 @@ impl HistoryItem for IndexItem {
 #[derive(Debug, Clone)]
 struct IndexRow {
     position: usize,
+    /// The thread the row's item is stored in.
     thread_id: Arc<str>,
+    visibility: &'static str,
     item: IndexItem,
+    /// A fork's marker row, which no thread stores.
+    synthetic: Option<Arc<Record>>,
 }
 
 impl HistoryRow for IndexRow {
@@ -114,11 +119,30 @@ fn text<'a>(record: &'a Record, key: &str) -> Option<&'a str> {
     record.get(key).and_then(Value::as_str)
 }
 
-/// `readTimelineIndex` for a thread with no fork: its visible items in timeline order.
+/// `readTimelineIndex`: a thread's records, its own items, and its visible rows in timeline
+/// order, a fork's source rows and marker first.
+struct Index {
+    thread: Record,
+    local: Vec<IndexRow>,
+    visible: Vec<IndexRow>,
+    runs: Vec<Record>,
+    attempts: Vec<Record>,
+}
+
+fn as_item(item: &IndexItem) -> visibility::Item<'_> {
+    visibility::Item {
+        kind: &item.kind,
+        run_id: item.run_id.as_deref(),
+        node_id: item.node_id.as_deref(),
+        input_intent: item.input_intent.as_deref(),
+    }
+}
+
 fn read_index(
     transaction: &Transaction<'_>,
     thread_id: &str,
-) -> Result<(Record, Vec<IndexRow>), PageError> {
+    seen: &HashSet<String>,
+) -> Result<Index, PageError> {
     let thread: Option<String> = transaction
         .prepare_cached(
             "SELECT payload_json FROM orchestration_v2_projection_threads \
@@ -169,14 +193,6 @@ fn read_index(
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    fn as_item(item: &IndexItem) -> visibility::Item<'_> {
-        visibility::Item {
-            kind: &item.kind,
-            run_id: item.run_id.as_deref(),
-            node_id: item.node_id.as_deref(),
-            input_intent: item.input_intent.as_deref(),
-        }
-    }
     let visibility = Visibility::new(
         runs.iter().map(|run| visibility::Run {
             id: text(run, "id").unwrap_or_default(),
@@ -191,17 +207,134 @@ fn read_index(
         items.iter().map(as_item),
     );
     let thread_key: Arc<str> = Arc::from(thread_id);
-    let rows = items
-        .iter()
-        .filter(|item| visibility.is_visible(as_item(item)))
-        .enumerate()
-        .map(|(position, item)| IndexRow {
-            position,
+    let local: Vec<IndexRow> = items
+        .into_iter()
+        .map(|item| IndexRow {
+            position: 0,
             thread_id: thread_key.clone(),
-            item: item.clone(),
+            visibility: "local",
+            item,
+            synthetic: None,
         })
         .collect();
-    Ok((thread, rows))
+    let own: Vec<IndexRow> = local
+        .iter()
+        .filter(|row| visibility.is_visible(as_item(&row.item)))
+        .cloned()
+        .collect();
+    let fork = projection::inherited_fork(&thread).filter(|(source, _)| !seen.contains(source));
+    let Some((source_id, source_run)) = fork else {
+        return Ok(Index {
+            thread,
+            local,
+            visible: own,
+            runs,
+            attempts,
+        });
+    };
+    let mut seen = seen.clone();
+    seen.insert(thread_id.to_owned());
+    let source = read_index(transaction, &source_id, &seen)?;
+    let mut visible = Vec::new();
+    if let Some(run) = source
+        .runs
+        .iter()
+        .find(|run| text(run, "id") == Some(&source_run))
+    {
+        let source_ordinal = run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+        // `forkMemberRunOrdinals`.
+        let members: HashSet<String> =
+            serde_json::from_str(&projection::fork_source_run_ids(transaction, thread_id)?)
+                .unwrap_or_default();
+        let ordinals: HashMap<&str, i64> = source
+            .runs
+            .iter()
+            .filter_map(|run| {
+                let id = text(run, "id")?;
+                members
+                    .contains(id)
+                    .then(|| (id, run.get("ordinal").and_then(Value::as_i64).unwrap_or(0)))
+            })
+            .collect();
+        let imported = text(&source.thread, "historyOrigin") == Some("v1_import");
+        // `createInheritedTurnItemVisibility`.
+        let cancelled: HashSet<&str> = source
+            .attempts
+            .iter()
+            .filter(|attempt| text(attempt, "status") == Some("cancelled"))
+            .filter_map(|attempt| text(attempt, "runId"))
+            .collect();
+        let inherited_visibility = Visibility::new(
+            source.runs.iter().filter_map(|run| {
+                let id = text(run, "id").unwrap_or_default();
+                let status = match text(run, "status").unwrap_or_default() {
+                    "rolled_back" if cancelled.contains(id) => "cancelled",
+                    "rolled_back" => return None,
+                    other => other,
+                };
+                Some(visibility::Run {
+                    id,
+                    status,
+                    started: run.get("startedAt").is_some_and(|value| !value.is_null()),
+                })
+            }),
+            source.attempts.iter().map(|attempt| visibility::Attempt {
+                run_id: text(attempt, "runId").unwrap_or_default(),
+                root_node_id: text(attempt, "rootNodeId").unwrap_or_default(),
+                status: text(attempt, "status").unwrap_or_default(),
+            }),
+            source.local.iter().map(|row| as_item(&row.item)),
+        );
+        visible.extend(
+            source
+                .visible
+                .iter()
+                .filter(|row| &*row.thread_id != source_id.as_str() || row.item.kind == "fork")
+                .cloned(),
+        );
+        visible.extend(
+            source
+                .local
+                .iter()
+                .filter(|row| {
+                    inherited_visibility.is_visible(as_item(&row.item))
+                        && match &row.item.run_id {
+                            None => imported,
+                            Some(run) => ordinals
+                                .get(run.as_str())
+                                .is_some_and(|ordinal| *ordinal <= source_ordinal),
+                        }
+                })
+                .cloned(),
+        );
+        for row in &mut visible {
+            row.visibility = "inherited";
+        }
+    }
+    let marker = projection::fork_marker(&thread, &source_id, &source_run);
+    visible.push(IndexRow {
+        position: 0,
+        thread_id: Arc::from(source_id.as_str()),
+        visibility: "synthetic",
+        item: IndexItem {
+            id: text(&marker, "id").unwrap_or_default().to_owned(),
+            run_id: None,
+            node_id: None,
+            kind: "fork".to_owned(),
+            ordinal: 0,
+            input_intent: None,
+            created_by: None,
+        },
+        synthetic: Some(Arc::new(marker)),
+    });
+    visible.extend(own);
+    Ok(Index {
+        thread,
+        local,
+        visible,
+        runs,
+        attempts,
+    })
 }
 
 /// A column `json_extract` read: text, or nothing for any other value.
@@ -219,16 +352,20 @@ pub fn page(
     cursor_text: &str,
 ) -> Result<Value, PageError> {
     let cursor = paging::decode_cursor(cursor_text)?;
-    let (thread, indexed) = read_index(transaction, thread_id)?;
-    if thread
+    let index = read_index(transaction, thread_id, &HashSet::new())?;
+    if index
+        .thread
         .get("deletedAt")
         .is_some_and(|deleted| !deleted.is_null())
     {
         return Err(ReadError::NotFound.into());
     }
-    if projection_forked(&thread) {
-        return Err(ReadError::Unsupported("a thread forked from another thread's run").into());
-    }
+    let indexed: Vec<IndexRow> = index
+        .visible
+        .into_iter()
+        .enumerate()
+        .map(|(position, row)| IndexRow { position, ..row })
+        .collect();
     let sequence = projection::snapshot_sequence(transaction, thread_id)?;
     let policy = OLDER_PAGE_POLICY;
     // Folding can hide the cursor's row; the page then ends at the first row kept from it on.
@@ -339,18 +476,6 @@ pub fn page(
     Ok(answer)
 }
 
-fn projection_forked(thread: &Record) -> bool {
-    thread
-        .get("forkedFrom")
-        .and_then(|forked| forked.get("type"))
-        .and_then(Value::as_str)
-        == Some("run")
-        && thread
-            .get("lineage")
-            .and_then(|lineage| lineage.get("sideChat"))
-            != Some(&Value::Bool(true))
-}
-
 /// `materializeHistoryRows`: each row's stored item, projected for the wire, at its place in
 /// the index.
 fn materialize<'a>(
@@ -364,6 +489,7 @@ fn materialize<'a>(
     }
     let sources: Vec<Value> = rows
         .iter()
+        .filter(|row| row.synthetic.is_none())
         .map(|row| json!({ "threadId": &*row.thread_id, "id": row.item.id }))
         .collect();
     let mut statement = transaction.prepare_cached(
@@ -377,16 +503,21 @@ fn materialize<'a>(
     while let Some(row) = found.next()? {
         payloads.insert((row.get(0)?, row.get(1)?), row.get(2)?);
     }
-    debug_assert!(rows.iter().all(|row| &*row.thread_id == thread_id));
+    let _ = thread_id;
     rows.into_iter()
         .map(|row| {
-            let payload = payloads
-                .get(&(row.thread_id.to_string(), row.item.id.clone()))
-                .ok_or(ReadError::Payload)?;
-            let item = js::parse_object(payload).ok_or(ReadError::Payload)?;
+            let item = match &row.synthetic {
+                Some(marker) => (**marker).clone(),
+                None => {
+                    let payload = payloads
+                        .get(&(row.thread_id.to_string(), row.item.id.clone()))
+                        .ok_or(ReadError::Payload)?;
+                    js::parse_object(payload).ok_or(ReadError::Payload)?
+                }
+            };
             Ok(Projected {
                 position: row.position,
-                visibility: "local",
+                visibility: row.visibility,
                 source_thread_id: row.thread_id.to_string(),
                 source_item_id: row.item.id.clone(),
                 item: Arc::new(wire::project_turn_item(item)),

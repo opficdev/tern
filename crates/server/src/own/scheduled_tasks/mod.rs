@@ -1522,6 +1522,7 @@ impl ScheduledTasks {
                 notification: None,
                 restart_continuation_of: None,
                 switch: None,
+                fork: None,
                 fresh_context: false,
                 scheduled_task_id: Some(task.id.clone()),
                 explicit_queue: false,

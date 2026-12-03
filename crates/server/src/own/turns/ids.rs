@@ -74,6 +74,22 @@ pub fn provider_session(instance_id: &str, thread_id: &str) -> String {
     )
 }
 
+/// `allocate.contextTransfer`.
+pub fn context_transfer(kind: &str, source_thread_id: &str, target_thread_id: &str) -> String {
+    join(
+        "context-transfer",
+        &[
+            "type",
+            kind,
+            "source-thread",
+            source_thread_id,
+            "target-thread",
+            target_thread_id,
+            &uuid::Uuid::new_v4().to_string(),
+        ],
+    )
+}
+
 /// `allocate.event({ threadId, commandId?, providerSessionId? })`.
 pub fn event(
     thread_id: &str,

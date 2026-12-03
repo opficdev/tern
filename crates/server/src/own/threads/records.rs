@@ -205,7 +205,7 @@ pub fn attachment_ids(
     if forks {
         return Ok(Attachments::NotApplied(
             "deleting the attachment files of a run fork or its source",
-            "PR 10, with forks",
+            "PR 10m",
         ));
     }
     let guest = exists(

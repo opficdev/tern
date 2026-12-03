@@ -26,6 +26,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   OrchestrationProjectShell,
+  OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProjectId,
   RepositoryIdentity,
@@ -293,11 +294,11 @@ const partial = (tag: any, methods: Record<string, unknown>): Layer.Layer<any> =
 const decodeProjection = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadProjection),
 );
+const decodeRuns = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Array(OrchestrationV2Run)));
 
 /**
- * The thread reads `GitManager` makes, asked of Rust: a thread's project, and its
- * projection, for a pull request's thread context. A fork's ancestors are not read: own mode
- * makes no forks yet (PR 10), and upstream reads them best-effort.
+ * The thread reads `GitManager` makes, asked of Rust: a thread's project, its projection for a
+ * pull request's thread context, and a fork ancestor's runs, whose models it credits.
  */
 const threadStoreLayer = (ask: AskServer) => {
   const readError = (threadId: ThreadId) => (cause: unknown) =>
@@ -311,7 +312,14 @@ const threadStoreLayer = (ask: AskServer) => {
         ),
       ),
     getThreadRecords: (threadId: ThreadId) =>
-      Effect.fail(readError(threadId)("own mode makes no forks yet")),
+      asked(ask, "threads.runs", { threadId }, readError(threadId)).pipe(
+        Effect.flatMap((runs) =>
+          decodeRuns(runs).pipe(
+            Effect.map((decoded) => ({ runs: decoded })),
+            Effect.mapError(readError(threadId)),
+          ),
+        ),
+      ),
   });
 };
 

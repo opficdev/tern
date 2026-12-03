@@ -121,6 +121,8 @@ pub enum Kind {
     DeliveryFail {
         request_id: String,
     },
+    /// `thread.fork`; the command's thread is the new one.
+    Fork(Box<Fork>),
     /// `thread.auto-settle`, which only the settlement sweep sends (`settlement`).
     AutoSettle {
         /// The thread's `updatedAt` when the sweep read it.
@@ -164,9 +166,38 @@ impl Command {
             Kind::BackgroundWorkSettle { .. } => "thread.background-work.settle",
             Kind::DeliveryFail { .. } => "runtime-request.delivery.fail",
             Kind::AutoSettle { .. } => "thread.auto-settle",
+            Kind::Fork(_) => "thread.fork",
         }
     }
 }
+
+/// `thread.fork`: the thread it copies and where.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fork {
+    pub source_thread_id: String,
+    /// `OrchestrationV2ThreadForkSourcePoint`.
+    pub source_point: Value,
+    pub title: Option<String>,
+    pub created_by: String,
+    pub creation_source: String,
+}
+
+/// The fields of `thread.fork` own mode applies.
+const FORK_FIELDS: &[&str] = &[
+    "type",
+    "commandId",
+    "createdBy",
+    "creationSource",
+    "sourceThreadId",
+    "targetThreadId",
+    "sourcePoint",
+    "title",
+    "sideChat",
+];
+
+/// `OrchestrationV2Actor` and `OrchestrationV2CreationSource`.
+const ACTORS: &[&str] = &["user", "agent", "system"];
+const SOURCES: &[&str] = &["web", "mobile", "mcp", "provider", "server"];
 
 /// Why an input is not applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,7 +271,13 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
     let Some(object) = object else {
         return Err(invalid());
     };
-    let (Some(thread_id), false) = (trimmed(object, "threadId"), command_id.is_empty()) else {
+    // A fork's thread is the one it makes.
+    let thread_key = if command_type == "thread.fork" {
+        "targetThreadId"
+    } else {
+        "threadId"
+    };
+    let (Some(thread_id), false) = (trimmed(object, thread_key), command_id.is_empty()) else {
         return Err(match command_type.as_str() {
             "thread.metadata.update"
             | "thread.archive"
@@ -268,7 +305,8 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             | "queued-run.edit"
             | "queued-message.promote-to-steer"
             | "checkpoint.rollback"
-            | "thread.project.adopt-folder" => invalid(),
+            | "thread.project.adopt-folder"
+            | "thread.fork" => invalid(),
             _ => not_applied(format!("`{command_type}`")),
         });
     };
@@ -475,6 +513,47 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             scope_id: trimmed(object, "scopeId").ok_or_else(invalid)?,
             checkpoint_id: trimmed(object, "checkpointId").ok_or_else(invalid)?,
         },
+        "thread.fork" => {
+            let point = match object.get("sourcePoint") {
+                Some(Value::Object(point)) => point,
+                _ => return Err(invalid()),
+            };
+            let point_fields: &[&str] = match point.get("type").and_then(Value::as_str) {
+                Some("latest_stable") => &[],
+                Some("run") => &["runId"],
+                Some("checkpoint") => &["checkpointId"],
+                _ => return Err(invalid()),
+            };
+            let mut source_point = Map::new();
+            source_point.insert("type".into(), point["type"].clone());
+            for key in point_fields {
+                source_point.insert(
+                    (*key).into(),
+                    trimmed(point, key).ok_or_else(invalid)?.into(),
+                );
+            }
+            let side_chat = boolean("sideChat")?;
+            let title = optional_trimmed("title")?;
+            let created_by = literal("createdBy", ACTORS)?;
+            let creation_source = literal("creationSource", SOURCES)?;
+            let source_thread_id = trimmed(object, "sourceThreadId").ok_or_else(invalid)?;
+            if let Some(key) = object
+                .keys()
+                .find(|key| !FORK_FIELDS.contains(&key.as_str()))
+            {
+                return Err(not_applied(format!("`{key}` of `thread.fork`")));
+            }
+            if side_chat {
+                return Err(not_applied("a side chat (PR 13)".to_owned()));
+            }
+            Kind::Fork(Box::new(Fork {
+                source_thread_id,
+                source_point: Value::Object(source_point),
+                title,
+                created_by,
+                creation_source,
+            }))
+        }
         other => return Err(not_applied(format!("`{other}`"))),
     };
     Ok(Command {

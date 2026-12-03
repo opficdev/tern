@@ -9,8 +9,9 @@
 //! one replaced completes nothing.
 //!
 //! The generation runs off the effect worker, so the thread's other effects do not wait on a
-//! model; its title effects still run one at a time, as upstream's lanes do. A fork's inherited
-//! history is not read, since own mode makes no forks (PR 10).
+//! model; its title effects still run one at a time, as upstream's lanes do. A fork, which
+//! starts with no messages of its own, is titled from the history it inherited too
+//! (`forkSource`).
 
 use std::sync::Arc;
 
@@ -135,7 +136,7 @@ fn prepare(
         .iter()
         .filter_map(|message| serde_json::from_str(message).ok())
         .collect();
-    Ok(Prepared::Ask(json!({
+    let mut input = json!({
         "kind": kind,
         "projectId": project_id,
         "projectTitle": project_title,
@@ -143,7 +144,108 @@ fn prepare(
         "worktreePath": thread.get("worktreePath").cloned().unwrap_or(Value::Null),
         "threadTitle": thread.text("title").unwrap_or_default(),
         "messages": messages,
-    })))
+    });
+    if let Some(source) = fork_source(transaction, &thread)? {
+        input["forkSource"] = source;
+    }
+    Ok(Prepared::Ask(input))
+}
+
+/// `forkSource`: the messages a fork inherited from its ancestors, oldest first, and the title
+/// of the thread it was forked from; `None` for a thread that is no fork, or one whose source is
+/// gone.
+fn fork_source(
+    transaction: &Transaction<'_>,
+    thread: &thread::Thread,
+) -> rusqlite::Result<Option<Value>> {
+    let mut title: Option<Value> = None;
+    let mut history: Vec<Vec<Value>> = Vec::new();
+    let mut seen = std::collections::HashSet::from([thread.id().to_owned()]);
+    let mut current = thread.clone();
+    while let Some(forked) = current
+        .get("forkedFrom")
+        .filter(|forked| {
+            forked["type"] == "run"
+                && current
+                    .get("lineage")
+                    .is_none_or(|lineage| lineage["sideChat"] != true)
+        })
+        .cloned()
+    {
+        let (Some(parent), Some(run_id)) = (forked["threadId"].as_str(), forked["runId"].as_str())
+        else {
+            break;
+        };
+        let (parent, run_id) = (parent.to_owned(), run_id.to_owned());
+        if !seen.insert(parent.clone()) {
+            break;
+        }
+        // A deleted source should not cost the fork its title.
+        let Some(Ok(source)) = thread::read(transaction, &parent)? else {
+            return Ok(None);
+        };
+        // `forkInheritedRunOrdinals`: a run rewound before the fork was never the fork's.
+        let forked_at = current
+            .text("createdAt")
+            .and_then(thread::parse_millis)
+            .unwrap_or(i64::MAX);
+        let ordinals: std::collections::HashMap<String, i64> = transaction
+            .prepare_cached(
+                "SELECT run_id, ordinal, status, json_extract(payload_json, '$.completedAt') \
+                 FROM orchestration_v2_projection_runs WHERE thread_id = ?1",
+            )?
+            .query_map([&parent], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|(_, _, status, completed)| {
+                !(status == "rolled_back"
+                    && completed
+                        .as_deref()
+                        .and_then(thread::parse_millis)
+                        .is_some_and(|at| at < forked_at))
+            })
+            .map(|(id, ordinal, ..)| (id, ordinal))
+            .collect();
+        let Some(&fork_ordinal) = ordinals.get(&run_id) else {
+            break;
+        };
+        let imported = source.text("historyOrigin") == Some("v1_import");
+        let messages: Vec<String> = transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_messages \
+                 WHERE thread_id = ?1 AND role IN ('user', 'assistant') \
+                 ORDER BY created_at ASC, message_id ASC",
+            )?
+            .query_map([&parent], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let messages = messages
+            .iter()
+            .filter_map(|message| serde_json::from_str::<Value>(message).ok())
+            .filter(|message| {
+                message["streaming"] != true
+                    && match message["runId"].as_str() {
+                        None => imported,
+                        Some(run) => ordinals.get(run).is_some_and(|at| *at <= fork_ordinal),
+                    }
+            })
+            .collect();
+        history.push(messages);
+        if title.is_none() {
+            title = source.get("title").cloned();
+        }
+        current = source;
+    }
+    history.reverse();
+    Ok(title.map(|title| {
+        json!({ "title": title, "messages": history.into_iter().flatten().collect::<Vec<_>>() })
+    }))
 }
 
 /// `thread.title.regeneration.complete` as upstream's decider applies it: `None` when the

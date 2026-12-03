@@ -292,6 +292,7 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             notification: None,
             restart_continuation_of: None,
             switch: None,
+            fork: None,
             fresh_context: false,
             scheduled_task_id: None,
             explicit_queue: false,

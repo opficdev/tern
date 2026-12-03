@@ -14,7 +14,7 @@
 //! One connection serves every command, so commands commit one at a time, which also stands in
 //! for upstream's per-thread locks.
 
-mod command;
+pub(crate) mod command;
 pub(crate) mod control;
 pub(crate) mod decide;
 pub(crate) mod effects;
@@ -365,7 +365,12 @@ pub fn commit(
     for (event, domain) in plan.events.iter().zip(&domains) {
         let sequence = write::append(transaction, domain, writer)?;
         match &event.thread {
-            Some(projected) => thread::write(transaction, projected)?,
+            Some(projected) => {
+                thread::write(transaction, projected)?;
+                if event.kind == "thread.created" {
+                    thread::record_fork_runs(transaction, projected)?;
+                }
+            }
             None => write::apply(transaction, domain, None)?,
         }
         if !event.undefined.is_empty() {
@@ -624,6 +629,24 @@ impl Threads {
                 }
             }
         }
+        // So does a fork's first message.
+        if let Kind::Message(message) = &mut command.kind {
+            match self
+                .turns
+                .prepare_fork(&command.thread_id, message.fresh_context)
+                .await
+            {
+                Ok(prepared) => message.fork = prepared,
+                Err(error) => {
+                    let cause = Cause::dispatch(&command, Some(error));
+                    return Answer::Exit(Err(dispatch_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &cause.to_json(),
+                    )));
+                }
+            }
+        }
         // A steer asks the provider what it can take before it is decided.
         let steer = match &command.kind {
             Kind::Message(message)
@@ -764,7 +787,12 @@ impl Threads {
         // `ensureCommandTranscripts`: a command imports the thread's V1 transcript first, but for
         // the read-state commands, which never touch messages.
         if !matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread) {
-            match self.legacy.ensure(&command.thread_id) {
+            // A fork reads its source; the thread it makes is new.
+            let existing = match &command.kind {
+                Kind::Fork(fork) => &fork.source_thread_id,
+                _ => &command.thread_id,
+            };
+            match self.legacy.ensure(existing) {
                 Ok(()) => {}
                 Err(super::legacy::ImportError::NotApplied(what)) => {
                     return Ok(Outcome::NotApplied(
@@ -845,6 +873,9 @@ impl Threads {
                     checkpoint_id,
                     now,
                 )?,
+                Kind::Fork(fork) => {
+                    super::turns::fork::dispatch(transaction, &command.thread_id, fork, now)?
+                }
                 Kind::BackgroundWorkSettle { .. }
                 | Kind::DeliveryFail { .. }
                 | Kind::RollbackFail { .. } => internal(transaction, command, now)?,
