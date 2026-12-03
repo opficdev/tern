@@ -774,6 +774,7 @@ pub fn promote(
         restart_continuation_of: None,
         switch: None,
         fork: None,
+        import: None,
         fresh_context: false,
         scheduled_task_id: text(&queued_message, "scheduledTaskId"),
         explicit_queue: false,

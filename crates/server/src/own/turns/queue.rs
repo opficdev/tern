@@ -336,6 +336,9 @@ pub fn start_next(
     if text(&provider_thread, "providerInstanceId") != Some(instance.as_str()) {
         return leave("a provider switch (PR 10)");
     }
+    if super::imported::owed_to(transaction, thread_id, &provider_thread)? {
+        return leave("an imported transcript for a queued run to carry (PR 16)");
+    }
     let root_node_id = text(stored, "rootNodeId").unwrap_or_default().to_owned();
     let scope_cwd: Option<String> = transaction
         .prepare_cached(
@@ -471,18 +474,35 @@ pub fn start_next(
         ],
         RUN,
     );
-    let mut events: Vec<Domain> = released
+    // A fresh session drops a fork's pending context, unless a scheduled task sent it.
+    let superseded = if fresh && !scheduled(&message) {
+        super::fork::pending_transfer(transaction, thread_id)?
+    } else {
+        None
+    };
+    let mut events: Vec<Domain> = superseded
         .iter()
-        .map(|session| {
-            crate::own::threads::decide::detached_event(
+        .map(|transfer| {
+            system_event(
+                "context-transfer.updated",
                 thread_id,
-                session,
+                Some(&run_id),
+                None,
+                &instance,
                 &now,
-                FRESH_CONTEXT_DETACH_REASON,
+                super::fork::superseded(transfer, &now),
             )
-            .domain()
         })
         .collect();
+    events.extend(released.iter().map(|session| {
+        crate::own::threads::decide::detached_event(
+            thread_id,
+            session,
+            &now,
+            FRESH_CONTEXT_DETACH_REASON,
+        )
+        .domain()
+    }));
     events.extend([
         system_event(
             "provider-thread.updated",

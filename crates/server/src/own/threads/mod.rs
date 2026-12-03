@@ -647,6 +647,24 @@ impl Threads {
                 }
             }
         }
+        // So does a message to an imported thread, with its transcript.
+        if let Kind::Message(message) = &mut command.kind {
+            match self
+                .turns
+                .prepare_import(&command.thread_id, message.fresh_context)
+                .await
+            {
+                Ok(prepared) => message.import = prepared,
+                Err(error) => {
+                    let cause = Cause::dispatch(&command, Some(error));
+                    return Answer::Exit(Err(dispatch_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &cause.to_json(),
+                    )));
+                }
+            }
+        }
         // A steer asks the provider what it can take before it is decided.
         let steer = match &command.kind {
             Kind::Message(message)

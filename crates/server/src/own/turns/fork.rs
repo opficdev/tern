@@ -120,8 +120,14 @@ pub fn dispatch(
             message: format!("Thread {target_thread_id} already exists. Use a new thread id."),
         }));
     }
-    if source.has("historyOrigin") {
-        return Ok(Err(not_applied("forking an imported thread", "PR 10m")));
+    if source
+        .text("historyOrigin")
+        .is_some_and(|origin| origin != "v1_import")
+    {
+        return Ok(Err(not_applied(
+            "forking a thread imported from a provider's session",
+            "not ported",
+        )));
     }
     if source
         .get("lineage")
@@ -309,6 +315,15 @@ pub fn dispatch(
 }
 
 /// `pendingForkTransferForThread`: the fork transfer the thread's first message resolves.
+/// `forkTransferSupersededEvent`'s payload: a fresh session dropped the fork's context.
+pub fn superseded(transfer: &Record, now: &str) -> Record {
+    let mut payload = transfer.clone();
+    payload.insert("status".into(), json!("superseded"));
+    payload.insert("error".into(), json!("Superseded by a fresh session."));
+    payload.insert("updatedAt".into(), json!(now));
+    payload
+}
+
 pub fn pending_transfer(
     transaction: &Transaction<'_>,
     thread_id: &str,

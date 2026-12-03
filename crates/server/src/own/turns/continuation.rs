@@ -222,6 +222,7 @@ pub fn message(
         restart_continuation_of: Some(source_run_id.to_owned()),
         switch: None,
         fork: None,
+        import: None,
         fresh_context: false,
         scheduled_task_id: None,
         explicit_queue: false,
