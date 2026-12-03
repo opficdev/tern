@@ -14,7 +14,7 @@ Payloads and errors are not listed here. The contract is the reference: `WS_METH
 	- `MCP: toolkit`: agents do not call RPCs, but the named toolkit under `mcp/toolkits` drives the same service in the server's process. Such a method's state therefore has a second writer that moves with the MCP tool server (PR 13).
 - **State.** What the handler reads and writes: tables, files, processes or memory.
 - **Class.**
-	- **Rust.** In the route table (`crates/server/src/routes.rs`) today.
+	- **Rust.** Answered in Rust; in the proxy's route table (`crates/server/src/routes.rs`) until PR 17a removed it, and in own mode's socket (`crates/server/src/own/socket.rs`) since.
 	- **Cutover.** tern uses it and it touches state the upstream server owns, so it must answer from Rust before the cutover. Forwarding is still correct until then.
 	- **Stateless.** Keeps no state of the user's base folder, so Rust could answer it now, or a throwaway upstream after the cutover.
 	- **Not ported.** tern does not call it. See [what they get at the cutover](#methods-tern-does-not-port).
@@ -72,15 +72,15 @@ Besides `/ws`, tern reaches the server over HTTP and through the `t3` CLI.
 | `/api/device-hub/*`, HTTP and WebSocket | tern (devices), web | Proxies to the device hub's tool processes (streams, screenshots, accessibility, event log) | Cutover | 13b (own mode: done) |
 | `t3 serve`, `t3 auth pairing create` | tern (servers) | Starts the upstream server; writes a pairing link row directly | Cutover | 14a (`tern-server auth pairing create`, done), 16 |
 
-tern also reads upstream's runtime file (`userdata/server-runtime.json`) to find a running server; own mode writes it too (14a, done). At the cutover tern launches `tern-server` instead of `t3 serve` and mints its pairing code with `tern-server auth pairing create`, which takes `t3 auth pairing create`'s arguments (PR 16).
+tern used to read upstream's runtime file (`userdata/server-runtime.json`) to find a running server; own mode writes it too (14a, done). Since PR 17a tern reads no runtime file: it starts `tern-server` itself and dials it with the session it prints. `tern-server auth pairing create --base-dir <dir>` mints pairing codes for clients on other machines, with `t3 auth pairing create`'s arguments.
 
 Upstream's other routes are not ported: the auth management endpoints besides the token exchange and WebSocket tickets (`/api/auth/*`, used by the web client's settings and the `t3` CLI, which reaches only the server its own T3 home names), MCP OAuth (`/oauth/mcp/*`, `/.well-known/oauth-*`, decided in 13a), the shell and project snapshots over HTTP, voice (`/api/voice/*`), T3 Connect (`/api/connect/*`, `/api/t3-connect/*`), peer links, guest shares, webhooks (`/api/hooks/*`), previews (`/api/preview/*`, `/api/preview-stream`), OTLP traces, and the web client's static files.
 
 ## Upstream's web client and the done checklist
 
-`docs/server.md` checks each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open` and `terminal.observe`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
+`docs/server.md` checked each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open` and `terminal.observe`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
 
-That check fits the proxy phases, where everything Rust does not serve is forwarded. It does not hold after the cutover: those methods are not ported, so a web client connected to own mode loses them. Own mode takes a copy of the data ([Decided: own mode takes a copy](server-orchestration.md#decided-own-mode-takes-a-copy)), so T3 Code's clients keep their own server and these rows stay not ported.
+That check fit the proxy phases, where everything Rust did not serve was forwarded. It does not hold since the cutover: those methods are not ported, so a web client connected to own mode loses them. Own mode serves tern only, on its own data ([Decided: own mode starts fresh](server-orchestration.md#decided-own-mode-starts-fresh)), so T3 Code's clients keep their own server and these rows stay not ported.
 
 ## What the inventory changed in the plan
 

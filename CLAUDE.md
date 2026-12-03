@@ -10,7 +10,7 @@ Crates follow four layers as µFeatures, and dependencies point down only. What 
 - **Feature**, `crates/<feature>`, `<feature>-view` and `<feature>-interface`: one feature each: its GPUI-free logic, with fakes behind a `testing` feature where other crates need them; its views and text, with an example where it can run alone (`cargo run -p tern-<feature>-view --example <name>`); and what other features use of it.
 - **Core**, `crates/core`, `backend` and `command-output`: the connection to a server and the state kept from it, ported from `upstream/packages/client-runtime`, and the small types several features share.
 - **Foundation**, `crates/protocol`, `text` and `ui`: wire types ported from `upstream/packages/contracts`, the languages tern speaks, and the design system.
-- `crates/server`: the Rust port of `upstream/apps/server`. It starts as a proxy in front of the upstream server and takes features over one at a time; the plan is in `docs/server.md`.
+- `crates/server`: the Rust port of `upstream/apps/server`, the server tern runs on this Mac on its own database; how tern runs it and the plan are in `docs/server.md`.
 - `bridge/`: the provider bridge, a Node program `tern-server` runs that hosts upstream's provider adapters. How it runs and ships is in `docs/server-orchestration.md` ("Provider bridge").
 - `UPSTREAM_REF`: the `opficdev/t3code` commit SHA that is the porting baseline.
 - `upstream/`: gitignored shallow checkout of that commit. Fetch it with `./scripts/fetch-upstream.sh`. It is not a submodule, because upstream carries gitlinks without `.gitmodules` entries and a recursive submodule clone fails.
@@ -18,7 +18,6 @@ Crates follow four layers as µFeatures, and dependencies point down only. What 
 ## Porting
 
 - Treat `upstream/` as read-only reference. Never edit files in it.
-- Until a server feature is ported, the client talks to the upstream Node server. Replace server features one at a time without breaking the client.
 - Port a type or feature only when tern needs it. Do not mirror whole upstream packages up front.
 - Never run an upstream server against `~/.t3/userdata`. It is the developer's live T3 Code database. Use a separate base dir for test data.
 - To run the upstream server for a test, install once in `upstream/` with Node 26.13.1 and pnpm 12.14.0 (`pnpm install --frozen-lockfile`), then run `node apps/server/src/bin.ts serve --base-dir <scratch dir> --host 127.0.0.1 --port <port>`. Get a bearer token with `node apps/server/src/bin.ts auth session issue --base-dir <same dir> --token-only`.
@@ -36,7 +35,7 @@ Crates follow four layers as µFeatures, and dependencies point down only. What 
 
 ## Commands
 
-- Run: `cargo run -p tern`. It pairs on its own with the T3 server running on this Mac, found in `T3CODE_HOME` or `~/.t3`, and can start one with the `t3` CLI. Otherwise it shows a connect form: paste the pairing link `t3 pair` prints, or a server address and code. To test it, point `HOME` or `T3CODE_HOME` at a scratch folder, never the live one, and set `TERN_KEYCHAIN=off` so it keeps tokens in that folder instead of the login Keychain. The session token is saved in `~/Library/Application Support/tern/server.json`. For development, `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN` override it.
+- Run: `cargo run -p tern` (build `tern-server` first, `cargo build -p tern-server`). It runs `tern-server` on its own folder as this Mac's server, with Node for the agents, and reads nothing of T3 Code's (`docs/server.md`). Servers on other machines are added from the connect form with a pairing link or an address and code. To test it, point `HOME` at a scratch folder, never the live one, and set `TERN_KEYCHAIN=off` so it keeps tokens in that folder instead of the login Keychain. The saved servers are in `~/Library/Application Support/tern/server.json`, and this Mac's server keeps its data in `~/Library/Application Support/tern/server`. For development, `TERN_SERVER` (such as `ws://127.0.0.1:3773`) and `TERN_TOKEN` override it.
 - Check before pushing: `cargo fmt --all` and `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked`.
 - There are no git hooks, on purpose. Do not add any.
 
