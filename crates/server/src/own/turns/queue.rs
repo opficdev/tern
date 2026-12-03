@@ -7,10 +7,14 @@
 //! `queue.resume` and `queued-run.start` (`userStarted`), and after a run ends: a completed run
 //! once its checkpoint is recorded, any other at once.
 //!
-//! Own mode starts the queued messages it takes: a user's, on the thread's model, in the folder
-//! and provider thread it queued in. Anything else it leaves queued with a warning: automatic
-//! messages, a model or provider switch, a folder that moved, a reserved provider thread another
-//! run took (PR 16), and a requested result (the orchestration tools, not ported).
+//! Own mode starts the queued messages it takes: a user's, in the folder and provider thread it
+//! queued in, on the thread's model or on another model of the thread's provider instance that
+//! the provider applies on its next turn or in a new session. That change is planned through the
+//! bridge (`ProviderSwitchService.plan`), which a write cannot wait on: `start_next` answers
+//! `Started::Prepare`, the caller plans it and asks again with the plan (`Options::selection`).
+//! Anything else it leaves queued with a warning: automatic messages, a model change that
+//! restarts the session, a provider switch, a folder that moved, a reserved provider thread
+//! another run took, and a requested result (the orchestration tools, not ported).
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
@@ -36,6 +40,27 @@ pub struct Options {
     pub failed_run_id: Option<String>,
     /// The latest run ended, as its run-end reaction would see it.
     pub latest_run_ended: bool,
+    /// The plan of a queued run's model change, made before asking again.
+    pub selection: Option<PreparedSelection>,
+}
+
+/// The plan of the model change a queued run starts with.
+#[derive(Debug, Clone)]
+pub struct PreparedSelection {
+    pub run_id: String,
+    pub target: Value,
+    pub plan: super::selection::Plan,
+}
+
+/// What looking at the queue did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Started {
+    /// Nothing was written.
+    No,
+    /// A run started, or the queue was held.
+    Yes,
+    /// The next run changes the thread's model: plan the change to `target`, then ask again.
+    Prepare { run_id: String, target: Value },
 }
 
 fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -169,11 +194,26 @@ pub fn release_unattended_holds(
     Ok(())
 }
 
-/// Starts the thread's next queued run, or holds its queue. Whether it wrote anything.
+/// Starts the thread's next queued run, or holds its queue.
 pub fn start_next(
     transaction: &Transaction<'_>,
     thread_id: &str,
     options: &Options,
+) -> rusqlite::Result<Started> {
+    let mut prepare = None;
+    let wrote = start(transaction, thread_id, options, &mut prepare)?;
+    Ok(match prepare {
+        Some((run_id, target)) => Started::Prepare { run_id, target },
+        None if wrote => Started::Yes,
+        None => Started::No,
+    })
+}
+
+fn start(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    options: &Options,
+    prepare: &mut Option<(String, Value)>,
 ) -> rusqlite::Result<bool> {
     if !can_start(transaction, thread_id)? {
         return Ok(false);
@@ -273,8 +313,35 @@ pub fn start_next(
         write_system(transaction, &mut events)?;
         return Ok(true);
     }
+    // `startNextQueuedRun`'s switch plan, for a change on the thread's own instance.
+    let mut selection_event = None;
     if !super::selection::selections_equal(&thread_selection, &model_selection) {
-        return leave("a queued run on another model (PR 16)");
+        if thread_selection["instanceId"] != model_selection["instanceId"] {
+            return leave("a queued run for another provider instance (PR 16)");
+        }
+        let prepared = options.selection.as_ref().filter(|prepared| {
+            prepared.run_id == run_id
+                && super::selection::selections_equal(&prepared.target, &model_selection)
+        });
+        let Some(prepared) = prepared else {
+            *prepare = Some((run_id.clone(), model_selection.clone()));
+            return Ok(false);
+        };
+        use super::selection::Transition;
+        match &prepared.plan.transition {
+            Transition::Reuse | Transition::SwitchModelInSession => {}
+            // No session or native conversation yet: the next session starts on the new model.
+            Transition::CreateWithHandoff
+                if !prepared.plan.instance_changed && prepared.plan.release.is_empty() => {}
+            Transition::Reject(reason) => {
+                return leave(&format!("its model change was rejected: {reason}"));
+            }
+            _ => return leave("a queued run whose model change restarts the session (PR 16)"),
+        }
+        match super::steer::selection_event(transaction, thread_id, &model_selection, &now)? {
+            Ok(event) => selection_event = Some(event.domain()),
+            Err(_) => return leave("a thread Rust cannot write exactly"),
+        }
     }
     // Runs that started while it waited go first in the transcript.
     let started_ahead = {
@@ -481,20 +548,18 @@ pub fn start_next(
     } else {
         None
     };
-    let mut events: Vec<Domain> = superseded
-        .iter()
-        .map(|transfer| {
-            system_event(
-                "context-transfer.updated",
-                thread_id,
-                Some(&run_id),
-                None,
-                &instance,
-                &now,
-                super::fork::superseded(transfer, &now),
-            )
-        })
-        .collect();
+    let mut events: Vec<Domain> = selection_event.into_iter().collect();
+    events.extend(superseded.iter().map(|transfer| {
+        system_event(
+            "context-transfer.updated",
+            thread_id,
+            Some(&run_id),
+            None,
+            &instance,
+            &now,
+            super::fork::superseded(transfer, &now),
+        )
+    }));
     events.extend(released.iter().map(|session| {
         crate::own::threads::decide::detached_event(
             thread_id,

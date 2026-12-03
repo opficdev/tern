@@ -159,8 +159,39 @@ impl Turns {
             .db
             .write(|transaction| queue::start_next(transaction, thread_id, options))
         {
-            Ok(true) => self.run_effects_later(thread_id),
-            Ok(false) => {}
+            Ok(queue::Started::Yes) => self.run_effects_later(thread_id),
+            Ok(queue::Started::No) => {}
+            // The next run changes the thread's model: plan it, then ask again with the plan.
+            Ok(queue::Started::Prepare { run_id, target }) => {
+                if options.selection.is_some() {
+                    tracing::warn!(
+                        thread = thread_id,
+                        run = run_id,
+                        "own mode leaves a queued run queued: its model changed while planned"
+                    );
+                    return;
+                }
+                let planned = tokio::runtime::Handle::current()
+                    .block_on(self.plan_selection(thread_id, &target));
+                match planned {
+                    Ok(Some(plan)) => {
+                        let mut options = options.clone();
+                        options.selection = Some(queue::PreparedSelection {
+                            run_id,
+                            target,
+                            plan,
+                        });
+                        self.start_queued(thread_id, &options);
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        thread = thread_id,
+                        run = run_id,
+                        %error,
+                        "own mode leaves a queued run queued: its model change was not planned"
+                    ),
+                }
+            }
             Err(error) => {
                 tracing::warn!(thread = thread_id, %error, "the next queued run did not start");
             }
