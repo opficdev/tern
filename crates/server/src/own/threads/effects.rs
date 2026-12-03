@@ -340,8 +340,12 @@ pub fn run(
                 rolled.map_err(|failed| failed.cause)
             }
             "provider-session.detach" => {
-                tokio::runtime::Handle::current()
-                    .block_on(turns.detach(thread_id, &field("providerSessionId")));
+                let handle = tokio::runtime::Handle::current();
+                handle.block_on(turns.detach(thread_id, &field("providerSessionId")));
+                // An archive or a delete revokes the thread's agent tools, live session or not.
+                if claimed.request["revokeMcpCredential"] == true {
+                    handle.block_on(turns.mcp.revoke_thread(thread_id));
+                }
                 Ok(())
             }
             "terminal.cleanup" => {

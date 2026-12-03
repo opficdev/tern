@@ -722,8 +722,26 @@ impl Turns {
         if let Some(session) = sessions.get(&thread_id)
             && session.instance_id == instance_id
         {
+            self.mcp.touch(&thread_id);
             return Ok(session.clone());
         }
+        // `prepareMcpSession`: a credential for T3's tools and the user's own MCP servers, which
+        // the adapter reads as the session opens.
+        let facts = self.mcp_facts(&thread_id).await;
+        let credential = match &facts {
+            Some((project_id, tool_overrides, subagent)) => {
+                self.mcp
+                    .prepare(&crate::own::mcp::Prepare {
+                        thread_id: &thread_id,
+                        provider_instance_id: instance_id,
+                        project_id: project_id.as_deref(),
+                        tool_overrides: tool_overrides.as_ref(),
+                        subagent: *subagent,
+                    })
+                    .await
+            }
+            None => None,
+        };
         let session_id = provider_thread["providerSessionId"].as_str().map_or_else(
             || ids::provider_session(instance_id, &thread_id),
             str::to_owned,
@@ -764,6 +782,9 @@ impl Turns {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&session_id);
+                if let Some(credential) = &credential {
+                    self.mcp.release(&thread_id, credential).await;
+                }
                 return Err(error.to_string());
             }
         };
@@ -792,6 +813,9 @@ impl Turns {
             busy: Default::default(),
             idle_release: Default::default(),
             gone: Default::default(),
+            mcp_credential: std::sync::Mutex::new(
+                credential.map(|credential| (thread_id.clone(), credential)),
+            ),
         });
         let now = iso(Timestamp::now().as_millisecond());
         let mut attached = [Domain {
@@ -816,6 +840,36 @@ impl Turns {
             .map_err(|error: rusqlite::Error| error.to_string())?;
         sessions.insert(thread_id, session.clone());
         Ok(session)
+    }
+
+    /// What a thread's MCP session is prepared from: its project, its tool overrides and
+    /// whether it is a subagent (`agentAccessSettings`, `prepareMcpSession`).
+    async fn mcp_facts(&self, thread_id: &str) -> Option<(Option<String>, Option<Value>, bool)> {
+        let (db, thread_id) = (self.db.clone(), thread_id.to_owned());
+        let payload = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| {
+                transaction
+                    .query_row(
+                        "SELECT payload_json FROM orchestration_v2_projection_threads \
+                         WHERE thread_id = ?1",
+                        [&thread_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+            })
+        })
+        .await
+        .ok()?
+        .ok()??;
+        let thread: Value = serde_json::from_str(&payload).ok()?;
+        Some((
+            thread["projectId"].as_str().map(str::to_owned),
+            thread
+                .get("toolOverrides")
+                .filter(|value| !value.is_null())
+                .cloned(),
+            thread["lineage"]["relationshipToParent"] == "subagent",
+        ))
     }
 
     /// `settleRunBeforeStart` for a turn that could not start: an error item, then the run, its

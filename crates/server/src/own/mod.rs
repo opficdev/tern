@@ -37,6 +37,7 @@ mod http;
 pub mod legacy;
 pub mod lock;
 mod maintenance;
+pub mod mcp;
 pub mod projects;
 pub mod providers;
 pub mod reads;
@@ -273,6 +274,7 @@ impl Own {
         self.providers.attach(bridge.clone());
         self.assets.attach(bridge.clone());
         self.source_control.attach(bridge.clone());
+        self.turns.mcp.attach(bridge.clone());
         self.follow_settings(bridge.clone());
         tokio::spawn(async move {
             if let Err(error) = bridge.client().await {
@@ -355,6 +357,16 @@ impl bridge::Handler for Requests {
                             .map_err(|error| failed(error.to_string()))?;
                     Ok(project.map_or(Value::Null, |id| json!({ "projectId": id })))
                 }
+                // A thread's shell for the agent tools (`bridge/src/mcp.ts`): `null` when missing,
+                // a deleted one with its `deletedAt`.
+                "threads.shell" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let shell = own.shell.clone();
+                    tokio::task::spawn_blocking(move || shell.thread_shell(&thread_id))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
                 "threads.projection" => {
                     let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
                     let db = own.db.clone();
@@ -383,9 +395,14 @@ impl bridge::Handler for Requests {
                         )));
                     };
                     let (db, source_control) = (own.db.clone(), own.source_control.clone());
+                    let method = if link.kind == "thread.pull-request.link" {
+                        "threadPullRequests.link"
+                    } else {
+                        "threadPullRequests.unlink"
+                    };
                     let committed = tokio::task::spawn_blocking(move || {
                         let ask = |request: Value| match source_control
-                            .request_blocking("threadPullRequests.link", request)
+                            .request_blocking(method, request)
                         {
                             Some(Ok(answer)) => Ok(answer),
                             Some(Err(error)) => Err(error.to_string()),
@@ -636,6 +653,10 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
     if own.environment().is_none() {
         own.describe(listener.local_addr()?.port()).await;
     }
+    own.turns.mcp.listening(
+        listener.local_addr()?,
+        own.environment().map(|environment| environment.id.as_str()),
+    );
     let access = Arc::downgrade(&own.access);
     tokio::spawn(async move {
         let mut every = tokio::time::interval(access::REPLAY_MARKER_PRUNE_EVERY);
@@ -666,6 +687,9 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
                         return Ok::<_, Infallible>(
                             http::auth_route(request, own, peer.ip()).await,
                         );
+                    }
+                    if path == mcp::PATH {
+                        return Ok::<_, Infallible>(mcp::route(request, own).await);
                     }
                     if path == http::DESCRIPTOR_ROUTE {
                         return Ok::<_, Infallible>(http::descriptor(&request, &own));

@@ -212,6 +212,14 @@ impl Turns {
     /// Closes the session in the bridge and stops routing its events.
     async fn close(&self, session: &Session) {
         session.cancel_idle_release();
+        let credential = session
+            .mcp_credential
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((thread_id, credential)) = credential {
+            self.mcp.release(&thread_id, &credential).await;
+        }
         self.routes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -550,6 +558,7 @@ mod tests {
             busy: Default::default(),
             idle_release: Default::default(),
             gone: Default::default(),
+            mcp_credential: Default::default(),
         };
         let payload = released(&session, "2026-12-03T00:00:00.000Z");
         assert_eq!(

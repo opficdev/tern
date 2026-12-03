@@ -189,6 +189,30 @@ impl Shell {
         ))
     }
 
+    /// `ThreadManagementService.getThreadShell`: the thread's shell, archived or deleted ones
+    /// included, or `null` when there is none. It blocks.
+    pub fn thread_shell(&self, thread_id: &str) -> Result<Value, String> {
+        let filter = shell::rows::Filter {
+            thread_id: Some(thread_id),
+            location: shell::rows::Location::Any,
+            thread_ids: None,
+            include_deleted: true,
+        };
+        match self.db.view(|snapshot| shell::threads(snapshot, &filter)) {
+            Ok(Ok(threads)) => Ok(threads
+                .threads
+                .into_iter()
+                .chain(threads.archived_threads)
+                .next()
+                .unwrap_or(Value::Null)),
+            Ok(Err(why)) => Err(unported(why)),
+            Err(error) => Err(match read_error(&error) {
+                Value::String(text) => text,
+                other => other.to_string(),
+            }),
+        }
+    }
+
     /// Each project's repository identity as `enrichProjectShells` adds it.
     pub fn identities(&self, projects: &[Project]) -> Vec<Value> {
         projects

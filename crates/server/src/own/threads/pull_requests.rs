@@ -1,5 +1,6 @@
 //! `thread.pull-request.link`, which a Git action that opened a pull request dispatches
-//! (`linkCreatedPullRequest`), ported from the case of `Orchestrator.ts`'s thread decider.
+//! (`linkCreatedPullRequest`) and the pull request tools of agents (PR 13) dispatch with
+//! `thread.pull-request.unlink`, ported from the case of `Orchestrator.ts`'s thread decider.
 //!
 //! A link's identity reads its URL through the source control definitions (hosts with
 //! authorities, GitCafe's URLs, a legacy link's host), which live in the bridge with upstream's
@@ -16,8 +17,10 @@ use super::decide::{Plan, Refusal, load, thread_event};
 use super::launch::commit_internal;
 use super::thread::iso;
 
-/// The link command's fields, as `OrchestrationV2ServerCommand` decodes them.
+/// The link or unlink command's fields, as `OrchestrationV2ServerCommand` decodes them.
 pub struct Link {
+    /// `thread.pull-request.link` or `thread.pull-request.unlink`.
+    pub kind: &'static str,
     pub command_id: String,
     pub thread_id: String,
     /// The key, URL, source and web URL, as the bridge reads them.
@@ -25,12 +28,14 @@ pub struct Link {
 }
 
 impl Link {
-    /// The command `linkCreatedPullRequest` dispatched; `None` for any other.
+    /// A link or unlink command; `None` for any other.
     pub fn read(command: &Value) -> Option<Self> {
         let object = command.as_object()?;
-        if object.get("type")?.as_str()? != "thread.pull-request.link" {
-            return None;
-        }
+        let kind = match object.get("type")?.as_str()? {
+            "thread.pull-request.link" => "thread.pull-request.link",
+            "thread.pull-request.unlink" => "thread.pull-request.unlink",
+            _ => return None,
+        };
         let text = |key: &str| {
             let value = crate::shadow::schema::js_trim(object.get(key)?.as_str()?);
             (!value.is_empty()).then(|| value.to_owned())
@@ -46,10 +51,16 @@ impl Link {
             .as_u64()
             .filter(|number| *number > 0)?;
         fields.insert("number".to_owned(), json!(number));
-        ["host", "repository", "url", "source"]
+        let required: &[&str] = if kind == "thread.pull-request.link" {
+            &["host", "repository", "url", "source"]
+        } else {
+            &["host", "repository"]
+        };
+        required
             .iter()
             .all(|key| fields.contains_key(*key))
             .then_some(Self {
+                kind,
                 command_id: text("commandId")?,
                 thread_id: text("threadId")?,
                 fields,
@@ -57,7 +68,7 @@ impl Link {
     }
 }
 
-/// The decision, with `ask` answering `threadPullRequests.link`.
+/// The decision, with `ask` answering `threadPullRequests.link` or `.unlink`.
 pub fn decide(
     transaction: &Transaction<'_>,
     link: &Link,
@@ -115,7 +126,7 @@ pub fn commit(
         transaction,
         &link.command_id,
         &link.thread_id,
-        "thread.pull-request.link",
+        link.kind,
         plan,
     )
 }

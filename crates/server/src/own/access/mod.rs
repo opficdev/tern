@@ -150,6 +150,14 @@ fn refused(cause: Cause) -> Error {
     Error::Refused(Refusal::new(cause))
 }
 
+/// An MCP client session `/mcp` admitted (`McpClientSession`).
+pub struct McpClient {
+    pub session_id: String,
+    pub label: String,
+    /// `read-only`, or the runtime mode its writes are capped at.
+    pub access: String,
+}
+
 pub struct Access {
     db: Arc<Database>,
     secrets_dir: PathBuf,
@@ -427,6 +435,53 @@ impl Access {
             None => None,
         };
         Ok((verified, key))
+    }
+
+    /// `authenticateMcpClient`: an MCP client session's bearer token, for `/mcp`. `None` for any
+    /// other credential. A peer link's session is refused, since own mode has no linked
+    /// environments.
+    pub fn authenticate_mcp_client(&self, token: &str, now_ms: i64) -> Option<McpClient> {
+        let (verified, claims) = auth::verify_session_token(token, self, now_ms).ok()?;
+        let method = claims.claims.get("method").and_then(Value::as_str);
+        if claims.subject != auth::MCP_CLIENT_SUBJECT
+            || method != Some("bearer-access-token")
+            || claims.peer_link
+        {
+            return None;
+        }
+        let label: Option<String> = self
+            .db
+            .read(|transaction| {
+                transaction
+                    .query_row(
+                        "SELECT client_label FROM auth_sessions WHERE session_id = ?1",
+                        [&verified.session_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            })
+            .ok()
+            .flatten()
+            .flatten();
+        let access = if verified
+            .scopes
+            .iter()
+            .any(|scope| scope == "orchestration:operate")
+        {
+            claims
+                .claims
+                .get("rtc")
+                .and_then(Value::as_str)
+                .unwrap_or("approval-required")
+                .to_owned()
+        } else {
+            "read-only".to_owned()
+        };
+        Some(McpClient {
+            session_id: verified.session_id,
+            label: label.unwrap_or_else(|| "MCP client".to_owned()),
+            access,
+        })
     }
 
     /// `SessionStore.revoke`: marks the session revoked and closes its sockets. False when it

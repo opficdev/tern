@@ -37,7 +37,7 @@ use encoding::base64url;
 pub const SIGNING_KEY: &str = "server-signing-key";
 
 /// MCP client sessions authenticate only on `/mcp` (`MCP_CLIENT_SUBJECT`).
-const MCP_CLIENT_SUBJECT: &str = "mcp-client";
+pub const MCP_CLIENT_SUBJECT: &str = "mcp-client";
 /// Sessions of the reusable development token, which only upstream knows.
 const DEV_SESSION_PREFIX: &str = "dev-auth-";
 /// The route a ticket is checked for: `/ws` is the `rpc` route.
@@ -586,6 +586,17 @@ pub fn session_claims(token: &str, sessions: &impl Sessions) -> Result<SessionCl
         })
     });
     decoded.ok_or(Failure::Refused(Refusal::new(Cause::BadPayload)))
+}
+
+/// `SessionStore.verify` on a bearer token alone, as `authenticateMcpClient` reads it: the
+/// session and its claims.
+pub fn verify_session_token(
+    token: &str,
+    sessions: &impl Sessions,
+    now_ms: i64,
+) -> Result<(Verified, SessionClaims), Failure> {
+    let checked = verify_token(token, sessions, now_ms)?;
+    Ok((checked.verified, session_claims(token, sessions)?))
 }
 
 /// `SessionStore.verify`: a session token.
