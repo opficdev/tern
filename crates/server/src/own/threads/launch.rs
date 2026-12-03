@@ -282,6 +282,7 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             fresh_context: false,
             scheduled_task_id: None,
             explicit_queue: false,
+            steer: None,
         }),
     };
     // `launchBranch` and the worktree a launch starts in; a root launch without a branch takes

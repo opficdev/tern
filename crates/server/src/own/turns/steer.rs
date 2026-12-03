@@ -28,6 +28,8 @@ pub struct Restart<'a> {
     pub model_switch: Value,
     /// The steer's `inputIntent`: `steer`, or `promoted_queued_to_steer`.
     pub intent: &'static str,
+    /// `thread.model-selection-updated`, for a steer that changes the run's model.
+    pub selection_event: Option<Event>,
     pub now: String,
 }
 
@@ -47,6 +49,255 @@ fn refused(what: &str) -> Refusal {
     Refusal::NotApplied(what.to_owned())
 }
 
+/// What deciding a steer needs from the provider, asked before the command is decided: the
+/// adapter's turn capabilities (`getCapabilities`), which a steer for a turn that has not started
+/// is checked against, and how the adapter takes the steer's change of model
+/// (`planSelectionTransition`), when the steer changes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facts {
+    /// The run they were read for.
+    pub run_id: String,
+    pub adapter_turns: Result<Value, String>,
+    pub transition: Option<Result<Value, String>>,
+}
+
+/// What `Facts` reads of the store.
+struct Reading {
+    run_id: String,
+    instance: String,
+    current: Value,
+    target: Value,
+    session_capabilities: Option<Value>,
+}
+
+/// `queuedRunModelSelection`: a queued message that follows the thread runs on its selection.
+fn queued_selection(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    thread: &Map<String, Value>,
+    queued: &Map<String, Value>,
+) -> rusqlite::Result<Value> {
+    let message = match queued.get("userMessageId").and_then(Value::as_str) {
+        Some(id) => crate::own::threads::control::message(transaction, thread_id, id)?,
+        None => None,
+    };
+    Ok(
+        if message
+            .is_some_and(|message| message.get("followsThreadSelection") == Some(&json!(true)))
+        {
+            thread.get("modelSelection").cloned().unwrap_or(Value::Null)
+        } else {
+            queued.get("modelSelection").cloned().unwrap_or(Value::Null)
+        },
+    )
+}
+
+fn reading(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    target_run_id: Option<&str>,
+    queued_run_id: Option<&str>,
+) -> rusqlite::Result<Option<Reading>> {
+    use crate::own::threads::control;
+    let Some(thread) = record(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+        &[thread_id],
+    )?
+    else {
+        return Ok(None);
+    };
+    let runs = control::runs(transaction, thread_id)?;
+    let id = |run: &Map<String, Value>| run.get("id").and_then(Value::as_str).map(str::to_owned);
+    let target = match target_run_id {
+        Some(target) => runs.iter().find(|run| id(run).as_deref() == Some(target)),
+        None => runs.iter().find(|run| control::is_active(run)),
+    };
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let selection = match queued_run_id
+        .and_then(|queued| runs.iter().find(|run| id(run).as_deref() == Some(queued)))
+    {
+        Some(queued) => queued_selection(transaction, thread_id, &thread, queued)?,
+        None if queued_run_id.is_some() => return Ok(None),
+        None => thread.get("modelSelection").cloned().unwrap_or(Value::Null),
+    };
+    let session_capabilities: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(session.payload_json, '$.capabilities') \
+             FROM orchestration_v2_projection_provider_threads AS thread \
+             JOIN orchestration_v2_projection_provider_sessions AS session \
+               ON session.provider_session_id = thread.provider_session_id \
+             WHERE thread.provider_thread_id = ?1",
+        )?
+        .query_row(
+            [target
+                .get("providerThreadId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(Some(Reading {
+        run_id: id(target).unwrap_or_default(),
+        instance: target
+            .get("providerInstanceId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        current: target.get("modelSelection").cloned().unwrap_or(Value::Null),
+        target: selection,
+        session_capabilities: session_capabilities
+            .and_then(|text| serde_json::from_str(&text).ok()),
+    }))
+}
+
+impl super::Turns {
+    /// The `Facts` of a steer into `target_run_id`, or into the thread's active run, with the
+    /// thread's selection or the one `queued_run_id` runs on. `None` when there is no such run.
+    pub async fn steer_facts(
+        &self,
+        thread_id: &str,
+        target_run_id: Option<&str>,
+        queued_run_id: Option<&str>,
+    ) -> Result<Option<Facts>, String> {
+        let db = self.db.clone();
+        let (thread, target, queued) = (
+            thread_id.to_owned(),
+            target_run_id.map(str::to_owned),
+            queued_run_id.map(str::to_owned),
+        );
+        let read = tokio::task::spawn_blocking(move || {
+            db.read(|tx| reading(tx, &thread, target.as_deref(), queued.as_deref()))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error: rusqlite::Error| error.to_string())?;
+        let Some(read) = read else {
+            return Ok(None);
+        };
+        let adapter_turns = self
+            .ask_bridge(
+                "provider.capabilities",
+                json!({ "instanceId": read.instance }),
+            )
+            .await
+            .map(|capabilities| capabilities["turns"].clone());
+        // Only a turn running on a session is steered, and only on its own instance.
+        let transition = match &read.session_capabilities {
+            Some(capabilities)
+                if read.current["instanceId"] == read.target["instanceId"]
+                    && !super::selection::selections_equal(&read.current, &read.target) =>
+            {
+                Some(
+                    self.ask_bridge(
+                        "provider.planSelectionTransition",
+                        json!({
+                            "instanceId": read.instance,
+                            "input": {
+                                "current": read.current,
+                                "target": read.target,
+                                "sessionCapabilities": capabilities,
+                            },
+                        }),
+                    )
+                    .await,
+                )
+            }
+            _ => None,
+        };
+        Ok(Some(Facts {
+            run_id: read.run_id,
+            adapter_turns,
+            transition,
+        }))
+    }
+}
+
+/// `decideSteeringExecution` for the steers own mode takes: only by interrupt and restart.
+/// Active steering comes with the cutover.
+pub fn steering_execution(turns: &Value, force_restart: bool) -> Result<(), Refusal> {
+    if !force_restart && turns["supportsActiveSteering"] == true {
+        return Err(refused(ACTIVE_STEERING));
+    }
+    if turns["supportsInterrupt"] == true && turns["supportsSteeringByInterruptRestart"] == true {
+        return Ok(());
+    }
+    Err(refused("a steer the provider cannot take"))
+}
+
+/// A steer into a provider's running turn with active steering (Claude and Codex).
+pub const ACTIVE_STEERING: &str = "a steer into a provider's running turn (with the cutover)";
+
+/// How the steer takes its change of model (`planSelectionTransition`): `Ok(true)` when the
+/// selection changed, refused when the adapter rejects it or needs a new session or a handoff.
+pub fn selection_change(
+    facts: Option<&Facts>,
+    target: &Map<String, Value>,
+    model_selection: &Value,
+) -> Result<bool, Refusal> {
+    let current = target.get("modelSelection").unwrap_or(&Value::Null);
+    if super::selection::selections_equal(current, model_selection) {
+        return Ok(false);
+    }
+    if current["instanceId"] != model_selection["instanceId"] {
+        return Err(refused(
+            "a steer that moves the running turn to another provider instance (PR 16)",
+        ));
+    }
+    let target_id = target.get("id").and_then(Value::as_str).unwrap_or_default();
+    let Some(Some(transition)) = facts
+        .filter(|facts| facts.run_id == target_id)
+        .map(|facts| facts.transition.as_ref())
+    else {
+        return Err(refused("a steer whose run changed while it was decided"));
+    };
+    let transition = transition.as_ref().map_err(|error| {
+        Refusal::Dispatch(format!(
+            "The provider could not plan the model change: {error}"
+        ))
+    })?;
+    match transition["type"].as_str() {
+        Some("apply_on_next_turn") => Ok(true),
+        Some("reject") => Err(Refusal::Dispatch(
+            transition["reason"].as_str().unwrap_or_default().to_owned(),
+        )),
+        _ => Err(refused(
+            "a steer whose model change restarts the provider's session or hands its context \
+             over (PR 16)",
+        )),
+    }
+}
+
+/// `thread.model-selection-updated` for a steer that changes the model.
+pub fn selection_event(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    model_selection: &Value,
+    now: &str,
+) -> rusqlite::Result<Result<Event, Refusal>> {
+    let Some(Ok(mut thread)) = crate::own::threads::thread::read(transaction, thread_id)? else {
+        return Ok(Err(Refusal::Missing));
+    };
+    thread.set("providerInstanceId", model_selection["instanceId"].clone());
+    thread.set("modelSelection", model_selection.clone());
+    thread.set("updatedAt", json!(now));
+    let Ok(payload) = thread.encode() else {
+        return Ok(Err(refused("a thread Rust cannot write exactly")));
+    };
+    Ok(Ok(Event {
+        kind: "thread.model-selection-updated",
+        thread_id: thread_id.to_owned(),
+        provider_instance_id: model_selection["instanceId"].as_str().map(str::to_owned),
+        occurred_at: now.to_owned(),
+        thread: Some(payload.clone()),
+        payload,
+        ..Event::default()
+    }))
+}
+
 /// The restart's events and its `provider-turn.restart` effect, after `events` (the thread's
 /// first visit, when it had none).
 pub fn restart(
@@ -63,6 +314,7 @@ pub fn restart(
         cwd,
         model_switch,
         intent,
+        selection_event,
         now,
     } = input;
     let text = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -168,6 +420,7 @@ pub fn restart(
             ),
         ));
     }
+    events.extend(selection_event);
     events.push(event(
         "run.updated",
         &next_root_id,
@@ -261,6 +514,9 @@ pub fn restart(
         ("createdAt", json!(now)),
         ("updatedAt", json!(now)),
     ]);
+    if let Some(task) = &message.scheduled_task_id {
+        stored.shift_insert(2, "scheduledTaskId".into(), json!(task));
+    }
     if let Some(notification) = &message.notification {
         stored.shift_insert(0, "notification".into(), notification.clone());
     }
@@ -288,6 +544,9 @@ pub fn restart(
         ("text", json!(message.text)),
         ("attachments", json!(message.attachments)),
     ]);
+    if let Some(task) = &message.scheduled_task_id {
+        item.shift_insert(2, "scheduledTaskId".into(), json!(task));
+    }
     if !model_switch.is_null() {
         item.insert("modelSwitch".into(), model_switch);
     }
@@ -318,6 +577,7 @@ pub fn promote(
     thread_id: &str,
     queued_run_id: &str,
     target_run_id: &str,
+    facts: Option<&Facts>,
     providers_now: i64,
 ) -> rusqlite::Result<Result<Plan, Refusal>> {
     use crate::own::threads::control;
@@ -363,45 +623,55 @@ pub fn promote(
     {
         return dispatch("Automatic completion deliveries cannot be promoted to Steer.".to_owned());
     }
-    // `queuedRunModelSelection`.
-    let model_selection = if queued_message.get("followsThreadSelection") == Some(&json!(true)) {
-        thread.get("modelSelection").cloned().unwrap_or(Value::Null)
-    } else {
-        queued.get("modelSelection").cloned().unwrap_or(Value::Null)
-    };
-    let Some(target) = runs
+    let model_selection = queued_selection(transaction, thread_id, &thread, queued)?;
+    let target = runs
         .iter()
-        .find(|run| text(run, "id").as_deref() == Some(target_run_id))
-    else {
+        .find(|run| text(run, "id").as_deref() == Some(target_run_id));
+    if queued.get("freshContext") == Some(&json!(true)) {
+        return dispatch(
+            "A message that starts a fresh session can't steer the current turn.".to_owned(),
+        );
+    }
+    if queued.contains_key("outputSchema") {
+        return dispatch(
+            "A message that asks for a result can't steer the current turn.".to_owned(),
+        );
+    }
+    let status = target
+        .and_then(|target| text(target, "status"))
+        .unwrap_or_default();
+    let turn_running = match target {
+        Some(target) => turn_running(transaction, thread_id, target)?,
+        None => false,
+    };
+    let stopped = stop_reached(transaction, thread_id, target_run_id)?;
+    // A steer for a turn that has not started waits for it, and is delivered once it runs.
+    if target.is_some()
+        && (matches!(status.as_str(), "preparing" | "starting")
+            || (status == "running" && !turn_running))
+        && !stopped
+    {
+        let Some(facts) = facts.filter(|facts| facts.run_id == target_run_id) else {
+            return Ok(Err(refused(
+                "a steer whose run changed while it was decided",
+            )));
+        };
+        let adapter_turns = match &facts.adapter_turns {
+            Ok(turns) => turns,
+            Err(error) => return dispatch(error.clone()),
+        };
+        if let Err(refusal) = steering_execution(adapter_turns, false) {
+            return Ok(Err(refusal));
+        }
+        let now = crate::own::threads::thread::iso(providers_now);
+        return Ok(Ok(Plan {
+            events: vec![park_event(thread_id, queued, target_run_id, &now)],
+            ..Plan::default()
+        }));
+    }
+    let Some(target) = target else {
         return dispatch(format!("Target run {target_run_id} was not found."));
     };
-    let status = text(target, "status").unwrap_or_default();
-    let attempt = text(target, "activeAttemptId").unwrap_or_default();
-    let turn_running: bool = transaction
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns \
-             WHERE thread_id = ?1 AND run_attempt_id = ?2 AND status = 'running')",
-        )?
-        .query_row([thread_id, attempt.as_str()], |row| row.get(0))?;
-    let stopped: bool = transaction
-        .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
-             WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
-        )?
-        .query_row([thread_id, target_run_id], |row| row.get(0))?;
-    // Upstream parks the steer until a turn that has not started runs.
-    if matches!(status.as_str(), "preparing" | "starting")
-        || (status == "running" && !turn_running && !stopped)
-    {
-        return Ok(Err(Refusal::NotApplied(
-            "a queued message promoted to steer a turn that has not started (PR 10j)".to_owned(),
-        )));
-    }
-    if queued.contains_key("freshContext") || queued.contains_key("outputSchema") {
-        return Ok(Err(Refusal::NotApplied(
-            "promoting a message that starts a fresh session or asks for a result".to_owned(),
-        )));
-    }
     if status != "running" {
         return dispatch(format!(
             "Target run {target_run_id} is {status} and cannot be steered."
@@ -417,24 +687,19 @@ pub fn promote(
             "No running provider turn found for active run {target_run_id}."
         ));
     }
-    if !super::selection::selections_equal(
-        target.get("modelSelection").unwrap_or(&Value::Null),
-        &model_selection,
-    ) {
-        return Ok(Err(Refusal::NotApplied(
-            "a steer that changes the running turn's model (PR 10j)".to_owned(),
-        )));
-    }
+    let attachments = queued_message
+        .get("attachments")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let selection_changed = match selection_change(facts, target, &model_selection) {
+        Ok(changed) => changed,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let turns = super::intake::session_turn_capabilities(transaction, target)?;
-    if turns["supportsActiveSteering"] == true {
-        return Ok(Err(Refusal::NotApplied(
-            "a steer into a provider's running turn (with the cutover)".to_owned(),
-        )));
-    }
-    if turns["supportsInterrupt"] != true || turns["supportsSteeringByInterruptRestart"] != true {
-        return Ok(Err(Refusal::NotApplied(
-            "a steer the provider cannot take".to_owned(),
-        )));
+    if let Err(refusal) = steering_execution(&turns, attachments_need_restart(&turns, &attachments))
+    {
+        return Ok(Err(refusal));
     }
     let Some((cwd, _)) = super::intake::workspace(
         transaction,
@@ -451,14 +716,18 @@ pub fn promote(
     let now = crate::own::threads::thread::iso(providers_now);
     let events = control::cancellation(transaction, thread_id, queued, &now)?;
     let model_switch = super::intake::model_switch_since(transaction, thread_id, &model_selection)?;
+    let selection_event = if selection_changed {
+        match selection_event(transaction, thread_id, &model_selection, &now)? {
+            Ok(event) => Some(event),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    } else {
+        None
+    };
     let message = Message {
         message_id: text(&queued_message, "id").unwrap_or_default(),
         text: text(&queued_message, "text").unwrap_or_default(),
-        attachments: queued_message
-            .get("attachments")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
+        attachments,
         created_by: text(&queued_message, "createdBy").unwrap_or_default(),
         creation_source: text(&queued_message, "creationSource").unwrap_or_default(),
         prepare: None,
@@ -469,8 +738,9 @@ pub fn promote(
         restart_continuation_of: None,
         switch: None,
         fresh_context: false,
-        scheduled_task_id: None,
+        scheduled_task_id: text(&queued_message, "scheduledTaskId"),
         explicit_queue: false,
+        steer: None,
     };
     restart(
         transaction,
@@ -483,8 +753,151 @@ pub fn promote(
             cwd: &cwd,
             model_switch,
             intent: "promoted_queued_to_steer",
+            selection_event,
             now,
         },
         events,
     )
+}
+
+/// Whether the run's attempt has a running provider turn.
+pub fn turn_running(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<bool> {
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns \
+             WHERE thread_id = ?1 AND run_attempt_id = ?2 AND status = 'running')",
+        )?
+        .query_row(
+            [
+                thread_id,
+                run.get("activeAttemptId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ],
+            |row| row.get(0),
+        )
+}
+
+/// `stopReachedRun`: Stop asked the run to stop.
+pub fn stop_reached(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<bool> {
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
+        )?
+        .query_row([thread_id, run_id], |row| row.get(0))
+}
+
+/// A provider whose active steering takes no attachments restarts its turn for them.
+pub fn attachments_need_restart(turns: &Value, attachments: &[Value]) -> bool {
+    !attachments.is_empty() && turns["activeSteeringAcceptsAttachments"] == false
+}
+
+/// The queued run, parked until `target_run_id`'s turn runs (`steerWhenReadyRunId`).
+pub fn park_event(
+    thread_id: &str,
+    queued: &Map<String, Value>,
+    target_run_id: &str,
+    now: &str,
+) -> Event {
+    let text = |key: &str| queued.get(key).and_then(Value::as_str).map(str::to_owned);
+    Event {
+        kind: "run.updated",
+        thread_id: thread_id.to_owned(),
+        run_id: text("id"),
+        node_id: text("rootNodeId"),
+        provider_instance_id: text("providerInstanceId"),
+        occurred_at: now.to_owned(),
+        payload: schemas::with(
+            queued,
+            &[("steerWhenReadyRunId", json!(target_run_id))],
+            RUN,
+        ),
+        ..Event::default()
+    }
+}
+
+/// The steers parked for the run whose attempt `attempt_id` is, in queue order.
+fn parked_for(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    attempt_id: &str,
+) -> rusqlite::Result<Option<(String, Vec<String>)>> {
+    let runs = crate::own::threads::control::runs(transaction, thread_id)?;
+    let text = |run: &Map<String, Value>, key: &str| {
+        run.get(key).and_then(Value::as_str).map(str::to_owned)
+    };
+    let Some(run_id) = runs
+        .iter()
+        .find(|run| {
+            text(run, "activeAttemptId").as_deref() == Some(attempt_id)
+                && text(run, "status").as_deref() == Some("running")
+        })
+        .and_then(|run| text(run, "id"))
+    else {
+        return Ok(None);
+    };
+    let mut parked: Vec<&Map<String, Value>> = runs
+        .iter()
+        .filter(|run| {
+            text(run, "status").as_deref() == Some("queued")
+                && text(run, "steerWhenReadyRunId").as_deref() == Some(run_id.as_str())
+        })
+        .collect();
+    // A stable sort, as upstream's.
+    parked.sort_by_key(|run| {
+        run.get("queuePosition")
+            .and_then(Value::as_i64)
+            .or_else(|| run.get("ordinal").and_then(Value::as_i64))
+            .unwrap_or(0)
+    });
+    Ok(Some((
+        run_id,
+        parked.iter().filter_map(|run| text(run, "id")).collect(),
+    )))
+}
+
+impl super::Turns {
+    /// `deliverDeferredSteers`: once a run's turn runs, the steers parked for it are promoted to
+    /// steer it, one after another.
+    pub(crate) fn deliver_parked_steers(
+        self: &std::sync::Arc<Self>,
+        thread_id: &str,
+        attempt_id: &str,
+    ) {
+        let (turns, thread_id, attempt_id) =
+            (self.clone(), thread_id.to_owned(), attempt_id.to_owned());
+        tokio::spawn(async move {
+            let db = turns.db.clone();
+            let (thread, attempt) = (thread_id.clone(), attempt_id.clone());
+            let parked = tokio::task::spawn_blocking(move || {
+                db.read(|tx| parked_for(tx, &thread, &attempt))
+            })
+            .await;
+            let Ok(Ok(Some((run_id, parked)))) = parked else {
+                return;
+            };
+            let Some(send) = turns.commands.get() else {
+                return;
+            };
+            for queued in parked {
+                send(json!({
+                    "type": "queued-message.promote-to-steer",
+                    "commandId": format!("command:deferred-steer:{queued}:{run_id}:{attempt_id}"),
+                    "threadId": thread_id,
+                    "queuedRunId": queued,
+                    "targetRunId": run_id,
+                }))
+                .await;
+            }
+        });
+    }
 }

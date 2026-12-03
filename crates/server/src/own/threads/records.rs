@@ -317,3 +317,29 @@ pub fn latest_sequence(transaction: &Transaction<'_>, thread_id: &str) -> rusqli
         )?
         .query_row([thread_id], |row| row.get(0))
 }
+
+/// `getRunningTurnContext`: the session and provider thread of the thread's running turn.
+pub fn running_turn_session(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<Option<(String, String)>> {
+    transaction
+        .prepare_cached(
+            "SELECT json_extract(thread.payload_json, '$.providerSessionId'), \
+                    thread.provider_thread_id \
+             FROM (SELECT payload_json FROM orchestration_v2_projection_runs \
+                   WHERE thread_id = ?1 AND status = 'running' ORDER BY ordinal ASC LIMIT 1) AS run \
+             JOIN orchestration_v2_projection_provider_threads AS thread \
+               ON thread.provider_thread_id = json_extract(run.payload_json, '$.providerThreadId') \
+             WHERE EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn \
+                 WHERE turn.provider_thread_id = thread.provider_thread_id \
+                   AND turn.run_attempt_id = json_extract(run.payload_json, '$.activeAttemptId') \
+                   AND turn.node_id = json_extract(run.payload_json, '$.rootNodeId') \
+                   AND turn.status = 'running')",
+        )?
+        .query_row([thread_id], |row| {
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+        })
+        .optional()
+        .map(|found| found.and_then(|(session, thread)| Some((session?, thread))))
+}

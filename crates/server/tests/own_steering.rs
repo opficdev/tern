@@ -32,6 +32,12 @@ const DISPATCH: &str = "orchestration.dispatchCommand";
 static DURATION: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r#"(\\?"durationMs\\?":)\d+"#).unwrap());
 
+/// The second steer into `t-parked` lands while the interrupted turn settles, so where its
+/// events and receipt sit in the log depends on timing; what they hold does not.
+static POSITION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"("(?:sequence|stream_version|result_sequence)":)\d+"#).unwrap()
+});
+
 fn query(db: &Path, sql: &str) -> i64 {
     Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|connection| connection.query_row(sql, [], |row| row.get(0)))
@@ -71,7 +77,8 @@ async fn quiet(db: &Path) {
 }
 
 /// A turn, a steer into it, and the turn the steer restarts; then a turn with a message queued
-/// behind it that is promoted to steer it.
+/// behind it that is promoted to steer it; then two steers in a row, the second parked until the
+/// first one's restart runs; then a steer after a model change.
 async fn script(address: &str, db: &Path) -> Vec<Value> {
     let mut socket = open(address).await;
     let mut replies = Vec::new();
@@ -123,6 +130,51 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         "targetRunId": "run:thread:t-promote:ordinal:1",
     });
     replies.push(send(&mut socket, "promote", promote).await);
+    quiet(db).await;
+
+    // A second steer while the first one's restart has not started the turn again waits for it.
+    replies.push(
+        send(
+            &mut socket,
+            "create t-parked",
+            create_thread("t-parked", "showcase"),
+        )
+        .await,
+    );
+    replies.push(send(&mut socket, "message t-parked", message("t-parked", 0)).await);
+    until(db, "the turn's plan", &plan("t-parked")).await;
+    for index in [1, 2] {
+        let mut steer = message("t-parked", index);
+        steer["deliveryIntent"] = json!("steer");
+        let mut reply = send(&mut socket, &format!("steer {index}"), steer).await;
+        if index == 2 {
+            reply["exit"]["value"]["sequence"] = json!("<sequence>");
+        }
+        replies.push(reply);
+    }
+    quiet(db).await;
+
+    // A steer after the thread's model changed restarts the turn on the new model.
+    replies.push(
+        send(
+            &mut socket,
+            "create t-model",
+            create_thread("t-model", "showcase"),
+        )
+        .await,
+    );
+    replies.push(send(&mut socket, "message t-model", message("t-model", 0)).await);
+    until(db, "the turn's plan", &plan("t-model")).await;
+    let model = json!({
+        "type": "thread.model-selection.set",
+        "commandId": "s-t-model-model",
+        "threadId": "t-model",
+        "modelSelection": { "instanceId": "devReplay", "model": "multi-turn" },
+    });
+    replies.push(send(&mut socket, "model", model).await);
+    let mut steer = message("t-model", 1);
+    steer["deliveryIntent"] = json!("steer");
+    replies.push(send(&mut socket, "steer t-model", steer).await);
     quiet(db).await;
     replies
 }
@@ -190,6 +242,13 @@ async fn differential() {
                     .into_iter()
                     .filter(|row| !row.contains(r#""projection_name":"event-log-prune-mark""#))
                     .map(|row| DURATION.replace_all(&row, "${1}<ms>").into_owned())
+                    .map(|row| {
+                        if row.contains(r#""t-parked""#) {
+                            POSITION.replace_all(&row, "${1}<n>").into_owned()
+                        } else {
+                            row
+                        }
+                    })
                     .collect();
                 (table, rows)
             })

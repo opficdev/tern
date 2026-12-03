@@ -437,10 +437,11 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
                     "the provider switch errors come with PR 10",
                 )));
             }
+            // No adapter plans this for its own instance today.
             Transition::CreateWithHandoff if plan.has_current && !plan.instance_changed => {
                 return Ok(Err(not_applied(
                     "a model change that hands the conversation to a new provider thread",
-                    "PR 10j",
+                    "no provider adapter plans it",
                 )));
             }
             _ => {}
@@ -459,12 +460,6 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
                     "Thread {id} has an active turn. Wait for it to finish, then retry the provider selection change."
                 ),
             }));
-        }
-        if work.unfinished() {
-            return Ok(Err(not_applied(
-                "a model change while a run is queued or under way",
-                "PR 10j",
-            )));
         }
     }
     let detached: Vec<records::BoundSession> = match kind {
@@ -810,6 +805,29 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             "closing a thread's pending link requests",
             "PR 13",
         )));
+    }
+    // A running turn whose session can take the new selection gets it now; otherwise its next
+    // turn does.
+    if let Kind::ModelSelectionSet {
+        model_selection,
+        plan: Some(selection),
+    } = kind
+        && !selection.instance_changed
+        && selection.release.is_empty()
+        && let Some((provider_session_id, provider_thread_id)) =
+            records::running_turn_session(transaction, id)?
+        && selection.applies_in_session.contains(&provider_session_id)
+    {
+        plan.effects.push(effect(
+            command,
+            "provider-session.apply-model-selection",
+            json!({
+                "type": "provider-session.apply-model-selection",
+                "providerSessionId": provider_session_id,
+                "providerThreadId": provider_thread_id,
+                "modelSelection": model_selection,
+            }),
+        ));
     }
     if matches!(kind, Kind::Rename { .. }) && updated.text("title") != thread.text("title") {
         let title = updated.text("title").unwrap_or_default();

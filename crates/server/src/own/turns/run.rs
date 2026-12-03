@@ -192,6 +192,18 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
         if let Err(error) = settled {
             break Some(error);
         }
+        // A turn that starts running takes the steers parked for it.
+        let started_attempt = match &signal {
+            Signal::Event(event)
+                if event["type"] == "provider_turn.updated"
+                    && event["providerTurn"]["status"] == "running" =>
+            {
+                event["providerTurn"]["runAttemptId"]
+                    .as_str()
+                    .map(str::to_owned)
+            }
+            _ => None,
+        };
         let written = match signal {
             Signal::End => break None,
             Signal::Event(event) => {
@@ -209,6 +221,9 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
         };
         if let Err(error) = written {
             break Some(error);
+        }
+        if let Some(attempt) = started_attempt {
+            turns.deliver_parked_steers(&run.thread_id, &attempt);
         }
         if should_stop(&lock(&state)) {
             break None;

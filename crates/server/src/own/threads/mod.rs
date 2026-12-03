@@ -527,6 +527,18 @@ impl Threads {
                 threads.run_effects_later(thread_id);
             }
         }));
+        let weak = Arc::downgrade(&threads);
+        turns.set_command_sender(Box::new(move |input| {
+            let weak = weak.clone();
+            Box::pin(async move {
+                let Some(threads) = weak.upgrade() else {
+                    return;
+                };
+                if let Answer::Exit(Err(error)) = threads.dispatch(&input).await {
+                    tracing::warn!(command = %input["commandId"], %error, "a server command was refused");
+                }
+            })
+        }));
         threads
     }
 
@@ -609,6 +621,42 @@ impl Threads {
                         &cause.to_json(),
                     )));
                 }
+            }
+        }
+        // A steer asks the provider what it can take before it is decided.
+        let steer = match &command.kind {
+            Kind::Message(message)
+                if message.delivery_intent.is_some() && !message.fresh_context =>
+            {
+                Some(self.turns.steer_facts(&command.thread_id, None, None).await)
+            }
+            Kind::PromoteToSteer {
+                queued_run_id,
+                target_run_id,
+                ..
+            } => Some(
+                self.turns
+                    .steer_facts(&command.thread_id, Some(target_run_id), Some(queued_run_id))
+                    .await,
+            ),
+            _ => None,
+        };
+        if let Some(steer) = steer {
+            let facts = match steer {
+                Ok(facts) => facts,
+                Err(error) => {
+                    let cause = Cause::dispatch(&command, Some(error));
+                    return Answer::Exit(Err(dispatch_error(
+                        &command.command_id,
+                        command.kind_name(),
+                        &cause.to_json(),
+                    )));
+                }
+            };
+            match &mut command.kind {
+                Kind::Message(message) => message.steer = facts,
+                Kind::PromoteToSteer { facts: slot, .. } => *slot = facts,
+                _ => {}
             }
         }
         // `dispatchWithReceiptEffect`: the run-end start can lag behind a new send, so the queue
@@ -770,12 +818,14 @@ impl Threads {
                 Kind::PromoteToSteer {
                     queued_run_id,
                     target_run_id,
+                    facts,
                 } => super::turns::steer::promote(
                     transaction,
                     &command.command_id,
                     &command.thread_id,
                     queued_run_id,
                     target_run_id,
+                    facts.as_ref(),
                     jiff::Timestamp::now().as_millisecond().max(now),
                 )?,
                 Kind::QueuedRunEdit { run_id, text } => {
