@@ -20,10 +20,6 @@ const { isExternalCliDependency, shouldBundleCliDependency } = await import(
   pathToFileURL(NodePath.join(upstream, "scripts/lib/cli-external-packages.ts")).href
 );
 
-const { SETTINGS_EXPORT, SETTINGS_MODULE } = await import(
-  pathToFileURL(NodePath.join(source, "settingsExport.mjs")).href
-);
-
 // Bare imports resolve as they would inside upstream's server package, as
 // `src/dev.mjs` does when the bridge runs from source.
 const anchor = NodePath.join(upstream, "apps/server/src/bin.ts");
@@ -49,15 +45,6 @@ export default defineConfig({
             return this.resolve(id, anchor, { ...options, skipSelf: true });
           }
           return null;
-        },
-      },
-      {
-        // The settings check (`src/settingsCheck.ts`) decodes a file exactly as
-        // upstream's server reads it, with a function upstream does not export.
-        name: "tern:settings-decode",
-        transform(code: string, id: string) {
-          if (id !== NodePath.join(upstream, SETTINGS_MODULE)) return null;
-          return { code: `${code}\n${SETTINGS_EXPORT}`, map: null };
         },
       },
       {

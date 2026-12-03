@@ -5,8 +5,6 @@
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 
-import { SETTINGS_EXPORT, SETTINGS_MODULE } from "./settingsExport.mjs";
-
 const upstream = process.env.TERN_UPSTREAM_DIR?.replace(/\/+$/, "");
 if (!upstream) {
   process.stderr.write("TERN_UPSTREAM_DIR must name an upstream checkout with its packages installed\n");
@@ -31,10 +29,5 @@ registerHooks({
       return next(specifier, { ...context, parentURL: anchor });
     }
     return next(specifier, context);
-  },
-  load(url, context, next) {
-    const loaded = next(url, context);
-    if (url !== new URL(SETTINGS_MODULE, upstreamUrl).href) return loaded;
-    return { ...loaded, source: `${loaded.source}\n${SETTINGS_EXPORT}` };
   },
 });
