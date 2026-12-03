@@ -13,9 +13,8 @@
 //! upstream restores them; a thread in its project's folder rewinds its conversation alone.
 //!
 //! A provider that cannot truncate its conversation (ACP's) rolls back into a fresh native
-//! session, and upstream's next turn hands it the kept conversation as a summary. Own mode does
-//! not hand context over yet, so a message to such a thread is refused until it does
-//! (`native_session_misses_kept_turns`).
+//! session; the next turn hands it the kept conversation (`native_session_misses_kept_turns`,
+//! `start`).
 
 use std::sync::Arc;
 
@@ -469,11 +468,10 @@ pub fn fail(
 
 /// `nativeSessionMissesKeptTurns`, for a provider that cannot truncate its conversation: the
 /// native session lost the conversation kept before the run at `run_ordinal`, as a rollback
-/// leaves it. Upstream's turn then moves to a fresh session with the kept conversation handed
-/// over; own mode refuses the turn until it hands context over.
+/// leaves it. The turn then moves to a fresh session with the kept conversation handed over.
 pub(crate) fn native_session_misses_kept_turns(
     transaction: &Transaction<'_>,
-    thread: &Thread,
+    thread: &Record,
     provider_thread: &Record,
     run_ordinal: i64,
 ) -> rusqlite::Result<bool> {
@@ -489,7 +487,7 @@ pub(crate) fn native_session_misses_kept_turns(
     if truncates {
         return Ok(false);
     }
-    let thread_id = thread.id();
+    let thread_id = text(thread, "id").unwrap_or_default();
     let provider_thread_id = text(provider_thread, "id").unwrap_or_default();
     // Accepted attempts: those a delivered provider turn ran, with their run's ordinal and status.
     let accepted: Vec<(Record, i64, String)> = transaction

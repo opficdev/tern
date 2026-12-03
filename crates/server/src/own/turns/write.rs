@@ -198,6 +198,33 @@ pub fn allocate(
         .query_row(params![thread_id, turn_item_id], |row| row.get(0))
 }
 
+/// `TurnItemPositionStore.allocate` with `placement: "run_start"`: the run's first slot while
+/// none of its items took it, else after its last item.
+pub fn allocate_run_start(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    turn_item_id: &str,
+    run_ordinal: i64,
+) -> rusqlite::Result<i64> {
+    let lower = run_ordinal * 1_000_000;
+    let upper = lower + 999_999;
+    transaction
+        .prepare_cached(
+            "INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal) \
+             SELECT ?1, ?2, CASE WHEN COALESCE(MIN(ordinal), ?4) > ?3 THEN ?3 ELSE MAX(ordinal) + 1 END \
+             FROM orchestration_v2_turn_item_positions \
+             WHERE thread_id = ?1 AND ordinal >= ?3 AND ordinal <= ?4 \
+             ON CONFLICT(thread_id, turn_item_id) DO NOTHING",
+        )?
+        .execute(params![thread_id, turn_item_id, lower, upper])?;
+    transaction
+        .prepare_cached(
+            "SELECT ordinal FROM orchestration_v2_turn_item_positions \
+             WHERE thread_id = ?1 AND turn_item_id = ?2 LIMIT 1",
+        )?
+        .query_row(params![thread_id, turn_item_id], |row| row.get(0))
+}
+
 /// Appends one event, projects it and moves its thread's `updatedAt`. Returns its sequence.
 /// `touches` defers the move to the end of a provider batch.
 pub fn store(
@@ -678,6 +705,53 @@ pub fn apply(
                     int(payload, "appRunOrdinal"),
                     text(payload, "status"),
                     text(payload, "capturedAt"),
+                    json,
+                ])?;
+        }
+        "context-handoff.updated" => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO orchestration_v2_projection_context_handoffs (context_handoff_id, \
+                     thread_id, target_run_id, to_provider_thread_id, strategy, status, updated_at, \
+                     payload_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                     ON CONFLICT(context_handoff_id) DO UPDATE SET thread_id = excluded.thread_id, \
+                     target_run_id = excluded.target_run_id, \
+                     to_provider_thread_id = excluded.to_provider_thread_id, \
+                     strategy = excluded.strategy, status = excluded.status, \
+                     updated_at = excluded.updated_at, payload_json = excluded.payload_json",
+                )?
+                .execute(params![
+                    text(payload, "id"),
+                    text(payload, "threadId"),
+                    text(payload, "targetRunId"),
+                    text(payload, "toProviderThreadId"),
+                    text(payload, "strategy"),
+                    text(payload, "status"),
+                    text(payload, "updatedAt"),
+                    json,
+                ])?;
+        }
+        "context-transfer.created" | "context-transfer.updated" => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO orchestration_v2_projection_context_transfers (context_transfer_id, \
+                     source_thread_id, target_thread_id, target_run_id, type, status, updated_at, \
+                     payload_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                     ON CONFLICT(context_transfer_id) DO UPDATE SET \
+                     source_thread_id = excluded.source_thread_id, \
+                     target_thread_id = excluded.target_thread_id, \
+                     target_run_id = excluded.target_run_id, type = excluded.type, \
+                     status = excluded.status, updated_at = excluded.updated_at, \
+                     payload_json = excluded.payload_json",
+                )?
+                .execute(params![
+                    text(payload, "id"),
+                    text(payload, "sourceThreadId"),
+                    text(payload, "targetThreadId"),
+                    text(payload, "targetRunId"),
+                    text(payload, "type"),
+                    text(payload, "status"),
+                    text(payload, "updatedAt"),
                     json,
                 ])?;
         }

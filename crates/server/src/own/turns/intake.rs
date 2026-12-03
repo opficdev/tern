@@ -674,22 +674,6 @@ pub fn message(
         }
     };
 
-    // A rollback left a provider that cannot truncate in a fresh session without the kept
-    // conversation, which upstream's next turn hands over.
-    if steer_target.is_none()
-        && let Some(active) = &active
-        && super::rollback::native_session_misses_kept_turns(
-            transaction,
-            &thread,
-            active,
-            runs.iter().map(ordinal_of).max().unwrap_or(0) + 1,
-        )?
-    {
-        return Ok(Err(not_applied(
-            "a turn after a rewind the provider cannot truncate, which hands the kept conversation over (PR 10f)",
-        )));
-    }
-
     let mut events = Vec::new();
     let instance_value = Some(instance.clone());
     if !thread.has("lastVisitedAt") {
