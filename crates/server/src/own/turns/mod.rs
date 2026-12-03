@@ -17,6 +17,7 @@ pub mod commands;
 pub mod continuation;
 mod control;
 mod diff;
+pub mod fork;
 mod handoff;
 pub mod ids;
 mod ingest;

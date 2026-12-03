@@ -337,7 +337,12 @@ pub fn apply(
         touch(transaction, thread_id, &updated_at)?;
     }
     match event.kind {
-        kind if is_thread_event(kind) => thread::write(transaction, payload)?,
+        kind if is_thread_event(kind) => {
+            thread::write(transaction, payload)?;
+            if kind == "thread.created" {
+                thread::record_fork_runs(transaction, payload)?;
+            }
+        }
         "run.created" | "run.updated" => {
             let keep = |payload: &str, path: &str| {
                 format!(

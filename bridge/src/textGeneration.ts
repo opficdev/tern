@@ -39,6 +39,13 @@ const TitleInput = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
   threadTitle: Schema.String,
   messages: Schema.Array(OrchestrationV2ConversationMessage),
+  /** A fork's inherited messages, oldest first, and the title of the thread it came from. */
+  forkSource: Schema.optional(
+    Schema.Struct({
+      title: Schema.String,
+      messages: Schema.Array(OrchestrationV2ConversationMessage),
+    }),
+  ),
 });
 
 const decodeTitleInput = Schema.decodeUnknownEffect(Schema.toCodecJson(TitleInput));
@@ -74,10 +81,7 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   return `${detail.slice(0, end)}…`;
 }
 
-/**
- * `execute` from the project lookup to the outcome, with its retries. A fork's inherited
- * history (`forkSource`) is not read: own mode makes no forks (PR 10).
- */
+/** `execute` from the project lookup to the outcome, with its retries. */
 const generateTitle = (fields: Record<string, unknown>) =>
   Effect.gen(function* () {
     const input = yield* decodeTitleInput(fields).pipe(
@@ -107,7 +111,22 @@ const generateTitle = (fields: Record<string, unknown>) =>
       } else {
         context = formatThreadTitleContext(input.messages.filter((message) => !message.streaming));
       }
-      if (context.message.length === 0 && context.attachments.length === 0) {
+      // `forkSource`: a fork's subject lives in the history it inherited.
+      const forkContext =
+        input.forkSource === undefined
+          ? undefined
+          : formatThreadTitleContext(input.forkSource.messages);
+      const inherited =
+        input.forkSource === undefined ||
+        forkContext === undefined ||
+        forkContext.message.length === 0
+          ? undefined
+          : { title: input.forkSource.title, history: forkContext.message };
+      if (
+        context.message.length === 0 &&
+        context.attachments.length === 0 &&
+        inherited === undefined
+      ) {
         return {
           status: "failed" as const,
           message: "This thread has no messages to title yet.",
@@ -125,6 +144,7 @@ const generateTitle = (fields: Record<string, unknown>) =>
         projectTitle: input.projectTitle,
         attachments: context.attachments,
         ...(input.kind.type === "regenerate" ? { previousTitle: input.threadTitle } : {}),
+        ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId,

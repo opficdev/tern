@@ -201,6 +201,36 @@ pub fn read(
 }
 
 /// `ProjectionStoreV2.apply` for a thread event: the row from the encoded payload.
+/// A new fork keeps which of its source's runs it inherited, as they were when it forked
+/// (`fork_run_ids_json`, which `thread.created` sets).
+pub fn record_fork_runs(
+    transaction: &Transaction<'_>,
+    payload: &Map<String, Value>,
+) -> rusqlite::Result<()> {
+    let Some(fork) = payload
+        .get("forkedFrom")
+        .filter(|fork| fork["type"] == "run")
+    else {
+        return Ok(());
+    };
+    transaction
+        .prepare_cached(
+            "UPDATE orchestration_v2_projection_threads SET fork_run_ids_json = ( \
+               SELECT json_group_array(run_id) FROM orchestration_v2_projection_runs \
+               WHERE thread_id = ?2 AND ordinal <= ( \
+                 SELECT ordinal FROM orchestration_v2_projection_runs \
+                 WHERE thread_id = ?2 AND run_id = ?3) \
+                 AND status <> 'rolled_back') \
+             WHERE thread_id = ?1 AND fork_run_ids_json IS NULL",
+        )?
+        .execute(params![
+            payload.get("id").and_then(Value::as_str),
+            fork["threadId"].as_str(),
+            fork["runId"].as_str(),
+        ])?;
+    Ok(())
+}
+
 pub fn write(transaction: &Transaction<'_>, payload: &Map<String, Value>) -> rusqlite::Result<()> {
     let text = |key: &str| payload.get(key).and_then(Value::as_str);
     transaction

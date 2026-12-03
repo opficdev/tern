@@ -6,6 +6,7 @@
 
 import {
   ChatAttachment,
+  ContextTransferId,
   ModelSelection,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
@@ -49,6 +50,10 @@ const PrepareInput = Schema.Struct({
   targetRunId: RunId,
   /** None for a handoff no transfer records, as a retry of missed runs. */
   transferType: Schema.optional(Schema.String),
+  /** A transfer that already exists, such as a fork's. */
+  transferId: Schema.optional(Schema.String),
+  /** The thread the history comes from, when it is another one, as a fork's source. */
+  sourceThreadId: Schema.optional(ThreadId),
   fromProviderThreadIds: Schema.Array(ProviderThreadId),
   toProviderThreadId: ProviderThreadId,
   fromProviderInstanceId: ProviderInstanceId,
@@ -82,7 +87,9 @@ export const prepare = (fields: unknown) =>
     const ids = yield* IdAllocator.IdAllocatorV2;
     const service = yield* ContextHandoffService.ContextHandoffServiceV2;
     const transferId =
-      input.transferType === undefined
+      input.transferId !== undefined
+        ? ContextTransferId.make(input.transferId)
+        : input.transferType === undefined
         ? null
         : yield* ids.allocate.contextTransfer({
             sourceThreadId: input.threadId,
@@ -91,6 +98,7 @@ export const prepare = (fields: unknown) =>
           });
     const handoff = yield* service.prepareProviderHandoff({
       threadId: input.threadId,
+      ...(input.sourceThreadId === undefined ? {} : { sourceThreadId: input.sourceThreadId }),
       targetRunId: input.targetRunId,
       transferId,
       fromProviderThreadIds: input.fromProviderThreadIds,

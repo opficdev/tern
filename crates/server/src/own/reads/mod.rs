@@ -14,7 +14,7 @@ mod js;
 mod paging;
 mod projection;
 mod tool_output;
-mod visibility;
+pub(crate) mod visibility;
 mod wire;
 
 use std::collections::HashMap;
@@ -29,6 +29,7 @@ use crate::shadow::schema::js_trim;
 
 pub use history::PageError;
 pub use projection::ReadError;
+pub(crate) use projection::fork_source_run_ids;
 
 /// `THREAD_RESUME_MAX_REPLAY_EVENTS`, `LIVE_STREAM_MAX_ITEMS` and the byte budget a client may
 /// fall behind by before its stream fails (`LiveStreamBudget.ts`).
@@ -198,6 +199,35 @@ pub fn wire_projection(db: &Database, thread_id: &str) -> Result<Value, String> 
 
 /// `getThreadProjection` as upstream's store returns it, unbounded, for the Git actions' thread
 /// context, which the bridge decodes.
+/// A thread's runs in ordinal order, as stored; an error for a thread that is not there.
+pub fn thread_runs(db: &Database, thread_id: &str) -> Result<Value, String> {
+    db.read(|transaction| {
+        let exists = transaction
+            .prepare_cached(
+                "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+            )?
+            .exists([thread_id])?;
+        if !exists {
+            return Ok(None);
+        }
+        let mut statement = transaction.prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_runs \
+             WHERE thread_id = ?1 ORDER BY ordinal ASC",
+        )?;
+        let runs = statement
+            .query_map([thread_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(
+            runs.iter()
+                .filter_map(|run| serde_json::from_str::<Value>(run).ok())
+                .collect::<Vec<_>>(),
+        ))
+    })
+    .map_err(|error: rusqlite::Error| error.to_string())?
+    .map(Value::Array)
+    .ok_or_else(|| format!("No orchestration projection exists for thread {thread_id}."))
+}
+
 pub fn full_projection(db: &Database, thread_id: &str) -> Result<Value, String> {
     let snapshot = db
         .snapshot(|transaction| {

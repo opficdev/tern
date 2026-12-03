@@ -272,7 +272,7 @@ pub fn decide(
             if plan.is_ok() && records::live_side_chats(transaction, &command.thread_id)? {
                 return Ok(Err(not_applied(
                     "archiving a thread with side chats",
-                    "PR 10, with forks",
+                    "PR 13, with side chats",
                 )));
             }
             Ok(plan)
@@ -767,7 +767,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         | Kind::QueuedRunEdit { .. }
         | Kind::BackgroundWorkSettle { .. }
         | Kind::DeliveryFail { .. }
-        | Kind::AutoSettle { .. } => {
+        | Kind::AutoSettle { .. }
+        | Kind::Fork(_) => {
             unreachable!("decided elsewhere")
         }
     };
@@ -1022,7 +1023,7 @@ fn delete(
     if records::live_side_chats(transaction, &command.thread_id)? {
         return Ok(Err(not_applied(
             "deleting a thread with side chats",
-            "PR 10, with forks",
+            "PR 13, with side chats",
         )));
     }
     match plan_deletion(transaction, &thread, &work, &command.command_id, now)? {

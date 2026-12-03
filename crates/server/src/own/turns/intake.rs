@@ -58,6 +58,8 @@ pub struct Message {
     pub restart_continuation_of: Option<String>,
     /// The handoff a message after a provider switch carries, prepared before it is decided.
     pub switch: Option<super::switch::Prepared>,
+    /// The handoff a fork's first message carries, prepared before it is decided.
+    pub fork: Option<super::fork::Prepared>,
     /// `freshContext`: the run starts a new native conversation.
     pub fresh_context: bool,
     /// `scheduledTaskId`: the scheduled task that sent it.
@@ -466,6 +468,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         notification: None,
         restart_continuation_of: None,
         switch: None,
+        fork: None,
         fresh_context,
         scheduled_task_id,
         explicit_queue,
@@ -694,15 +697,18 @@ pub fn message(
             "a message to a deleted or archived thread",
         )));
     }
+    // A fork of a run takes messages; side chats and child threads do not yet.
+    let lineage = thread.get("lineage").cloned().unwrap_or(Value::Null);
+    let run_fork = lineage["relationshipToParent"] == "fork"
+        && lineage["sideChat"] != true
+        && thread
+            .get("forkedFrom")
+            .is_some_and(|forked| forked["type"] == "run");
     if thread.has("historyOrigin")
-        || thread
-            .get("lineage")
-            .and_then(|lineage| lineage.get("relationshipToParent"))
-            .is_some_and(|parent| !parent.is_null())
-        || thread.has("forkedFrom")
+        || (!run_fork && (!lineage["relationshipToParent"].is_null() || thread.has("forkedFrom")))
     {
         return Ok(Err(not_applied(
-            "a message to an imported, forked or child thread (PR 10)",
+            "a message to an imported or child thread, or a side chat (PR 10m)",
         )));
     }
     let text = message.text.as_str();
@@ -750,13 +756,21 @@ pub fn message(
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
                WHERE (target_thread_id = ?1 OR source_thread_id = ?1) \
+                 AND type <> 'fork' \
                  AND (type <> 'provider_handoff' OR target_thread_id <> source_thread_id)) \
              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
         )?
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
     if blocked {
         return Ok(Err(not_applied(
-            "a thread with forks, merges or subagents (PR 10)",
+            "a thread with merges or subagents (PR 10m)",
+        )));
+    }
+    // `pendingForkTransferForThread`: a fork's first message carries its source's history.
+    let pending_fork = super::fork::pending_transfer(transaction, thread_id)?;
+    if pending_fork.is_some() && fresh {
+        return Ok(Err(not_applied(
+            "a fresh message to a fork before its first turn (PR 10m)",
         )));
     }
     let mut queued_messages = Vec::new();
@@ -1083,6 +1097,33 @@ pub fn message(
     } else {
         None
     };
+    let fork = match &pending_fork {
+        None => None,
+        Some(transfer) => {
+            let source = match super::fork::source(transaction, transfer)? {
+                Ok(source) => source,
+                Err(cause) => return Ok(Err(Refusal::Dispatch(cause))),
+            };
+            let transfer_id = transfer["id"].as_str().unwrap_or_default();
+            match &message.fork {
+                Some(prepared) if prepared.native => {
+                    return Ok(Err(not_applied("a native fork (PR 16)")));
+                }
+                Some(prepared)
+                    if prepared.ordinal == ordinal && prepared.transfer_id == transfer_id =>
+                {
+                    Some((transfer, source, prepared))
+                }
+                _ => {
+                    return Ok(Err(not_applied(
+                        "a fork whose source changed while its handoff was prepared",
+                    )));
+                }
+            }
+        }
+    };
+    // `switching` or a fork: the path that hands context over.
+    let handing_over = switching || fork.is_some();
     let target = match switch
         .as_ref()
         .and_then(|(switch, _)| switch.target.as_ref())
@@ -1149,8 +1190,12 @@ pub fn message(
     let handoff = switch
         .as_ref()
         .and_then(|(_, prepared)| prepared.as_ref())
-        .map(|prepared| prepared.handoff.clone());
-    if switching {
+        .map(|prepared| prepared.handoff.clone())
+        .or_else(|| {
+            fork.as_ref()
+                .map(|(_, _, prepared)| prepared.handoff.clone())
+        });
+    if handing_over {
         let status = if provider_thread["status"] == "error" {
             "error"
         } else {
@@ -1185,16 +1230,59 @@ pub fn message(
         payload,
         ..Event::default()
     };
+    let run_event = |kind: &'static str, payload: Map<String, Value>| Event {
+        kind,
+        thread_id: thread_id.to_owned(),
+        run_id: Some(run_id.clone()),
+        provider_instance_id: instance_value.clone(),
+        occurred_at: now.clone(),
+        payload,
+        ..Event::default()
+    };
+    // The fork transfer resolves to the handoff before the provider thread takes it.
+    let fork_transfer = |status: &str| {
+        fork.as_ref().map(|(transfer, _, prepared)| {
+            let mut changes = vec![
+                ("targetProviderInstanceId", json!(instance)),
+                ("targetRunId", json!(run_id)),
+                ("status", json!(status)),
+                (
+                    "resolution",
+                    json!({
+                        "strategy": "portable_context",
+                        "contextHandoffId": prepared.handoff["id"],
+                    }),
+                ),
+                ("error", Value::Null),
+                ("updatedAt", json!(now)),
+            ];
+            if status == "consumed" {
+                changes.push(("consumedAt", json!(now)));
+            }
+            let mut payload = (*transfer).clone();
+            for (key, value) in changes {
+                payload.insert(key.to_owned(), value);
+            }
+            run_event("context-transfer.updated", payload)
+        })
+    };
+    events.extend(fork_transfer("resolved_portable"));
     events.push(Event {
         kind: "provider-thread.updated",
         thread_id: thread_id.to_owned(),
-        // The switch's path names no driver.
-        driver: (!switching).then(|| driver.clone()),
+        // The path that hands context over names no driver.
+        driver: (!handing_over).then(|| driver.clone()),
         provider_instance_id: instance_value.clone(),
         occurred_at: now.clone(),
         payload: provider_thread,
         ..Event::default()
     });
+    if let Some((_, _, prepared)) = &fork {
+        events.push(run_event(
+            "context-handoff.updated",
+            prepared.handoff.as_object().cloned().unwrap_or_default(),
+        ));
+    }
     if let Some((switch, Some(prepared))) = &switch {
         let latest = switch.latest.as_ref().expect("covered runs have a latest");
         let base_point = match &switch.target_last {
@@ -1233,15 +1321,6 @@ pub fn message(
             ("updatedAt", json!(now)),
             ("consumedAt", json!(now)),
         ]);
-        let run_event = |kind: &'static str, payload: Map<String, Value>| Event {
-            kind,
-            thread_id: thread_id.to_owned(),
-            run_id: Some(run_id.clone()),
-            provider_instance_id: instance_value.clone(),
-            occurred_at: now.clone(),
-            payload,
-            ..Event::default()
-        };
         events.push(run_event("context-transfer.created", transfer));
         events.push(run_event(
             "context-handoff.updated",
@@ -1384,11 +1463,16 @@ pub fn message(
     if message.prepare.is_none() {
         events.push(scope);
     }
-    if let (Some((switch, _)), Some(handoff)) = (&switch, &handoff) {
-        // The handoff's row, ahead of the message.
+    if let Some(handoff) = &handoff {
+        // The handoff's row, ahead of the message: a fork's names its source run.
+        let (covered, title) = match (&switch, &fork) {
+            (_, Some((_, source, _))) => (vec![source.run.clone()], "Fork context"),
+            (Some((switch, _)), None) => (switch.covered.clone(), "Provider handoff"),
+            (None, None) => (Vec::new(), "Provider handoff"),
+        };
         let mut from_instances: Vec<Value> = Vec::new();
         let mut from_models: Vec<Value> = Vec::new();
-        for run in &switch.covered {
+        for run in &covered {
             let instance = &run["providerInstanceId"];
             if !from_instances.contains(instance) {
                 from_instances.push(instance.clone());
@@ -1425,7 +1509,7 @@ pub fn message(
                 ("parentItemId", Value::Null),
                 ("ordinal", json!(0)),
                 ("status", json!("completed")),
-                ("title", json!("Provider handoff")),
+                ("title", json!(title)),
                 ("startedAt", json!(now)),
                 ("completedAt", json!(now)),
                 ("updatedAt", json!(now)),
@@ -1562,6 +1646,8 @@ pub fn message(
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
     }
+    // The fork's transfer is consumed with the message that carried it.
+    events.extend(fork_transfer("consumed"));
     if message.prepare.is_some() {
         events.push(run_scoped(
             "turn-item.updated",

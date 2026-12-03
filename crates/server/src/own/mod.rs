@@ -390,6 +390,16 @@ impl bridge::Handler for Requests {
                         .map_err(joined)?
                         .map_err(failed)
                 }
+                // A fork ancestor's runs, which the Git actions credit models from
+                // (`getThreadRecords(thread, ["runs"])`); missing for a thread that is not there.
+                "threads.runs" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let db = own.db.clone();
+                    tokio::task::spawn_blocking(move || reads::thread_runs(&db, &thread_id))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
                 "projects.byWorkspaceRoot" => {
                     let root = params["workspaceRoot"]
                         .as_str()
