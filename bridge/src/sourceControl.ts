@@ -62,6 +62,7 @@ import * as VcsDriverRegistry from "#upstream/apps/server/src/vcs/VcsDriverRegis
 import * as VcsProcess from "#upstream/apps/server/src/vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "#upstream/apps/server/src/vcs/VcsProjectConfig.ts";
 
+import { checkpointsLayer } from "./checkpoints.ts";
 import type { AskServer, HostInput, SettingsFeed } from "./host.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
 
@@ -256,6 +257,7 @@ export const makeSourceControlLayer = (input: HostInput, feed: SettingsFeed, ask
     ),
   );
   return GitWorkflowService.layer.pipe(
+    Layer.provideMerge(checkpointsLayer),
     Layer.provideMerge(gitManager),
     Layer.provideMerge(registry),
     Layer.provideMerge(settingsLayer(feed)),
@@ -282,7 +284,7 @@ const rpc = (tag: string) => {
 };
 
 /** An RPC answered as upstream's handler answers it: its exit, encoded with the RPC's schemas. */
-const answerRpc = <A, E, R>(
+export const answerRpc = <A, E, R>(
   tag: string,
   payload: unknown,
   handle: (input: any) => Effect.Effect<A, E, R>,

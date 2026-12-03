@@ -58,6 +58,7 @@ import {
   type SettingsFeed,
   watchSettings,
 } from "./host.ts";
+import { checkpointMethods } from "./checkpoints.ts";
 import { makeSourceControlRuntime, sourceControlMethods } from "./sourceControl.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
 
@@ -541,7 +542,7 @@ const main = async () => {
           return null;
         }
         default: {
-          const sourceControlMethod = sourceControlMethods[method];
+          const sourceControlMethod = sourceControlMethods[method] ?? checkpointMethods[method];
           if (sourceControlMethod !== undefined) {
             if (sourceControl === undefined) throw new RpcError(ErrorCode.internal, "initialize first");
             const exit = await sourceControl
