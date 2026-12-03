@@ -12,7 +12,7 @@ use std::time::Duration;
 use fixture_db::{Live, Reader};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tern_server::envelope;
 use tern_server::orchestration::enrich::{Available, Enrichment, Resolve};
 use tern_server::orchestration::identity::{Identity, Root};
@@ -294,19 +294,7 @@ fn rows_rust_does_not_port_are_not_answered() {
                 )
                 .unwrap();
         }),
-        ("pending background work", |upstream| {
-            upstream
-                .writer
-                .execute(
-                    "UPDATE orchestration_v2_projection_provider_threads \
-                     SET payload_json = json_set(payload_json, '$.pendingBackgroundTasks', \
-                       json('[{\"taskId\":\"t\",\"kind\":\"command\"}]')) \
-                     WHERE provider_thread_id = 'pt-done-codex'",
-                    [],
-                )
-                .unwrap();
-        }),
-        ("a linked issue", |upstream| {
+        ("an issue upstream would refuse", |upstream| {
             upstream.edit_thread("t-plain", |thread| {
                 thread.insert("issues".to_owned(), serde_json::json!([{ "id": "1" }]));
             });
@@ -340,6 +328,146 @@ fn rows_rust_does_not_port_are_not_answered() {
         let enrichment = Enrichment::new(Unsure);
         assert_eq!(answer(store, &enrichment), Err(Unanswered::Row), "{case}");
     }
+}
+
+/// The archived shells Rust answers, by thread id.
+fn archived_shells(upstream: &Upstream) -> HashMap<String, Value> {
+    let recorded = recorded_value(&recorded().1);
+    let enrichment = Enrichment::new(Recorded::from(&recorded));
+    warm(&enrichment, &roots(&recorded));
+    let answer = answer(upstream.store(), &enrichment).expect("Rust answers");
+    answer["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|shell| (shell["id"].as_str().unwrap().to_owned(), shell.clone()))
+        .collect()
+}
+
+#[test]
+fn a_stored_float_is_read_back_as_upstream_wrote_it() {
+    // A number serde_json's fast parser reads one bit off, which would print other digits.
+    let upstream = Upstream::new();
+    upstream.edit_thread("t-plain", |thread| {
+        thread.insert(
+            "opens".to_owned(),
+            json!({ "openedAt": 1_796_305_756_120_i64, "score": 9.308404358777079, "picks": [] }),
+        );
+    });
+    let shells = archived_shells(&upstream);
+    assert_eq!(
+        shells["t-plain"]["opens"]["score"].to_string(),
+        "9.308404358777079"
+    );
+}
+
+#[test]
+fn linked_issues_go_out_in_their_schema() {
+    let upstream = Upstream::new();
+    upstream.edit_thread("t-plain", |thread| {
+        thread.insert(
+            "issues".to_owned(),
+            json!([{
+                "title": "Crash on launch",
+                "displayKey": "#12",
+                "linkedAt": "2026-12-01T09:00:00.000Z",
+                "source": "agent",
+                "url": "https://github.com/acme/app/issues/12",
+                "projectId": "p-main",
+                "key": "12",
+                "scope": "acme/app",
+                "host": "github.com",
+                "tracker": "github",
+                "unknown": true,
+            }]),
+        );
+    });
+    let shells = archived_shells(&upstream);
+    assert_eq!(
+        shells["t-plain"]["issues"].to_string(),
+        json!([{
+            "tracker": "github",
+            "host": "github.com",
+            "scope": "acme/app",
+            "key": "12",
+            "projectId": "p-main",
+            "url": "https://github.com/acme/app/issues/12",
+            "source": "agent",
+            "linkedAt": "2026-12-01T09:00:00.000Z",
+            "displayKey": "#12",
+            "title": "Crash on launch",
+        }])
+        .to_string()
+    );
+}
+
+#[test]
+fn background_work_left_after_a_settled_run_is_pending() {
+    let upstream = Upstream::new();
+    let tasks = json!([
+        { "kind": "monitor", "taskId": "watch", "description": "  Tail the log  ",
+          "awaited": true, "runId": "r-done", "unknown": 1 },
+        { "kind": "subagent", "taskId": "agent-1", "childThreadId": "t-child" },
+        // A follow-up to the same child counts once.
+        { "kind": "subagent", "taskId": "agent-2", "childThreadId": "t-child" },
+        // A kind this build does not know is background work.
+        { "kind": "future", "taskId": "later", "parentTaskId": "agent-1", "command": "x" },
+    ]);
+    // Only the active provider thread's work counts.
+    for (provider_thread, tasks) in [
+        ("pt-done-codex", tasks),
+        (
+            "pt-done-claude",
+            json!([{ "kind": "command", "taskId": "elsewhere" }]),
+        ),
+    ] {
+        upstream
+            .writer
+            .execute(
+                "UPDATE orchestration_v2_projection_provider_threads \
+                 SET payload_json = json_set(payload_json, '$.pendingBackgroundTasks', json(?1)) \
+                 WHERE provider_thread_id = ?2",
+                (tasks.to_string(), provider_thread),
+            )
+            .unwrap();
+    }
+    for (id, native_id, title) in [
+        ("i-cmd", "cmd-1", Value::Null),
+        ("i-watch", "watch", json!("Again")),
+    ] {
+        let item = json!({
+            "id": id, "threadId": "t-run-done", "runId": "r-done", "nodeId": "node-r-done",
+            "providerThreadId": null, "providerTurnId": null,
+            "nativeItemRef": { "nativeId": native_id }, "parentItemId": null, "ordinal": 90,
+            "status": "running", "title": title, "startedAt": "2026-12-01T09:10:00.123Z",
+            "completedAt": null, "updatedAt": "2026-12-01T09:10:00.123Z",
+            "type": "command_execution", "input": "  cargo test  ",
+        });
+        upstream
+            .writer
+            .execute(
+                "INSERT INTO orchestration_v2_projection_turn_items \
+                 (turn_item_id, thread_id, run_id, node_id, ordinal, type, status, updated_at, \
+                  payload_json, inline_work_output) \
+                 VALUES (?1, 't-run-done', 'r-done', 'node-r-done', 90, 'command_execution', \
+                  'running', '2026-12-01T09:10:00.123Z', ?2, 0)",
+                (id, item.to_string()),
+            )
+            .unwrap();
+    }
+    let shells = archived_shells(&upstream);
+    assert_eq!(
+        shells["t-run-done"]["pendingBackgroundTasks"].to_string(),
+        json!([
+            { "taskId": "watch", "description": "Tail the log", "runId": "r-done",
+              "awaited": true, "kind": "monitor" },
+            { "taskId": "agent-1", "kind": "subagent", "providerInstanceId": "codex",
+              "childThreadId": "t-child" },
+            { "taskId": "later", "parentTaskId": "agent-1", "kind": "background_task" },
+            { "taskId": "cmd-1", "description": "cargo test", "kind": "command" },
+        ])
+        .to_string()
+    );
 }
 
 #[test]

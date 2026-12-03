@@ -1,10 +1,9 @@
 //! A shell row turned into the thread shell upstream sends: `shellThreadStateFromRow`,
 //! `visibleItemCountForShell` and `shellFromState` in `orchestration-v2/ProjectionStore.ts`.
 //!
-//! Rust ports what an idle or settled thread needs, and a row that needs more is refused
-//! (`Unported`): a pending runtime request or waiting card, pending background work from turn
-//! items or a provider thread, and the rarely set thread fields `issues`, `linkOrigin`,
-//! `delegatedFrom` and `workflowRun`. Values Rust sends are checked as the schemas check them;
+//! Rust ports what an idle, settled or working thread needs, and a row that needs more is refused
+//! (`Unported`): a pending runtime request or waiting card, and the rarely set thread fields
+//! `linkOrigin`, `delegatedFrom` and `workflowRun`. Values Rust sends are checked as the schemas check them;
 //! fields a shell leaves out are trusted as upstream's own encoder wrote them under the pinned
 //! ledger.
 
@@ -16,10 +15,10 @@ use serde_json::{Map, Value, json};
 use super::rows::{Cell, ThreadRow};
 use super::schemas::{
     FORKED_FROM, LAST_TITLE_REGENERATION, LIMIT_RECOVERY, LINEAGE, LINKED_PULL_REQUEST,
-    MODEL_SELECTION, PROVIDER_GOAL, PULL_REQUEST_LINK, TITLE_REGENERATION, TOOL_OVERRIDES, opens,
-    tags,
+    MODEL_SELECTION, PENDING_BACKGROUND_TASK, PROVIDER_GOAL, PULL_REQUEST_LINK, THREAD_ISSUE_LINK,
+    TITLE_REGENERATION, TOOL_OVERRIDES, decode_pending_task, opens, tags,
 };
-use crate::orchestration::schema::{Kind, TRIMMED, encode};
+use crate::orchestration::schema::{Kind, TRIMMED, encode, js_trim};
 
 /// Why a row is not answered in Rust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +30,14 @@ pub enum Unported {
 }
 
 type Read<T> = Result<T, Unported>;
+
+/// Logs the field a read refused, so the row's refusal that follows names it.
+pub(crate) fn field_read<T>(field: &str, read: Read<T>) -> Read<T> {
+    if let Err(why) = &read {
+        tracing::debug!(field, ?why, "shell field not read");
+    }
+    read
+}
 
 /// A run of a fork's source thread (`ShellRun`).
 #[derive(Debug, Clone)]
@@ -48,12 +55,14 @@ pub struct ProviderThread {
     pub owner_node_id: Option<String>,
     pub created_at: Timestamp,
     pub goal: Value,
-    pub has_background_tasks: bool,
+    /// `pendingBackgroundTasks`, decoded.
+    pub pending_tasks: Vec<Map<String, Value>>,
 }
 
 impl ProviderThread {
-    /// Reads `OrchestrationV2ProviderThreadJson`, keyed by the row's thread id or the payload's.
-    pub fn read(thread_id: &str, payload: &str) -> Read<(String, Self)> {
+    /// Reads `OrchestrationV2ProviderThreadJson`, keyed by the row's thread id or the payload's;
+    /// `None` when it names neither, which upstream skips.
+    pub fn read(thread_id: &str, payload: &str) -> Read<Option<(String, Self)>> {
         let value = exact_json(payload)?;
         let object = value.as_object().ok_or(Unported::Invalid)?;
         let get = |key| object.get(key).ok_or(Unported::Invalid);
@@ -71,19 +80,153 @@ impl ProviderThread {
                 None | Some(Value::Null) => Value::Null,
                 Some(goal) => valid(encode(&PROVIDER_GOAL, goal))?,
             },
-            has_background_tasks: match object.get("pendingBackgroundTasks") {
-                None => false,
-                Some(Value::Array(tasks)) => !tasks.is_empty(),
+            pending_tasks: match object.get("pendingBackgroundTasks") {
+                None => Vec::new(),
+                Some(Value::Array(tasks)) => field_read(
+                    "pendingBackgroundTasks",
+                    tasks
+                        .iter()
+                        .map(|task| match decode_pending_task(task) {
+                            Some(Value::Object(task)) => Ok(task),
+                            _ => Err(Unported::Invalid),
+                        })
+                        .collect(),
+                )?,
                 Some(_) => return Err(Unported::Invalid),
             },
             app_thread_id,
         };
         let key = if thread_id.is_empty() {
-            thread.app_thread_id.clone().ok_or(Unported::Invalid)?
+            match thread.app_thread_id.clone() {
+                Some(key) => key,
+                None => return Ok(None),
+            }
         } else {
             thread_id.to_owned()
         };
-        Ok((key, thread))
+        Ok(Some((key, thread)))
+    }
+}
+
+/// A turn item `selectShellPendingTurnItemRows` found, as much of it as
+/// `derivePendingBackgroundWork` and `deriveBlockedOnThreadWait` read. Its payload is trusted as
+/// upstream's encoder wrote it; the values a shell sends from it are checked as the wire checks
+/// them.
+#[derive(Debug, Clone)]
+pub struct PendingItem {
+    id: String,
+    kind: String,
+    status: String,
+    title: Option<String>,
+    run_id: Option<String>,
+    native_id: Option<String>,
+    input: Value,
+    monitor: bool,
+    prompt: Option<String>,
+    child_thread_id: Option<Value>,
+    tool_name: Option<String>,
+    origin: Option<String>,
+    owning_provider_instance_id: Option<String>,
+}
+
+impl PendingItem {
+    pub fn read(payload: &str, owning_provider_instance_id: Option<String>) -> Read<Self> {
+        let item: Value = serde_json::from_str(payload).map_err(|_| Unported::Invalid)?;
+        let item = item.as_object().ok_or(Unported::Invalid)?;
+        let text = |key| item.get(key).and_then(Value::as_str).map(str::to_owned);
+        let required = |key| text(key).ok_or(Unported::Invalid);
+        Ok(Self {
+            id: required("id")?,
+            kind: required("type")?,
+            status: required("status")?,
+            title: text("title"),
+            run_id: text("runId"),
+            native_id: item
+                .get("nativeItemRef")
+                .and_then(|reference| reference.get("nativeId"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+            input: item.get("input").cloned().unwrap_or(Value::Null),
+            monitor: item.get("monitor") == Some(&Value::Bool(true)),
+            prompt: text("prompt"),
+            child_thread_id: item
+                .get("childThreadId")
+                .filter(|id| !id.is_null())
+                .cloned(),
+            tool_name: text("toolName"),
+            origin: text("origin"),
+            owning_provider_instance_id,
+        })
+    }
+
+    /// `isOrchestrationV2WorkActive`.
+    fn active(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "running" | "waiting")
+    }
+
+    /// `pendingBackgroundTurnItems`, whose rolled-back runs the query already left out.
+    fn background(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "command_execution" | "dynamic_tool" | "subagent"
+        ) && self.active()
+            && !(self.kind == "dynamic_tool"
+                && self.input.get("persistent") == Some(&Value::Bool(true)))
+    }
+
+    /// `nativeTaskIdFromTurnItem`.
+    fn task_id(&self) -> String {
+        self.native_id.clone().unwrap_or_else(|| self.id.clone())
+    }
+
+    /// `descriptionFromTurnItem`.
+    fn description(&self) -> Option<String> {
+        let trimmed = |text: &Option<String>| {
+            text.as_deref()
+                .map(js_trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        if let Some(title) = trimmed(&self.title) {
+            return Some(title);
+        }
+        match self.kind.as_str() {
+            "command_execution" => self
+                .input
+                .as_str()
+                .map(js_trim)
+                .filter(|command| !command.is_empty())
+                .map(str::to_owned),
+            "dynamic_tool" => trimmed(&self.tool_name),
+            "subagent" => trimmed(&self.prompt),
+            _ => None,
+        }
+    }
+
+    /// `pendingTaskFromTurnItem`.
+    fn task(&self, task_id: String) -> Map<String, Value> {
+        let mut task = Map::new();
+        task.insert("taskId".to_owned(), Value::String(task_id));
+        if let Some(description) = self.description() {
+            task.insert("description".to_owned(), Value::String(description));
+        }
+        let kind = match self.kind.as_str() {
+            "subagent" => "subagent",
+            "command_execution" if self.monitor => "monitor",
+            "command_execution" => "command",
+            _ => "background_task",
+        };
+        task.insert("kind".to_owned(), json!(kind));
+        if kind == "subagent" {
+            if let Some(instance) = &self.owning_provider_instance_id {
+                task.insert("providerInstanceId".to_owned(), json!(instance));
+            }
+            if let Some(child) = &self.child_thread_id {
+                task.insert("childThreadId".to_owned(), child.clone());
+            }
+        }
+        task
     }
 }
 
@@ -94,8 +237,8 @@ pub struct Context {
     pub run_item_counts: HashMap<String, Vec<(String, i64)>>,
     pub item_counts: HashMap<String, (i64, i64)>,
     pub provider_threads: HashMap<String, Vec<ProviderThread>>,
-    /// Threads with a row in `selectShellPendingTurnItemRows`.
-    pub pending: HashSet<String>,
+    /// The rows of `selectShellPendingTurnItemRows`, by thread.
+    pub pending: HashMap<String, Vec<PendingItem>>,
 }
 
 /// `ShellThreadState`: the shell's fields in order, with `visibleItemCount` still to come, and
@@ -292,6 +435,140 @@ fn pull_request_watch_tasks(pull_requests: &[Value]) -> Read<Vec<Value>> {
     Ok(tasks)
 }
 
+/// `derivePendingBackgroundWork` (`packages/shared/src/orchestrationV2PendingBackgroundWork.ts`),
+/// given the presented run's status when it has one, encoded for the wire.
+fn pending_background_work(
+    has_active_run: bool,
+    latest_run_status: Option<&str>,
+    provider_threads: &[ProviderThread],
+    items: &[PendingItem],
+    active_provider_thread_id: Option<&str>,
+    pull_requests: &[Value],
+) -> Read<Vec<Value>> {
+    if has_active_run {
+        return Ok(Vec::new());
+    }
+    let Some(status) = latest_run_status else {
+        return pull_request_watch_tasks(pull_requests);
+    };
+    if !matches!(
+        status,
+        "cancelled" | "completed" | "failed" | "interrupted" | "waiting"
+    ) {
+        return Ok(Vec::new());
+    }
+    // A `Map` by task id: a later `set` of a known id keeps its place.
+    let mut tasks: Vec<Map<String, Value>> = Vec::new();
+    let mut by_id: HashMap<String, usize> = HashMap::new();
+    let task_id = |task: &Map<String, Value>| {
+        task.get("taskId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    for provider_thread in provider_threads
+        .iter()
+        .filter(|thread| active_provider_thread_id.is_none_or(|active| thread.id == active))
+    {
+        for task in &provider_thread.pending_tasks {
+            let id = task_id(task);
+            if id.is_empty() || by_id.contains_key(&id) {
+                continue;
+            }
+            let mut named = task.clone();
+            let description = named.remove("description");
+            if task.get("kind") == Some(&json!("subagent")) {
+                named.insert(
+                    "providerInstanceId".to_owned(),
+                    provider_thread.provider_instance_id.clone(),
+                );
+            }
+            if let Some(Value::String(description)) = description {
+                let description = js_trim(&description);
+                if !description.is_empty() {
+                    named.insert("description".to_owned(), json!(description));
+                }
+            }
+            by_id.insert(id, tasks.len());
+            tasks.push(named);
+        }
+    }
+    for item in items.iter().filter(|item| item.background()) {
+        let id = item.task_id();
+        if by_id.contains_key(&id) {
+            continue;
+        }
+        by_id.insert(id.clone(), tasks.len());
+        tasks.push(item.task(id));
+    }
+    for task in pull_request_watch_tasks(pull_requests)? {
+        let Value::Object(task) = task else {
+            return Err(Unported::Invalid);
+        };
+        let id = task_id(&task);
+        match by_id.get(&id) {
+            Some(&index) => tasks[index] = task,
+            None => {
+                by_id.insert(id, tasks.len());
+                tasks.push(task);
+            }
+        }
+    }
+    // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
+    let mut children: HashSet<String> = HashSet::new();
+    tasks
+        .into_iter()
+        .filter(|task| match task.get("childThreadId") {
+            Some(child) if task.get("kind") == Some(&json!("subagent")) && !child.is_null() => {
+                children.insert(child.to_string())
+            }
+            _ => true,
+        })
+        .map(|task| valid(encode(&PENDING_BACKGROUND_TASK, &Value::Object(task))))
+        .collect()
+}
+
+/// `deriveBlockedOnThreadWait`: the running run waits only on T3 thread waits.
+fn blocked_on_thread_wait(active_running_run: Option<&str>, items: &[PendingItem]) -> bool {
+    let Some(run_id) = active_running_run else {
+        return false;
+    };
+    let mut has_wait = false;
+    for item in items {
+        let executes = matches!(
+            item.kind.as_str(),
+            "command_execution"
+                | "dynamic_tool"
+                | "subagent"
+                | "file_change"
+                | "file_search"
+                | "web_search"
+                | "compaction"
+        );
+        if item.run_id.as_deref() != Some(run_id)
+            || !executes
+            || !matches!(item.status.as_str(), "running" | "waiting")
+            || (item.kind == "subagent" && item.origin.as_deref() == Some("app_owned"))
+        {
+            continue;
+        }
+        if item.kind != "dynamic_tool" {
+            return false;
+        }
+        let tool = item.tool_name.as_deref().and_then(super::tools::t3_tool_id);
+        let waits = match tool {
+            Some("t3_thread_wait") => true,
+            Some("delegate_task") => item.input.get("mode") == Some(&json!("wait")),
+            _ => false,
+        };
+        if !waits {
+            return false;
+        }
+        has_wait = true;
+    }
+    has_wait
+}
+
 /// `providerInstanceHistoryForShell`.
 fn provider_instance_history(thread_id: &str, threads: &[ProviderThread]) -> Read<Vec<Value>> {
     let mut own: Vec<&ProviderThread> = threads
@@ -341,88 +618,114 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
             return Err(Unported::Field(field));
         }
     }
-    if context.pending.contains(&row.thread_id) {
-        return Err(Unported::Field("pendingBackgroundTasks"));
-    }
-
-    let payload = exact_json(&row.payload_json)?;
+    let payload = field_read("payload_json", exact_json(&row.payload_json))?;
     let thread = payload.as_object().ok_or(Unported::Invalid)?;
-    let get = |key| thread.get(key).ok_or(Unported::Invalid);
-    let field = |key, kind: &Kind| valid(encode(kind, get(key)?));
-    let nullable = |key, kind: &Kind| match get(key)? {
-        Value::Null => Ok(Value::Null),
-        value => valid(encode(kind, value)),
+    let get = |key| field_read(key, thread.get(key).ok_or(Unported::Invalid));
+    let field = |key, kind: &Kind| field_read(key, valid(encode(kind, get(key)?)));
+    let nullable = |key, kind: &Kind| {
+        field_read(
+            key,
+            match get(key)? {
+                Value::Null => Ok(Value::Null),
+                value => valid(encode(kind, value)),
+            },
+        )
     };
     // `Schema.optional(Schema.NullOr(…))` read with `?? null`, and the decoding defaults of
     // `settledOverride`, `settledAt` and `lastVisitedAt`.
-    let or_null = |key, kind: &Kind| match thread.get(key) {
-        None | Some(Value::Null) => Ok(Value::Null),
-        Some(value) => valid(encode(kind, value)),
+    let or_null = |key, kind: &Kind| {
+        field_read(
+            key,
+            match thread.get(key) {
+                None | Some(Value::Null) => Ok(Value::Null),
+                Some(value) => valid(encode(kind, value)),
+            },
+        )
     };
-    for key in ["issues", "linkOrigin", "delegatedFrom", "workflowRun"] {
-        match (key, thread.get(key)) {
-            (_, None) | ("issues", Some(Value::Array(_))) => {}
-            (key, Some(_)) => return Err(Unported::Field(key)),
+    for key in ["linkOrigin", "delegatedFrom", "workflowRun"] {
+        if thread.contains_key(key) {
+            return Err(Unported::Field(key));
         }
     }
-    if thread
-        .get("issues")
-        .and_then(Value::as_array)
-        .is_some_and(|issues| !issues.is_empty())
-    {
-        return Err(Unported::Field("issues"));
-    }
+    let issues = match thread.get("issues") {
+        None => None,
+        Some(issues) => Some(field_read(
+            "issues",
+            valid(encode(&Kind::Array(&THREAD_ISSUE_LINK), issues)),
+        )?),
+    };
 
-    let id = string(encode(&TRIMMED, get("id")?))?;
+    let id = field_read("id", string(encode(&TRIMMED, get("id")?)))?;
     let lineage = field("lineage", &LINEAGE)?;
     let forked_from = nullable("forkedFrom", &FORKED_FROM)?;
-    let created_at = time(get("createdAt")?)?;
-    let updated_at = time(get("updatedAt")?)?;
+    let created_at = field_read("createdAt", time(get("createdAt")?))?;
+    let updated_at = field_read("updatedAt", time(get("updatedAt")?))?;
     let archived_at = nullable("archivedAt", &Kind::DateTime)?;
     let history_origin = match thread.get("historyOrigin") {
         None => None,
-        Some(origin) => Some(valid(encode(
-            &Kind::Literal(&["native", "v1_import"]),
-            origin,
-        ))?),
+        Some(origin) => Some(field_read(
+            "historyOrigin",
+            valid(encode(&Kind::Literal(&["native", "v1_import"]), origin)),
+        )?),
     };
     let active_provider_thread_id = nullable("activeProviderThreadId", &TRIMMED)?;
     let pull_requests = match thread.get("pullRequests") {
         None => None,
-        Some(links) => Some(valid(encode(&Kind::Array(&PULL_REQUEST_LINK), links))?),
+        Some(links) => Some(field_read(
+            "pullRequests",
+            valid(encode(&Kind::Array(&PULL_REQUEST_LINK), links)),
+        )?),
     };
     let linked_pull_request = match thread.get("linkedPullRequest") {
         None => None,
         Some(Value::Null) => Some(Value::Null),
-        Some(link) => Some(valid(encode(&LINKED_PULL_REQUEST, link))?),
+        Some(link) => Some(field_read(
+            "linkedPullRequest",
+            valid(encode(&LINKED_PULL_REQUEST, link)),
+        )?),
     };
     let branch_pull_request = match thread.get("branchPullRequest") {
         None => None,
         Some(Value::Null) => Some(Value::Null),
-        Some(link) => Some(valid(encode(&LINKED_PULL_REQUEST, link))?),
+        Some(link) => Some(field_read(
+            "branchPullRequest",
+            valid(encode(&LINKED_PULL_REQUEST, link)),
+        )?),
     };
     let pending_guest_messages = match thread.get("guestShare") {
         None | Some(Value::Null) => 0,
-        Some(share) => share
-            .get("messages")
-            .and_then(Value::as_array)
-            .ok_or(Unported::Invalid)?
-            .iter()
-            .filter(|message| message.get("status") == Some(&json!("pending")))
-            .count(),
+        Some(share) => field_read(
+            "guestShare",
+            share
+                .get("messages")
+                .and_then(Value::as_array)
+                .ok_or(Unported::Invalid),
+        )?
+        .iter()
+        .filter(|message| message.get("status") == Some(&json!("pending")))
+        .count(),
     };
 
     // The latest run, or the failed run that blocks the queue on a usage limit.
-    let session_error = column_text(&row.last_error)?;
+    let session_error = field_read("lastError", column_text(&row.last_error))?;
     let mut terminal_failure = match column_text(&row.terminal_failure_payload_json)? {
         None => None,
-        Some(payload) => failure(payload)?,
+        Some(payload) => field_read("terminalFailure", failure(payload))?,
     };
     let mut latest_run_id = column_text(&row.latest_run_id)?.map(str::to_owned);
     let mut latest_run_status = shell_status(column_text(&row.latest_run_status)?).to_owned();
-    let mut latest_run_requested_at = column_time(&row.latest_run_requested_at)?;
-    let mut latest_run_started_at = column_time(&row.latest_run_started_at)?;
-    let mut latest_run_completed_at = column_time(&row.latest_run_completed_at)?;
+    let mut latest_run_requested_at = field_read(
+        "latestRunRequestedAt",
+        column_time(&row.latest_run_requested_at),
+    )?;
+    let mut latest_run_started_at = field_read(
+        "latestRunStartedAt",
+        column_time(&row.latest_run_started_at),
+    )?;
+    let mut latest_run_completed_at = field_read(
+        "latestRunCompletedAt",
+        column_time(&row.latest_run_completed_at),
+    )?;
     let mut latest_run_stop_requested = row.latest_run_stop_requested.is_one();
     let mut latest_run_background_wake = row.latest_run_background_wake.is_one();
     if let (Some(blocking_run_id), Some(payload)) = (
@@ -438,9 +741,18 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
             latest_run_stop_requested = row.blocking_run_stop_requested.is_one();
             latest_run_background_wake = row.blocking_run_background_wake.is_one();
             "failed".clone_into(&mut latest_run_status);
-            latest_run_requested_at = column_time(&row.blocking_run_requested_at)?;
-            latest_run_started_at = column_time(&row.blocking_run_started_at)?;
-            latest_run_completed_at = column_time(&row.blocking_run_completed_at)?;
+            latest_run_requested_at = field_read(
+                "blockingRunRequestedAt",
+                column_time(&row.blocking_run_requested_at),
+            )?;
+            latest_run_started_at = field_read(
+                "blockingRunStartedAt",
+                column_time(&row.blocking_run_started_at),
+            )?;
+            latest_run_completed_at = field_read(
+                "blockingRunCompletedAt",
+                column_time(&row.blocking_run_completed_at),
+            )?;
         }
     }
     let [
@@ -459,38 +771,30 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     let latest_run = latest_run_id
         .as_ref()
         .filter(|_| latest_run_status != "idle");
-    // `derivePendingBackgroundWork`, given no pending turn items.
-    let pending_background_tasks = if has_active_run {
-        Vec::new()
-    } else {
-        let links = thread
-            .get("pullRequests")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        match latest_run {
-            None => pull_request_watch_tasks(links)?,
-            Some(_)
-                if !matches!(
-                    latest_run_status.as_str(),
-                    "cancelled" | "completed" | "failed" | "interrupted" | "waiting"
-                ) =>
-            {
-                Vec::new()
-            }
-            Some(_) => {
-                let active = active_provider_thread_id.as_str();
-                if provider_threads
-                    .iter()
-                    .filter(|thread| active.is_none_or(|active| thread.id == active))
-                    .any(|thread| thread.has_background_tasks)
-                {
-                    return Err(Unported::Field("pendingBackgroundTasks"));
-                }
-                pull_request_watch_tasks(links)?
-            }
-        }
-    };
+    let pending_items = context
+        .pending
+        .get(&id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let links = thread
+        .get("pullRequests")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let pending_background_tasks = field_read(
+        "pendingBackgroundTasks",
+        pending_background_work(
+            has_active_run,
+            latest_run.map(|_| latest_run_status.as_str()),
+            provider_threads,
+            pending_items,
+            active_provider_thread_id.as_str(),
+            links,
+        ),
+    )?;
+    let active_running_run = column_text(&row.active_run_id)?
+        .filter(|_| row.active_run_status.text() == Some(Some("running")));
+    let blocked_on_thread_wait = blocked_on_thread_wait(active_running_run, pending_items);
     let history = provider_instance_history(&id, provider_threads)?;
     let goal = match &active_provider_thread_id {
         Value::String(active) => provider_threads
@@ -556,8 +860,8 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     if let Some(link) = branch_pull_request {
         put("branchPullRequest", link);
     }
-    if thread.contains_key("issues") {
-        put("issues", json!([]));
+    if let Some(issues) = issues {
+        put("issues", issues);
     }
     put("lineage", lineage.clone());
     put("forkedFrom", forked_from.clone());
@@ -590,10 +894,13 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     };
     put(
         "activityRunStartedAt",
-        column_time(&row.activity_run_started_at)?,
+        field_read(
+            "activityRunStartedAt",
+            column_time(&row.activity_run_started_at),
+        )?,
     );
     put("activityRunStatus", activity_status);
-    put("blockedOnThreadWait", Value::Bool(false));
+    put("blockedOnThreadWait", Value::Bool(blocked_on_thread_wait));
     put("status", Value::String(latest_run_status));
     put("lastError", last_error);
     put("lastErrorClass", last_error_class);
@@ -604,11 +911,17 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     put("latestVisibleMessage", Value::Null);
     put(
         "latestUserMessageAt",
-        column_time(&row.latest_user_message_at)?,
+        field_read(
+            "latestUserMessageAt",
+            column_time(&row.latest_user_message_at),
+        )?,
     );
     put(
         "latestUserAuthoredMessageAt",
-        column_time(&row.latest_user_authored_message_at)?,
+        field_read(
+            "latestUserAuthoredMessageAt",
+            column_time(&row.latest_user_authored_message_at),
+        )?,
     );
     put(
         "hasActionableProposedPlan",
@@ -657,7 +970,10 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
         }
     }
     if let Some(overrides) = thread.get("toolOverrides") {
-        put("toolOverrides", valid(encode(&TOOL_OVERRIDES, overrides))?);
+        put(
+            "toolOverrides",
+            field_read("toolOverrides", valid(encode(&TOOL_OVERRIDES, overrides)))?,
+        );
     }
     put("lastVisitedAt", or_null("lastVisitedAt", &Kind::DateTime)?);
     put("opens", thread.get("opens").map_or(Value::Null, opens));
@@ -688,8 +1004,10 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     let inherited_run_ids = match column_text(&row.fork_run_ids_json)? {
         None => None,
         Some(ids) => {
-            let ids = exact_json(ids)?;
-            let ids = valid(encode(&Kind::Array(&TRIMMED), &ids))?;
+            let ids = field_read(
+                "forkRunIds",
+                exact_json(ids).and_then(|ids| valid(encode(&Kind::Array(&TRIMMED), &ids))),
+            )?;
             Some(
                 ids.as_array()
                     .into_iter()
@@ -817,4 +1135,43 @@ pub fn run(ordinal: i64, rolled_back_at: Option<&str>) -> Read<Run> {
             Some(text) => Some(time(&Value::String(text.to_owned()))?),
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{PendingItem, blocked_on_thread_wait};
+
+    fn item(item: serde_json::Value) -> PendingItem {
+        PendingItem::read(&item.to_string(), None).unwrap()
+    }
+
+    #[test]
+    fn a_running_run_is_blocked_only_while_all_its_work_waits_on_threads() {
+        let wait = item(
+            json!({ "id": "w", "type": "dynamic_tool", "status": "running",
+            "runId": "r", "toolName": "mcp__t3-code__t3_thread_wait" }),
+        );
+        let delegate = item(
+            json!({ "id": "d", "type": "dynamic_tool", "status": "waiting",
+            "runId": "r", "toolName": "delegate_task", "input": { "mode": "wait" } }),
+        );
+        let command = item(
+            json!({ "id": "c", "type": "command_execution", "status": "running",
+            "runId": "r" }),
+        );
+        let earlier = item(
+            json!({ "id": "e", "type": "command_execution", "status": "running",
+            "runId": "earlier" }),
+        );
+        let child = item(json!({ "id": "s", "type": "subagent", "status": "running",
+            "runId": "r", "origin": "app_owned" }));
+        assert!(blocked_on_thread_wait(
+            Some("r"),
+            &[wait.clone(), delegate.clone(), earlier, child]
+        ));
+        assert!(!blocked_on_thread_wait(Some("r"), &[wait.clone(), command]));
+        assert!(!blocked_on_thread_wait(None, &[wait, delegate]));
+    }
 }
