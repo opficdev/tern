@@ -440,7 +440,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             Transition::CreateWithHandoff if plan.has_current && !plan.instance_changed => {
                 return Ok(Err(not_applied(
                     "a model change that hands the conversation to a new provider thread",
-                    "PR 10i",
+                    "PR 10j",
                 )));
             }
             _ => {}
@@ -463,7 +463,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         if work.unfinished() {
             return Ok(Err(not_applied(
                 "a model change while a run is queued or under way",
-                "PR 10i",
+                "PR 10j",
             )));
         }
     }

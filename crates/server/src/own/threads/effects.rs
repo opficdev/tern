@@ -64,12 +64,24 @@ pub fn enqueue(
     effects: &[Effect],
 ) -> rusqlite::Result<()> {
     let now = now();
+    enqueue_at(transaction, command_id, thread_id, effects, &now)
+}
+
+/// `EffectOutbox.enqueue` with `availableAt`: the effects wait until `available_at`.
+pub fn enqueue_at(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+    thread_id: &str,
+    effects: &[Effect],
+    available_at: &str,
+) -> rusqlite::Result<()> {
+    let now = now();
     for effect in effects {
         transaction
             .prepare_cached(
                 "INSERT INTO orchestration_v2_effect_outbox (effect_id, command_id, thread_id, \
                  effect_type, payload_json, status, attempt_count, available_at, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?6, ?6) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6, ?7, ?7) \
                  ON CONFLICT(effect_id) DO NOTHING",
             )?
             .execute(params![
@@ -78,6 +90,7 @@ pub fn enqueue(
                 thread_id,
                 effect.request["type"].as_str(),
                 effect.request.to_string(),
+                available_at,
                 now,
             ])?;
     }

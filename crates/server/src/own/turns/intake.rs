@@ -89,7 +89,7 @@ const INTERACTION_MODES: &[&str] = &["default", "plan"];
 /// A steer own mode does not take yet: an explicit `steer_active` or `restart_active` dispatch
 /// mode, one for a turn that has not started (upstream parks it until the turn runs), and one
 /// for a run that Stop reached.
-const STEERS: &str = "a steer for a turn that is not running (PR 10i)";
+const STEERS: &str = "a steer for a turn that is not running (PR 10j)";
 
 /// A steer a provider with active steering (Claude, Codex) takes into its running turn, which
 /// own mode runs once the cutover brings those providers.
@@ -765,7 +765,7 @@ pub fn message(
     if let Some(target) = steer_target {
         if model_switch_changes(target, &model_selection) {
             return Ok(Err(not_applied(
-                "a steer that changes the running turn's model (PR 10i)",
+                "a steer that changes the running turn's model (PR 10j)",
             )));
         }
         return super::steer::restart(
@@ -834,7 +834,7 @@ pub fn message(
     }
     if switching && (queue_behind.is_some() || message.prepare.is_some()) {
         return Ok(Err(not_applied(
-            "a provider switch for a message that waits (PR 10i)",
+            "a provider switch for a message that waits (PR 10j)",
         )));
     }
     if let Some(behind) = queue_behind {
