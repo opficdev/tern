@@ -59,6 +59,7 @@ import {
   watchSettings,
 } from "./host.ts";
 import { checkpointMethods } from "./checkpoints.ts";
+import * as Handoffs from "./handoffs.ts";
 import { textGenerationMethods } from "./textGeneration.ts";
 import * as Providers from "./providers.ts";
 import * as Terminals from "./terminals.ts";
@@ -627,6 +628,10 @@ const main = async () => {
             signal,
           );
         }
+        case "handoffs.prepare":
+          return run(Handoffs.prepare(fields), signal);
+        case "handoffs.deliver":
+          return run(Handoffs.deliver(session(fields.sessionId).runtime, fields), signal);
         case "session.close": {
           const open = session(fields.sessionId);
           sessions.delete(String(fields.sessionId));
