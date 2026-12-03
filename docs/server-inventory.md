@@ -61,7 +61,7 @@ Besides `/ws`, tern reaches the server over HTTP and through the `t3` CLI.
 
 | Route or command | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- |
-| `GET /ws` (upgrade) | tern (core), web | Auth sessions; the socket's scopes; refuses an old `orchestrationProtocol` with 426 | Cutover | 2 (verify), 14a (own mode sessions, done), 14b (scopes) |
+| `GET /ws` (upgrade) | tern (core), web | Auth sessions; the socket's scopes; refuses an old `orchestrationProtocol` with 426 | Cutover | 2 (verify), 14a and 14b (own mode sessions and scopes, done) |
 | `GET /.well-known/t3/environment` | tern (servers), web, `t3` CLI | The environment's id and label in the base folder | Cutover | 14a (own mode, done) |
 | `POST /oauth/token` | tern (servers) | Consumes a pairing link and writes an auth session | Cutover | 14a (own mode, done) |
 | `GET /api/orchestration/threads/:threadId/history` | tern (backend), web | Reads thread projections for an older page | Cutover | 7b (own mode, done) |
@@ -72,7 +72,7 @@ Besides `/ws`, tern reaches the server over HTTP and through the `t3` CLI.
 
 tern also reads upstream's runtime file (`userdata/server-runtime.json`) to find a running server; own mode writes it too (14a, done). At the cutover tern launches `tern-server` instead of `t3 serve` and mints its pairing code with `tern-server auth pairing create`, which takes `t3 auth pairing create`'s arguments (PR 16).
 
-Upstream's other routes are not ported: the auth management endpoints besides the token exchange and WebSocket tickets (`/api/auth/*`, used by the web client's settings; PR 14b takes the revocation routes the `t3` CLI calls through a running server), MCP OAuth (`/oauth/mcp/*`, `/.well-known/oauth-*`), the MCP endpoint itself (`/mcp`, PR 13 for agents), the shell and project snapshots over HTTP, voice (`/api/voice/*`), T3 Connect (`/api/connect/*`, `/api/t3-connect/*`), peer links, guest shares, webhooks (`/api/hooks/*`), previews (`/api/preview/*`, `/api/preview-stream`), OTLP traces, and the web client's static files.
+Upstream's other routes are not ported: the auth management endpoints besides the token exchange and WebSocket tickets (`/api/auth/*`, used by the web client's settings and the `t3` CLI, which reaches only the server its own T3 home names), MCP OAuth (`/oauth/mcp/*`, `/.well-known/oauth-*`), the MCP endpoint itself (`/mcp`, PR 13 for agents), the shell and project snapshots over HTTP, voice (`/api/voice/*`), T3 Connect (`/api/connect/*`, `/api/t3-connect/*`), peer links, guest shares, webhooks (`/api/hooks/*`), previews (`/api/preview/*`, `/api/preview-stream`), OTLP traces, and the web client's static files.
 
 ## Upstream's web client and the done checklist
 
