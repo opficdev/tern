@@ -1,15 +1,18 @@
-//! Runs one Replay turn through the real provider bridge, from source.
+//! Runs one Replay turn through the real provider bridge, from source, or packed when
+//! `TERN_BRIDGE` names the folder `scripts/bundle-bridge.sh` wrote.
 //!
 //! ```sh
 //! TERN_NODE=<node 26.13.1> TERN_UPSTREAM_DIR=<installed upstream checkout> \
-//!   cargo run -p tern-server --example bridge -- <scratch dir>
+//!   [TERN_BRIDGE=<packed bridge>] cargo run -p tern-server --example bridge -- <scratch dir>
 //! ```
 //!
 //! The bridge runs with `HOME`, the base folder and `TMPDIR` inside the
 //! scratch folder, a `PATH` of only Node and the system tools, and every
 //! provider but upstream's dev Replay agent turned off, so no real provider
-//! starts. It prints the bridge's startup time and memory, and the events of
-//! the turn.
+//! starts. The scratch `HOME`'s shell profiles set `PATH` to the same, since the
+//! bridge puts its login shell's `PATH` first, as upstream's server does. It
+//! prints the bridge's startup time and memory, and the events of the turn.
+//! The upstream checkout still runs the Replay agent.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +31,9 @@ impl Handler for Server {
             match method.as_str() {
                 "credentials.get" => Ok(json!({ "value": null })),
                 "thread.hasPendingWake" => Ok(json!(false)),
+                "environment.id" => Ok(json!({ "id": "environment-example" })),
+                "secrets.get" => Ok(json!({ "value": null })),
+                "secrets.set" | "secrets.create" | "secrets.remove" => Ok(Value::Null),
                 _ => Err(RpcError::method_not_found(&method)),
             }
         })
@@ -58,11 +64,27 @@ async fn main() {
         std::fs::create_dir_all(dir).unwrap();
     }
     let path = format!("{}:/usr/bin:/bin", node.parent().unwrap().display());
-    let mut command = Command::new(&node)
-        .arg("--import")
-        .arg(bridge_dir.join("src/dev.mjs"))
-        .arg(bridge_dir.join("src/main.ts"))
+    for profile in [
+        ".zshenv",
+        ".zprofile",
+        ".zshrc",
+        ".zlogin",
+        ".bash_profile",
+        ".profile",
+        ".bashrc",
+    ] {
+        std::fs::write(home.join(profile), format!("export PATH={path}\n")).unwrap();
+    }
+    let command = match std::env::var_os("TERN_BRIDGE") {
+        Some(packed) => tern_server::own::packed_bridge(&node, Path::new(&packed)),
+        None => Command::new(&node)
+            .arg("--import")
+            .arg(bridge_dir.join("src/dev.mjs"))
+            .arg(bridge_dir.join("src/bin.ts")),
+    };
+    let mut command = command
         .env("HOME", &home)
+        .env("SHELL", "/bin/zsh")
         .env("PATH", &path)
         .env("TMPDIR", &tmp)
         .env("TERN_UPSTREAM_DIR", &upstream);

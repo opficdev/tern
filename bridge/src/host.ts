@@ -256,11 +256,16 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
 export const HOSTED_DRIVERS = BUILT_IN_DRIVERS;
 
 /** Cursor's SDK runs in a worker process started from upstream's server entry. */
+// From source, upstream's own entry runs the worker; the packed bridge's entry
+// (`bin.ts`) dispatches it itself.
 const cursorWorkerLayer = (upstreamDir: string | undefined) =>
   CursorAgentSdkProcessRunner.layer(
     Effect.sync(() => ({
       command: process.execPath,
-      args: [`${upstreamDir ?? "."}/apps/server/src/bin.ts`, "__cursor-sdk-worker"],
+      args: [
+        upstreamDir === undefined ? process.argv[1]! : `${upstreamDir}/apps/server/src/bin.ts`,
+        "__cursor-sdk-worker",
+      ],
     })),
   );
 

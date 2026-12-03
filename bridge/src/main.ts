@@ -49,6 +49,8 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { fixPath } from "#upstream/apps/server/src/os-jank.ts";
 import * as DocumentText from "#upstream/apps/server/src/provider/DocumentText.ts";
 
 import {
@@ -345,6 +347,12 @@ const invalidParams = (method: string, error: unknown) =>
   new RpcError(ErrorCode.invalidParams, `${method}: ${String(error)}`);
 
 const main = async () => {
+  // As upstream's server does at start: HOME from the account when unset, and
+  // the login shell's PATH first, so the CLIs the user's shell finds (gh, glab,
+  // claude, codex) are found when tern starts from Finder. The provider
+  // registry reads the login shell again on each refresh, as upstream's does.
+  await Effect.runPromise(fixPath().pipe(Effect.provide(NodeServices.layer)));
+  log(`PATH ${process.env.PATH ?? ""}`);
   let runtime: ManagedRuntime.ManagedRuntime<any, never> | undefined;
   let feed: SettingsFeed | undefined;
   let sourceControl: ReturnType<typeof makeSourceControlRuntime> | undefined;

@@ -639,15 +639,82 @@ fn secret_request(
 }
 
 /// The provider bridge run from source (`bridge/` in this repository) with `node`, hosting the
-/// adapters of the installed upstream checkout `upstream`. The bridge ships as a bundle later
-/// (PR 16).
+/// adapters of the installed upstream checkout `upstream`.
 pub fn source_bridge(node: &Path, upstream: &Path) -> bridge::Command {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bridge/src");
     bridge::Command::new(node)
         .arg("--import")
         .arg(source.join("dev.mjs"))
-        .arg(source.join("main.ts"))
+        .arg(source.join("bin.ts"))
         .env("TERN_UPSTREAM_DIR", upstream)
+}
+
+/// The entry of the packed bridge, in the folder `scripts/bundle-bridge.sh` writes.
+pub const PACKED_BRIDGE_ENTRY: &str = "bin.mjs";
+
+/// The packed provider bridge in `folder` (`tern.app/Contents/Resources/bridge`), run with
+/// `node`.
+pub fn packed_bridge(node: &Path, folder: &Path) -> bridge::Command {
+    bridge::Command::new(node).arg(folder.join(PACKED_BRIDGE_ENTRY))
+}
+
+/// The packed bridge that ships beside the executable `exe`, in `tern.app`:
+/// `Contents/MacOS/tern-server` and `Contents/Resources/bridge`.
+pub fn packed_bridge_beside(exe: &Path) -> Option<PathBuf> {
+    let folder = exe.parent()?.parent()?.join("Resources/bridge");
+    folder.join(PACKED_BRIDGE_ENTRY).is_file().then_some(folder)
+}
+
+/// How long the settings check may take. It loads upstream's settings module only.
+const SETTINGS_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Asks the bridge `command` runs what upstream's server makes of the settings file at `path`
+/// (`bin.mjs __check-settings`, `bridge/src/settingsCheck.ts`).
+pub fn check_settings(command: &bridge::Command, path: &Path) -> copy::SettingsVerdict {
+    let mut process = std::process::Command::new(&command.program);
+    process
+        .args(&command.args)
+        .arg("__check-settings")
+        .arg(path)
+        .envs(command.env.iter().map(|(key, value)| (key, value)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    if command.clear_env {
+        process.env_clear();
+    }
+    let Ok(mut child) = process.spawn() else {
+        return copy::SettingsVerdict::Unchecked;
+    };
+    let deadline = std::time::Instant::now() + SETTINGS_CHECK_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    match status.and_then(|status| status.code()) {
+        Some(0) => copy::SettingsVerdict::Reads,
+        Some(2) => {
+            let mut reason = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut reason);
+            }
+            tracing::warn!(
+                reason = reason.trim(),
+                "upstream would read the copied settings as the defaults"
+            );
+            copy::SettingsVerdict::Rejects
+        }
+        _ => copy::SettingsVerdict::Unchecked,
+    }
 }
 
 /// Upstream's state folder for a base folder given on the command line.
