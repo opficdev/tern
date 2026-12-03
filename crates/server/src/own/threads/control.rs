@@ -130,6 +130,16 @@ pub(crate) fn automatic(message: &Map<String, Value>) -> bool {
         || text(message, "createdBy") != Some("user")
 }
 
+/// A scheduled task's prompt, which waits and starts as a user's message does.
+pub(crate) fn scheduled(message: &Map<String, Value>) -> bool {
+    message
+        .get("scheduledTaskId")
+        .is_some_and(|value| !value.is_null())
+        && ["notification", "delegatedCompletion"]
+            .iter()
+            .all(|key| message.get(*key).is_none_or(Value::is_null))
+}
+
 /// `isActiveRun`.
 pub(crate) fn is_active(run: &Map<String, Value>) -> bool {
     matches!(
@@ -650,7 +660,7 @@ pub fn stop(
             Some(id) => message(transaction, thread_id, id)?,
             None => None,
         };
-        if message.is_none_or(|message| automatic(&message)) {
+        if message.is_none_or(|message| automatic(&message) && !scheduled(&message)) {
             return Ok(Err(not_applied(
                 "stopping a thread whose queue holds an automatic message",
                 "PR 10",

@@ -623,6 +623,11 @@ pub fn promote(
     {
         return dispatch("Automatic completion deliveries cannot be promoted to Steer.".to_owned());
     }
+    if queued_message.contains_key("scheduledTaskId") {
+        return Ok(Err(Refusal::NotApplied(
+            "a scheduled task's prompt promoted to steer (PR 10)".to_owned(),
+        )));
+    }
     let model_selection = queued_selection(transaction, thread_id, &thread, queued)?;
     let target = runs
         .iter()

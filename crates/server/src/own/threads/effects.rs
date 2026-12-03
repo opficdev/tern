@@ -398,6 +398,13 @@ pub fn run(
                 "thread-content.purge" => purge::purge_deleted_thread(transaction, thread_id)?,
                 "checkpoint.capture" => {
                     succeed(transaction, &claimed.id)?;
+                    if let Some(run_id) = claimed.request["runId"].as_str() {
+                        crate::own::turns::queue::release_unattended_holds(
+                            transaction,
+                            thread_id,
+                            run_id,
+                        )?;
+                    }
                     // A completed run's queue starts once its checkpoint is recorded.
                     return crate::own::turns::queue::start_next(
                         transaction,

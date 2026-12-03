@@ -611,7 +611,10 @@ impl Turns {
         let _ = baseline.await;
         let message = &context.message;
         // `startWithHandoffs`: the handed over conversation rides ahead of the user's text.
-        let user_text = message["text"].as_str().unwrap_or_default().to_owned();
+        let user_text = with_sender_note(
+            &message["scheduledTaskId"],
+            message["text"].as_str().unwrap_or_default(),
+        );
         let mut prompt = user_text.clone();
         let mut delivered = Vec::new();
         let (handoffs, delivered_items) = self
@@ -974,4 +977,31 @@ impl Turns {
 enum Failure {
     BeforeRunning(String),
     Running(String),
+}
+
+/// `LEADING_COMMAND`: a slash command or a skill mention such as `$deploy`, which providers read
+/// from the start of a prompt.
+static LEADING_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^\s*(?:/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])").expect("a valid pattern")
+});
+
+/// `withMessageSenderNote` for the messages own mode sends on its own: a scheduled task's prompt
+/// tells the model who sent it, in a line before its text. Upstream's line names its product;
+/// tern's names none.
+fn with_sender_note(scheduled_task_id: &Value, text: &str) -> String {
+    let Some(task) = scheduled_task_id.as_str() else {
+        return text.to_owned();
+    };
+    if LEADING_COMMAND.is_match(text) {
+        return text.to_owned();
+    }
+    let note = format!(
+        "[Scheduled task {} sent this prompt, not the user typing in this chat.]",
+        serde_json::to_string(task).unwrap_or_default()
+    );
+    if text.is_empty() {
+        note
+    } else {
+        format!("{note}\n\n{text}")
+    }
 }
