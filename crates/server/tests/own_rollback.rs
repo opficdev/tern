@@ -189,6 +189,9 @@ async fn script(address: &str, db: &Path, repository: &Path, worktree: &Path) ->
     )
     .await;
     quiet(db, "t-keep", 2).await;
+    // The fresh session the rewind left gets the kept conversation with the next turn.
+    send(&mut socket, "message 2 to t-keep", message("t-keep", 2)).await;
+    quiet(db, "t-keep", 3).await;
     // Back to the first turn with the worktree's files.
     send(
         &mut socket,
