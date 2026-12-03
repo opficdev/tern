@@ -434,7 +434,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             Transition::Reject(reason) => {
                 return Ok(Err(not_applied(
                     &format!("a model change the provider refuses: {reason}"),
-                    "the provider switch errors come with PR 10",
+                    "the provider switch errors come with PR 16",
                 )));
             }
             // No adapter plans this for its own instance today.
@@ -489,7 +489,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     {
         return Ok(Err(not_applied(
             "detaching a session that runs background work",
-            "PR 10",
+            "PR 16",
         )));
     }
     let now_iso = iso(now);
@@ -786,7 +786,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         if work.cohorts() {
             return Ok(Err(not_applied(
                 "archiving a thread with delegated tasks",
-                "PR 13",
+                "the delegation tools, not ported",
             )));
         }
         plan.events.extend(super::control::archive_cancellation(
@@ -930,13 +930,13 @@ fn check_settle(
     if work.background_work {
         return Ok(Err(not_applied(
             "settling a thread whose background work may still run",
-            "PR 10",
+            "PR 16",
         )));
     }
     if automatic_queued > 0 || !work.pending_requests.is_empty() {
         return Ok(Err(not_applied(
             "settling a thread with automatic queued runs or open questions",
-            "PR 10",
+            "PR 16",
         )));
     }
     Ok(Ok(()))
@@ -988,7 +988,7 @@ fn check_snooze(
         if latest_executed_failed {
             return Ok(Err(not_applied(
                 "snoozing a thread whose queue waits for a usage limit",
-                "PR 10",
+                "PR 16",
             )));
         }
         return Ok(Err(Refusal::Dispatch(format!(
@@ -1047,14 +1047,10 @@ pub fn plan_deletion(
     command_id: &str,
     now: i64,
 ) -> rusqlite::Result<Decided> {
-    let active = work
-        .runs
-        .iter()
-        .any(|run| !records::is_terminal(&run.status));
-    if active || !work.pending_requests.is_empty() || work.cohorts() {
+    if work.cohorts() {
         return Ok(Err(not_applied(
-            "deleting a thread with runs or questions in flight",
-            "PR 10",
+            "deleting a thread with delegated tasks",
+            "the delegation tools, not ported",
         )));
     }
     let attachment_ids = match records::attachment_ids(transaction, thread.id())? {
@@ -1082,6 +1078,11 @@ pub fn plan_deletion(
         request,
     };
     let mut events = vec![event];
+    events.extend(super::control::deletion_cancellation(
+        transaction,
+        thread.id(),
+        &now_iso,
+    )?);
     let mut effects = Vec::new();
     for session in &sessions {
         events.push(detached_event(
