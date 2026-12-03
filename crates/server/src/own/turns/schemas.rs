@@ -79,3 +79,59 @@ pub fn ordered(fields: &[(&str, Value)]) -> Map<String, Value> {
         .map(|(key, value)| ((*key).to_owned(), value.clone()))
         .collect()
 }
+
+/// `OrchestrationV2Run`'s fields in order.
+pub const RUN: &[&str] = &[
+    "id",
+    "threadId",
+    "ordinal",
+    "providerInstanceId",
+    "modelSelection",
+    "providerThreadId",
+    "userMessageId",
+    "rootNodeId",
+    "activeAttemptId",
+    "status",
+    "queuePosition",
+    "queueHeld",
+    "explicitQueue",
+    "steerWhenReadyRunId",
+    "requestedAt",
+    "startedAt",
+    "completedAt",
+    "checkpointId",
+    "contextHandoffId",
+    "restartContinuationOfRunId",
+    "manualContinuationOfRunId",
+    "usageLimitContinuationOfRunId",
+    "delegatedTaskId",
+    "workStartedAt",
+    "restartCancelledBackgroundWork",
+    "sourcePlanRef",
+    "delegatedCompletion",
+    "workspacePreparation",
+    "freshContext",
+    "outputSchema",
+    "output",
+];
+
+/// `{ ...payload, ...changes }` as the schema encodes it: the fields of `order` in its order,
+/// then any other in the payload's.
+pub fn with(
+    payload: &Map<String, Value>,
+    changes: &[(&str, Value)],
+    order: &[&str],
+) -> Map<String, Value> {
+    let mut merged = payload.clone();
+    for (key, value) in changes {
+        merged.insert((*key).to_owned(), value.clone());
+    }
+    let mut out = Map::new();
+    for key in order {
+        if let Some(value) = merged.shift_remove(*key) {
+            out.insert((*key).to_owned(), value);
+        }
+    }
+    out.extend(merged);
+    out
+}

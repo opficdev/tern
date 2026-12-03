@@ -604,6 +604,29 @@ pub fn apply(
                     inline,
                 ])?;
         }
+        "runtime-request.updated" => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO orchestration_v2_projection_runtime_requests (runtime_request_id, \
+                     thread_id, node_id, provider_turn_id, kind, status, created_at, resolved_at, \
+                     payload_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+                     ON CONFLICT(runtime_request_id) DO UPDATE SET thread_id = excluded.thread_id, \
+                     node_id = excluded.node_id, provider_turn_id = excluded.provider_turn_id, \
+                     kind = excluded.kind, status = excluded.status, created_at = excluded.created_at, \
+                     resolved_at = excluded.resolved_at, payload_json = excluded.payload_json",
+                )?
+                .execute(params![
+                    text(payload, "id"),
+                    event.thread_id,
+                    text(payload, "nodeId"),
+                    text(payload, "providerTurnId"),
+                    text(payload, "kind"),
+                    text(payload, "status"),
+                    text(payload, "createdAt"),
+                    text(payload, "resolvedAt"),
+                    json,
+                ])?;
+        }
         "checkpoint-scope.created" => {
             transaction
                 .prepare_cached(

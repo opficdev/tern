@@ -12,9 +12,11 @@
 
 pub mod batch;
 mod checkpoint;
+mod control;
 pub mod ids;
 mod ingest;
 pub mod intake;
+pub mod queue;
 mod run;
 pub mod schemas;
 pub mod selection;
@@ -103,7 +105,7 @@ impl Turns {
         let _ = self.run_effects.set(run);
     }
 
-    fn run_effects_later(&self, thread_id: &str) {
+    pub(crate) fn run_effects_later(&self, thread_id: &str) {
         if let Some(run) = self.run_effects.get() {
             run(thread_id);
         }

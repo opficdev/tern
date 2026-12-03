@@ -6,11 +6,13 @@
 //! upstream decodes them, which adds a provider thread's and a provider session's defaults
 //! (`schemas`).
 //!
+//! Runtime requests are stored as they change, and a turn that ends cancels the questions it
+//! asked that nobody answered (`dismissNativeUserInputs`).
+//!
 //! What own mode does not ingest yet, which the Replay provider's turns do not send: native
 //! subagents (`subagent.updated`, `app_thread.created`, `thread_model_selection.updated`),
-//! runtime requests and the pending ones a terminal turn dismisses (PR 9b, with answers), rewinds
-//! (`retainedNativeTurnIds`), steering (`steer.updated`, PR 9b) and the image bytes upstream
-//! strips from dynamic tool output. Each is logged and dropped.
+//! rewinds (`retainedNativeTurnIds`), steering (`steer.updated`, PR 10 with steering) and the
+//! image bytes upstream strips from dynamic tool output. Each is logged and dropped.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
@@ -119,14 +121,44 @@ pub fn normalize(
                 &now,
             )]
         }
-        "provider_turn.updated" => vec![domain(
-            input,
-            event,
-            "provider-turn.updated",
-            object(&event["providerTurn"]),
-            (&event["threadId"], &null, &event["providerTurn"]["nodeId"]),
-            &now,
-        )],
+        "provider_turn.updated" => {
+            let turn = &event["providerTurn"];
+            let mut events = if matches!(
+                turn["status"].as_str(),
+                Some("completed" | "interrupted" | "failed" | "cancelled")
+            ) {
+                dismiss(
+                    transaction,
+                    input,
+                    event,
+                    turn["id"].as_str().unwrap_or_default(),
+                    event["threadId"].as_str().unwrap_or(input.thread_id),
+                    &now,
+                )?
+            } else {
+                Vec::new()
+            };
+            events.push(domain(
+                input,
+                event,
+                "provider-turn.updated",
+                object(turn),
+                (&event["threadId"], &null, &turn["nodeId"]),
+                &now,
+            ));
+            events
+        }
+        "runtime_request.updated" => {
+            let request = &event["runtimeRequest"];
+            vec![domain(
+                input,
+                event,
+                "runtime-request.updated",
+                object(request),
+                (&event["threadId"], &null, &request["nodeId"]),
+                &now,
+            )]
+        }
         "node.updated" => {
             // Adapters send an unchanged node again with each text delta.
             if node_stored(transaction, batch, &event["node"])? {
@@ -195,7 +227,18 @@ pub fn normalize(
                 &now,
             )]
         }
-        "turn.terminal" if event["status"] == "failed" => {
+        "turn.terminal" => {
+            let mut events = dismiss(
+                transaction,
+                input,
+                event,
+                event["providerTurnId"].as_str().unwrap_or_default(),
+                input.thread_id,
+                &now,
+            )?;
+            if event["status"] != "failed" {
+                return Ok(events);
+            }
             let failure = event["failure"].clone();
             let driver = event["driver"].as_str().unwrap_or_default();
             let provider_turn = event["providerTurnId"].as_str().unwrap_or_default();
@@ -230,17 +273,17 @@ pub fn normalize(
             if let Some(retry) = event.get("retry") {
                 item.insert("retry".into(), retry.clone());
             }
-            vec![domain(
+            events.push(domain(
                 input,
                 event,
                 "turn-item.updated",
                 item,
                 (&null, &null, &null),
                 &now,
-            )]
+            ));
+            events
         }
-        "turn.terminal"
-        | "background_work.updated"
+        "background_work.updated"
         | "background_work.lost"
         | "command_output.delta"
         | "prompt_suggestion.updated" => Vec::new(),
@@ -252,6 +295,138 @@ pub fn normalize(
             Vec::new()
         }
     };
+    Ok(events)
+}
+
+/// `dismissNativeUserInputs`: when a turn ends, the questions it asked that nobody can answer any
+/// more (pending, asked in the turn, not answered as a message) are cancelled with their nodes
+/// and items, but for those the provider kept (`retainedRuntimeRequestIds`).
+fn dismiss(
+    transaction: &Transaction<'_>,
+    input: &Input<'_>,
+    event: &Value,
+    provider_turn_id: &str,
+    thread_id: &str,
+    now: &str,
+) -> rusqlite::Result<Vec<Domain>> {
+    let decode = |stored: String| serde_json::from_str::<Map<String, Value>>(&stored).ok();
+    let requests: Vec<Map<String, Value>> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_runtime_requests \
+             WHERE thread_id = ?1 AND provider_turn_id = ?2 AND kind = 'user_input' \
+               AND status = 'pending'",
+        )?
+        .query_map([thread_id, provider_turn_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .filter(|request| request["responseCapability"]["type"] != "message")
+        .collect();
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let kept: Vec<&str> = event["retainedRuntimeRequestIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let request_ids: Vec<&str> = requests
+        .iter()
+        .filter_map(|request| request["id"].as_str())
+        .collect();
+    let node_ids = Value::from(
+        requests
+            .iter()
+            .filter_map(|request| request["nodeId"].as_str())
+            .collect::<Vec<_>>(),
+    )
+    .to_string();
+    let nodes: Vec<Map<String, Value>> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_nodes \
+             WHERE thread_id = ?1 AND node_id IN (SELECT value FROM json_each(?2))",
+        )?
+        .query_map([thread_id, node_ids.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect();
+    let items: Vec<Map<String, Value>> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND provider_turn_id = ?2 AND type = 'user_input_request'",
+        )?
+        .query_map([thread_id, provider_turn_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .filter(|item| {
+            item["requestId"]
+                .as_str()
+                .is_some_and(|id| request_ids.contains(&id))
+        })
+        .collect();
+    let thread = json!(thread_id);
+    let null = Value::Null;
+    let mut events = Vec::new();
+    for request in requests {
+        if request["id"].as_str().is_some_and(|id| kept.contains(&id)) {
+            continue;
+        }
+        let mut cancelled = request.clone();
+        cancelled.insert("status".into(), json!("cancelled"));
+        cancelled.insert("resolvedAt".into(), json!(now));
+        events.push(domain(
+            input,
+            event,
+            "runtime-request.updated",
+            cancelled,
+            (&thread, &null, &request["nodeId"]),
+            now,
+        ));
+    }
+    for node in nodes {
+        if node["runtimeRequestId"]
+            .as_str()
+            .is_some_and(|id| kept.contains(&id))
+        {
+            continue;
+        }
+        let mut cancelled = node.clone();
+        cancelled.insert("status".into(), json!("cancelled"));
+        cancelled.insert("completedAt".into(), json!(now));
+        events.push(domain(
+            input,
+            event,
+            "node.updated",
+            cancelled,
+            (&thread, &node["runId"], &node["id"]),
+            now,
+        ));
+    }
+    for item in items {
+        if item["requestId"]
+            .as_str()
+            .is_some_and(|id| kept.contains(&id))
+        {
+            continue;
+        }
+        let mut cancelled = item.clone();
+        cancelled.insert("status".into(), json!("cancelled"));
+        cancelled.insert("completedAt".into(), json!(now));
+        cancelled.insert("updatedAt".into(), json!(now));
+        events.push(domain(
+            input,
+            event,
+            "turn-item.updated",
+            cancelled,
+            (&thread, &item["runId"], &item["nodeId"]),
+            now,
+        ));
+    }
     Ok(events)
 }
 

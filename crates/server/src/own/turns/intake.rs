@@ -2,20 +2,20 @@
 //! (`dispatchThreadCreate`, `dispatchMessage`): the events a command commits and the
 //! `provider-turn.start` effect that starts its run.
 //!
-//! Own mode applies the message a user sends to an idle thread, the one tern's composer sends,
-//! with the attachments claiming gave it (`crate::own::assets::claims`). Everything else the
-//! decider handles (queued and steered turns, continuations, wakes, model and provider
-//! switches, settled or snoozed threads,
-//! slash commands, worktrees) is refused with an answer that names it, before anything is
-//! written.
+//! Own mode applies the message a user sends, the one tern's composer sends, with the attachments
+//! claiming gave it (`crate::own::assets::claims`): to an idle thread it starts a run, and to a
+//! thread with a run under way it queues behind it, releasing a held queue. Everything else the
+//! decider handles (steered turns, continuations, wakes, model and provider switches, settled or
+//! snoozed threads, slash commands, worktrees) is refused with an answer that names it, before
+//! anything is written.
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
 
 use super::ids;
 use super::schemas::{self, ordered};
+use crate::own::threads::control;
 use crate::own::threads::decide::{Effect, Event, Plan, Refusal};
-use crate::own::threads::records::is_terminal;
 use crate::own::threads::thread::{self, Thread, iso};
 use crate::shadow::schema::js_trim;
 
@@ -48,6 +48,10 @@ pub struct Message {
     pub prepare: Option<Value>,
     /// `titleSeed`: the launch's title, which the thread keeps while one is generated.
     pub title_seed: Option<String>,
+    /// `dispatchMode` is `queue_after_active`.
+    pub queue: bool,
+    /// `deliveryIntent`: how the message joins a run under way.
+    pub delivery_intent: Option<String>,
 }
 
 /// `WORKSPACE_PREPARATION_INPUT`: the command a preparing run shows.
@@ -66,6 +70,12 @@ const RUNTIME_MODES: &[&str] = &[
     "full-access",
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
+
+/// A message that steers the run under way: a provider without active steering takes it by
+/// interrupting its turn and starting it again, which needs the restart own mode does not run
+/// yet, and one with it (Claude, Codex) runs only once the cutover brings the other providers.
+const STEERS: &str =
+    "a message that steers a running turn (PR 10, with the restart that steering needs)";
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
 const MAX_INPUT_CHARS: usize = 120_000;
@@ -193,27 +203,28 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
             }
         }
     }
-    match object
+    let queue = match object
         .get("dispatchMode")
         .and_then(|mode| mode.get("type"))
         .and_then(Value::as_str)
     {
-        Some("start_immediately") => {}
-        Some("queue_after_active" | "steer_active" | "restart_active" | "defer_start") => {
+        Some("start_immediately") => false,
+        Some("queue_after_active") => true,
+        Some("steer_active" | "restart_active") => return Err(Some(STEERS.to_owned())),
+        Some("defer_start") => {
             return Err(Some(
-                "a queued, steered or deferred message (PR 9b)".to_owned(),
+                "a message whose run waits for its workspace (PR 11)".to_owned(),
             ));
         }
         _ => return Err(None),
-    }
-    match object.get("deliveryIntent") {
-        None => {}
-        Some(Value::String(intent)) if intent == "auto" => {}
-        Some(Value::String(intent)) if intent == "steer" || intent == "restart" => {
-            return Err(Some("a message that steers a run (PR 9b)".to_owned()));
+    };
+    let delivery_intent = match object.get("deliveryIntent") {
+        None => None,
+        Some(Value::String(intent)) if matches!(intent.as_str(), "auto" | "steer" | "restart") => {
+            Some(intent.clone())
         }
         Some(_) => return Err(None),
-    }
+    };
     let created_by = literal(object, "createdBy", ACTORS)?;
     if created_by != "user" {
         return Err(Some(format!("a message from an {created_by}")));
@@ -229,6 +240,8 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         creation_source: literal(object, "creationSource", SOURCES)?,
         prepare: None,
         title_seed: None,
+        queue,
+        delivery_intent,
     })
 }
 
@@ -315,16 +328,9 @@ pub fn create(
     }))
 }
 
-/// A run, as much as intake reads of it.
-struct Run {
-    status: String,
-    ordinal: i64,
-    fresh_context: bool,
-}
-
 /// `modelSwitchSince`: the change of model a new run brings, measured from the latest run the
 /// timeline shows through its message or its handoff row; `Null` (left out) when there is none.
-fn model_switch_since(
+pub(crate) fn model_switch_since(
     transaction: &Transaction<'_>,
     thread_id: &str,
     to: &Value,
@@ -484,37 +490,63 @@ pub fn message(
         return Ok(Err(not_applied("a message longer than a turn takes")));
     }
 
-    let runs = transaction
-        .prepare_cached(
-            "SELECT status, ordinal, json_extract(payload_json, '$.freshContext') IS 1 \
-             FROM orchestration_v2_projection_runs WHERE thread_id = ?1 ORDER BY ordinal",
-        )?
-        .query_map([thread_id], |row| {
-            Ok(Run {
-                status: row.get(0)?,
-                ordinal: row.get(1)?,
-                fresh_context: row.get(2)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if runs.iter().any(|run| !is_terminal(&run.status)) {
-        return Ok(Err(not_applied(
-            "a message while a run is queued or under way (PR 9b)",
-        )));
-    }
-    if runs
-        .iter()
-        .any(|run| run.fresh_context || run.status == "rolled_back")
-    {
+    let runs = control::runs(transaction, thread_id)?;
+    let run_text = |run: &Map<String, Value>, key: &str| {
+        run.get(key).and_then(Value::as_str).map(str::to_owned)
+    };
+    let ordinal_of =
+        |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+    if runs.iter().any(|run| {
+        run.get("freshContext") == Some(&json!(true))
+            || run_text(run, "status").as_deref() == Some("rolled_back")
+    }) {
         return Ok(Err(not_applied(
             "a thread with a fresh context or a rolled back run (PR 10)",
         )));
     }
+    // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it.
+    let active_run = runs.iter().find(|run| control::is_active(run));
+    if let (Some(intent), Some(run)) = (&message.delivery_intent, active_run) {
+        let status = run_text(run, "status").unwrap_or_default();
+        let attempt = run_text(run, "activeAttemptId").unwrap_or_default();
+        let turn_running: bool = transaction
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns \
+                 WHERE thread_id = ?1 AND run_attempt_id = ?2 AND status = 'running')",
+            )?
+            .query_row([thread_id, attempt.as_str()], |row| row.get(0))?;
+        let steers = match intent.as_str() {
+            "auto" if status == "preparing" || status == "starting" || !turn_running => false,
+            "auto" => {
+                let turns = session_turn_capabilities(transaction, run)?;
+                if turns["supportsActiveSteering"] == true {
+                    true
+                } else if turns["supportsQueuedMessages"] == true {
+                    false
+                } else {
+                    turns["supportsSteeringByInterruptRestart"] == true
+                }
+            }
+            _ => true,
+        };
+        // Stop leaves the run running until its provider stops; a plain send then queues.
+        let stopped: bool = transaction
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+                 WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
+            )?
+            .query_row(
+                [thread_id, run_text(run, "id").unwrap_or_default().as_str()],
+                |row| row.get(0),
+            )?;
+        if steers && !(intent == "auto" && stopped) {
+            return Ok(Err(not_applied(STEERS)));
+        }
+    }
+    let queue_behind = active_run;
     let blocked = transaction
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests \
-               WHERE thread_id = ?1 AND status = 'pending') \
-             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
                WHERE target_thread_id = ?1 OR source_thread_id = ?1) \
              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ?1) \
              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
@@ -522,13 +554,45 @@ pub fn message(
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
     if blocked {
         return Ok(Err(not_applied(
-            "a thread with pending requests, handoffs or subagents (PR 9b and 10)",
+            "a thread with handoffs or subagents (PR 10)",
         )));
+    }
+    let mut queued_messages = Vec::new();
+    for run in runs
+        .iter()
+        .filter(|run| run_text(run, "status").as_deref() == Some("queued"))
+    {
+        let stored = match run_text(run, "userMessageId") {
+            Some(id) => control::message(transaction, thread_id, &id)?,
+            None => None,
+        };
+        match stored {
+            Some(stored) if !control::automatic(&stored) => queued_messages.push((run, stored)),
+            _ => {
+                return Ok(Err(not_applied(
+                    "a message to a thread whose queue holds an automatic message (PR 10)",
+                )));
+            }
+        }
     }
     let model_selection = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
     let Some(instance) = model_selection["instanceId"].as_str().map(str::to_owned) else {
         return Ok(Err(not_applied("a thread without a model selection")));
     };
+    // `queueTailModelSelection`: a queued message runs on the model the queue ends with.
+    if queue_behind.is_some()
+        && queued_messages.iter().any(|(run, stored)| {
+            stored.get("followsThreadSelection") != Some(&json!(true))
+                && !super::selection::selections_equal(
+                    run.get("modelSelection").unwrap_or(&Value::Null),
+                    &model_selection,
+                )
+        })
+    {
+        return Ok(Err(not_applied(
+            "a message queued behind a run on another model (PR 10)",
+        )));
+    }
     let model_switch = model_switch_since(transaction, thread_id, &model_selection)?;
     let driver = match providers.driver(&instance) {
         Ok(driver) => driver,
@@ -634,8 +698,48 @@ pub fn message(
     }
     let at = jiff::Timestamp::now().as_millisecond().max(now);
     let now = iso(at);
-    let ordinal = runs.iter().map(|run| run.ordinal).max().unwrap_or(0) + 1;
+    let ordinal = runs.iter().map(ordinal_of).max().unwrap_or(0) + 1;
     let run_id = ids::run(thread_id, ordinal);
+    // A user's message from a client releases the held queue.
+    let sent_by_user = message.created_by == "user"
+        && matches!(message.creation_source.as_str(), "web" | "mobile");
+    let held = |run: &Map<String, Value>| run.get("queueHeld") == Some(&json!(true));
+    let mut released = 0;
+    if sent_by_user {
+        for (run, _) in queued_messages.iter().filter(|(run, _)| held(run)) {
+            events.push(control::hold_event(thread_id, run, false, &now));
+            released += 1;
+        }
+    }
+    if let Some(behind) = queue_behind {
+        return queue(
+            transaction,
+            Queued {
+                thread_id,
+                message,
+                behind,
+                active,
+                instance: &instance,
+                model_selection: &model_selection,
+                cwd: &cwd,
+                run_id: &run_id,
+                ordinal,
+                held: released == 0 && queued_messages.iter().any(|(run, _)| held(run)),
+                position: queued_messages
+                    .iter()
+                    .map(|(run, _)| {
+                        run.get("queuePosition")
+                            .and_then(Value::as_i64)
+                            .unwrap_or_else(|| ordinal_of(run))
+                    })
+                    .fold(0, i64::max)
+                    + 1,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+    }
     let (provider_thread_id, provider_thread) = match active {
         Some(mut reused) => {
             reused.insert("lastRunOrdinal".into(), json!(ordinal));
@@ -882,6 +986,227 @@ pub fn message(
         effects,
         ..Plan::default()
     }))
+}
+
+/// A message that queues behind the run under way.
+struct Queued<'a> {
+    thread_id: &'a str,
+    message: &'a Message,
+    behind: &'a Map<String, Value>,
+    /// The thread's active provider thread, decoded.
+    active: Option<Map<String, Value>>,
+    instance: &'a str,
+    model_selection: &'a Value,
+    cwd: &'a str,
+    run_id: &'a str,
+    ordinal: i64,
+    /// The queue is held and the message does not release it.
+    held: bool,
+    position: i64,
+    now: &'a str,
+}
+
+/// The queue branch of `dispatchMessage`: the run waits, with its attempt, root node, checkpoint
+/// scope and message, and no turn item until it starts (`queue`).
+fn queue(
+    transaction: &Transaction<'_>,
+    queued: Queued<'_>,
+    mut events: Vec<Event>,
+    effects: Vec<Effect>,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    let Queued {
+        thread_id,
+        message,
+        behind,
+        active,
+        instance,
+        model_selection,
+        cwd,
+        run_id,
+        ordinal,
+        held,
+        position,
+        now,
+    } = queued;
+    let provider_thread = match active {
+        Some(active) => Some(active),
+        None => match behind.get("providerThreadId").and_then(Value::as_str) {
+            Some(id) => control::provider_thread(transaction, id)?,
+            None => None,
+        },
+    };
+    let Some(provider_thread) = provider_thread else {
+        return Ok(Err(not_applied(
+            "a message queued behind a run without a provider thread",
+        )));
+    };
+    if provider_thread["providerInstanceId"].as_str() != Some(instance) {
+        return Ok(Err(not_applied(
+            "a message queued for another provider (PR 10)",
+        )));
+    }
+    // `ensureQueuedMessages`, from the session the provider thread runs in.
+    if let Some(session_id) = provider_thread["providerSessionId"].as_str() {
+        let queues: Option<Option<bool>> = transaction
+            .prepare_cached(
+                "SELECT json_extract(payload_json, '$.capabilities.turns.supportsQueuedMessages') \
+                 FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id = ?1",
+            )?
+            .query_row([session_id], |row| row.get(0))
+            .optional()?;
+        if queues == Some(Some(false)) {
+            return Ok(Err(not_applied(
+                "a queued message to a provider that takes none",
+            )));
+        }
+    }
+    let provider_thread_id = provider_thread["id"].as_str().unwrap_or_default();
+    let attempt_id = ids::run_attempt(run_id, 1);
+    let root_node_id = ids::root_node(run_id);
+    let scope_id = ids::root_scope(thread_id);
+    // A run behind one still preparing its workspace gets its scope when it starts.
+    let scoped = behind.get("status").and_then(Value::as_str) != Some("preparing");
+    let run_scoped = |kind: &'static str, payload: Map<String, Value>| Event {
+        kind,
+        thread_id: thread_id.to_owned(),
+        run_id: Some(run_id.to_owned()),
+        node_id: Some(root_node_id.clone()),
+        provider_instance_id: Some(instance.to_owned()),
+        occurred_at: now.to_owned(),
+        payload,
+        ..Event::default()
+    };
+    let mut run = vec![
+        ("id", json!(run_id)),
+        ("threadId", json!(thread_id)),
+        ("ordinal", json!(ordinal)),
+        ("providerInstanceId", json!(instance)),
+        ("modelSelection", model_selection.clone()),
+        ("providerThreadId", json!(provider_thread_id)),
+        ("userMessageId", json!(message.message_id)),
+        ("rootNodeId", json!(root_node_id)),
+        ("activeAttemptId", json!(attempt_id)),
+        ("status", json!("queued")),
+        ("queuePosition", json!(position)),
+    ];
+    if held {
+        run.push(("queueHeld", json!(true)));
+    }
+    run.extend([
+        ("requestedAt", json!(now)),
+        ("startedAt", Value::Null),
+        ("completedAt", Value::Null),
+        ("checkpointId", Value::Null),
+        ("contextHandoffId", Value::Null),
+    ]);
+    events.push(run_scoped("run.created", ordered(&run)));
+    events.push(run_scoped(
+        "run-attempt.created",
+        ordered(&[
+            ("id", json!(attempt_id)),
+            ("runId", json!(run_id)),
+            ("attemptOrdinal", json!(1)),
+            ("rootNodeId", json!(root_node_id)),
+            ("providerInstanceId", json!(instance)),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("providerTurnId", Value::Null),
+            ("reason", json!("initial")),
+            ("status", json!("pending")),
+            ("startedAt", Value::Null),
+            ("completedAt", Value::Null),
+        ]),
+    ));
+    events.push(run_scoped(
+        "node.updated",
+        ordered(&[
+            ("id", json!(root_node_id)),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("parentNodeId", Value::Null),
+            ("rootNodeId", json!(root_node_id)),
+            ("kind", json!("root_turn")),
+            ("status", json!("pending")),
+            ("countsForRun", json!(true)),
+            ("providerThreadId", json!(provider_thread_id)),
+            ("providerTurnId", Value::Null),
+            ("nativeItemRef", Value::Null),
+            ("runtimeRequestId", Value::Null),
+            (
+                "checkpointScopeId",
+                if scoped { json!(scope_id) } else { Value::Null },
+            ),
+            ("startedAt", Value::Null),
+            ("completedAt", Value::Null),
+        ]),
+    ));
+    if scoped {
+        events.push(run_scoped(
+            "checkpoint-scope.created",
+            ordered(&[
+                ("id", json!(scope_id)),
+                ("threadId", json!(thread_id)),
+                ("runId", json!(run_id)),
+                ("nodeId", json!(root_node_id)),
+                ("parentScopeId", Value::Null),
+                ("providerThreadId", json!(provider_thread_id)),
+                ("kind", json!("root_run")),
+                ("ordinalWithinParent", json!(0)),
+                ("advancesAppRunCount", json!(true)),
+                ("cwd", json!(cwd)),
+                ("createdAt", json!(now)),
+            ]),
+        ));
+    }
+    events.push(run_scoped(
+        "message.updated",
+        ordered(&[
+            ("createdBy", json!(message.created_by)),
+            ("creationSource", json!(message.creation_source)),
+            // It names no model, so it runs on the thread's pick when it starts.
+            ("followsThreadSelection", json!(true)),
+            ("id", json!(message.message_id)),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("nodeId", json!(root_node_id)),
+            ("role", json!("user")),
+            ("text", json!(message.text)),
+            ("attachments", json!(message.attachments)),
+            ("streaming", json!(false)),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ]),
+    ));
+    Ok(Ok(Plan {
+        events,
+        effects,
+        ..Plan::default()
+    }))
+}
+
+/// The turn capabilities of the session a run's provider thread runs in.
+fn session_turn_capabilities(
+    transaction: &Transaction<'_>,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<Value> {
+    let capabilities: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(session.payload_json, '$.capabilities.turns') \
+             FROM orchestration_v2_projection_provider_threads AS thread \
+             JOIN orchestration_v2_projection_provider_sessions AS session \
+               ON session.provider_session_id = thread.provider_session_id \
+             WHERE thread.provider_thread_id = ?1",
+        )?
+        .query_row(
+            [run.get("providerThreadId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(capabilities
+        .and_then(|capabilities| serde_json::from_str(&capabilities).ok())
+        .unwrap_or(Value::Null))
 }
 
 /// `getMessageCount`.

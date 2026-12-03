@@ -9,9 +9,12 @@
 //! terminal only while the run still owns the thread. `turn.terminal` settles the run
 //! (`writeFinalRunEvents`) and queues its checkpoint.
 //!
+//! An interrupted run gets its interrupt result, with the reason Stop gave or the provider's, and
+//! a completed run the provider stopped its reason. A run that ended lets the next queued run
+//! start (`queue`): at once, or once its checkpoint is recorded when it completed.
+//!
 //! Not ported, as the Replay provider's turns need none of it: child and background work
-//! tracking, routing between threads, Stop and interrupt requests, workspace handoffs and the
-//! `system_notice` an interrupted turn adds.
+//! tracking, routing between threads and workspace handoffs.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,13 +25,18 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use super::batch::{Batch, Outcome, Priority};
+use super::ids;
 use super::ingest::{self, Input};
+use super::schemas::ordered;
 use super::start::{run_current, write_events};
 use super::stream::{Filter, Mode};
 use super::write::{self, Domain, Writer};
 use super::{Session, Turns};
 use crate::own::threads::decide::Effect;
 use crate::own::threads::thread::iso;
+
+/// `RUN_STOPPED_BY_PROVIDER_REASON`.
+const STOPPED_BY_PROVIDER: &str = "Stopped by the provider";
 
 /// The most snapshots a stream holds before it waits for their outcomes.
 const MAX_PENDING: usize = 64;
@@ -244,7 +252,26 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
         }
     }
     turns.mark_idle(&run.thread_id, &session);
-    if lock(&state).queued_effects {
+    let (queued_effects, status) = {
+        let state = lock(&state);
+        let status = state
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal["status"].as_str())
+            .map(str::to_owned);
+        (state.queued_effects, status)
+    };
+    // A completed run's queue starts once its checkpoint is recorded.
+    if let Some(status) = status.filter(|status| status != "completed") {
+        let options = super::queue::Options {
+            failed_run_id: (status == "failed").then(|| run.id().to_owned()),
+            ..Default::default()
+        };
+        let (starter, thread_id) = (turns.clone(), run.thread_id.clone());
+        let _ =
+            tokio::task::spawn_blocking(move || starter.start_queued(&thread_id, &options)).await;
+    }
+    if queued_effects {
         turns.run_effects_later(&run.thread_id);
     }
 }
@@ -484,12 +511,6 @@ fn finalize(
         return Ok(());
     }
     let status = terminal["status"].as_str().unwrap_or("failed");
-    if status == "interrupted" {
-        tracing::warn!(
-            run = run.id(),
-            "own mode does not record why a provider stopped a turn yet"
-        );
-    }
     let completed_at = iso(Timestamp::now().as_millisecond());
     let settled = |payload: &Map<String, Value>| {
         let mut payload = payload.clone();
@@ -520,8 +541,75 @@ fn finalize(
         payload,
         ..Domain::default()
     };
-    let mut events = [
-        run_scoped("run-attempt.updated", attempt),
+    // A run signal item: why the run stopped, after its attempt settles.
+    let signal = |signal: &str,
+                  parent: Value,
+                  status: &str,
+                  title: &str,
+                  kind: &str,
+                  fields: &[(&str, Value)]| {
+        let mut item = ordered(&[
+            ("id", json!(ids::run_signal_item(run.id(), signal))),
+            ("threadId", json!(run.thread_id)),
+            ("runId", json!(run.id())),
+            ("nodeId", json!(run.root_id())),
+            ("providerThreadId", json!(run.provider_thread_id)),
+            ("providerTurnId", run.root_node["providerTurnId"].clone()),
+            ("nativeItemRef", Value::Null),
+            ("parentItemId", parent),
+            (
+                "ordinal",
+                json!(run.run["ordinal"].as_i64().unwrap_or(0) * 100 + 98),
+            ),
+            ("status", json!(status)),
+            ("title", json!(title)),
+            ("startedAt", json!(completed_at)),
+            ("completedAt", json!(completed_at)),
+            ("updatedAt", json!(completed_at)),
+            ("type", json!(kind)),
+        ]);
+        for (key, value) in fields {
+            item.insert((*key).to_owned(), value.clone());
+        }
+        run_scoped("turn-item.updated", item)
+    };
+    let mut events = vec![run_scoped("run-attempt.updated", attempt)];
+    if status == "interrupted" {
+        // The reason Stop gave, else the provider's.
+        let requested: Option<String> = transaction
+            .prepare_cached(
+                "SELECT json_extract(payload_json, '$.message') \
+                 FROM orchestration_v2_projection_turn_items \
+                 WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request' LIMIT 1",
+            )?
+            .query_row([run.thread_id.as_str(), run.id()], |row| row.get(0))
+            .optional()?
+            .flatten();
+        let reason = requested
+            .or_else(|| terminal["reason"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| STOPPED_BY_PROVIDER.to_owned());
+        events.push(signal(
+            "interrupt-result",
+            json!(ids::run_signal_item(run.id(), "interrupt-request")),
+            "interrupted",
+            "Interrupted",
+            "run_interrupt_result",
+            &[("message", json!(reason))],
+        ));
+    }
+    if status == "completed"
+        && let Some(reason) = terminal["reason"].as_str()
+    {
+        events.push(signal(
+            "provider-stop-reason",
+            Value::Null,
+            "completed",
+            "Stopped by the provider",
+            "system_notice",
+            &[("level", json!("warning")), ("message", json!(reason))],
+        ));
+    }
+    events.extend([
         run_scoped("run.updated", finished_run),
         run_scoped("node.updated", root),
         Domain {
@@ -532,8 +620,9 @@ fn finalize(
             payload: provider_thread,
             ..Domain::default()
         },
-    ];
-    write_events(transaction, batch, &mut events, &[Writer::default(); 4])?;
+    ]);
+    let writers = vec![Writer::default(); events.len()];
+    write_events(transaction, batch, &mut events, &writers)?;
     if matches!(status, "completed" | "interrupted" | "cancelled") {
         let command_id = format!("command:effect:checkpoint.capture:{}", run.id());
         crate::own::threads::effects::enqueue(

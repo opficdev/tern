@@ -14,15 +14,18 @@
 //! - **Titles.** A rename asks the session that holds the thread's active provider thread to
 //!   take the title, when its driver has `applyThreadTitle`.
 //!
-//! What the release leaves out, as the Replay agent needs none of it: pending runtime requests
-//! to expire (PR 9b), background work to end, and the pin that keeps a session with pending
-//! background work.
+//! - **Requests.** The approvals and questions a released session asked that nobody answered
+//!   expire, no longer answerable, with their nodes and items cancelled.
+//!
+//! What the release leaves out, as the Replay agent needs none of it: background work to end,
+//! and the pin that keeps a session with pending background work.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 
 use super::batch::Batch;
@@ -145,7 +148,7 @@ impl Turns {
             db.write(|transaction| {
                 let mut events = [Domain {
                     kind: "provider-session.updated",
-                    thread_id: thread_id_owned,
+                    thread_id: thread_id_owned.clone(),
                     driver: Some(session_for_write.driver.clone()),
                     provider_instance_id: Some(session_for_write.instance_id.clone()),
                     occurred_at: now,
@@ -158,6 +161,12 @@ impl Turns {
                 }];
                 let mut batch = Batch::default();
                 write_events(transaction, &mut batch, &mut events, &writer)?;
+                expire_requests(
+                    transaction,
+                    &mut batch,
+                    &thread_id_owned,
+                    &session_for_write,
+                )?;
                 batch.finish(transaction)
             })
         })
@@ -198,6 +207,21 @@ impl Turns {
             }
         };
         if let Some(session) = detached {
+            let (db, thread, held) = (self.db.clone(), thread_id.to_owned(), session.clone());
+            let expired = tokio::task::spawn_blocking(move || {
+                db.write(|transaction| {
+                    let mut batch = Batch::default();
+                    expire_requests(transaction, &mut batch, &thread, &held)?;
+                    batch.finish(transaction)
+                })
+            })
+            .await;
+            if !matches!(expired, Ok(Ok(()))) {
+                tracing::warn!(
+                    session = session.id,
+                    "a released session's requests were not expired"
+                );
+            }
             self.close(&session).await;
         }
     }
@@ -248,12 +272,110 @@ impl Turns {
     }
 }
 
+/// `writeReleasedRuntimeRequestEvents`: the requests a released session asked that nobody
+/// answered can no longer be answered. Each expires with its node and its item cancelled.
+fn expire_requests(
+    transaction: &rusqlite::Transaction<'_>,
+    batch: &mut Batch,
+    thread_id: &str,
+    session: &Session,
+) -> rusqlite::Result<()> {
+    let decode = |stored: String| serde_json::from_str::<Map<String, Value>>(&stored).ok();
+    let requests: Vec<Map<String, Value>> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_runtime_requests \
+             WHERE thread_id = ?1 AND status = 'pending' \
+               AND json_extract(payload_json, '$.responseCapability.type') = 'live' \
+               AND json_extract(payload_json, '$.responseCapability.providerSessionId') = ?2 \
+             ORDER BY created_at ASC, runtime_request_id ASC",
+        )?
+        .query_map([thread_id, session.id.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect();
+    if requests.is_empty() {
+        return Ok(());
+    }
+    let now = iso(Timestamp::now().as_millisecond());
+    let mut events = Vec::new();
+    let event = |kind: &'static str, run: Option<&Value>, node: Option<&Value>, payload| Domain {
+        kind,
+        thread_id: thread_id.to_owned(),
+        run_id: run.and_then(Value::as_str).map(str::to_owned),
+        node_id: node.and_then(Value::as_str).map(str::to_owned),
+        driver: Some(session.driver.clone()),
+        occurred_at: now.clone(),
+        payload,
+        ..Domain::default()
+    };
+    for request in requests {
+        let node_id = request["nodeId"].as_str().unwrap_or_default().to_owned();
+        let mut expired = request.clone();
+        expired.insert("status".into(), json!("expired"));
+        expired.insert(
+            "responseCapability".into(),
+            json!({
+                "type": "not_resumable",
+                "reason": "Provider session was closed before this runtime request was resolved.",
+            }),
+        );
+        expired.insert("resolvedAt".into(), json!(now));
+        events.push(event(
+            "runtime-request.updated",
+            None,
+            Some(&request["nodeId"]),
+            expired,
+        ));
+        let node: Option<String> = transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_nodes \
+                 WHERE thread_id = ?1 AND node_id = ?2",
+            )?
+            .query_row([thread_id, node_id.as_str()], |row| row.get(0))
+            .optional()?;
+        if let Some(mut node) = node.and_then(decode) {
+            node.insert("status".into(), json!("cancelled"));
+            node.insert("completedAt".into(), json!(now));
+            let (run, id) = (node["runId"].clone(), node["id"].clone());
+            events.push(event("node.updated", Some(&run), Some(&id), node));
+        }
+        let item: Option<String> = transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+                 WHERE thread_id = ?1 AND type IN ('approval_request', 'user_input_request') \
+                   AND json_extract(payload_json, '$.requestId') = ?2 LIMIT 1",
+            )?
+            .query_row(
+                [thread_id, request["id"].as_str().unwrap_or_default()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(mut item) = item.and_then(decode) {
+            item.insert("status".into(), json!("cancelled"));
+            item.insert("completedAt".into(), json!(now));
+            item.insert("updatedAt".into(), json!(now));
+            let (run, node) = (item["runId"].clone(), item["nodeId"].clone());
+            events.push(event("turn-item.updated", Some(&run), Some(&node), item));
+        }
+    }
+    let writers = vec![
+        Writer {
+            command_id: None,
+            provider_session_id: Some(&session.id),
+        };
+        events.len()
+    ];
+    write_events(transaction, batch, &mut events, &writers)
+}
+
 /// The thread's active provider thread, decoded with its defaults.
 fn active_provider_thread(
     transaction: &rusqlite::Transaction<'_>,
     thread_id: &str,
 ) -> rusqlite::Result<Option<Map<String, Value>>> {
-    use rusqlite::OptionalExtension;
     let stored: Option<String> = transaction
         .prepare_cached(
             "SELECT provider_thread.payload_json \

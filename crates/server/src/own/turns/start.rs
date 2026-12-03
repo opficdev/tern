@@ -262,6 +262,13 @@ impl Turns {
             Err(Failure::BeforeRunning(message)) => {
                 self.idle_without_turn(thread_id).await;
                 self.settle_start_failure(thread_id, run_id, &message).await;
+                let options = super::queue::Options {
+                    failed_run_id: Some(run_id.to_owned()),
+                    ..Default::default()
+                };
+                let (turns, thread) = (self.clone(), thread_id.to_owned());
+                let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread, &options))
+                    .await;
                 Err(message)
             }
             // The run's stream settles it and lets the session go idle.
