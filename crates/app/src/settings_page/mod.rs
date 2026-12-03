@@ -37,6 +37,7 @@ use tern_notifications_view::notify::{self, NotificationPermission, Permission};
 use tern_notifications_view::text::t as notifications_text;
 use tern_providers_view::provider_settings::ProvidersView;
 use tern_providers_view::text::t as providers_text;
+use tern_scheduled_view::host::{ScheduledState, ScheduledTasksShown};
 use tern_scheduled_view::scheduled_tasks::ScheduledTasksView;
 use tern_scheduled_view::text::t as scheduled_text;
 use tern_sidebar_view::text::{Text as SidebarText, t as sidebar_text};
@@ -93,6 +94,8 @@ enum Item {
     LocalKeepRunning,
     ViaTernServer,
     T3Cli,
+    OwnServer,
+    NodePath,
     /// The scheduled tasks, which the section draws itself.
     ScheduledTasks,
     /// The provider cards, which the section draws itself.
@@ -197,6 +200,8 @@ impl Section {
             Section::Devices => vec![Item::DeviceFrame, Item::AutoFloat, Item::Xcode],
             Section::Integrations => vec![Item::GitCli, Item::DockerCli],
             Section::LocalServer => vec![
+                Item::OwnServer,
+                Item::NodePath,
                 Item::LocalAutoConnect,
                 Item::LocalAutoStart,
                 Item::LocalKeepRunning,
@@ -389,6 +394,12 @@ fn item_texts(item: Item, cx: &App) -> [&'static str; 3] {
             t.setting_t3_cli_help,
             t.setting_t3_cli_keywords,
         ],
+        Item::OwnServer => [
+            t.setting_own_server,
+            t.setting_own_server_help,
+            t.setting_own_server_keywords,
+        ],
+        Item::NodePath => [t.setting_node, t.setting_node_help, t.setting_node_keywords],
         Item::ScheduledTasks => [
             scheduled_text(cx).section,
             scheduled_text(cx).section_help,
@@ -435,6 +446,15 @@ pub enum SettingsEvent {
 }
 
 /// What checking the `t3` CLI found.
+enum NodeCheck {
+    Checking,
+    /// Its version, at its path.
+    Found(String, String),
+    Failed(String, tern_connections::node::NodeError),
+    /// Nothing chosen, and nothing found automatically.
+    NotFound,
+}
+
 enum T3Check {
     Checking,
     /// Its version, at its path.
@@ -497,6 +517,11 @@ pub struct SettingsPage {
     docker_check: DockerCheck,
     _docker_check_task: Option<Task<()>>,
     /// The `t3` CLI path, as typed.
+    node_path: Entity<InputState>,
+    /// The Node setting as last checked.
+    node_checked: Option<Option<String>>,
+    node_check: NodeCheck,
+    _node_check_task: Option<Task<()>>,
     t3_path: Entity<InputState>,
     /// The setting the `t3` CLI was last checked for.
     t3_checked: Option<Option<String>>,
@@ -522,7 +547,7 @@ pub struct SettingsPage {
     scroll: ScrollHandle,
     /// Where the Claude accounts are in the providers section.
     accounts_at: ScrollAnchor,
-    _changes: [Subscription; 10],
+    _changes: [Subscription; 11],
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}
@@ -558,6 +583,10 @@ impl SettingsPage {
                 input.set_placeholder(t.docker_cli_automatic, window, cx)
             });
             this.check_t3(window, cx);
+            this.node_path.update(cx, |input, cx| {
+                input.set_placeholder(t.docker_cli_automatic, window, cx)
+            });
+            this.check_node(window, cx);
             this.shortcut_search.update(cx, |search, cx| {
                 search.set_placeholder(t.shortcuts_search, window, cx)
             });
@@ -611,6 +640,17 @@ impl SettingsPage {
                 prefs::set_t3_cli(Some(value), cx);
             }
         });
+        let node_path = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(cx).docker_cli_automatic)
+                .default_value(prefs::get(cx).node_path.unwrap_or_default())
+        });
+        let node_typing = cx.subscribe(&node_path, |_, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let value = input.read(cx).value().to_string();
+                prefs::set_node_path(Some(value), cx);
+            }
+        });
         let shortcut_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t(cx).shortcuts_search));
         let shortcut_typing = cx.subscribe(&shortcut_search, |_, _, event: &InputEvent, cx| {
@@ -640,6 +680,10 @@ impl SettingsPage {
             docker_checked: None,
             docker_check: DockerCheck::Checking,
             _docker_check_task: None,
+            node_path,
+            node_checked: None,
+            node_check: NodeCheck::Checking,
+            _node_check_task: None,
             t3_path,
             t3_checked: None,
             t3_check: T3Check::Checking,
@@ -663,6 +707,7 @@ impl SettingsPage {
                 checked,
                 docker_typing,
                 t3_typing,
+                node_typing,
                 shortcut_typing,
                 git_typing,
                 asking,
@@ -670,6 +715,7 @@ impl SettingsPage {
         };
         page.check_docker(window, cx);
         page.check_t3(window, cx);
+        page.check_node(window, cx);
         page.check_git(window, cx);
         page
     }
@@ -712,6 +758,118 @@ impl SettingsPage {
             });
         }));
         cx.notify();
+    }
+
+    /// Checks the Node the setting names, or the one found automatically,
+    /// unless it was checked already.
+    fn check_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = prefs::get(cx).node_path;
+        if self.node_checked.as_ref() == Some(&chosen) {
+            return;
+        }
+        self.node_checked = Some(chosen.clone());
+        let typed = self.node_path.read(cx).value().to_string();
+        if typed.trim() != chosen.as_deref().unwrap_or_default() {
+            let value = chosen.clone().unwrap_or_default();
+            self.node_path
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.node_check = NodeCheck::Checking;
+        let check = cx.background_spawn(async move {
+            let path = match chosen {
+                Some(chosen) => tern_connections::node::chosen_path(&chosen),
+                None => tern_connections::node::locate(None),
+            };
+            let Some(path) = path else {
+                return NodeCheck::NotFound;
+            };
+            let shown = path.to_string_lossy().into_owned();
+            match tern_connections::node::check(&path) {
+                Ok(version) => NodeCheck::Found(shown, version),
+                Err(error) => NodeCheck::Failed(shown, error),
+            }
+        });
+        self._node_check_task = Some(cx.spawn(async move |this, cx| {
+            let result = check.await;
+            let _ = this.update(cx, |this, cx| {
+                this.node_check = result;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn render_node(&self, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let status: (SharedString, Hsla) = match &self.node_check {
+            NodeCheck::Checking => (t.docker_cli_checking.into(), theme.muted_foreground),
+            NodeCheck::Found(path, version) => {
+                ((t.node_found)(version, path).into(), theme.muted_foreground)
+            }
+            NodeCheck::Failed(path, error) => {
+                use tern_connections::node::NodeError;
+                let error = match error {
+                    NodeError::TooOld(version) => {
+                        return node_setting(
+                            t,
+                            &self.node_path,
+                            (t.node_too_old)(version, path).into(),
+                            theme.danger,
+                            cx,
+                        );
+                    }
+                    NodeError::Check(tern_core::cli::CheckError::Missing) => t.docker_cli_missing,
+                    NodeError::Check(tern_core::cli::CheckError::NotExecutable) => {
+                        t.docker_cli_not_executable
+                    }
+                    NodeError::Check(tern_core::cli::CheckError::Failed(error)) => error.as_str(),
+                };
+                ((t.docker_cli_failed)(path, error).into(), theme.danger)
+            }
+            NodeCheck::NotFound => (t.node_none.into(), theme.warning),
+        };
+        node_setting(t, &self.node_path, status.0, status.1, cx)
+    }
+
+    /// tern's own server: the switch, with what does not carry over under it.
+    fn render_own_server(&self, cx: &App) -> AnyElement {
+        let t = t(cx);
+        let theme = cx.theme();
+        let control = Switch::new("own-server")
+            .checked(prefs::get(cx).own_server)
+            .on_change(|on, _, cx| prefs::set_own_server(*on, cx))
+            .into_any_element();
+        v_flex()
+            .w_full()
+            .child(row(
+                t.setting_own_server,
+                Some(t.setting_own_server_help),
+                control,
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .py_2()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .children(t.own_server_notes.iter().map(|note| {
+                        h_flex()
+                            .gap_2()
+                            .items_start()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                Icon::new(Lucide::Info)
+                                    .size_3()
+                                    .mt(px(2.))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child(div().flex_1().min_w_0().child(*note))
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_t3_cli(&self, cx: &App) -> AnyElement {
@@ -1375,6 +1533,8 @@ impl SettingsPage {
                 .on_change(|on, _, cx| prefs::set_via_tern_server(*on, cx))
                 .into_any_element(),
             Item::T3Cli => return self.render_t3_cli(cx),
+            Item::OwnServer => return self.render_own_server(cx),
+            Item::NodePath => return self.render_node(cx),
             // The sections draw these themselves.
             Item::Shortcut(_)
             | Item::ScheduledTasks
@@ -1439,7 +1599,18 @@ impl Render for SettingsPage {
                     .map(|(_, items)| items.clone())
                     .unwrap_or_default();
                 let body: Vec<AnyElement> = if section == Section::ScheduledTasks {
-                    vec![self.scheduled.clone().into_any_element()]
+                    let mut body = Vec::new();
+                    // The automations the copy brought over, turned off.
+                    let listed = matches!(
+                        cx.try_global::<ScheduledTasksShown>(),
+                        Some(ScheduledTasksShown(Some(ScheduledState::Loaded(list))))
+                            if !list.tasks.is_empty()
+                    );
+                    if prefs::get(cx).own_server && listed {
+                        body.push(scheduled_copy_note(cx));
+                    }
+                    body.push(self.scheduled.clone().into_any_element());
+                    body
                 } else if section == Section::Providers {
                     vec![self.providers.clone().into_any_element()]
                 } else if section == Section::Shortcuts {
@@ -1582,6 +1753,76 @@ struct CliPath<'a> {
     choose: fn(&mut App),
     reset: fn(&mut App),
     status: (SharedString, Hsla),
+}
+
+/// The Node setting, with what checking it found.
+fn node_setting(
+    t: &'static Strings,
+    input: &Entity<InputState>,
+    status: SharedString,
+    color: Hsla,
+    cx: &App,
+) -> AnyElement {
+    cli_path_setting(
+        CliPath {
+            id: "node",
+            label: t.setting_node,
+            help: t.setting_node_help,
+            input,
+            chosen: prefs::get(cx).node_path.is_some(),
+            choose: choose_node,
+            reset: |cx| prefs::set_node_path(None, cx),
+            status: (status, color),
+        },
+        cx,
+    )
+}
+
+/// Asks for the node command and keeps the one chosen.
+fn choose_node(cx: &mut App) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(t(cx).node_choose_prompt.into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        if let Some(path) = paths.first() {
+            let path = path.to_string_lossy().into_owned();
+            cx.update(|cx| prefs::set_node_path(Some(path), cx));
+        }
+    })
+    .detach();
+}
+
+/// Above the scheduled tasks while tern runs its own server: the tasks came
+/// over from T3 Code turned off.
+fn scheduled_copy_note(cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .gap_2()
+        .items_start()
+        .mb_3()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .child(
+            Icon::new(Lucide::Info)
+                .size_3()
+                .mt(px(2.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(div().flex_1().min_w_0().child(t(cx).scheduled_copy_note))
+        .into_any_element()
 }
 
 /// A tool's path setting: the label and help over a field, a picker and a

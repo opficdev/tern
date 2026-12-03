@@ -99,6 +99,13 @@ pub struct Prefs {
     /// Whether tern connects to the server on this Mac through
     /// `tern-server`, which it starts in front of it.
     pub via_tern_server: bool,
+    /// Whether tern runs its own server on a copy of the server on this
+    /// Mac's data, in place of that server (`docs/server.md`). On by default;
+    /// turned off, tern uses T3 Code's server as before.
+    pub own_server: bool,
+    /// The Node the user pointed tern at for its own server, tried before
+    /// tern looks for one itself.
+    pub node_path: Option<String>,
     /// The `t3` CLI the user pointed tern at, tried before tern looks for
     /// one itself.
     pub t3_cli: Option<String>,
@@ -144,6 +151,8 @@ impl Default for Prefs {
             local_keep_running: false,
             local_port: None,
             via_tern_server: true,
+            own_server: true,
+            node_path: None,
             t3_cli: None,
             dismissed_local: BTreeSet::new(),
             keybindings: Overrides::default(),
@@ -478,6 +487,14 @@ fn parse(text: &str) -> Prefs {
             .get("localServerViaTernServer")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true),
+        own_server: value
+            .get("localServerOwn")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        node_path: key("nodePath")
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
         t3_cli: key("t3CliPath")
             .map(str::trim)
             .filter(|path| !path.is_empty())
@@ -571,6 +588,8 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("localServerKeepRunning", json!(prefs.local_keep_running)),
         ("localServerPort", json!(prefs.local_port)),
         ("localServerViaTernServer", json!(prefs.via_tern_server)),
+        ("localServerOwn", json!(prefs.own_server)),
+        ("nodePath", json!(prefs.node_path)),
         ("t3CliPath", json!(prefs.t3_cli)),
         ("localServersDismissed", json!(prefs.dismissed_local)),
     ];
@@ -845,6 +864,20 @@ pub fn set_via_tern_server(on: bool, cx: &mut App) {
     update(cx, |prefs| prefs.via_tern_server = on);
 }
 
+pub fn set_own_server(on: bool, cx: &mut App) {
+    update(cx, |prefs| prefs.own_server = on);
+}
+
+/// Points tern at a Node for its own server; empty or `None` finds it.
+pub fn set_node_path(path: Option<String>, cx: &mut App) {
+    let path = path
+        .map(|path| path.trim().to_owned())
+        .filter(|path| !path.is_empty());
+    if get(cx).node_path != path {
+        update(cx, |prefs| prefs.node_path = path);
+    }
+}
+
 /// Remembers that the user removed this Mac's server at `origin`, or with
 /// `dismissed` false, that they paired with it again.
 pub fn set_local_dismissed(origin: &str, dismissed: bool, cx: &mut App) {
@@ -904,6 +937,8 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         local_keep_running: prefs.local_keep_running,
         local_port: prefs.local_port,
         via_tern_server: prefs.via_tern_server,
+        own_server: prefs.own_server,
+        node_path: prefs.node_path.clone(),
         dismissed_local: prefs.dismissed_local.clone(),
         save_t3_cli: set_t3_cli,
         save_local_auto_start: set_local_auto_start,

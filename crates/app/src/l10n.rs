@@ -327,6 +327,20 @@ pub struct Strings {
     pub setting_server_unknown: &'static str,
     pub t3_cli_found: fn(&str, &str) -> String,
     pub t3_cli_none: &'static str,
+    pub setting_own_server: &'static str,
+    pub setting_own_server_help: &'static str,
+    pub setting_own_server_keywords: &'static str,
+    /// Under tern's own server setting: what does not carry over.
+    pub own_server_notes: [&'static str; 2],
+    /// Above the automations while tern runs its own server.
+    pub scheduled_copy_note: &'static str,
+    pub setting_node: &'static str,
+    pub setting_node_help: &'static str,
+    pub setting_node_keywords: &'static str,
+    pub node_found: fn(&str, &str) -> String,
+    pub node_too_old: fn(&str, &str) -> String,
+    pub node_none: &'static str,
+    pub node_choose_prompt: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -601,6 +615,23 @@ pub static EN: Strings = Strings {
     setting_server_unknown: "Shown once the server sends its settings.",
     t3_cli_found: |version, path| format!("Found t3 {version} at {path}."),
     t3_cli_none: "No t3 command found. Install the t3 CLI, or choose where it is.",
+    setting_own_server: "Use tern's own server",
+    setting_own_server_help: "tern runs its own server on a copy of the existing server's data, taken the first time. Turned off, tern uses the existing server as before.",
+    setting_own_server_keywords: "own server tern-server copy t3 code data proxy cutover",
+    own_server_notes: [
+        "Threads you start in tern don't show on the existing server, and the other way round.",
+        "Storage cleanup rules in the existing server's settings don't run in tern's own server.",
+    ],
+    scheduled_copy_note: "Automations from the existing server came over turned off, so the two never both run one. Turn on the ones tern should run. Automations a webhook starts can't be saved in tern.",
+    setting_node: "Node path",
+    setting_node_help: "The node command that runs tern's own server for the agents. Leave it empty to look on PATH, in Homebrew and in mise, nvm and Volta.",
+    setting_node_keywords: "node nodejs path binary command own server bridge",
+    node_found: |version, path| format!("Found Node {version} at {path}."),
+    node_too_old: |version, path| {
+        format!("Node {version} at {path} is too old. tern's own server needs Node 24.10 or later.")
+    },
+    node_none: "No node command found. Install Node 24.10 or later, or choose where it is.",
+    node_choose_prompt: "Choose the node command",
 };
 
 pub static KO: Strings = Strings {
@@ -868,4 +899,23 @@ pub static KO: Strings = Strings {
     setting_server_unknown: "서버에서 설정을 받으면 표시돼요.",
     t3_cli_found: |version, path| format!("{path}에서 t3 {version}을 찾았어요."),
     t3_cli_none: "t3 명령을 찾지 못했어요. t3 CLI를 설치하거나 t3 위치를 직접 선택하세요.",
+    setting_own_server: "tern 자체 서버 사용",
+    setting_own_server_help: "처음 실행할 때 기존 서버의 데이터를 복사해 두고 tern 자체 서버로 실행해요. 끄면 예전처럼 기존 서버를 써요.",
+    setting_own_server_keywords: "자체 서버 own server tern-server 복사 copy t3 code 데이터 프록시",
+    own_server_notes: [
+        "tern에서 만든 스레드는 기존 서버에 보이지 않아요. 기존 서버에서 만든 스레드도 tern에 보이지 않아요.",
+        "기존 서버 설정의 저장 공간 정리 규칙은 tern 자체 서버에서 실행되지 않아요.",
+    ],
+    scheduled_copy_note: "기존 서버에서 가져온 자동화는 두 곳에서 함께 실행되지 않도록 꺼 두었어요. tern에서 실행할 자동화만 켜세요. 웹훅으로 시작하는 자동화는 tern에 저장할 수 없어요.",
+    setting_node: "Node 경로",
+    setting_node_help: "tern 자체 서버에서 에이전트를 실행할 node 명령의 위치예요. 비워 두면 PATH와 Homebrew, mise, nvm, Volta에서 찾아요.",
+    setting_node_keywords: "node nodejs 경로 명령 실행 파일 자체 서버",
+    node_found: |version, path| format!("{path}에서 Node {version} 버전을 찾았어요."),
+    node_too_old: |version, path| {
+        format!(
+            "{path}의 Node {version} 버전은 너무 오래됐어요. tern 자체 서버에는 Node 24.10 이상이 필요해요."
+        )
+    },
+    node_none: "node 명령을 찾지 못했어요. Node 24.10 이상을 설치하거나 node 위치를 직접 선택하세요.",
+    node_choose_prompt: "node 명령 선택",
 };
