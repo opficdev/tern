@@ -216,6 +216,52 @@ impl Vcs {
         .await
     }
 
+    /// `git.runStackedAction` when no bridge runs it: refused with a `GitCommandError` that says
+    /// so. `None` when the bridge runs it, as upstream's `ws.ts` handler with its stores.
+    pub fn git_action_refusal(&self, payload: Option<&Value>) -> Option<Answer> {
+        if self.source_control.attached() {
+            return None;
+        }
+        let cwd = payload
+            .and_then(|payload| payload.get("cwd"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Some(Answer::Exit(Err(without_bridge(
+            "GitWorkflowService.runStackedAction",
+            cwd,
+        ))))
+    }
+
+    /// `git.preparePullRequestThread`: a checkout a running thread works in is not moved
+    /// (`assertCheckoutIdle`, local mode only), then upstream's `GitWorkflowService` in the bridge
+    /// checks the pull request out, in the checkout or a worktree, and runs the project's setup
+    /// script there for the thread.
+    pub async fn prepare_pull_request_thread(&self, payload: Option<Value>) -> Answer {
+        let method = "git.preparePullRequestThread";
+        let operation = "GitWorkflowService.preparePullRequestThread";
+        let Some((cwd, local)) = payload.as_ref().and_then(|payload| {
+            let fields = wire::Fields::of(payload)?;
+            let mode = fields.string("mode")?;
+            let cwd = fields.trimmed_non_empty("cwd")?.to_owned();
+            matches!(mode, "local" | "worktree").then(|| (cwd, mode == "local"))
+        }) else {
+            return defect(method);
+        };
+        if local {
+            let (db, at) = (self.db.clone(), cwd.clone());
+            let idle =
+                tokio::task::spawn_blocking(move || checkout::assert_idle(&db, operation, &at))
+                    .await;
+            match idle {
+                Ok(Ok(())) => {}
+                Ok(Err(fail)) => return answer(Err(fail), operation, &cwd),
+                Err(error) => return Answer::Defect(error.to_string()),
+            }
+        }
+        self.through_bridge(method, payload, || without_bridge(operation, &cwd))
+            .await
+    }
+
     async fn through_bridge(
         &self,
         method: &str,
@@ -352,6 +398,19 @@ fn refusal(operation: &str, cwd: &str, what: &str) -> Value {
         &[(
             "detail",
             format!("tern-server does not read {what} in own mode yet.").into(),
+        )],
+    )
+}
+
+/// A Git action without the bridge, which runs it.
+fn without_bridge(operation: &str, cwd: &str) -> Value {
+    git::error(
+        operation,
+        "git",
+        cwd,
+        &[(
+            "detail",
+            "tern-server runs Git actions in the provider bridge, which is not running.".into(),
         )],
     )
 }

@@ -196,6 +196,20 @@ pub fn wire_projection(db: &Database, thread_id: &str) -> Result<Value, String> 
     Ok(value)
 }
 
+/// `getThreadProjection` as upstream's store returns it, unbounded, for the Git actions' thread
+/// context, which the bridge decodes.
+pub fn full_projection(db: &Database, thread_id: &str) -> Result<Value, String> {
+    let snapshot = db
+        .snapshot(|transaction| {
+            Ok::<_, rusqlite::Error>(projection::snapshot(transaction, thread_id))
+        })
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:?}"))?;
+    let mut value = bounded::projection_value(&snapshot.projection);
+    js::to_wire(&mut value);
+    Ok(value)
+}
+
 /// What a read inside one transaction ends with.
 enum Read<T> {
     Done(T),

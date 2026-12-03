@@ -346,6 +346,33 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "git.runStackedAction" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    if let Some(refused) = socket.own.vcs.git_action_refusal(input.as_ref()) {
+                        return socket.finish_answer(&id, refused).await;
+                    }
+                    let acks = acks.expect("a stream has acks");
+                    stream_provider(&socket, &id, "git.runStackedAction", input, acks).await;
+                },
+            )
+            .await;
+        }
+        "git.preparePullRequestThread" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            start(socket, id, None, |socket, id, _| async move {
+                let answer = socket.own.vcs.prepare_pull_request_thread(input).await;
+                socket.finish_answer(&id, answer).await;
+            })
+            .await;
+        }
         "pullRequests.checks" | "git.resolvePullRequest" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());

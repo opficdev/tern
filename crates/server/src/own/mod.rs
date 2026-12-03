@@ -344,6 +344,63 @@ impl bridge::Handler for Requests {
                     .await
                     .map_err(joined)?
                 }
+                // What the Git actions read and dispatch (`bridge/src/sourceControl.ts`).
+                "threads.project" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let db = own.db.clone();
+                    let project =
+                        tokio::task::spawn_blocking(move || thread_project(&db, &thread_id))
+                            .await
+                            .map_err(joined)?
+                            .map_err(|error| failed(error.to_string()))?;
+                    Ok(project.map_or(Value::Null, |id| json!({ "projectId": id })))
+                }
+                "threads.projection" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let db = own.db.clone();
+                    tokio::task::spawn_blocking(move || reads::full_projection(&db, &thread_id))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
+                "projects.byWorkspaceRoot" => {
+                    let root = params["workspaceRoot"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    let db = own.db.clone();
+                    let project = tokio::task::spawn_blocking(move || project_at(&db, &root))
+                        .await
+                        .map_err(joined)?
+                        .map_err(|error| failed(error.to_string()))?;
+                    Ok(project.map_or(Value::Null, |id| json!({ "projectId": id })))
+                }
+                "threads.dispatch" => {
+                    let Some(link) = threads::pull_requests::Link::read(&params["command"]) else {
+                        return Err(failed(format!(
+                            "own mode does not take {} from the bridge",
+                            params["command"]["type"]
+                        )));
+                    };
+                    let (db, source_control) = (own.db.clone(), own.source_control.clone());
+                    let committed = tokio::task::spawn_blocking(move || {
+                        let ask = |request: Value| match source_control
+                            .request_blocking("threadPullRequests.link", request)
+                        {
+                            Some(Ok(answer)) => Ok(answer),
+                            Some(Err(error)) => Err(error.to_string()),
+                            None => Err("the provider bridge is not running".to_owned()),
+                        };
+                        db.write(|transaction| {
+                            threads::pull_requests::commit(transaction, &link, &ask)
+                        })
+                    })
+                    .await
+                    .map_err(joined)?
+                    .map_err(|error| failed(error.to_string()))?
+                    .map_err(failed)?;
+                    Ok(json!({ "sequence": committed }))
+                }
                 "threads.worktree" => {
                     let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
                     let db = own.db.clone();
@@ -396,6 +453,38 @@ impl bridge::Handler for Requests {
             }
         })
     }
+}
+
+/// The project of a thread that is not deleted (`getThreadShell`'s `projectId`).
+fn thread_project(db: &db::Database, thread_id: &str) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    db.read(|transaction| {
+        transaction
+            .query_row(
+                "SELECT project_id FROM orchestration_v2_projection_threads \
+                 WHERE thread_id = ?1 AND deleted_at IS NULL",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .optional()
+    })
+}
+
+/// `ProjectStoreV2.findActiveByWorkspaceRoot`: the first project not deleted at exactly
+/// `workspace_root`.
+fn project_at(db: &db::Database, workspace_root: &str) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    db.read(|transaction| {
+        transaction
+            .query_row(
+                "SELECT project_id FROM projection_projects \
+                 WHERE deleted_at IS NULL AND workspace_root = ?1 \
+                 ORDER BY created_at ASC, project_id ASC LIMIT 1",
+                [workspace_root],
+                |row| row.get(0),
+            )
+            .optional()
+    })
 }
 
 /// A thread's worktree, as the shell has it (`getThreadShell`), for the terminals the bridge

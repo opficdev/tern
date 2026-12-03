@@ -20,6 +20,7 @@ pub(crate) mod decide;
 pub(crate) mod effects;
 pub mod launch;
 mod opens;
+pub mod pull_requests;
 pub mod purge;
 pub(crate) mod records;
 mod settlement;
