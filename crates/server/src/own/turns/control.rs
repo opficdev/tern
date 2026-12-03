@@ -1,7 +1,8 @@
 //! The effects that reach a turn under way: `runtime-request.respond`
 //! (`RuntimeRequestService.respond`) hands an answer to the session that asked, and
 //! `provider-turn.interrupt` (`ProviderTurnControlService.interrupt`) stops the turn and waits up
-//! to 2 s for its terminal to be ingested.
+//! to 2 s for its terminal to be ingested, and `provider-turn.steer`
+//! (`ProviderTurnControlService.steer`) hands a steer to the running turn.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -23,7 +24,116 @@ fn already_stopped(error: &str) -> bool {
         || error.contains("treating as already stopped")
 }
 
+/// Why a steer did not reach the running turn, as `ProviderTurnControlError` tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SteerFailed {
+    /// The provider declined it (`steerDeclined`).
+    Declined,
+    /// The turn had completed before the steer reached it (`turnCompleted`).
+    TurnCompleted,
+    Other(String),
+}
+
+/// The tag of the adapter error a declined steer fails with.
+const STEER_DECLINED: &str = "ProviderAdapterSteerDeclinedError";
+
 impl Turns {
+    /// The `provider-turn.steer` effect: hands the steer's message to the running turn
+    /// (`steerTurn`). A steer for a session the bridge no longer holds is dropped, as upstream's.
+    pub async fn steer(&self, thread_id: &str, request: &Value) -> Result<(), SteerFailed> {
+        let text = |key: &str| request[key].as_str().unwrap_or_default().to_owned();
+        let (session_id, provider_thread_id, provider_turn_id, message_id) = (
+            text("providerSessionId"),
+            text("providerThreadId"),
+            text("providerTurnId"),
+            text("messageId"),
+        );
+        let target = self
+            .control_target(thread_id, &provider_thread_id, &provider_turn_id)
+            .await
+            .map_err(SteerFailed::Other)?;
+        let invalid = || {
+            SteerFailed::Other("The recorded provider execution target is no longer valid.".into())
+        };
+        let Some((provider_thread, turn, _)) = target else {
+            return Err(invalid());
+        };
+        if provider_thread["providerSessionId"].as_str() != Some(session_id.as_str())
+            || turn["providerThreadId"] != provider_thread["id"]
+        {
+            return Err(invalid());
+        }
+        let (Some(session), Some(bridge)) = (self.live_session(&session_id).await, self.bridge())
+        else {
+            return Ok(());
+        };
+        let db = self.db.clone();
+        let (thread, id) = (thread_id.to_owned(), message_id.clone());
+        let message = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| crate::own::threads::control::message(transaction, &thread, &id))
+        })
+        .await
+        .map_err(|error| SteerFailed::Other(error.to_string()))?
+        .map_err(|error| SteerFailed::Other(error.to_string()))?;
+        let Some(message) =
+            message.filter(|message| message.get("runId").is_some_and(Value::is_string))
+        else {
+            return Err(SteerFailed::Other(
+                "The persisted steering message or target run is missing.".into(),
+            ));
+        };
+        let scheduled_task_id = message
+            .get("scheduledTaskId")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let mut sent = json!({
+            "messageId": message_id,
+            "text": super::start::with_sender_note(
+                &scheduled_task_id,
+                message.get("text").and_then(Value::as_str).unwrap_or_default(),
+            ),
+            "attachments": message.get("attachments").cloned().unwrap_or(json!([])),
+            "createdBy": message.get("createdBy").cloned().unwrap_or(Value::Null),
+            "creationSource": message.get("creationSource").cloned().unwrap_or(Value::Null),
+        });
+        if scheduled_task_id.is_string() {
+            sent["scheduledTaskId"] = scheduled_task_id;
+        }
+        let mut input = json!({
+            "threadId": thread_id,
+            "runId": message["runId"],
+            "providerThread": provider_thread,
+            "providerTurnId": provider_turn_id,
+            "message": sent,
+        });
+        if let Some(selection) = request.get("modelSelection") {
+            input["modelSelection"] = selection.clone();
+        }
+        let steered = bridge
+            .request(
+                "turn.steer",
+                json!({ "sessionId": session.id, "input": input }),
+            )
+            .await;
+        let Err(error) = steered else {
+            return Ok(());
+        };
+        if let crate::bridge::BridgeError::Call(crate::bridge::CallError::Failed(failed)) = &error
+            && failed.data.as_ref().and_then(|data| data["_tag"].as_str()) == Some(STEER_DECLINED)
+        {
+            return Err(SteerFailed::Declined);
+        }
+        let now = self
+            .control_target(thread_id, &provider_thread_id, &provider_turn_id)
+            .await
+            .ok()
+            .flatten();
+        if now.is_some_and(|(_, turn, _)| turn["status"] == "completed") {
+            return Err(SteerFailed::TurnCompleted);
+        }
+        Err(SteerFailed::Other(error.to_string()))
+    }
+
     /// The ids of the sessions the bridge holds.
     pub async fn live_sessions(&self) -> HashSet<String> {
         self.sessions

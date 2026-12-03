@@ -101,8 +101,12 @@ enum Steer {
     Queue,
     /// It queues, parked until the run's turn runs (`steerWhenReadyRunId`).
     Park,
-    /// It restarts the run's turn with itself as the input.
-    Restart { selection_changed: bool },
+    /// It steers the run's turn, into it as it runs or by restarting it with itself as the
+    /// input.
+    Restart {
+        selection_changed: bool,
+        policy: super::steer::Policy,
+    },
 }
 
 #[derive(PartialEq)]
@@ -285,8 +289,12 @@ fn steer_mode(
     };
     let force_restart = mode == Mode::Restart
         || super::steer::attachments_need_restart(&session_turns, &message.attachments);
-    Ok(steering_execution(&session_turns, force_restart)
-        .map(|()| Steer::Restart { selection_changed }))
+    Ok(
+        steering_execution(&session_turns, force_restart).map(|policy| Steer::Restart {
+            selection_changed,
+            policy,
+        }),
+    )
 }
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
@@ -748,8 +756,9 @@ pub fn message(
             Ok(Steer::Park) => park_on = run_text(run, "id"),
             Ok(Steer::Restart {
                 selection_changed: changed,
+                policy,
             }) => {
-                steer_target = Some(run);
+                steer_target = Some((run, policy));
                 selection_changed = changed;
             }
             Err(refusal) => return Ok(Err(refusal)),
@@ -955,7 +964,7 @@ pub fn message(
             ..Event::default()
         });
     }
-    if let Some(target) = steer_target {
+    if let Some((target, policy)) = steer_target {
         let at = iso(jiff::Timestamp::now().as_millisecond().max(now));
         let selection_event = if selection_changed {
             thread.set("providerInstanceId", model_selection["instanceId"].clone());
@@ -988,6 +997,7 @@ pub fn message(
                 model_switch,
                 intent: "steer",
                 selection_event,
+                policy,
                 now: at,
             },
             events,

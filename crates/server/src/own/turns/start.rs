@@ -1395,7 +1395,7 @@ static LEADING_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock:
 /// `withMessageSenderNote` for the messages own mode sends on its own: a scheduled task's prompt
 /// tells the model who sent it, in a line before its text. Upstream's line names its product;
 /// tern's names none.
-fn with_sender_note(scheduled_task_id: &Value, text: &str) -> String {
+pub(super) fn with_sender_note(scheduled_task_id: &Value, text: &str) -> String {
     let Some(task) = scheduled_task_id.as_str() else {
         return text.to_owned();
     };

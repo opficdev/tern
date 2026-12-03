@@ -11,7 +11,7 @@
 //!
 //! What own mode does not ingest yet, which the Replay provider's turns do not send: native
 //! subagents (`subagent.updated`, `app_thread.created`, `thread_model_selection.updated`),
-//! rewinds (`retainedNativeTurnIds`), steering (`steer.updated`, PR 16) and the
+//! rewinds (`retainedNativeTurnIds`) and the
 //! image bytes upstream strips from dynamic tool output. Each is logged and dropped.
 
 use jiff::Timestamp;
@@ -250,6 +250,53 @@ pub fn normalize(
                 &now,
             ));
             events
+        }
+        // A steer the provider took into its running turn: its message is pending until the
+        // provider reads it, then completed.
+        "steer.updated" => {
+            let thread_id = event["threadId"].as_str().unwrap_or(input.thread_id);
+            let item_id = ids::message_item(event["messageId"].as_str().unwrap_or_default());
+            let stored: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+                     WHERE thread_id = ?1 AND turn_item_id = ?2",
+                )?
+                .query_row([thread_id, item_id.as_str()], |row| row.get(0))
+                .optional()?;
+            let Some(mut item) =
+                stored.and_then(|stored| serde_json::from_str::<Map<String, Value>>(&stored).ok())
+            else {
+                return Ok(Vec::new());
+            };
+            let status = &event["status"];
+            let current = item.get("status").cloned().unwrap_or(Value::Null);
+            if item.get("type") != Some(&json!("user_message"))
+                || &current == status
+                || (current != "pending" && current != "completed")
+            {
+                return Ok(Vec::new());
+            }
+            let completed_at = if status == "pending" {
+                Value::Null
+            } else {
+                json!(now)
+            };
+            item.insert("status".into(), status.clone());
+            item.insert("completedAt".into(), completed_at);
+            item.insert("updatedAt".into(), json!(now));
+            let names = (
+                item["threadId"].clone(),
+                item["runId"].clone(),
+                item["nodeId"].clone(),
+            );
+            vec![domain(
+                input,
+                event,
+                "turn-item.updated",
+                item,
+                (&names.0, &names.1, &names.2),
+                &now,
+            )]
         }
         "background_work.updated"
         | "background_work.lost"

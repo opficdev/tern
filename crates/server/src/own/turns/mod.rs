@@ -16,6 +16,7 @@ mod checkpoint;
 pub mod commands;
 pub mod continuation;
 mod control;
+pub use control::SteerFailed;
 mod diff;
 pub mod fork;
 mod handoff;
