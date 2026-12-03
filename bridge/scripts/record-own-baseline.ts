@@ -11,6 +11,9 @@
 //   `inferImageExtension` keeps, and the type it gives `.bin`
 //   (`Mime.getType`), which an attachment stored without a known image type
 //   is served as.
+// - rpc-scopes.json: the scope each RPC method requires (`RPC_REQUIRED_SCOPES`),
+//   and the `requiredScope` a refusal names for each scope
+//   (`authScopeRequiredResponse`), which own mode checks on its sockets.
 //
 //   TERN_UPSTREAM_DIR=<installed checkout> HOME=<scratch> node \
 //     --import ./src/dev.mjs scripts/record-own-baseline.ts <scratch base dir>
@@ -21,12 +24,19 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ServerConfigIssue, ResolvedKeybindingsConfig, ServerSettings } from "@t3tools/contracts";
+import {
+  AuthEnvironmentScope,
+  ServerConfigIssue,
+  ResolvedKeybindingsConfig,
+  ServerSettings,
+  authScopeRequiredResponse,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Mime from "effect/http/Mime";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { RPC_REQUIRED_SCOPES } from "#upstream/apps/server/src/auth/RpcAuthorization.ts";
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
 import { SAFE_IMAGE_FILE_EXTENSIONS } from "#upstream/apps/server/src/imageMime.ts";
 import * as Keybindings from "#upstream/apps/server/src/keybindings.ts";
@@ -79,6 +89,16 @@ write("image-extensions.json", {
   extensionByType: imageExtensions,
   binType: bin._tag === "Some" ? bin.value : null,
 });
+
+const methods: Record<string, string> = {};
+for (const method of Object.keys(RPC_REQUIRED_SCOPES).sort()) {
+  methods[method] = RPC_REQUIRED_SCOPES[method as keyof typeof RPC_REQUIRED_SCOPES];
+}
+const refusals: Record<string, string> = {};
+for (const scope of AuthEnvironmentScope.literals) {
+  refusals[scope] = authScopeRequiredResponse(scope).requiredScope;
+}
+write("rpc-scopes.json", { methods, requiredScopeOf: refusals });
 
 await Effect.runPromise(
   program.pipe(
