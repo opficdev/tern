@@ -339,6 +339,17 @@ The harness (`crates/server/tests/own_source_control.rs`) builds the same worksp
 
 Checked by hand on 2026-12-03 with the dev Replay agent for the turn and an OpenAI-compatible text generator in `textGenerators` pointed at a fake endpoint, so no model was paid for: a launch with `generateTitle` renamed the thread, a regeneration with the same answer recorded `unchanged`, one with another answer `renamed`, and each queued the session title effect upstream queues. The key saved inline moved to the secret store and reached the endpoint resolved.
 
+### Database maintenance in own mode
+
+15c moved the maintenance upstream runs in the background (`crates/server/src/own/maintenance.rs`), ported from `DatabaseStorage.ts` and `ProjectionMaintenance.pruneEventStore`:
+
+- **Compaction** every six hours, the first one a minute to six hours after start, as the stamp in `userdata/compacted-at-v2` says (upstream's file, so the two share it). A pass prunes the events the projections cover through the mark the previous pass left once that mark is a day old (keeping each stream's newest event, V1 events, `thread.created`, a run's start, and anchors a later event borrows its prompt from), publishes the boundary first so a resuming client takes a snapshot, sweeps deleted threads that still hold content with the same purge a delete runs, and prunes the events and receipts of imported V1 threads.
+- **Reclaim** every minute after the first: on a file with incremental auto-vacuum, up to 1,024 free pages go back to the file system.
+- Each page of deletes commits on its own, and a pass rests nine times as long as it works, as upstream's does. A swept thread's purge runs in one transaction, as a delete's does ([Thread commands](#thread-commands-in-own-mode)).
+- **Not ported:** the storage status upstream publishes for its settings page, and the reclaim a client can ask for, which restarts the server; tern shows neither.
+
+Checked on 2026-12-03 against upstream `9677111` by running upstream's `pruneEventStore` and own mode's on copies of one database: with a due mark, both deleted the same 38 events and left the same events and metadata; with a deleted thread that still held its content, both left the same events, threads, effects, messages, turn items and runs.
+
 ### Providers in own mode
 
 15a moved the provider statuses, `server.refreshProviders`, `server.reportClientActivity`, provider setup and MCP server sign-in (`crates/server/src/own/providers.rs`, `bridge/src/providers.ts`):
@@ -502,7 +513,8 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 15. **The rest from the inventory.** In three PRs, stacked:
 	- **15a.** The secret store with secret references, their redaction and secret providers, the settings normalization, and the provider registry and status, provider setup (sign-in, install, reset credits, MCP server sign-in) and client activity leases through the bridge, which now hosts Codex and Antigravity too. **Done**; see [Settings and keybindings in own mode](#settings-and-keybindings-in-own-mode) and [Providers in own mode](#providers-in-own-mode).
 	- **15b.** Title generation (`thread-title.generate`, with `regenerateTitle`) and the text generation PR 12c needs for commit messages. **Done**; see [Titles in own mode](#titles-in-own-mode).
-	- **15c.** Scheduled tasks and database maintenance (event pruning, thread purge, incremental vacuum).
+	- **15c.** Database maintenance (event pruning, thread purge, incremental vacuum). **Done**; see [Database maintenance in own mode](#database-maintenance-in-own-mode).
+	- **15d.** Scheduled tasks (`scheduledTasks.subscribe`, `upsert`, `setEnabled`, `delete`, `runNow`, and the runner), ported from `ScheduledTaskService.ts` without its webhooks. Its runs need more of the message intake than own mode has: `message.dispatch` with `scheduledTaskId` and an explicit queue, a launch with `titleRenamed` and a first message from a task, a bound thread's fresh-session runs (PR 10), and the run's outcome followed for a day (`recordRunOutcome`). It needs a differential harness against a scratch upstream, as the other steps had. Webhook tasks are listed but refused on save and never run: their route, relay and deliveries are not ported.
 
 ### Phase 3: cutover
 

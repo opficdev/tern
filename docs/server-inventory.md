@@ -305,11 +305,11 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| `scheduledTasks.delete` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Deletes a scheduled task row | Cutover | 15 |
-| `scheduledTasks.runNow` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Starts a scheduled run, which launches a thread | Cutover | 15 |
-| `scheduledTasks.setEnabled` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 |
-| `scheduledTasks.subscribe` | stream | `orchestration:read` | tern (backend), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Reads scheduled task rows | Cutover | 15 |
-| `scheduledTasks.upsert` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 |
+| `scheduledTasks.delete` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Deletes a scheduled task row | Cutover | 15 (own mode: 15d) |
+| `scheduledTasks.runNow` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Starts a scheduled run, which launches a thread | Cutover | 15 (own mode: 15d) |
+| `scheduledTasks.setEnabled` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 (own mode: 15d) |
+| `scheduledTasks.subscribe` | stream | `orchestration:read` | tern (backend), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Reads scheduled task rows | Cutover | 15 (own mode: 15d) |
+| `scheduledTasks.upsert` | unary | `orchestration:operate` | tern (scheduled), web, MCP: orchestrator (`schedule_task`), thread (`run_scheduled_task_now`) | Writes a scheduled task row | Cutover | 15 (own mode: 15d) |
 | `agentFeedback.answerRequest` | unary | `orchestration:operate` | web, MCP: feedback | Answers an agent's feedback request | Not ported | — |
 | `scheduledTasks.getWebhookDelivery` | unary | `orchestration:operate` | web | Reads a webhook delivery row | Not ported | — |
 | `scheduledTasks.listWebhookDeliveries` | unary | `orchestration:operate` | web | Reads webhook delivery rows | Not ported | — |
