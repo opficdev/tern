@@ -1,8 +1,9 @@
 //! Own mode's runtime requests, queued turns and Stop against upstream's: turns of the dev Replay
 //! agent that wait on an approval or a question, answered, declined or stopped, with messages
 //! queued behind them, edited, cancelled, started and resumed, a thread archived with queued
-//! messages, and one deleted while its turn waits, compared table by table, answer by answer and
-//! item by item of `orchestration.subscribeThread`.
+//! messages, and one deleted while its turn waits, compared table by table, answer by answer,
+//! item by item of `orchestration.subscribeThread`, and by the thread's shell each time a request
+//! waits.
 //!
 //! A turn that waits on the user is where both servers hold still, so every command lands at the
 //! same point of its turn whatever the timing. `differential` starts a scratch upstream server
@@ -34,6 +35,7 @@ use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
 const SUBSCRIBE: &str = "orchestration.subscribeThread";
+const SHELL: &str = "orchestration.subscribeShell";
 
 fn read_only(db: &Path) -> Connection {
     Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
@@ -83,6 +85,34 @@ async fn pending(db: &Path, thread: &str, answered: &[String]) -> String {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// The thread's shell in a `subscribeShell` snapshot, as a client sees it while a request waits.
+async fn shell_of(address: &str, thread: &str) -> Value {
+    let mut socket = open(address).await;
+    let mut streamed = Streamed::default();
+    start_stream(
+        &mut socket,
+        1,
+        SHELL,
+        &json!({ "requestCompletionMarker": true }),
+    )
+    .await;
+    collect(
+        &mut socket,
+        1,
+        &mut streamed,
+        |items| items.iter().any(|item| item["kind"] == "synchronized"),
+        Duration::from_secs(20),
+    )
+    .await;
+    streamed
+        .items
+        .first()
+        .and_then(|item| item["snapshot"]["threads"].as_array())
+        .and_then(|threads| threads.iter().find(|shell| shell["id"] == thread))
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 /// Waits until no run of the thread is under way or queued to start, and its effects ran.
@@ -348,6 +378,8 @@ async fn script(address: &str, db: &Path) -> (Vec<Value>, BTreeMap<String, Vec<V
             let (name, payload) = match step {
                 Step::Pending => {
                     pending(db, thread, &answered).await;
+                    let shell = shell_of(address, thread).await;
+                    replies.push(json!({ "step": format!("{thread}: shell"), "shell": shell }));
                     continue;
                 }
                 Step::Idle => {

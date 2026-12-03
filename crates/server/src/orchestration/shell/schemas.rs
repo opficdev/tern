@@ -43,6 +43,91 @@ pub const FORKED_FROM: Kind = Kind::Union(&[
     ]),
 ]);
 
+/// `OrchestrationV2LinkOrigin`.
+pub const LINK_ORIGIN: Kind = Kind::Struct(&[
+    required("sessionId", TRIMMED),
+    required("label", Kind::String),
+    optional(
+        "access",
+        Kind::Literal(&[
+            "read-only",
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access",
+        ]),
+    ),
+]);
+
+/// `OrchestrationV2DelegatedFrom`.
+pub const DELEGATED_FROM: Kind = Kind::Struct(&[
+    required("environmentId", TRIMMED),
+    required("threadId", TRIMMED),
+    required("title", Kind::String),
+]);
+
+/// `OrchestrationV2WorkflowOrigin`, a thread's `workflowRun`.
+pub const WORKFLOW_ORIGIN: Kind = Kind::Struct(&[
+    required("environmentId", TRIMMED),
+    required("runId", TRIMMED),
+    required("workflow", TRIMMED),
+    required("step", TRIMMED),
+]);
+
+/// `OrchestrationV2RuntimeRequestJson`, with the provider reference and answers kept as stored.
+pub const RUNTIME_REQUEST: Kind = Kind::Struct(&[
+    required("id", TRIMMED),
+    required("nodeId", TRIMMED),
+    nullable("providerTurnId", TRIMMED),
+    nullable("nativeRequestRef", Kind::Unknown),
+    required(
+        "kind",
+        Kind::Literal(&[
+            "command",
+            "file-read",
+            "file-change",
+            "mcp-elicitation",
+            "permission",
+            "dynamic_tool_call",
+            "user_input",
+            "auth_refresh",
+        ]),
+    ),
+    required(
+        "status",
+        Kind::Literal(&["pending", "resolved", "expired", "cancelled"]),
+    ),
+    required(
+        "responseCapability",
+        Kind::Union(&[
+            Kind::Struct(&[
+                required("type", Kind::Literal(&["live"])),
+                required("providerSessionId", TRIMMED),
+                optional("supportsFeedback", BOOLEAN),
+            ]),
+            Kind::Struct(&[required("type", Kind::Literal(&["message"]))]),
+            Kind::Struct(&[
+                required("type", Kind::Literal(&["not_resumable"])),
+                required("reason", Kind::String),
+            ]),
+        ]),
+    ),
+    required("createdAt", Kind::DateTime),
+    nullable("resolvedAt", Kind::DateTime),
+    optional(
+        "decision",
+        Kind::Literal(&[
+            "accept",
+            "acceptForSession",
+            "acceptAlways",
+            "decline",
+            "cancel",
+        ]),
+    ),
+    optional("feedback", Kind::String),
+    optional("answers", Kind::Unknown),
+]);
+
 /// `OrchestrationV2LimitRecovery`.
 pub const LIMIT_RECOVERY: Kind = Kind::Struct(&[
     optional("requestId", TRIMMED),

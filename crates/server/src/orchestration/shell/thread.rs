@@ -1,11 +1,9 @@
 //! A shell row turned into the thread shell upstream sends: `shellThreadStateFromRow`,
 //! `visibleItemCountForShell` and `shellFromState` in `orchestration-v2/ProjectionStore.ts`.
 //!
-//! Rust ports what an idle, settled or working thread needs, and a row that needs more is refused
-//! (`Unported`): a pending runtime request or waiting card, and the rarely set thread fields
-//! `linkOrigin`, `delegatedFrom` and `workflowRun`. Values Rust sends are checked as the schemas check them;
-//! fields a shell leaves out are trusted as upstream's own encoder wrote them under the pinned
-//! ledger.
+//! Values Rust sends are checked as the schemas check them, and a row whose value the schema
+//! would refuse is refused (`Unported`); fields a shell leaves out are trusted as upstream's own
+//! encoder wrote them under the pinned ledger.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,9 +12,10 @@ use serde_json::{Map, Value, json};
 
 use super::rows::{Cell, ThreadRow};
 use super::schemas::{
-    FORKED_FROM, LAST_TITLE_REGENERATION, LIMIT_RECOVERY, LINEAGE, LINKED_PULL_REQUEST,
-    MODEL_SELECTION, PENDING_BACKGROUND_TASK, PROVIDER_GOAL, PULL_REQUEST_LINK, THREAD_ISSUE_LINK,
-    TITLE_REGENERATION, TOOL_OVERRIDES, decode_pending_task, opens, tags,
+    DELEGATED_FROM, FORKED_FROM, LAST_TITLE_REGENERATION, LIMIT_RECOVERY, LINEAGE, LINK_ORIGIN,
+    LINKED_PULL_REQUEST, MODEL_SELECTION, PENDING_BACKGROUND_TASK, PROVIDER_GOAL,
+    PULL_REQUEST_LINK, RUNTIME_REQUEST, THREAD_ISSUE_LINK, TITLE_REGENERATION, TOOL_OVERRIDES,
+    WORKFLOW_ORIGIN, decode_pending_task, opens, tags,
 };
 use crate::orchestration::schema::{Kind, TRIMMED, encode, js_trim};
 
@@ -569,6 +568,112 @@ fn blocked_on_thread_wait(active_running_run: Option<&str>, items: &[PendingItem
     has_wait
 }
 
+/// `pendingRuntimeRequestSummary`.
+fn request_summary(request: &Value) -> Value {
+    json!({
+        "id": request["id"],
+        "kind": request["kind"],
+        "createdAt": request["createdAt"],
+        "blocking": request["responseCapability"]["type"] != "message",
+    })
+}
+
+/// A waiting secret or link card, as much of the stored item as the shell reads.
+struct Card {
+    id: String,
+    link: bool,
+    node: bool,
+    asked_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn card(payload: &str) -> Read<Card> {
+    let item = exact_json(payload)?;
+    let item = item.as_object().ok_or(Unported::Invalid)?;
+    let link = match item.get("type").and_then(Value::as_str) {
+        Some("secret_request") => false,
+        Some("link_request") => true,
+        _ => return Err(Unported::Invalid),
+    };
+    let updated_at = time(item.get("updatedAt").ok_or(Unported::Invalid)?)?;
+    let asked_at = match item.get("startedAt") {
+        Some(Value::Null) => updated_at,
+        Some(started) => time(started)?,
+        None => return Err(Unported::Invalid),
+    };
+    Ok(Card {
+        id: string(encode(&TRIMMED, item.get("id").ok_or(Unported::Invalid)?))?,
+        link,
+        node: match item.get("nodeId") {
+            Some(Value::Null) => false,
+            Some(node) => {
+                string(encode(&TRIMMED, node))?;
+                true
+            }
+            None => return Err(Unported::Invalid),
+        },
+        asked_at,
+        updated_at,
+    })
+}
+
+/// The shell's `pendingRuntimeRequest`: the row's pending request, or a waiting secret or link
+/// card asked since a pending question (`shellThreadStateFromRow`).
+fn pending_request(row: &ThreadRow) -> Read<Value> {
+    let authored_at = match column_time(&row.latest_user_authored_message_at)? {
+        Value::String(text) => Some(time(&Value::String(text))?),
+        _ => None,
+    };
+    let mut cards = Vec::new();
+    for cell in [
+        &row.pending_secret_request_payload_json,
+        &row.pending_link_request_payload_json,
+    ] {
+        if let Some(payload) = column_text(cell)? {
+            let card = card(payload)?;
+            // `linkCardStillAsks`: the user wrote in the thread since the agent asked.
+            if !card.link || authored_at.is_none_or(|at| at <= card.asked_at) {
+                cards.push(card);
+            }
+        }
+    }
+    let request = match column_text(&row.pending_request_payload_json)? {
+        None => None,
+        Some(payload) => Some(request_summary(&valid(encode(
+            &RUNTIME_REQUEST,
+            &exact_json(payload)?,
+        ))?)),
+    };
+    let asks_user = request
+        .as_ref()
+        .is_none_or(|request| request["kind"] == "user_input");
+    // A stable sort, newest first: the secret card wins a tie.
+    cards.sort_by_key(|card| std::cmp::Reverse(card.updated_at));
+    let card = cards
+        .into_iter()
+        .next()
+        .filter(|card| asks_user && card.node);
+    if let Some(card) = card {
+        let asked = Value::String(iso(card.asked_at));
+        let later = match &request {
+            None => true,
+            Some(request) => {
+                time(&request["createdAt"])?.as_millisecond() <= card.asked_at.as_millisecond()
+            }
+        };
+        if later {
+            return Ok(json!({
+                "id": card.id,
+                "kind": "user_input",
+                "createdAt": asked,
+                "blocking": true,
+                "userOnly": true,
+            }));
+        }
+    }
+    Ok(request.unwrap_or(Value::Null))
+}
+
 /// `providerInstanceHistoryForShell`.
 fn provider_instance_history(thread_id: &str, threads: &[ProviderThread]) -> Read<Vec<Value>> {
     let mut own: Vec<&ProviderThread> = threads
@@ -603,21 +708,6 @@ fn provider_instance_history(thread_id: &str, threads: &[ProviderThread]) -> Rea
 
 /// `shellThreadStateFromRow`.
 pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
-    for (pending, field) in [
-        (&row.pending_request_payload_json, "pendingRuntimeRequest"),
-        (
-            &row.pending_secret_request_payload_json,
-            "pendingRuntimeRequest",
-        ),
-        (
-            &row.pending_link_request_payload_json,
-            "pendingRuntimeRequest",
-        ),
-    ] {
-        if *pending != Cell::Null {
-            return Err(Unported::Field(field));
-        }
-    }
     let payload = field_read("payload_json", exact_json(&row.payload_json))?;
     let thread = payload.as_object().ok_or(Unported::Invalid)?;
     let get = |key| field_read(key, thread.get(key).ok_or(Unported::Invalid));
@@ -642,11 +732,14 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
             },
         )
     };
-    for key in ["linkOrigin", "delegatedFrom", "workflowRun"] {
-        if thread.contains_key(key) {
-            return Err(Unported::Field(key));
-        }
-    }
+    // `Schema.optional` structs: a stored `null` fails upstream's decoding as it does here.
+    let origin = |key, kind: &Kind| match thread.get(key) {
+        None => Ok(None),
+        Some(value) => field_read(key, valid(encode(kind, value))).map(Some),
+    };
+    let link_origin = origin("linkOrigin", &LINK_ORIGIN)?;
+    let delegated_from = origin("delegatedFrom", &DELEGATED_FROM)?;
+    let workflow_run = origin("workflowRun", &WORKFLOW_ORIGIN)?;
     let issues = match thread.get("issues") {
         None => None,
         Some(issues) => Some(field_read(
@@ -805,6 +898,7 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     };
     let (item_count, runless_item_count) =
         context.item_counts.get(&id).copied().unwrap_or_default();
+    let pending_runtime_request = field_read("pendingRuntimeRequest", pending_request(row))?;
 
     let mut before = Map::new();
     let mut put = |key: &str, value: Value| {
@@ -869,6 +963,15 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     if let Some(origin) = &history_origin {
         put("historyOrigin", origin.clone());
     }
+    for (key, value) in [
+        ("linkOrigin", link_origin),
+        ("delegatedFrom", delegated_from),
+        ("workflowRun", workflow_run),
+    ] {
+        if let Some(value) = value {
+            put(key, value);
+        }
+    }
     put(
         "latestRunId",
         latest_run_id.map_or(Value::Null, Value::String),
@@ -906,7 +1009,7 @@ pub fn state(row: &ThreadRow, context: &Context) -> Read<State> {
     put("lastErrorClass", last_error_class);
     put("lastErrorCode", last_error_code);
     put("usageLimitResetAt", usage_limit_reset_at);
-    put("pendingRuntimeRequest", Value::Null);
+    put("pendingRuntimeRequest", pending_runtime_request);
     put("pendingGuestMessageCount", json!(pending_guest_messages));
     put("latestVisibleMessage", Value::Null);
     put(
