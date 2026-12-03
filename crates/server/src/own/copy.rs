@@ -61,6 +61,16 @@ impl From<std::io::Error> for CopyError {
 /// and returns the copy's path. The source is only read, and may be in use
 /// by its server: the snapshot is one consistent read.
 pub fn copy_database(source: &Path, state_dir: &Path) -> Result<PathBuf, CopyError> {
+    copy_database_then(source, state_dir, |_| Ok(()))
+}
+
+/// [`copy_database`], with `change` made to the snapshot once its ledger checks out and before
+/// it is published, so the copy is published with the change or not at all.
+fn copy_database_then(
+    source: &Path,
+    state_dir: &Path,
+    change: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> Result<PathBuf, CopyError> {
     let destination = state_dir.join(db::FILE_NAME);
     if destination.try_exists()? {
         return Err(CopyError::Exists(destination));
@@ -87,10 +97,11 @@ pub fn copy_database(source: &Path, state_dir: &Path) -> Result<PathBuf, CopyErr
     connection.execute("VACUUM INTO ?1", [snapshot.to_string_lossy()])?;
     drop(connection);
 
-    let copy = Connection::open_with_flags(&snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let copy = Connection::open_with_flags(&snapshot, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let checked = baseline::check(&copy)?;
-    drop(copy);
     checked.map_err(CopyError::Mismatch)?;
+    change(&copy)?;
+    drop(copy);
 
     match std::fs::hard_link(&snapshot, &destination) {
         Ok(()) => Ok(destination),
@@ -151,7 +162,8 @@ pub enum Copied {
 
 /// Copies a T3 home's data into own mode's base folder once, the first time
 /// own mode opens it (`docs/server-orchestration.md`, "Decided: own mode takes
-/// a copy"). The database goes last and marks the copy done: a copy refused
+/// a copy"). Scheduled tasks come over turned off. The database goes last and marks the copy
+/// done: a copy refused
 /// for another baseline leaves no database, so the next start tries again, and
 /// files copied before it are copied again over themselves.
 ///
@@ -189,8 +201,23 @@ pub fn copy_home(
     } else {
         SettingsVerdict::Reads
     };
-    copy_database(&source.join(db::FILE_NAME), &state_dir)?;
+    copy_database_then(
+        &source.join(db::FILE_NAME),
+        &state_dir,
+        disable_scheduled_tasks,
+    )?;
     Ok(Copied::Copied(verdict))
+}
+
+/// Turns every scheduled task in the copy off, so T3 Code and tern never both run one; the user
+/// turns on in tern the ones tern should run. A task turned off has no next run, as
+/// `scheduledTasks.setEnabled` leaves it.
+fn disable_scheduled_tasks(copy: &Connection) -> rusqlite::Result<()> {
+    copy.execute(
+        "UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL WHERE enabled != 0",
+        [],
+    )
+    .map(drop)
 }
 
 /// Copies a file, or a folder and what it holds, over what `to` holds.
@@ -327,6 +354,18 @@ mod tests {
         let home = dir.join("t3");
         let state = home.join("userdata");
         let db = Database::open(&state).unwrap();
+        db.write(|tx| {
+            tx.execute(
+                "INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, \
+                 project_id, workspace_strategy_json, model_selection_json, runtime_mode, \
+                 interaction_mode, created_by, creation_source, created_at, updated_at, \
+                 next_run_at, last_run_status, run_count) VALUES ('task', 'Daily', 'Go', 1, '{}', \
+                 'p', '{}', '{}', 'full-access', 'default', 'user', 'web', 't', 't', 'next', \
+                 'never', 0)",
+                [],
+            )
+        })
+        .unwrap();
         drop(db);
         std::fs::write(
             state.join(SETTINGS),
@@ -358,6 +397,17 @@ mod tests {
         ] {
             assert!(state.join(name).exists(), "{name}");
         }
+        let task: (i64, Option<String>) = Database::open(&state)
+            .unwrap()
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT enabled, next_run_at FROM scheduled_tasks",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(task, (0, None), "tasks come over turned off");
         // Changes on either side after the copy stay there.
         std::fs::write(home.join("userdata").join(SETTINGS), "{}").unwrap();
         let again = copy_home(&home, &base, |_| unreachable!()).unwrap();

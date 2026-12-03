@@ -19,7 +19,7 @@ const USAGE: &str =
     "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
                    [--exit-with-stdin]
        tern-server [--listen <address:port>] --own <dir> [--copy-from <dir>] [--exit-with-stdin]
-                   [--no-dev-session]
+                   [--no-dev-session] [--app-session]
        tern-server auth pairing create --base-dir <dir> [--json] [--label <label>] [--ttl <ttl>]
                    [--scope <scope>]... [--base-url <url>]
 
@@ -32,6 +32,9 @@ const USAGE: &str =
   --copy-from        in own mode, a T3 home whose data the base folder takes a copy of the
                      first time, when it holds no database yet (default: none)
   --no-dev-session   in own mode, issue no session at start; clients pair with a code
+  --app-session      in own mode, issue tern's app a session at start, revoking the one an
+                     earlier start issued, and print `tern-server session <token>` to standard
+                     output before the listening line
 
 `auth pairing create` mints a one-time pairing code in the base folder, as `t3 auth pairing
 create` does, whether or not own mode serves it. The code is valid for 5 minutes unless --ttl
@@ -60,6 +63,7 @@ enum Mode {
         dir: PathBuf,
         copy_from: Option<PathBuf>,
         dev_session: bool,
+        app_session: bool,
     },
     Pairing(Pairing),
 }
@@ -181,6 +185,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut own = None;
     let mut dev_session = true;
     let mut copy_from = None;
+    let mut app_session = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
@@ -193,6 +198,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--exit-with-stdin" => exit_with_stdin = true,
             "--own" => own = Some(PathBuf::from(args.next().ok_or("--own needs a value")?)),
             "--no-dev-session" => dev_session = false,
+            "--app-session" => app_session = true,
             "--copy-from" => {
                 copy_from = Some(PathBuf::from(
                     args.next().ok_or("--copy-from needs a value")?,
@@ -211,8 +217,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             dir,
             copy_from,
             dev_session,
+            app_session,
         },
-        (None, _) if copy_from.is_some() => return Err("--copy-from needs --own".into()),
+        (None, _) if copy_from.is_some() || app_session => {
+            return Err("--copy-from and --app-session need --own".into());
+        }
         (None, upstream) => Mode::Proxy {
             upstream: upstream.ok_or("--upstream is required")?,
             base_dir: base_dir.or_else(default_base_dir),
@@ -332,12 +341,16 @@ fn main() -> ExitCode {
             dir,
             copy_from,
             dev_session,
+            app_session,
         } => runtime.block_on(run_own(
             &args.listen,
             dir,
             copy_from,
             args.exit_with_stdin,
-            dev_session,
+            Sessions {
+                dev: dev_session,
+                app: app_session,
+            },
         )),
         Mode::Pairing(pairing) => create_pairing(&pairing),
     };
@@ -515,12 +528,23 @@ fn bridge_command() -> Option<tern_server::bridge::Command> {
 /// it; tern then runs the upstream server behind the proxy.
 const EXIT_OFF_BASELINE: u8 = 3;
 
+/// The sessions own mode issues at start.
+struct Sessions {
+    /// One for development, printed to standard error.
+    dev: bool,
+    /// tern's app's, printed to standard output for the app that started it.
+    app: bool,
+}
+
+/// What own mode prints before tern's app session, which the app reads and never logs.
+const APP_SESSION: &str = "tern-server session ";
+
 async fn run_own(
     listen: &str,
     dir: PathBuf,
     copy_from: Option<PathBuf>,
     exit_with_stdin: bool,
-    dev_session: bool,
+    sessions: Sessions,
 ) -> ExitCode {
     // Caught before the listening line, which tells a parent it may stop the server.
     let signals = ShutdownSignals::catch();
@@ -566,6 +590,20 @@ async fn run_own(
             return ExitCode::FAILURE;
         }
     };
+    if sessions.app {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        match own.access.issue_app_session(now_ms) {
+            Ok(issued) => {
+                let mut stdout = std::io::stdout();
+                let _ = writeln!(stdout, "{APP_SESSION}{}", issued.token);
+                let _ = stdout.flush();
+            }
+            Err(error) => {
+                eprintln!("cannot issue tern's session: {error:?}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     // The runtime file is in place before the listening line, so whoever waits for the line
     // finds the file too.
     let ready = |listener: &TcpListener| {
@@ -591,7 +629,7 @@ async fn run_own(
     own.maintain_database();
     own.settle_threads_automatically();
     own.run_scheduled_tasks();
-    if dev_session {
+    if sessions.dev {
         let now_ms = jiff::Timestamp::now().as_millisecond();
         match own.access.issue_cli_session("tern-server --own", now_ms) {
             // Printed to the terminal only, never logged or written to disk.

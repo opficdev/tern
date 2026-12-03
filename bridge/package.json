@@ -8,6 +8,6 @@
     "node": "26.13.1"
   },
   "scripts": {
-    "start": "node --import ./src/dev.mjs src/main.ts"
+    "start": "node --import ./src/dev.mjs src/bin.ts"
   }
 }
