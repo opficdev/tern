@@ -154,7 +154,7 @@ pub fn start_next(
         return leave("an automatic message or one with a context (PR 10)");
     }
     if stored.contains_key("outputSchema") {
-        return leave("a requested result (PR 10i)");
+        return leave("a requested result (PR 10j)");
     }
     let fresh = stored.get("freshContext") == Some(&json!(true));
     let follows = message.get("followsThreadSelection") == Some(&json!(true));
@@ -271,7 +271,7 @@ pub fn start_next(
                 .get("nativeThreadRef")
                 .is_none_or(Value::is_null))
     {
-        return leave("a fresh run whose reserved provider thread was taken (PR 10i)");
+        return leave("a fresh run whose reserved provider thread was taken (PR 10j)");
     }
     if text(&provider_thread, "providerInstanceId") != Some(instance.as_str()) {
         return leave("a provider switch (PR 10)");

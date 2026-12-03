@@ -261,6 +261,10 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
             .map(str::to_owned);
         (state.queued_effects, status)
     };
+    // Before its queue moves: a continuation that failed to start still owes the turn.
+    if status.as_deref() == Some("failed") {
+        turns.retry_continuation_start(&run.thread_id, run.id());
+    }
     // A completed run's queue starts once its checkpoint is recorded.
     if let Some(status) = status.filter(|status| status != "completed") {
         let options = super::queue::Options {

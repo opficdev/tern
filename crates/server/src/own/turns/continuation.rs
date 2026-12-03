@@ -20,6 +20,8 @@ pub const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn w
 pub const SUMMARY: &str = "The server restarted and resumed this turn";
 
 const MAX_CONTINUATION_CHAIN: i64 = 3;
+/// `CONTINUATION_START_RETRY_DELAYS_MS`.
+const START_RETRY_DELAYS_MS: [i64; 2] = [60_000, 180_000];
 const CONTINUATION_LOOP_WINDOW_MS: i64 = 5 * 60 * 1_000;
 
 type Record = Map<String, Value>;
@@ -223,4 +225,176 @@ pub fn message(
         scheduled_task_id: None,
         explicit_queue: false,
     }))
+}
+
+/// `continuationFailedBeforePrompt`: a continuation that failed before its provider took the
+/// prompt.
+fn failed_before_prompt(run: &Record, delivered_attempts: &[String]) -> bool {
+    text(run, "status") == Some("failed")
+        && run.contains_key("restartContinuationOfRunId")
+        && !text(run, "activeAttemptId")
+            .is_some_and(|attempt| delivered_attempts.iter().any(|id| id == attempt))
+}
+
+/// `continuationStartRetryDelayMs`: how long to wait before starting again a continuation that
+/// failed before its provider took the prompt, `None` to let it fail. Each continuation in the
+/// chain that failed the same way counts.
+pub fn start_retry_delay(
+    run: &Record,
+    runs: &[Record],
+    delivered_attempts: &[String],
+    failure_class: Option<&str>,
+) -> Option<i64> {
+    if !failed_before_prompt(run, delivered_attempts) {
+        return None;
+    }
+    // These fail the same way however often they start.
+    if matches!(
+        failure_class,
+        Some("usage_limit" | "permission_error" | "validation_error")
+    ) {
+        return None;
+    }
+    let mut failed_starts = 0;
+    let mut current = Some(run);
+    while let Some(candidate) = current.filter(|run| failed_before_prompt(run, delivered_attempts))
+    {
+        failed_starts += 1;
+        let previous = text(candidate, "restartContinuationOfRunId");
+        current = runs.iter().find(|run| text(run, "id") == previous);
+    }
+    START_RETRY_DELAYS_MS.get(failed_starts - 1).copied()
+}
+
+/// `retryContinuationStart`: queues the continuation again for a continuation run that failed
+/// before its provider took the prompt, after a backoff. A start retry is not a crash, so it
+/// carries the crash count of the continuation before it. The delay when one was queued.
+pub fn retry_start(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+    now: i64,
+) -> rusqlite::Result<Option<i64>> {
+    let runs = control::runs(transaction, thread_id)?;
+    let Some(run) = runs.iter().find(|run| text(run, "id") == Some(run_id)) else {
+        return Ok(None);
+    };
+    let delivered: Vec<String> = records(
+        transaction,
+        "orchestration_v2_projection_provider_turns",
+        thread_id,
+    )?
+    .into_iter()
+    .filter(|turn| turn.get("promptDropped") != Some(&json!(true)))
+    .filter_map(|turn| text(&turn, "runAttemptId").map(str::to_owned))
+    .collect();
+    let class = control::root_failure_class(transaction, run)?;
+    let Some(delay) = start_retry_delay(run, &runs, &delivered, class.as_deref()) else {
+        return Ok(None);
+    };
+    let previous: Option<String> = match text(run, "restartContinuationOfRunId") {
+        None => None,
+        Some(previous) => transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_effect_outbox WHERE effect_id = ?1",
+            )?
+            .query_row([format!("effect:restart-continuation:{previous}")], |row| {
+                row.get(0)
+            })
+            .optional()?,
+    };
+    let loss = previous
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|request| request["type"] == "provider-runtime.continue")
+        .and_then(|request| request["processLossCount"].as_i64());
+    let mut request = json!({ "type": "provider-runtime.continue", "sourceRunId": run_id });
+    if let Some(loss) = loss {
+        request["processLossCount"] = json!(loss);
+    }
+    crate::own::threads::effects::enqueue_at(
+        transaction,
+        &format!("command:restart-continuation-retry:{run_id}"),
+        thread_id,
+        &[crate::own::threads::decide::Effect {
+            id: format!("effect:restart-continuation:{run_id}"),
+            request,
+        }],
+        &crate::own::threads::thread::iso(now + delay),
+    )?;
+    Ok(Some(delay))
+}
+
+impl super::Turns {
+    /// Queues the continuation again for a continuation run that failed before its provider
+    /// took the prompt, and runs the thread's effects once the backoff has passed.
+    pub(super) fn retry_continuation_start(
+        self: &std::sync::Arc<Self>,
+        thread_id: &str,
+        run_id: &str,
+    ) {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let queued = self
+            .db
+            .write(|transaction| retry_start(transaction, thread_id, run_id, now));
+        match queued {
+            Ok(Some(delay)) => {
+                let (turns, thread_id) = (self.clone(), thread_id.to_owned());
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(delay.unsigned_abs()))
+                            .await;
+                        turns.run_effects_later(&thread_id);
+                    });
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, run = run_id, "a restart continuation retry was not queued");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(id: &str, status: &str, continues: Option<&str>) -> Record {
+        let mut run = json!({ "id": id, "status": status, "activeAttemptId": format!("{id}:1") });
+        if let Some(source) = continues {
+            run["restartContinuationOfRunId"] = json!(source);
+        }
+        run.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_continuation_that_failed_before_its_prompt_starts_again_twice() {
+        let cut = run("r1", "cancelled", None);
+        let first = run("r2", "failed", Some("r1"));
+        let second = run("r3", "failed", Some("r2"));
+        let third = run("r4", "failed", Some("r3"));
+        let runs = vec![cut, first.clone(), second.clone(), third.clone()];
+        assert_eq!(start_retry_delay(&first, &runs, &[], None), Some(60_000));
+        assert_eq!(start_retry_delay(&second, &runs, &[], None), Some(180_000));
+        assert_eq!(start_retry_delay(&third, &runs, &[], None), None);
+    }
+
+    #[test]
+    fn a_continuation_the_provider_took_or_that_fails_alike_is_not_started_again() {
+        let first = run("r2", "failed", Some("r1"));
+        let runs = vec![first.clone()];
+        assert_eq!(
+            start_retry_delay(&first, &runs, &["r2:1".to_owned()], None),
+            None
+        );
+        assert_eq!(
+            start_retry_delay(&first, &runs, &[], Some("usage_limit")),
+            None
+        );
+        let plain = run("r5", "failed", None);
+        assert_eq!(
+            start_retry_delay(&plain, std::slice::from_ref(&plain), &[], None),
+            None
+        );
+    }
 }

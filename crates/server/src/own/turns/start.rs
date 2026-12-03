@@ -265,6 +265,7 @@ impl Turns {
             Err(Failure::BeforeRunning(message)) => {
                 self.idle_without_turn(thread_id).await;
                 self.settle_start_failure(thread_id, run_id, &message).await;
+                self.retry_continuation_start(thread_id, run_id);
                 let options = super::queue::Options {
                     failed_run_id: Some(run_id.to_owned()),
                     ..Default::default()
