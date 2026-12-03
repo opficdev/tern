@@ -18,7 +18,7 @@ const IGNORED_FILES_LIMIT: usize = 200;
 const IGNORE_CHECK_CHUNK_SIZE: usize = 1000;
 
 /// Why a project's root cannot be read. A root whose `stat` fails for any
-/// other reason than absence is left to upstream, which words Effect's
+/// other reason than absence is not answered, since upstream words Effect's
 /// platform error itself.
 pub enum RootError {
     NotExists(String),
@@ -107,19 +107,19 @@ fn list_entries_error(cwd: &str, failure: EntriesFailure) -> Value {
 
 pub fn list_entries(reads: &Reads, payload: &Value) -> Outcome {
     let Some(fields) = Fields::of(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let (Some(cwd), Some(directory_path)) = (
         fields.trimmed_non_empty("cwd"),
         fields.optional_trimmed("directoryPath"),
     ) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let Some(home) = reads.home() else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let root = match normalize_workspace_root(cwd, home) {
-        None => return Outcome::Forward,
+        None => return Outcome::Unanswered,
         Some(Err(error)) => return Outcome::Failure(list_entries_error(cwd, error.into())),
         Some(Ok(root)) => root,
     };
@@ -379,22 +379,22 @@ fn read_children(root: &str, absolute: &str, relative_path: &str) -> Result<List
 
 pub fn list_ignored_files(reads: &Reads, payload: &Value) -> Outcome {
     let Some(fields) = Fields::of(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let Some(cwd) = fields.trimmed_non_empty("cwd") else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let Some(query) = fields
         .optional_trimmed("query")
         .filter(|query| query.is_none_or(|query| super::wire::js_length(query) <= 256))
     else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let Some(home) = reads.home() else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let root = match normalize_workspace_root(cwd, home) {
-        None => return Outcome::Forward,
+        None => return Outcome::Unanswered,
         Some(Err(error)) => return Outcome::Failure(list_entries_error(cwd, error.into())),
         Some(Ok(root)) => root,
     };

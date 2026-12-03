@@ -1,10 +1,9 @@
 //! DPoP proofs, checked as upstream's `verifyDpopProof`
 //! (`packages/shared/src/dpop.ts`) checks them.
 //!
-//! Upstream also records each proof's `jti` so it cannot be used twice. In
-//! proxy mode Rust checks a proof only after upstream accepted the upgrade
-//! and recorded it, so it checks everything but replay and records nothing;
-//! own mode records the [`Proof`] a check returns (`own::access`).
+//! Upstream also records each proof's `jti` so it cannot be used twice. The
+//! check here covers everything but replay; own mode records the [`Proof`] a
+//! check returns (`own::access`).
 
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::{Map, Value};

@@ -16,7 +16,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use tokio::sync::mpsc;
 
 use super::{ASSET_ROUTE, Assets, Resolved, Stored, UPLOAD_ROUTE, media};
-use crate::proxy::Body;
+use crate::own::Body;
 
 const SVG_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const HTML_CONTENT_SECURITY_POLICY: &str =
@@ -177,7 +177,7 @@ fn is_plain_mime_type(mime_type: &str) -> bool {
 
 /// `isSafeDownloadMimeType`.
 fn is_safe_download_type(mime_type: &str) -> bool {
-    let trimmed = crate::shadow::schema::js_trim(mime_type);
+    let trimmed = crate::orchestration::schema::js_trim(mime_type);
     is_plain_mime_type(mime_type)
         && !trimmed.eq_ignore_ascii_case("text/html")
         && !is_xml_document(trimmed)
@@ -187,7 +187,8 @@ fn is_safe_download_type(mime_type: &str) -> bool {
 fn inline_type(path: &str, claimed: Option<&str>) -> String {
     if let Some(claimed) = claimed {
         let claimed =
-            crate::shadow::schema::js_trim(claimed.split(';').next().unwrap_or("")).to_lowercase();
+            crate::orchestration::schema::js_trim(claimed.split(';').next().unwrap_or(""))
+                .to_lowercase();
         if is_plain_mime_type(&claimed) {
             return claimed;
         }
@@ -299,7 +300,7 @@ enum ByteRange {
 
 /// `assetByteRange`.
 fn byte_range(header: &str, size: u64) -> Option<ByteRange> {
-    let trimmed = crate::shadow::schema::js_trim(header);
+    let trimmed = crate::orchestration::schema::js_trim(header);
     let spec = trimmed
         .get(..6)
         .filter(|start| start.eq_ignore_ascii_case("bytes="))

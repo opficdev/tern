@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::shadow::identity::remote::{
+use crate::orchestration::identity::remote::{
     CURSOR_ORIGIN_WEB_BASE_URL, RemoteHost, parse_git_remote_host, recognize_remote,
 };
 

@@ -9,7 +9,7 @@ use super::query::{EXACT_PHRASE_GAP, Tokens, message_search_tokens};
 use super::text::{
     self, fold_in_place, index_of, is_alphanumeric, is_mark, is_symbol, is_word_start, units,
 };
-use crate::shadow::schema::utf16_len;
+use crate::orchestration::schema::utf16_len;
 
 const MID_WORD: f64 = 0.3;
 const MESSAGE_PREFIX: f64 = 0.8;

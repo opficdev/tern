@@ -223,7 +223,7 @@ async fn differential() {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     std::fs::write(
         own_base.join("userdata/settings.json"),
         settings_text(&upstream.base_dir).unwrap(),

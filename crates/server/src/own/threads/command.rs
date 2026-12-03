@@ -4,8 +4,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::orchestration::schema::js_trim;
 use crate::own::turns::intake::{self, Create, Message};
-use crate::shadow::schema::js_trim;
 
 /// A decoded command for one thread.
 #[derive(Debug, Clone, PartialEq)]
@@ -372,7 +372,9 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
         "thread.visit" => {
             let search_query = match object.get("searchQuery") {
                 None => None,
-                Some(Value::String(query)) if crate::shadow::schema::utf16_len(query) <= 200 => {
+                Some(Value::String(query))
+                    if crate::orchestration::schema::utf16_len(query) <= 200 =>
+                {
                     Some(query.clone())
                 }
                 Some(_) => return Err(invalid()),

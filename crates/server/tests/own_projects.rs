@@ -255,7 +255,7 @@ async fn compare_round(
     steps: &[(String, Value)],
 ) -> (Vec<String>, BTreeMap<String, Vec<String>>, Vec<Value>) {
     let upstream_db = upstream.base_dir.join("userdata/statev2.sqlite");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     // Both start from upstream's settings, so the round shows what each
     // command writes there.
     let upstream_settings = settings_text(&upstream.base_dir);

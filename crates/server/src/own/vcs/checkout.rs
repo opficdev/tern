@@ -8,10 +8,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::git::{self, Call, Fail, Result};
+use crate::orchestration::shell::rows::is_silent_shell_run;
 use crate::own::db::Database;
 use crate::reads::node;
 use crate::reads::refs;
-use crate::shadow::shell::rows::is_silent_shell_run;
 
 const SHORT_TIMEOUT: Duration = Duration::from_secs(5);
 

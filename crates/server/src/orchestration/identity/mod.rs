@@ -4,7 +4,7 @@
 //! completes it, without upstream's caches: the caller keeps its own.
 //!
 //! It answers only where it gives exactly what upstream would send, and says
-//! [`Identity::Unsure`] elsewhere, so the caller forwards the request:
+//! [`Identity::Unsure`] elsewhere, for the caller to settle (`enrich::Settled`):
 //!
 //! - A refine that reads settings, CLI logins or the network would run.
 //!   Upstream refines in driver order (`BUILT_IN_SOURCE_CONTROL_DRIVER_LIST`)
@@ -53,7 +53,7 @@ fn js_regex(pattern: &str) -> Regex {
 macro_rules! pattern {
     ($pattern:expr) => {{
         static PATTERN: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| $crate::shadow::identity::js_regex($pattern));
+            std::sync::LazyLock::new(|| $crate::orchestration::identity::js_regex($pattern));
         &*PATTERN
     }};
 }

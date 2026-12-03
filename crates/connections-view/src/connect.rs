@@ -11,7 +11,7 @@ use tern_connections::{local_server, pairing, saved};
 use tern_l10n::Locale;
 
 use crate::host::Host;
-use crate::local::{look_for_local, render_local};
+use crate::local::render_local;
 use crate::prefs;
 use crate::text::{self, t};
 
@@ -71,6 +71,13 @@ pub fn pair<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H>) {
             return;
         }
     };
+    // tern runs this Mac's server itself; a server on this Mac is not one
+    // to pair with.
+    if local_server::is_loopback(&target.http_origin) {
+        this.connect_form_mut().error = Some(t(cx).local_pair_refused.into());
+        cx.notify();
+        return;
+    }
     this.connect_form_mut().pairing = true;
     this.connect_form_mut().error = None;
     cx.notify();
@@ -83,9 +90,6 @@ pub fn pair<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H>) {
             this.connect_form_mut().pairing = false;
             match result {
                 Ok(endpoint) => {
-                    // Paired by hand, a server on this Mac the user
-                    // removed is theirs again.
-                    prefs::set_local_dismissed(&endpoint.origin, false, cx);
                     if let Err(error) = saved::add(&endpoint) {
                         let error = (t(cx).connected_but_unsaved)(&error.to_string());
                         this.show_notice(error.into());
@@ -117,7 +121,6 @@ pub fn pair<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H>) {
 /// With no server yet, the form already fills the window.
 pub fn add_server<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H>) {
     this.connect_form_mut().error = None;
-    look_for_local(this, false, window, cx);
     if !this.following_any() {
         this.connect_form().code.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -171,7 +174,7 @@ pub fn add_server<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H
 /// it.
 pub fn remove_server<H: Host>(this: &mut H, key: &ServerKey, cx: &mut Context<H>) {
     saved::remove(key.origin());
-    // tern would pair with this Mac's server again on its next launch.
+    // tern would add this Mac's server again on its next launch.
     if local_server::is_loopback(key.origin()) {
         prefs::set_local_dismissed(key.origin(), true, cx);
     }

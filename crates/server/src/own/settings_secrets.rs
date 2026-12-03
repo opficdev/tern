@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::auth::encoding::base64url_encode;
-use crate::shadow::schema::js_trim;
+use crate::orchestration::schema::js_trim;
 
 /// `SECRET_REDACTED`: what a stored credential field holds in the file and on the wire.
 pub const SECRET_REDACTED: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";

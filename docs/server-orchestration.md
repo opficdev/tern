@@ -9,8 +9,10 @@ The audit in [What waits for orchestration](server.md#what-waits-for-orchestrati
 Commands and writes cannot move piece by piece. Every upstream service that reacts to orchestration (settlement, run finalization, pull request reactors, scheduled tasks, the MCP tools) learns of a change from in-process queues fed by its own writes, so a write made by Rust would be invisible to them. The design therefore has three phases:
 
 1. **Shadow reads.** Rust reads upstream's database and serves reads that have no side effects. Upstream keeps every write.
-2. **Own mode.** Rust gains the write path, the provider bridge and the rest of the block, but runs it only on scratch base folders (`tern-server --own <dir>`). Users stay on the proxy.
-3. **Cutover.** tern starts `tern-server` in own mode on the user's data. Node is left running only the provider bridge.
+2. **Own mode.** Rust gains the write path, the provider bridge and the rest of the block, and ran it only on scratch base folders (`tern-server --own <dir>`) while users stayed on the proxy, until the cutover.
+3. **Cutover.** tern starts `tern-server` in own mode as this Mac's server. Node is left running only the provider bridge.
+
+PR 17a retired the proxy and the shadow reads: own mode is the only mode, it starts on a fresh database in tern's own folder, and nothing reads T3 Code's files ([decided](#decided-own-mode-starts-fresh)). Phases 1 and 2 below describe the proxy as it was; where they say a read "goes upstream" or "forwards", own mode now answers it itself or refuses it. The ported read logic they describe lives in `crates/server/src/orchestration` (it was `shadow/`).
 
 ## What upstream does today
 
@@ -545,7 +547,7 @@ On 2026-12-02 against upstream `9677111`, both rounds showed no difference in ta
 
 ### The copy step
 
-`own::copy::copy_database` copies a `statev2.sqlite` into own mode's folder as upstream copies V1 into V2 (`persistence/initializeV2Database.ts`): `VACUUM INTO` a snapshot in `.v2-import-<pid>-<random>` beside the destination, check the snapshot's ledger against the baseline, then link it into place. It never replaces an existing database, refuses a file another version migrated and leaves nothing behind, and removes copies a dead process abandoned. SQLite refuses upstream's `auto_vacuum` pragma on a read-only WAL file, as upstream's own copy would; V2 files were made with incremental vacuum, so the copy keeps it. The harness uses it on scratch folders; `copy_home` takes the cutover's copy with it ([The cutover](#the-cutover-in-own-mode)).
+Removed in PR 17a with the copy of the T3 home ([decided](#decided-own-mode-starts-fresh)). The differential harnesses still copy a stopped scratch upstream's `statev2.sqlite` into own mode's folder before they compare, with a test-only copy in `crates/server/tests/harness` (`VACUUM INTO` a snapshot, then a check of its ledger against the baseline), as `own::copy::copy_database` did.
 
 ### Settings and keybindings in own mode
 
@@ -560,9 +562,9 @@ It applies exactly the changes tern sends, as upstream's `applyServerSettingsPat
 
 What is left out, and when it comes:
 
-- **Other patch keys**, with their special cases (background activity profiles, worktree cleanup rules, source control hosts, project overrides): when tern sends them. Own mode serves tern only, and at the cutover it owns a copy of the data ([decided](#decided-own-mode-takes-a-copy)), so no other client needs them.
+- **Other patch keys**, with their special cases (background activity profiles, worktree cleanup rules, source control hosts, project overrides): when tern sends them. Own mode serves tern only, on its own data ([decided](#decided-own-mode-starts-fresh)), so no other client needs them.
 - **Schema check.** Upstream decodes the whole file with its schema and reads a file that fails as the defaults. Own mode reads what parses and lays it over the defaults. Since PR 16a the copy checks the file it takes with upstream's own decode ([The cutover](#the-cutover-in-own-mode)), so a file upstream would reject reaches own mode as what upstream reads instead; a file changed later is read as before.
-- **Start-time migrations** (`foldLegacyProjectSettings`, `migrateLegacyProviderSettings`, the legacy source control settings): one-time moves upstream makes when it starts on a file that predates them, which then records them in the file (`projectSettingsFolded`). Own mode takes a folder upstream already started on ([decided](#decided-own-mode-takes-a-copy)), so they are done and not ported.
+- **Start-time migrations** (`foldLegacyProjectSettings`, `migrateLegacyProviderSettings`, the legacy source control settings): one-time moves upstream makes when it starts on a file that predates them, which then records them in the file (`projectSettingsFolded`). Own mode starts fresh on the baseline schema ([decided](#decided-own-mode-starts-fresh)), and copies made before PR 17a came from a folder upstream already started on, so they are done and not ported.
 - **MCP server secrets on write.** Upstream plans secret writes for the MCP servers a patch changes; tern sends no MCP patches, so own mode refuses them with the other keys.
 - **Records with non-empty defaults** merge key by key rather than replace, a difference from upstream's decoding that no default at the baseline triggers. The bump PR checks it when it records the defaults again. A model selection replaces the default whole (15b), since its `options` have no default: merged, a text generation selection saved without options took the default's reasoning effort.
 - **Managed policy files** are not ported.
@@ -588,7 +590,7 @@ PR 14a moved what tern needs to pair with and connect to own mode, and 14b the s
 
 What is left, and where it goes:
 
-- **Not ported.** The access management routes (`/api/auth/session`, client and pairing link revocation, `/api/auth/pairing-token`): tern does not call them, and the `t3` CLI that does calls them on the server its own T3 home names, which is T3 Code's, not the copy own mode owns after the cutover ([decided](#decided-own-mode-takes-a-copy)). The successor chain that moves a DPoP socket to the session a new exchange with the same key issued, since tern pairs with bearer sessions. The access stream (`subscribeAuthAccess`) and connect device approval, which only upstream's web client uses; browser session cookies; the startup pairing link upstream prints; desktop bootstrap and T3 Connect grants; peer links.
+- **Not ported.** The access management routes (`/api/auth/session`, client and pairing link revocation, `/api/auth/pairing-token`): tern does not call them, and the `t3` CLI that does calls them on the server its own T3 home names, which is T3 Code's, not own mode's ([decided](#decided-own-mode-starts-fresh)). The successor chain that moves a DPoP socket to the session a new exchange with the same key issued, since tern pairs with bearer sessions. The access stream (`subscribeAuthAccess`) and connect device approval, which only upstream's web client uses; browser session cookies; the startup pairing link upstream prints; desktop bootstrap and T3 Connect grants; peer links.
 - **MCP OAuth** (`/oauth/mcp/*`, `/.well-known/oauth-*`) issues sessions only for `/mcp`; PR 13a left it not ported ([Agent tools in own mode](#agent-tools-in-own-mode)), and own mode answers those paths 404.
 
 ### Agent tools in own mode
@@ -620,9 +622,9 @@ The harness (`crates/server/tests/own_agent_tools.rs`) seeds a scratch upstream 
 
 ## Phase 3: cutover
 
-tern starts `tern-server` in own mode instead of the upstream server and the proxy. The bridge runs the providers. Rollback is the launch mode: start the upstream server and the proxy again. Upstream at the same baseline opens the file Rust wrote, because Rust writes upstream's schema and never migrates it. If the ledger in the file does not match tern's baseline, own mode does not start and tern falls back to the proxy by itself.
+tern starts `tern-server` in own mode instead of the upstream server and the proxy. The bridge runs the providers. Rust writes upstream's schema and never migrates it, so upstream at the same baseline still opens the file Rust wrote, which the differential harnesses rely on. Since PR 17a there is no rollback to the proxy: a database off tern's baseline makes own mode refuse to start, and tern says so.
 
-Own mode takes a copy of the live `~/.t3/userdata` database, made once at the cutover, and owns that copy ([decided](#decided-own-mode-takes-a-copy)).
+Own mode starts on a fresh database in tern's own folder ([decided](#decided-own-mode-starts-fresh)). From PR 16a to PR 17a it took one copy of the live `~/.t3/userdata` instead.
 
 At the cutover, every method tern uses that touches orchestration or the database must answer from Rust: nothing can be forwarded, because no upstream server owns the data any more. The [inventory](server-inventory.md) found no stateless method among those tern uses, so no upstream is started on a throwaway base folder either. What tern does not use is not ported, as CLAUDE.md says: own mode answers it as upstream answers an unknown tag, and its tables stay untouched in the file.
 
@@ -634,14 +636,12 @@ PR 16a gives `tern-server` what running on a user's data needs; the app starts i
 - **One entry for its helpers.** Upstream's code starts helpers by running its own entry again with a subcommand; `bin.ts` dispatches them as upstream's `binMain.ts` does (the Cursor SDK worker, document text, the ACP agents' MCP stdio bridge, Codex's managed token), and anything else runs the bridge.
 - **Finding it.** `tern-server --own` runs the packed bridge in `TERN_BRIDGE`, else the one beside it in `tern.app`, else, with `TERN_UPSTREAM_DIR`, the bridge's source; all with the Node in `TERN_NODE`, which tern finds as it finds other tools ([integrations](integrations.md)).
 - **The app's name.** Upstream's text names its app, in messages a user sees ("… disabled in T3 Code settings.") and in prompts a model reads ("this T3 Code thread", the agents' tool descriptions, the MCP server's name). The packed bridge says tern in all of them: a transform in `pack.config.ts` replaces "T3 Code" in upstream's modules and the bridge's own, but for "T3 Code for GitHub", the name of upstream's GitHub app. The bridge run from source keeps upstream's text, so the harnesses still compare it with a scratch upstream's.
-- **The copy.** `tern-server --own <dir> --copy-from <T3 home>` copies the T3 home's data the first time it starts on a folder without a database (`own::copy::copy_home`): the keybindings, the secrets (the signing key, so sessions T3 Code issued before the copy still verify, and the secret store), the environment id threads were made under, the attachments messages carry (a clone on APFS), the settings, and last the database through `copy_database`, which marks the copy done. A database off tern's baseline is refused before anything is published and tern-server exits with code 3, so tern can run the upstream server behind the proxy instead; the next start tries again. Worktrees stay where T3 Code made them, under the T3 home, since threads name them by path.
+- **No copy any more.** PR 16a copied the T3 home's data the first time own mode started on a folder without a database (`--copy-from`, with the bridge's settings check and scheduled tasks turned off); PR 17a removed it with the user's decision to start fresh.
 - **tern's session.** `--app-session` issues tern's app a session when own mode starts (standard scopes, 30 days, `subject` `tern-app-session`), revokes the one an earlier start issued, and prints it to standard output before the listening line, so the app that started it dials with it and never pairs; the line is never logged.
-- **Scheduled tasks come over turned off**, with no next run, so T3 Code and tern never both run one; the user turns on in tern the ones tern should run. The change is made to the snapshot before it is published.
-- **The settings check.** Before it copies `settings.json`, tern-server asks the bridge what upstream's server makes of it (`bin.mjs __check-settings`, `bridge/src/settingsCheck.ts`), which runs upstream's own `decodeSettingsFile`, unexported, so `dev.mjs` and `pack.config.ts` append its export to upstream's module. A file upstream would reject is replaced with what upstream reads instead: the defaults with the opt-in choices off. Without a bridge the file is copied as it is.
 - **Every provider.** Turns run on every provider the bridge hosts, not only the Replay agent ([Turns in own mode](#turns-in-own-mode)). What the everyday Claude and Codex paths still meet that own mode refuses is listed with each step above.
 - **Tracked folders and submodules.** **Decision: refused, not ported.** A project that tracks other folders and a repository with submodules get checkpoint scopes of their own, which need upstream's `WorkspaceFolders` and task folders in the bridge for every capture, restore and diff, and launches into task folders on top. Own mode refuses a message to such a project before anything is written, with a reason that says so; tern shows the refusal. They come only if a user needs them.
 - **The checkout lease.** Upstream's `GitManager` serializes the Git actions it runs in the bridge with an in-process lease; 12a's branch commands run in Rust and take none. **Decision: documented, not joined.** Both run only on a user's request from tern's one window, a branch switch refuses a checkout a running thread works in (`assertCheckoutIdle`), and Git's own index lock fails the second of two writers that meet, with Git's message. Joining them would need a lease the bridge asks Rust for on every action.
-- **What the cutover leaves** for after PR 16 (refusals that still name PR 16 in their text mean this list), each refused before anything is written, or left queued with a warning:
+- **What the cutover leaves** for after PR 16 (refusals said "PR 16" until PR 17a, which made them say what own mode does not do), each refused before anything is written, or left queued with a warning:
 	- **Queued messages:** an automatic message (or one with composer context) at the head of the queue, a send to a thread whose queue holds one, a queued run whose model change restarts the session or moves to another provider instance (16d starts the rest), a fresh run whose reserved provider thread was taken, a run owed an imported transcript, and a run whose folder or provider thread changed while it waited.
 	- **Usage-limit holds:** Stop, `queue.resume` and snooze of a thread that waits for a usage limit, and the resume at the limit's reset.
 	- **Stop:** background work with nothing running, a run still preparing its workspace, subagents and delegated tasks, and automatic queued messages.
@@ -652,7 +652,7 @@ PR 16a gives `tern-server` what running on a user's data needs; the app starts i
 
 ### Project enrichment
 
-Shell projects carry a repository identity that upstream computes from Git and keeps only in memory (`project/ProjectEnrichmentService.ts`, `project/RepositoryIdentityResolver.ts`). Rust cannot read that memory, so it computes its own copy with the same rules (`crates/server/src/shadow/enrich.rs`, `shadow/identity`):
+Shell projects carry a repository identity that upstream computes from Git and keeps only in memory (`project/ProjectEnrichmentService.ts`, `project/RepositoryIdentityResolver.ts`). Rust cannot read that memory, so it computes its own copy with the same rules (`crates/server/src/orchestration/enrich.rs`, `orchestration/identity`):
 
 - A read answers from the cache at once and never waits for Git. A root that has no lookup yet reads as `null`, and one whose lookup is older than a minute reads as its last identity; either way the read asks for a lookup in the background. Upstream's resolver caches under it are ported too: a folder's root and a root's identity are kept 15 minutes, or a minute when there is none, at most 512 entries, with 4 lookups at once.
 - Each finished lookup is published, so the shell stream can send the refresh upstream sends after its own lookups.
@@ -662,7 +662,7 @@ Shell projects carry a repository identity that upstream computes from Git and k
 
 ### The shell stream
 
-`orchestration.subscribeShell` runs in Rust in proxy mode (`crates/server/src/shadow/shell/stream.rs`), with upstream's rules from `ShellStream.ts` and `ws.ts`: the snapshot and the marked snapshot of resolved projects, the completion marker, then the latest item of each project and thread per group of events, unchanged thread shells skipped for five seconds, enrichment refreshes, repeated refreshes dropped, one chunk at a time as the client acknowledges, and while a chunk waits, a newer item replacing a queued one with the same key. A resume replays up to 1,000 events, not past the pruned history and not over 8 MB of stored payloads, else it sends the snapshot or `snapshot-required`.
+`orchestration.subscribeShell` ran in Rust in proxy mode (`crates/server/src/orchestration/shell/stream.rs`, then `shadow/shell/stream.rs`); own mode serves it with the same stream, with upstream's rules from `ShellStream.ts` and `ws.ts`: the snapshot and the marked snapshot of resolved projects, the completion marker, then the latest item of each project and thread per group of events, unchanged thread shells skipped for five seconds, enrichment refreshes, repeated refreshes dropped, one chunk at a time as the client acknowledges, and while a chunk waits, a newer item replacing a queued one with the same key. A resume replays up to 1,000 events, not past the pruned history and not over 8 MB of stored payloads, else it sends the snapshot or `snapshot-required`.
 
 - **Events from the database.** Upstream follows its in-memory commit feed; Rust reads `orchestration_events` after its cursor whenever the store's `data_version` poll sees a commit. Every application event upstream publishes is a row, so the items are the same; only how events group into chunks can differ, since Rust groups what one poll finds (at most 512) and upstream what arrives within 50 ms.
 - **Handing over mid-stream.** Before its first chunk, Rust forwards a request it cannot answer as it came. After that, a row Rust does not port, an identity upstream could refine, a store that closes, or a client further behind than upstream's live budget (1,000 items or 8 MB) hands the call to upstream as a resume from the last event the client's chunks cover, without the completion marker, which was sent already. Upstream then replays the rest or sends its snapshot, as it does for a client that reconnects. It waits for the client's last ack first, so no ack reaches upstream for a chunk Rust sent. Upstream itself fails the stream when the budget overflows, and the client resubscribes; the resume reaches the same state without a new socket.
@@ -672,7 +672,7 @@ Shell projects carry a repository identity that upstream computes from Git and k
 
 ### Thread search
 
-`orchestration.searchThreads` runs in Rust in proxy mode (`crates/server/src/shadow/search`), ported from `ThreadSearch.search` (`orchestration-v2/ThreadSearch.ts`) and the message half of `packages/shared/src/paletteSearch.ts`:
+`orchestration.searchThreads` ran in Rust in proxy mode (`crates/server/src/orchestration/search`, then `shadow/search`); own mode serves it with the same code, ported from `ThreadSearch.search` (`orchestration-v2/ThreadSearch.ts`) and the message half of `packages/shared/src/paletteSearch.ts`:
 
 - **SQL as upstream's.** The same query reads the newest hits of the FTS5 trigram index (`orchestration_v2_message_search`), or scans the newest 20,000 messages when the file has no index, with upstream's filters: hidden, archived and deleted threads, deleted projects, agent notices, streaming text, question-card answers, the attachment placeholder, and rolled-back or never-run turns. Each search reads its hits and then the threads' open stats in two short read transactions, as upstream does.
 - **Matching on JavaScript strings.** Grading (`messageMatcher`), one hit per thread, ranking with the user's picks, hits and recency (`rankMessageMatches`), links read as their text, webhook tokens withheld, and the snippet (`buildSearchSnippet`) work on UTF-16 code units with JavaScript's case folding, `normalize`, `\s` and one-unit Unicode property tests, so offsets, highlights and cuts land where upstream's do. A ported regular expression has no lookaround, so Rust checks the boundaries upstream writes as lookarounds itself.
@@ -750,11 +750,14 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 
 16. **Cutover.** tern launches own mode on the chosen file when the ledger matches, with the bridge, and no upstream server. The bridge starts with a `PATH` that finds the source control CLIs, which upstream's server reads from the login shell ([Source control in own mode](#source-control-in-own-mode)). Visible: memory (one Node bridge instead of a 490 to 680 MB server), start time (3.6 s to a synchronized shell today), and every latency above. Run from source, the bridge alone holds about 420 MB after a turn ([cost](#where-it-lives-and-how-it-ships)), so the gain depends on the bundle and on loading only the drivers in use, which this PR measures. Rollback: the launch mode, back to the upstream server and the proxy. Splits, each stacked on the last:
 	- **16a.** The packed bridge, the copy with its settings check and scheduled tasks turned off, the CLIs' `PATH`, tern's name in upstream's text, and turns on every provider. **Done**; see [The cutover in own mode](#the-cutover-in-own-mode).
-	- **16b.** tern runs own mode by default for the server on this Mac, with a setting back to the proxy until PR 17 and the notes on what does not carry over. See [`server.md`](server.md#terns-own-server).
+	- **16b.** tern runs own mode by default for the server on this Mac, with a setting back to the proxy until PR 17 and the notes on what does not carry over. See [`server.md`](server.md#how-tern-runs-it).
 	- **16c.** Active steering for Claude and Codex with `steer.updated`, and Stop on a run whose session is gone. See [Steering in own mode](#steering-in-own-mode) and Stop in [Turns in own mode](#turns-in-own-mode).
 	- **16d.** Queued runs that change the model on the thread's provider instance. See Queued turns in [Turns in own mode](#turns-in-own-mode).
 	- **16e.** Stop on a running turn with background work, and `thread.background-work.settle`. See Stop in [Turns in own mode](#turns-in-own-mode).
-17. **Retire the proxy mode** once the cutover has held for a while. Step 7 then moves Codex and the ACP agents from the bridge into Rust, one row each in the adapter registry.
+17. **Retire the proxy mode.** Splits, each stacked on the last:
+	- **17a.** The proxy, the shadow reads and forwarding go (`proxy.rs`, `rpc.rs`, `routes.rs`, `pending.rs`, `local.rs`, the `Shadow` dispatcher; the ported reads move to `orchestration/`), and with the user's decision of 2026-12-03 the copy of the T3 home and every read of `~/.t3`, `T3CODE_HOME` or T3 Code's server files, in tern and in `tern-server`. tern runs `tern-server --own` on its own folder for this Mac's server, starting fresh, with no pairing and no `t3` CLI; servers on other machines are paired with from the connect form as before. Settings, Local server keeps only the Node path. Refusals that named PR 16 say what own mode does not do. See [`server.md`](server.md#how-tern-runs-it).
+	- **17b, Codex in Rust: planned, not started.** Drive `codex app-server` (JSON-RPC over stdio) from Rust in place of the bridge's Codex adapter, as one row of the adapter registry. Upstream's `CodexAdapterV2.ts` is about 9,900 lines without tests, with its session, thread, turn, item, approval, MCP elicitation, rollback, fork and usage-limit handling, so it is several PRs, not one. Plan: (1) a Rust JSON-RPC client for `codex app-server` with a fake `codex` binary that replays recorded frames (never the real one); (2) sessions, threads and turns with their events mapped to the adapter's normalized records, compared with the bridge path on the fake binary by a differential like `own_turns.rs`; (3) runtime requests, steering and interrupts; (4) rollback, fork, compaction and usage limits; (5) the registry row switches Codex from the bridge to Rust, with the bridge path kept behind a switch until the differential has held.
+	- **17c, ACP agents in Rust: planned, not started.** The same way through the `agent-client-protocol` crate, after 17b, with a fake agent: upstream's `AcpAdapterV2.ts` and `AcpRegistryAdapterV2.ts`, and the agents' MCP stdio bridge (`mcp/AcpMcpStdioBridge.ts`), which the bridge's `acp-mcp-bridge` entry serves today.
 
 ## Storage
 
@@ -873,7 +876,7 @@ What needs no SDK moves to Rust instead of the bridge: `claude --version`, the t
 
 ### What the RPC socket checks
 
-- Upstream captures a socket's scopes once, at the upgrade (`ws.ts:3923-3949`), as the proxy does.
+- Upstream captures a socket's scopes once, at the upgrade (`ws.ts:3923-3949`), as own mode does.
 - WebSocket tickets are signed five-minute claims and are not used up (`SessionStore.ts:1086-1150`).
 - Only a ticket minted on `/api/auth/websocket-ticket/rpc` carries the session's DPoP key and needs a proof at the upgrade. A DPoP session's ticket from `/api/auth/websocket-ticket` binds no key and opens a socket without one (`issueWebSocketTicket` in `EnvironmentAuth.ts`).
 
@@ -901,14 +904,13 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 - **Cutover scope.** Everything tern uses that touches orchestration must be in Rust at once. The [inventory](server-inventory.md) (PR 6) bounds it: 54 methods besides those Rust answers already, and seven HTTP routes, none of them stateless.
 - **Live data.** Development and tests never open `~/.t3/userdata`, only scratch folders. Only the cutover touches a user's file, and only as decided below.
 
-## Decided: own mode takes a copy
+## Decided: own mode starts fresh
 
-At the cutover, own mode copies the live `~/.t3/userdata` database once into tern's own folder (as upstream copies V1 into V2 with `VACUUM INTO`, `persistence/initializeV2Database.ts:31-97`) and owns that copy. The user chose this on 2026-12-02.
+**The user decided on 2026-12-03 that tern copies nothing from T3 Code.** `tern-server --own` starts on tern's own folder (`~/Library/Application Support/tern/server`) and, when the folder holds no database, makes one with the baseline schema (`own::db::Database::open`). PR 17a removed the copy (`--copy-from`, `own::copy` and the bridge's settings check) and every read of `~/.t3`, `T3CODE_HOME` or T3 Code's server files from tern and `tern-server`.
 
-- T3 Code keeps its own server and data and runs beside tern. The two apps diverge from the copy on, so threads made in tern do not show in T3 Code and the other way round.
-- tern no longer has to keep its baseline at or above the user's T3 Code version once the copy is made; only the copy's schema has to match tern's.
-- T3 Code's clients do not need to work against `tern-server`, so methods only upstream's web client calls stay "not ported". tern's own web client, when it comes, talks to `tern-server` and needs only what tern uses.
-- Rollback to the proxy returns to T3 Code's data as it was at the copy.
-- The schema stays upstream's, so phases 1 and 2 do not change.
+- tern and T3 Code share nothing: no database, settings, secrets, environment id, attachments or automations. Threads made in one app do not show in the other.
+- tern's baseline no longer has to follow the user's T3 Code version; only tern's own database has to match tern's baseline.
+- A folder that an earlier tern filled with a copy (PR 16) keeps it; nothing is copied again.
+- The schema stays upstream's, so the differential harnesses still build databases from a scratch upstream and compare own mode with it. That is test code, not a link to T3 Code.
 
-The option not taken was sharing the live folder with T3 Code, which would have stopped T3 Code's server from running while `tern-server` owned it.
+Before, own mode took one copy of the live `~/.t3/userdata` at the cutover (decided on 2026-12-02), so T3 Code kept running beside tern on its own data. The option not taken then was sharing the live folder with T3 Code.

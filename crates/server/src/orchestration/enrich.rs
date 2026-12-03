@@ -2,8 +2,7 @@
 //! `ProjectEnrichmentService` (`project/ProjectEnrichmentService.ts`) and the
 //! `RepositoryIdentityResolver` caches under it keep them.
 //!
-//! Upstream keeps these in its own memory, which Rust cannot read, so Rust keeps its own copy
-//! with the same rules (`docs/server-orchestration.md`, "Project enrichment"):
+//! Upstream keeps these in memory, and own mode keeps them with the same rules (`docs/server-orchestration.md`, "Project enrichment"):
 //!
 //! - A read answers from the cache at once and never waits for Git. A root not resolved yet
 //!   reads as its last identity, or `null` before the first lookup finishes, and the read asks
@@ -14,7 +13,7 @@
 //! - Each finished lookup is published, so the shell stream can send the refresh upstream sends.
 //!
 //! An identity that upstream's source control providers could still refine (`identity::Unsure`)
-//! is not Rust's to send, so reads that include it go upstream.
+//! is refined through the provider bridge, or sent as it was before the refine ([`Settled`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +42,7 @@ pub enum Available {
     /// The identity to send (`null` or the identity), and whether a lookup resolved it within
     /// the last minute, which puts the root in `resolvedRepositoryIdentityRoots`.
     Known { identity: Value, resolved: bool },
-    /// Upstream could refine it: the read goes upstream.
+    /// Upstream could refine it, so it is not Rust's to send as it is.
     Unsure,
 }
 
@@ -54,24 +53,14 @@ pub struct Change {
     pub identity: Available,
 }
 
-/// How a root's identity is looked up. Production runs Git (`identity`); tests stand in.
+/// How a root's identity is looked up. Own mode runs Git ([`Settled`]); tests stand in.
 pub trait Resolve: Send + Sync + 'static {
     fn root(&self, cwd: &str) -> Option<Root>;
     fn identity(&self, root: &Root) -> Identity;
 }
 
-impl Resolve for Tools {
-    fn root(&self, cwd: &str) -> Option<Root> {
-        identity::root(self, cwd)
-    }
-
-    fn identity(&self, root: &Root) -> Identity {
-        identity::identity(self, root)
-    }
-}
-
-/// Own mode's lookups: Git as upstream runs it, with no upstream to forward an identity it
-/// could refine to (`identity::settled`), so a read never gets [`Available::Unsure`]. The
+/// Own mode's lookups: Git as upstream runs it, settling an identity upstream's providers
+/// could refine (`identity::settled`), so a read never gets [`Available::Unsure`]. The
 /// refine, when given, runs upstream's providers' refine on an identity Rust cannot refine.
 pub struct Settled(pub Tools, pub Option<identity::Refine>);
 

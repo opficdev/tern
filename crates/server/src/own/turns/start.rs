@@ -18,8 +18,8 @@ use super::run::{self, Run};
 use super::schemas::{self, PROVIDER_THREAD};
 use super::write::{self, Domain, Writer};
 use super::{Session, Turns};
+use crate::orchestration::schema::js_trim;
 use crate::own::threads::thread::{self, iso};
-use crate::shadow::schema::js_trim;
 
 /// What the start reads of a starting run.
 pub(super) struct Context {
@@ -330,7 +330,7 @@ impl Turns {
         // A command the server answers itself settles the run before anything starts.
         if attachments.is_empty()
             && user_text
-                .trim_start_matches(crate::shadow::schema::is_js_whitespace)
+                .trim_start_matches(crate::orchestration::schema::is_js_whitespace)
                 .starts_with('/')
             && let Some(settle) = self
                 .command_before_start(&bridge, &context, &user_text)

@@ -70,8 +70,7 @@ pub fn join(parts: &[&str]) -> String {
 
 /// `path.resolve` from an absolute base: later absolute parts restart it.
 /// Returns `None` when no part is absolute, since Node would then resolve
-/// against the upstream process's working directory, which the proxy cannot
-/// know.
+/// against the process's working directory.
 pub fn resolve(parts: &[&str]) -> Option<String> {
     let start = parts.iter().rposition(|part| is_absolute(part))?;
     let joined = parts[start..]

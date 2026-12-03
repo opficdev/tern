@@ -1,8 +1,8 @@
 // The packed bridge's entry. Upstream's code starts helpers by running its
 // own entry again with a subcommand (the Cursor SDK worker, document text,
 // the ACP agents' MCP stdio bridge, Codex's managed token), as upstream's
-// `apps/server/src/binMain.ts` dispatches them. `__check-settings` is
-// tern-server's (`settingsCheck.ts`); anything else runs the bridge.
+// `apps/server/src/binMain.ts` dispatches them; anything else runs the
+// bridge.
 
 const command = process.argv[2];
 const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } = await import(
@@ -34,9 +34,6 @@ if (command === "__document-text") {
     import("@t3tools/provider-cursor/server/worker"),
   ]);
   await runCursorSdkWorker(NodeServices.layer);
-} else if (command === "__check-settings") {
-  const { checkSettings } = await import("./settingsCheck.ts");
-  await checkSettings(process.argv[3]!);
 } else {
   await import("./main.ts");
 }

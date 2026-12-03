@@ -1,11 +1,13 @@
-//! Node, which runs the provider bridge of tern's own server
-//! (`docs/server-orchestration.md`, "The cutover in own mode"). tern finds it
+//! Node, which runs the provider bridge of tern's server
+//! (`docs/server-orchestration.md`, "Provider bridge"). tern finds it
 //! as it finds other tools (`docs/integrations.md`): the path the user chose,
 //! then `PATH`, then where installers and version managers put it.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use tern_core::cli::{CheckError, error_text, is_executable};
 
@@ -136,8 +138,8 @@ pub fn check(path: &Path) -> Result<String, NodeError> {
     }
     let mut command = Command::new(path);
     command.arg("--version");
-    let output = crate::cli::run(command, CHECK_TIMEOUT)
-        .map_err(|error| NodeError::Check(CheckError::Failed(error)))?;
+    let output =
+        run(command, CHECK_TIMEOUT).map_err(|error| NodeError::Check(CheckError::Failed(error)))?;
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     let Some(version) = parse_version(&text) else {
         return Err(NodeError::Check(CheckError::Failed(error_text(
@@ -150,6 +152,47 @@ pub fn check(path: &Path) -> Result<String, NodeError> {
     } else {
         Err(NodeError::TooOld(text))
     }
+}
+
+/// Runs `command` to its end, or kills it after `timeout`.
+fn run(mut command: Command, timeout: Duration) -> Result<std::process::Output, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    // Read as it goes, so a full pipe cannot stall the CLI.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timed out".to_owned());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
 }
 
 /// The entries of `folder`, or none.

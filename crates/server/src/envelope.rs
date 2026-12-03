@@ -1,10 +1,9 @@
 //! Reads just enough of the Effect RPC envelope on `/ws` to route and log
-//! each message, without decoding payloads.
+//! each message, without decoding payloads, and writes the messages the
+//! server answers with as upstream encodes them.
 //!
 //! A WebSocket text message holds one JSON-encoded message or a JSON array of
-//! them (`crates/protocol/src/rpc.rs` has the full types). The proxy keeps
-//! each message's text as it arrived, so what it forwards is what the sender
-//! wrote.
+//! them (`crates/protocol/src/rpc.rs` has the full types).
 
 use std::borrow::Cow;
 use std::fmt;
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 /// A request id exactly as the client wrote it, quotes included: `"1"` or
-/// `1`. Upstream echoes an id in the form it arrived, so the proxy keys
+/// `1`. Upstream echoes an id in the form it arrived, so the server keys
 /// requests by that text and answers with it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RequestKey(pub String);
@@ -83,7 +82,7 @@ struct ExitPeek<'a> {
 }
 
 /// Splits a text frame into its messages. `None` when it is not an envelope
-/// at all; the proxy then forwards it untouched and lets the server decide.
+/// at all.
 pub fn read_frame(text: &str) -> Option<Vec<Message<'_>>> {
     let raws: Vec<&RawValue> = if text.trim_start().starts_with('[') {
         serde_json::from_str(text).ok()?
@@ -103,17 +102,6 @@ pub fn read_frame(text: &str) -> Option<Vec<Message<'_>>> {
             })
         })
         .collect()
-}
-
-/// Joins messages back into one frame, as a single message when there is
-/// one and as an array otherwise.
-pub fn join<'a>(raws: impl IntoIterator<Item = &'a RawValue>) -> Option<String> {
-    let raws: Vec<&RawValue> = raws.into_iter().collect();
-    match raws.as_slice() {
-        [] => None,
-        [one] => Some(one.get().to_owned()),
-        many => serde_json::to_string(many).ok(),
-    }
 }
 
 /// The `Exit` that ends a request with a value, as upstream encodes it.
@@ -254,9 +242,6 @@ fn exit(id: &RequestKey, exit: &impl Serialize) -> String {
     .expect("an exit envelope always encodes")
 }
 
-/// A `Ping` the proxy sends upstream on its own.
-pub const PING: &str = r#"{"_tag":"Ping"}"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,24 +336,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn joining_part_of_a_batch_keeps_each_message_as_sent() {
-        let batch = frames("client")
-            .into_iter()
-            .find(|frame| frame.starts_with('['))
-            .unwrap();
-        let messages = read_frame(&batch).unwrap();
-        assert_eq!(
-            join(messages.iter().map(|message| message.raw)).as_deref(),
-            Some(batch.as_str()),
-        );
-        assert_eq!(
-            join([messages[1].raw]).as_deref(),
-            Some(r#"{"_tag":"Request","id":"5","tag":"no.such.method","payload":{},"headers":[]}"#),
-        );
-        assert_eq!(join([]), None);
-    }
-
     /// The recorded upstream `Exit` for request `id`, with `serverTime` and
     /// `fiberId` blanked, which differ on every run.
     fn recorded_exit(id: &str) -> serde_json::Value {
@@ -412,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_an_envelope_is_left_to_the_server() {
+    fn text_that_is_not_an_envelope_is_not_read() {
         assert!(read_frame("not json").is_none());
         assert!(read_frame(r#"{"id":1}"#).is_none());
         assert!(read_frame(r#"[{"_tag":"Ping"},3]"#).is_none());

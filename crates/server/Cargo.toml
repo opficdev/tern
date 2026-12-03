@@ -1,6 +1,6 @@
 [package]
 name = "tern-server"
-description = "tern's server: a front proxy to the upstream server that serves ported methods in Rust"
+description = "tern's server: the Rust port of the upstream server, serving its own database with the provider bridge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -33,7 +33,7 @@ rayon = "1"
 regex = "1"
 # HMAC for session tokens and tickets, ECDSA P-256 for DPoP proofs.
 ring = "0.17"
-# The read-only store; bundled SQLite has FTS5, which message search uses.
+# The database; bundled SQLite has FTS5, which message search uses.
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true

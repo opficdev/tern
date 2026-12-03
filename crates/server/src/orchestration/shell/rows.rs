@@ -374,8 +374,7 @@ impl Cell {
             Sql::Integer(n) => Self::Integer(n),
             Sql::Real(n) => Self::Real(n),
             Sql::Text(text) => Self::Text(text),
-            // No shell column holds bytes, so a blob fails the read and the
-            // request goes upstream.
+            // No shell column holds bytes, so a blob fails the read.
             Sql::Blob(_) => {
                 return Err(rusqlite::Error::InvalidColumnType(
                     index,
@@ -632,7 +631,7 @@ pub fn provider_thread_rows(
 }
 
 /// Whether `selectShellPendingTurnItemRows` finds any row for these threads. Rust does not port
-/// the pending work those rows describe, so a thread with any goes upstream.
+/// the pending work those rows describe, so a thread with any is refused.
 pub fn has_pending_turn_items(
     snapshot: &Snapshot<'_>,
     thread_ids: &[String],

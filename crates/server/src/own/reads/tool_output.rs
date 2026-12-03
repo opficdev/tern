@@ -8,8 +8,8 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::js;
-use crate::shadow::schema::{js_trim, utf16_len};
-use crate::shadow::turn_item::{MCP_APP_OUTPUT_KEY, mcp_app_reference};
+use crate::orchestration::schema::{js_trim, utf16_len};
+use crate::orchestration::turn_item::{MCP_APP_OUTPUT_KEY, mcp_app_reference};
 
 const MAX_PARSED_BYTES: usize = 16_384;
 const MAX_METADATA_BYTES: usize = 8_192;

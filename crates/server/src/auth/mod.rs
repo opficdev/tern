@@ -1,14 +1,9 @@
-//! Verifies the credential a `/ws` upgrade carried, as upstream does.
-//!
-//! The upgrade is still forwarded, so upstream still authenticates the
-//! socket, records its DPoP proof against replay, and closes the socket when
-//! its session is revoked or expires. Once upstream accepted it, Rust only
-//! needs the session the credential names and its scopes, which it reads
-//! from upstream's signing key (`secrets/server-signing-key.bin`) and its
-//! `auth_sessions` row, both read-only, instead of asking
-//! `GET /api/auth/session`. That way methods answered in Rust also work on
-//! sockets opened with a WebSocket ticket or DPoP, whose credential cannot
-//! be presented again.
+//! Verifies the credential a `/ws` upgrade or an HTTP request carried, as
+//! upstream does: the session the credential names and its scopes, read from
+//! the signing key (`secrets/server-signing-key.bin`) and the session's
+//! `auth_sessions` row ([`Sessions`], which own mode implements in
+//! `own::access`). Own mode records the DPoP proofs it checked against
+//! replay and closes a socket when its session is revoked or expires.
 //!
 //! Every check follows upstream at `UPSTREAM_REF`:
 //! `authenticateWebSocketUpgrade` and `authenticateRequest` in
@@ -24,12 +19,10 @@ use std::sync::Arc;
 
 use hyper::HeaderMap;
 use hyper::header::{self, HeaderValue};
-use rusqlite::OptionalExtension;
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value};
 
 use crate::reads::wire::js_trim;
-use crate::store::{ReadError, Store};
 use dpop::{DpopFailure, ProofError};
 use encoding::base64url;
 
@@ -171,7 +164,7 @@ pub struct Verified {
 pub enum Failure {
     /// Upstream refuses this credential.
     Refused(Refusal),
-    /// Rust cannot decide as upstream would; ask upstream instead.
+    /// Rust cannot decide as upstream would, which own mode refuses (`own::access`).
     Undecided(Undecided),
 }
 
@@ -184,7 +177,7 @@ pub enum Undecided {
     Unreadable,
     /// The reusable development token, which only upstream knows.
     DevSession,
-    /// The store does not read upstream's database or key now.
+    /// The signing key or the session row did not read.
     Store,
     /// A session row upstream cannot decode either (it fails with a 500).
     Row,
@@ -258,38 +251,10 @@ pub struct SessionRow {
     pub revoked: bool,
 }
 
-/// What verification reads: upstream's signing key and its session rows.
+/// What verification reads: the signing key and the session rows.
 pub trait Sessions {
     fn signing_key(&self) -> Result<Arc<[u8]>, Undecided>;
     fn row(&self, session_id: &str) -> Result<Option<SessionRow>, Undecided>;
-}
-
-impl Sessions for Store {
-    fn signing_key(&self) -> Result<Arc<[u8]>, Undecided> {
-        self.secret(SIGNING_KEY).map_err(|_| Undecided::Store)
-    }
-
-    fn row(&self, session_id: &str) -> Result<Option<SessionRow>, Undecided> {
-        let columns = self
-            .read(|snapshot| {
-                snapshot
-                    .query_row(
-                        "SELECT session_id, subject, scopes, method, client_label, \
-                         client_ip_address, client_user_agent, client_device_type, client_os, \
-                         client_browser, issued_at, expires_at, last_connected_at, revoked_at \
-                         FROM auth_sessions WHERE session_id = ?1",
-                        [session_id],
-                        |row| (0..14).map(|i| row.get::<_, SqlValue>(i)).collect(),
-                    )
-                    .optional()
-            })
-            .map_err(|error| match error {
-                ReadError::Unavailable | ReadError::Sqlite(_) => Undecided::Store,
-            })?;
-        columns
-            .map(|columns: Vec<SqlValue>| decode_row(&columns).ok_or(Undecided::Row))
-            .transpose()
-    }
 }
 
 /// Decodes a row's columns in `getSessionRowById`'s order.

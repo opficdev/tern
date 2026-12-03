@@ -1,22 +1,13 @@
-//! tern's server.
-//!
-//! It starts as a front proxy: it forwards every HTTP request and WebSocket
-//! message to an upstream Node server, and features move from upstream to
-//! Rust one at a time without breaking the client. `docs/server.md` has the
-//! plan.
+//! tern's server: the Rust port of upstream's server. It serves its own base
+//! folder and database (`own`), with the provider bridge (`bridge`) hosting
+//! upstream's provider adapters. `docs/server.md` has the plan.
 
 pub mod auth;
 pub mod bridge;
 pub mod envelope;
-pub mod local;
+pub mod orchestration;
 pub mod own;
-mod pending;
-pub mod proxy;
 pub mod reads;
-pub mod routes;
-mod rpc;
-pub mod scopes;
-pub mod shadow;
 pub mod store;
 
 /// Time since `started` in milliseconds, to a tenth, for logs.

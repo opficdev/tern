@@ -71,7 +71,7 @@ impl Vcs {
         })
     }
 
-    /// `vcs.listRefs`, read as the proxy reads it.
+    /// `vcs.listRefs` (`reads::refs`).
     pub fn list_refs(&self, payload: Option<&Value>) -> Answer {
         let Some(payload) = payload else {
             return defect("vcs.listRefs");
@@ -79,7 +79,7 @@ impl Vcs {
         match refs::list(payload) {
             Outcome::Value(value) => Answer::Exit(Ok(value)),
             Outcome::Failure(error) => Answer::Exit(Err(error)),
-            Outcome::Forward => {
+            Outcome::Unanswered => {
                 let Some(cwd) = wire::Fields::of(payload).and_then(|f| f.trimmed_non_empty("cwd"))
                 else {
                     return defect("vcs.listRefs");
@@ -397,7 +397,7 @@ fn refusal(operation: &str, cwd: &str, what: &str) -> Value {
         cwd,
         &[(
             "detail",
-            format!("tern-server does not read {what} in own mode yet.").into(),
+            format!("tern-server does not read {what} yet.").into(),
         )],
     )
 }
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(error["_tag"], "GitCommandError");
         assert_eq!(
             error["detail"],
-            "tern-server does not read this folder's refs in own mode yet."
+            "tern-server does not read this folder's refs yet."
         );
     }
 }

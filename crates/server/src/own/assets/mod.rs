@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::{Map, Value, json};
 
 use crate::bridge::Bridge;
+use crate::orchestration::schema::{js_trim, utf16_len};
 use crate::reads::{ServerPaths, node};
-use crate::shadow::schema::{js_trim, utf16_len};
 use signer::Signer;
 
 /// `ATTACHMENT_UPLOAD_ROUTE_PREFIX` and `ASSET_ROUTE_PREFIX`.
@@ -704,7 +704,7 @@ fn not_served(resource: &Value, what: &str) -> Failure {
     Failure::Error(json!({
         "_tag": "AssetWorkspaceContextResolutionError",
         "resource": resource,
-        "cause": format!("tern-server does not serve {what} in own mode yet."),
+        "cause": format!("tern-server does not serve {what} yet."),
     }))
 }
 

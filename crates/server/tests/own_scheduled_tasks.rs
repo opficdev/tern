@@ -459,7 +459,7 @@ async fn differential() {
     seed_rows(&upstream_db);
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     std::fs::copy(
         userdata.join("settings.json"),
         own_base.join("userdata/settings.json"),

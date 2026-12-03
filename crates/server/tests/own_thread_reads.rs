@@ -542,7 +542,7 @@ async fn differential() {
     let resumes = resumes_for(&upstream_db);
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     std::fs::write(
         own_base.join("userdata/settings.json"),
         settings_text(&upstream.base_dir).unwrap(),
@@ -725,7 +725,7 @@ async fn measure() {
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_tern-server"))
         .args(["--listen", &listen, "--own"])
         .arg(&own_base)

@@ -43,15 +43,15 @@ enum BrowseError {
 
 pub fn answer(reads: &Reads, payload: &Value) -> Outcome {
     let Some(input) = decode(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let Some(home) = reads.home() else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     match browse(&input, home) {
         Some(Ok(value)) => Outcome::Value(value),
         Some(Err(error)) => Outcome::Failure(failure(&input, error)),
-        None => Outcome::Forward,
+        None => Outcome::Unanswered,
     }
 }
 

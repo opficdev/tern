@@ -264,7 +264,7 @@ fn complete_plan(
     let previous = thread.text("title").map(str::to_owned);
     if let Outcome::Renamed(title) = outcome {
         // The command's title is a `TrimmedNonEmptyString`.
-        let title = crate::shadow::schema::js_trim(title);
+        let title = crate::orchestration::schema::js_trim(title);
         if title.is_empty() {
             return Ok(Some(Err(Refusal::Dispatch(
                 "The generated title is empty.".to_owned(),

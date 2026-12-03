@@ -38,9 +38,9 @@ const IMAGE_EXTENSION_BY_TYPE: &[(&str, &str)] = &[
 
 /// `MediaType.normalize`.
 fn normalize_media_type(content_type: &str) -> String {
-    let normalized = crate::shadow::schema::js_trim(&content_type.to_lowercase()).to_owned();
+    let normalized = crate::orchestration::schema::js_trim(&content_type.to_lowercase()).to_owned();
     match normalized.find(';') {
-        Some(at) => crate::shadow::schema::js_trim(&normalized[..at]).to_owned(),
+        Some(at) => crate::orchestration::schema::js_trim(&normalized[..at]).to_owned(),
         None => normalized,
     }
 }
@@ -62,7 +62,7 @@ pub fn infer_image_extension(mime_type: &str, file_name: Option<&str>) -> String
     {
         return extension.clone();
     }
-    let name = crate::shadow::schema::js_trim(file_name.unwrap_or(""));
+    let name = crate::orchestration::schema::js_trim(file_name.unwrap_or(""));
     let from_name = name
         .rfind('.')
         .map(|dot| &name[dot + 1..])
@@ -99,7 +99,7 @@ const GENERIC_TYPES: &[&str] = &[
 /// The first part of a MIME type, trimmed and lowercased (`split(";", 1)[0].trim()`).
 fn essence(mime_type: &str) -> String {
     let first = mime_type.split(';').next().unwrap_or("");
-    crate::shadow::schema::js_trim(first).to_lowercase()
+    crate::orchestration::schema::js_trim(first).to_lowercase()
 }
 
 /// `isSvgAttachment`.

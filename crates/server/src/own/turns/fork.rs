@@ -669,7 +669,7 @@ fn covered_ordinals(runs: &[Record], items: &[Record]) -> (i64, i64) {
 
 impl super::Turns {
     /// Prepares the handoff a fork's first message carries; `None` when the message resolves no
-    /// fork. A native fork, which only Claude and Codex make, is the cutover's (PR 16).
+    /// fork. A native fork, which only Claude and Codex make, is not ported.
     pub async fn prepare_fork(
         &self,
         thread_id: &str,

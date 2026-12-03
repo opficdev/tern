@@ -140,7 +140,7 @@ fn write_metadata(
          last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
         params![
             name,
-            crate::shadow::shell::SCHEMA_VERSION,
+            crate::orchestration::shell::SCHEMA_VERSION,
             sequence,
             iso(at)
         ],

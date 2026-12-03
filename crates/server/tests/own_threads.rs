@@ -483,7 +483,7 @@ async fn differential() {
     let seeded = raw_rows(&upstream_db, &root);
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     if let Some(settings) = settings_text(&upstream.base_dir) {
         std::fs::write(own_base.join("userdata/settings.json"), settings).unwrap();
     }
@@ -625,11 +625,10 @@ async fn measure() {
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(
+    harness::copy_database(
         &upstream.base_dir.join("userdata/statev2.sqlite"),
         &own_base.join("userdata"),
-    )
-    .unwrap();
+    );
     let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_tern-server"))
         .args(["--listen", "127.0.0.1:3933", "--own"])
         .arg(&own_base)

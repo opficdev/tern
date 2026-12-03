@@ -14,10 +14,10 @@ use serde_json::{Map, Value, json};
 
 use super::ids;
 use super::schemas::{self, ordered};
+use crate::orchestration::schema::js_trim;
 use crate::own::threads::control;
 use crate::own::threads::decide::{Effect, Event, Plan, Refusal};
 use crate::own::threads::thread::{self, Thread, iso};
-use crate::shadow::schema::js_trim;
 
 /// `thread.create`, with the fields own mode applies.
 #[derive(Debug, Clone, PartialEq)]
@@ -215,7 +215,7 @@ fn steer_mode(
         && session_turns["supportsSteeringByInterruptRestart"] != true
     {
         return Ok(Err(not_applied(
-            "a restart that stops the provider's turn and runs the message next (PR 16)",
+            "a restart that stops the provider's turn and runs the message next",
         )));
     }
     if mode == Mode::Steer
@@ -781,7 +781,7 @@ pub fn message(
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
     if blocked {
         return Ok(Err(not_applied(
-            "a thread with merges or subagents (PR 16; the delegation tools are not ported)",
+            "a thread with merges or subagents (the delegation tools are not ported)",
         )));
     }
     // `pendingForkTransferForThread`: a fork's first message carries its source's history.
@@ -808,7 +808,7 @@ pub fn message(
             }
             _ => {
                 return Ok(Err(not_applied(
-                    "a message to a thread whose queue holds an automatic message (PR 16)",
+                    "a message to a thread whose queue holds an automatic message",
                 )));
             }
         }
@@ -829,7 +829,7 @@ pub fn message(
         })
     {
         return Ok(Err(not_applied(
-            "a message queued behind a run on another model (PR 16)",
+            "a message queued behind a run on another model",
         )));
     }
     let model_switch = model_switch_since(transaction, thread_id, &model_selection)?;
@@ -845,7 +845,7 @@ pub fn message(
         )
     {
         return Ok(Err(not_applied(
-            "a /goal command to a provider that tracks goals (PR 16)",
+            "a /goal command to a provider that tracks goals",
         )));
     }
     let Some((cwd, tracks_folders)) = workspace(transaction, &thread)? else {
@@ -853,14 +853,12 @@ pub fn message(
     };
     if tracks_folders {
         return Ok(Err(not_applied(
-            "a turn in a project that tracks other folders (PR 16)",
+            "a turn in a project that tracks other folders",
         )));
     }
     // Submodules get checkpoints of their own, as tracked folders do.
     if std::path::Path::new(&cwd).join(".gitmodules").exists() {
-        return Ok(Err(not_applied(
-            "a turn in a repository with submodules (PR 16)",
-        )));
+        return Ok(Err(not_applied("a turn in a repository with submodules")));
     }
 
     // The conversation's provider thread is reused, with the defaults decoding adds
@@ -902,7 +900,7 @@ pub fn message(
     // `legacyImportRecoveryHandoff`: the switch path hands an imported transcript over too.
     if switching && super::imported::before_first_completed_run(transaction, thread_id)? {
         return Ok(Err(not_applied(
-            "a provider switch on an imported thread before its first completed turn (PR 16)",
+            "a provider switch on an imported thread before its first completed turn",
         )));
     }
     let mut events = Vec::new();
@@ -1066,7 +1064,7 @@ pub fn message(
     }
     if switching && (queue_behind.is_some() || message.prepare.is_some()) {
         return Ok(Err(not_applied(
-            "a provider switch for a message that waits (PR 16)",
+            "a provider switch for a message that waits",
         )));
     }
     if let Some(behind) = queue_behind {
@@ -1139,7 +1137,7 @@ pub fn message(
             let transfer_id = transfer["id"].as_str().unwrap_or_default();
             match &message.fork {
                 Some(prepared) if prepared.native => {
-                    return Ok(Err(not_applied("a native fork (PR 16)")));
+                    return Ok(Err(not_applied("a native fork")));
                 }
                 Some(prepared)
                     if prepared.ordinal == ordinal && prepared.transfer_id == transfer_id =>
@@ -1921,9 +1919,7 @@ fn queue(
         )));
     };
     if provider_thread["providerInstanceId"].as_str() != Some(instance) {
-        return Ok(Err(not_applied(
-            "a message queued for another provider (PR 16)",
-        )));
+        return Ok(Err(not_applied("a message queued for another provider")));
     }
     // `ensureQueuedMessages`, from the session the provider thread runs in.
     if let Some(session_id) = provider_thread["providerSessionId"].as_str() {

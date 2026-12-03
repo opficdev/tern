@@ -445,8 +445,7 @@ impl Access {
     }
 
     /// Authenticates a socket upgrade (`authenticateWebSocketUpgrade`) and records the proof it
-    /// carried. Own mode has no upstream to ask, so what the proxy would leave undecided, such
-    /// as a cookie, is refused.
+    /// carried. What Rust cannot decide as upstream would, such as a cookie, is refused.
     pub fn authenticate_upgrade(&self, upgrade: &Upgrade, now_ms: i64) -> Result<Verified, Error> {
         let (verified, proof) = auth::verify_proven(upgrade, self, now_ms).map_err(failure)?;
         if let Some(proof) = proof {
@@ -630,8 +629,7 @@ impl Access {
     }
 }
 
-/// A verification failure as own mode answers it: what the proxy would ask upstream about is
-/// refused, since no upstream is there.
+/// A verification failure as own mode answers it: what Rust cannot decide is refused.
 fn failure(failure: Failure) -> Error {
     match failure {
         Failure::Refused(refusal) => Error::Refused(refusal),

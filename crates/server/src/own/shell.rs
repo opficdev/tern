@@ -1,19 +1,19 @@
 //! The shell's reads in own mode (`docs/server-orchestration.md`, "The shell in own mode"):
 //! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
-//! `orchestration.searchThreads` and `orchestration.subscribeShell`, answered by the shadow reads
-//! (`crate::shadow`) over the owned database, with project enrichment kept by own mode.
+//! `orchestration.searchThreads` and `orchestration.subscribeShell`, answered by the ported
+//! orchestration reads (`crate::orchestration`) over the owned database, with project enrichment
+//! kept by own mode.
 //!
-//! The shadow reads hand upstream what they cannot answer exactly. Own mode has no upstream, so
-//! it answers those itself:
+//! Where those reads cannot answer exactly as upstream would, own mode answers this way:
 //!
 //! - A pending V1 transcript is imported before a turn item is read, as upstream's
 //!   `ensureProjectionTranscript` does.
-//! - A row or text the shadow reads do not port is refused with upstream's error for the method
+//! - A row or text the reads do not port is refused with upstream's error for the method
 //!   and a cause that names it, as own mode's other refusals do.
 //! - A repository identity a source control provider could refine is sent as it was before the
 //!   refine (`identity::settled`).
-//! - A shell stream fails with upstream's `OrchestrationV2GetShellSnapshotError` where the proxy
-//!   would hand it upstream: a client further behind than the live budget with upstream's
+//! - A shell stream that stops fails with upstream's `OrchestrationV2GetShellSnapshotError`: a
+//!   client further behind than the live budget with upstream's
 //!   `LiveStreamBufferError`, a row it does not port with a cause that names it.
 //! - A payload the schema refuses ends with a defect, as upstream's RPC layer ends it.
 
@@ -24,11 +24,11 @@ use serde_json::{Map, Value, json};
 use super::db::Database;
 use super::legacy::Legacy;
 use super::threads::Answer;
-use crate::shadow::enrich::{Available, Enrichment};
-use crate::shadow::search;
-use crate::shadow::shell::stream::{self, Handoff};
-use crate::shadow::shell::{self, project::Project, thread::Unported};
-use crate::shadow::turn_item;
+use crate::orchestration::enrich::{Available, Enrichment};
+use crate::orchestration::search;
+use crate::orchestration::shell::stream::{self, Stop};
+use crate::orchestration::shell::{self, project::Project, thread::Unported};
+use crate::orchestration::turn_item;
 use crate::store::{ReadError, Source};
 
 pub struct Shell {
@@ -39,7 +39,7 @@ pub struct Shell {
 
 /// What own mode does not read yet, as a refusal's cause words it.
 fn not_read(what: &str) -> Value {
-    Value::String(format!("tern-server does not read {what} in own mode yet."))
+    Value::String(format!("tern-server does not read {what} yet."))
 }
 
 /// What an unported shell row holds.
@@ -101,7 +101,6 @@ fn search_error(cause: Value) -> Value {
 fn read_error(error: &ReadError) -> Value {
     match error {
         ReadError::Sqlite(error) => Value::String(error.to_string()),
-        ReadError::Unavailable => Value::String("The database could not be read.".to_owned()),
     }
 }
 
@@ -139,7 +138,7 @@ impl Shell {
         };
         Answer::Exit(answer.ok_or_else(|| {
             let cause = format!(
-                "tern-server does not read turn item {} in own mode yet; it reads commands, file \
+                "tern-server does not read turn item {} yet; it reads commands, file \
                  changes and tool calls stored as upstream writes them.",
                 input.item_id
             );
@@ -240,25 +239,23 @@ impl Shell {
                 && search::Input::read(&without).is_some()
             {
                 return Answer::Exit(Err(search_error(Value::String(
-                    "tern-server does not search older settled threads in own mode yet.".to_owned(),
+                    "tern-server does not search older settled threads yet.".to_owned(),
                 ))));
             }
             return defect("orchestration.searchThreads");
         };
-        Answer::Exit(
-            search::answer(Some(&*self.db), &input, now).map_err(|refusal| {
-                search_error(match refusal {
-                    search::Refusal::Row | search::Refusal::Payload => Value::String(
-                        "tern-server does not search text or times it cannot grade exactly as \
-                         upstream does in own mode yet."
-                            .to_owned(),
-                    ),
-                    search::Refusal::Store => {
-                        Value::String("The database could not be read.".to_owned())
-                    }
-                })
-            }),
-        )
+        Answer::Exit(search::answer(&*self.db, &input, now).map_err(|refusal| {
+            search_error(match refusal {
+                search::Refusal::Row => Value::String(
+                    "tern-server does not search text or times it cannot grade exactly as \
+                         upstream does yet."
+                        .to_owned(),
+                ),
+                search::Refusal::Store => {
+                    Value::String("The database could not be read.".to_owned())
+                }
+            })
+        }))
     }
 }
 
@@ -280,7 +277,7 @@ pub fn refused_stream(payload: Option<&Value>) -> Option<Answer> {
             false,
             Value::String(
                 "tern-server does not leave idle subagents or older settled threads out of the \
-                 shell in own mode yet."
+                 shell yet."
                     .to_owned(),
             ),
         ))));
@@ -302,19 +299,19 @@ fn shell_stream_error(streaming: bool, cause: Value) -> Value {
     )
 }
 
-/// How own mode ends a shell stream where the proxy hands it upstream, once it has sent items
+/// How own mode ends a shell stream that stopped for `why`, once it has sent items
 /// (`streaming`) or before.
-pub fn stream_end(why: Handoff, streaming: bool) -> Answer {
+pub fn stream_end(why: Stop, streaming: bool) -> Answer {
     let cause = match why {
-        Handoff::Input => return defect("orchestration.subscribeShell"),
-        Handoff::Row(why) => not_read(&unported(why)),
-        Handoff::Overflow => json!({
+        Stop::Input => return defect("orchestration.subscribeShell"),
+        Stop::Row(why) => not_read(&unported(why)),
+        Stop::Overflow => json!({
             "_tag": "LiveStreamBufferError",
             "message": "The live event buffer is full. Resume from the last received sequence.",
         }),
-        Handoff::Store => Value::String("The database could not be read.".to_owned()),
+        Stop::Store => Value::String("The database could not be read.".to_owned()),
         // Own mode's lookups settle every identity (`enrich::Settled`).
-        Handoff::Enrichment => not_read("a repository identity a provider could refine"),
+        Stop::Enrichment => not_read("a repository identity a provider could refine"),
     };
     Answer::Exit(Err(shell_stream_error(streaming, cause)))
 }
@@ -349,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_client_too_far_behind_gets_upstreams_buffer_error() {
-        let Answer::Exit(Err(error)) = stream_end(Handoff::Overflow, true) else {
+        let Answer::Exit(Err(error)) = stream_end(Stop::Overflow, true) else {
             panic!("a failure");
         };
         assert_eq!(

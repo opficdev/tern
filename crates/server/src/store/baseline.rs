@@ -1,8 +1,8 @@
-//! What the store accepts: upstream's schema at `UPSTREAM_REF`.
+//! The schema own mode's database holds: upstream's at `UPSTREAM_REF`.
 //!
-//! Rust reads upstream's tables as they are, so it reads a file only while
-//! the file's migration ledger is the baseline's and its projections were
-//! written by a projection version Rust knows. `ledger.txt` is recorded from
+//! Rust reads and writes upstream's tables as they are, so it opens a file
+//! only while the file's migration ledger is the baseline's and its
+//! projections were written by a projection version Rust knows. `ledger.txt` is recorded from
 //! a scratch upstream by `scripts/record-store-baseline.py`.
 
 use std::fmt;

@@ -2,7 +2,7 @@
 //! it: a struct's fields come out in the schema's order, keys it does not
 //! declare are dropped, trimmed strings are trimmed, and times are written as
 //! `toISOString` writes them. A value the schema would refuse is `None`, and
-//! the caller forwards the request, so upstream words its own error.
+//! the caller refuses the request.
 
 use serde_json::{Map, Value};
 

@@ -17,7 +17,7 @@ use regex::Regex;
 use url::Url;
 
 use super::pattern;
-use crate::shadow::schema::js_trim;
+use crate::orchestration::schema::js_trim;
 
 /// Origin's browser pages, which `refineRepositoryIdentity` points a
 /// project's `webUrl` below (`source-control-cursor-origin/src/shared/definition.ts`).

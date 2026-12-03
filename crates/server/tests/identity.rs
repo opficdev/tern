@@ -14,7 +14,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 use serde_json::Value;
-use tern_server::shadow::identity::{self, Identity, Tools};
+use tern_server::orchestration::identity::{self, Identity, Tools};
 
 const RECORDED: &str = include_str!("fixtures/repository-identities.json");
 

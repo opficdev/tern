@@ -14,15 +14,15 @@ const BATCH_LIMIT: usize = 64;
 
 pub fn answer(reads: &Reads, payload: &Value) -> Outcome {
     let Some(paths) = decode(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let (Some(home), Some(server)) = (reads.home(), reads.server_paths()) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let mut by_path: HashMap<&str, Value> = HashMap::new();
     for path in &paths {
         if !by_path.contains_key(path) {
-            by_path.insert(path, metadata_for(path, home, &server));
+            by_path.insert(path, metadata_for(path, home, server));
         }
     }
     let entries: Vec<Value> = paths.iter().map(|path| by_path[path].clone()).collect();

@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use super::rows::Cell;
 use super::schemas::{MODEL_SELECTION, PROJECT_SCRIPT, project_icon, tracked_folders};
 use super::thread::{Unported, exact_json};
-use crate::shadow::schema::{Kind, TRIMMED, encode};
+use crate::orchestration::schema::{Kind, TRIMMED, encode};
 use crate::store::Snapshot;
 
 /// A project shell without its repository identity, which enrichment adds.
@@ -153,7 +153,7 @@ pub fn project(row: &ProjectRow) -> Result<Project, Unported> {
     // The row holds plain strings; the wire's `TrimmedNonEmptyString` trims them as it encodes.
     let trimmed = |cell: &Cell| valid(encode(&TRIMMED, &Value::String(text(cell)?.to_owned())));
     let workspace_root = trimmed(&row.workspace_root)?;
-    // Enrichment is keyed by the row's own text; one that the wire would trim goes upstream.
+    // Enrichment is keyed by the row's own text; one that the wire would trim is refused.
     if workspace_root != Value::String(text(&row.workspace_root)?.to_owned()) {
         return Err(Unported::Invalid);
     }

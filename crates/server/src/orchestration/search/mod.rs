@@ -1,4 +1,4 @@
-//! `orchestration.searchThreads`: message matches from upstream's search
+//! `orchestration.searchThreads`: message matches from the search
 //! index, graded and ranked as upstream ranks them.
 //!
 //! Upstream answers it with `ThreadSearch.search`
@@ -9,12 +9,12 @@
 //! user's picks and use, and cut to a snippet (`packages/shared/src/paletteSearch.ts`).
 //! Rust runs the same SQL and ports the rest, on JavaScript's UTF-16 strings.
 //!
-//! What it leaves to upstream:
+//! What it refuses ([`Refusal`]):
 //!
 //! - `olderSettledBefore`, which adds shell rows of older settled threads.
 //!   tern sends only `query`.
 //! - A payload upstream would refuse, and a row upstream's decode would fail
-//!   on, so the error is upstream's.
+//!   on.
 //! - A message Rust cannot grade exactly as upstream: a fold that changes the
 //!   text's length, a phrase with an empty folded word, or a time that is not
 //!   written as `toISOString` writes it, since upstream compares those with
@@ -35,9 +35,9 @@ use serde_json::{Map, Value};
 
 use self::matcher::{Matcher, Unsure};
 use self::query::Search;
+use crate::orchestration::schema::{js_trim, utf16_len};
+use crate::orchestration::shell::schemas::opens;
 use crate::reads::wire::Fields;
-use crate::shadow::schema::{js_trim, utf16_len};
-use crate::shadow::shell::schemas::opens;
 use crate::store::{ReadError, Source};
 
 /// `THREAD_SEARCH_QUERY_MAX_LENGTH`.
@@ -63,12 +63,10 @@ pub struct Input {
     pub titles_only: bool,
 }
 
-/// Why Rust leaves a search to upstream.
+/// Why Rust does not answer a search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// A payload upstream would refuse, or one Rust does not serve.
-    Payload,
-    /// The store does not read, or the read failed.
+    /// The read failed.
     Store,
     /// A row or text Rust cannot answer for exactly as upstream would.
     Row,
@@ -128,13 +126,11 @@ impl Input {
     }
 }
 
-/// The search's answer, `{ matches }`, at `now` in epoch milliseconds, read from the proxy's
-/// store or own mode's database.
-pub fn answer<S: Source>(store: Option<&S>, input: &Input, now: f64) -> Result<Value, Refusal> {
+/// The search's answer, `{ matches }`, at `now` in epoch milliseconds, read from `store`.
+pub fn answer<S: Source>(store: &S, input: &Input, now: f64) -> Result<Value, Refusal> {
     if input.titles_only {
         return Ok(serde_json::json!({ "matches": [] }));
     }
-    let store = store.ok_or(Refusal::Store)?;
     let matcher = Matcher::new(&input.query)?;
     let rows = store.view(|snapshot| hits(snapshot, input))??;
     let best = best_per_thread(rows, &matcher)?;

@@ -252,7 +252,7 @@ fn start(
         return leave("its message is missing");
     };
     if (automatic(&message) && !scheduled(&message)) || message.contains_key("context") {
-        return leave("an automatic message or one with a context (PR 16)");
+        return leave("an automatic message or one with a context");
     }
     if stored.contains_key("outputSchema") {
         return leave("a requested result (the orchestration tools, not ported)");
@@ -317,7 +317,7 @@ fn start(
     let mut selection_event = None;
     if !super::selection::selections_equal(&thread_selection, &model_selection) {
         if thread_selection["instanceId"] != model_selection["instanceId"] {
-            return leave("a queued run for another provider instance (PR 16)");
+            return leave("a queued run for another provider instance");
         }
         let prepared = options.selection.as_ref().filter(|prepared| {
             prepared.run_id == run_id
@@ -336,7 +336,7 @@ fn start(
             Transition::Reject(reason) => {
                 return leave(&format!("its model change was rejected: {reason}"));
             }
-            _ => return leave("a queued run whose model change restarts the session (PR 16)"),
+            _ => return leave("a queued run whose model change restarts the session"),
         }
         match super::steer::selection_event(transaction, thread_id, &model_selection, &now)? {
             Ok(event) => selection_event = Some(event.domain()),
@@ -399,13 +399,13 @@ fn start(
                 .get("nativeThreadRef")
                 .is_none_or(Value::is_null))
     {
-        return leave("a fresh run whose reserved provider thread was taken (PR 16)");
+        return leave("a fresh run whose reserved provider thread was taken");
     }
     if text(&provider_thread, "providerInstanceId") != Some(instance.as_str()) {
-        return leave("a provider switch (PR 16)");
+        return leave("a provider switch");
     }
     if super::imported::owed_to(transaction, thread_id, &provider_thread)? {
-        return leave("an imported transcript for a queued run to carry (PR 16)");
+        return leave("an imported transcript for a queued run to carry");
     }
     let root_node_id = text(stored, "rootNodeId").unwrap_or_default().to_owned();
     let scope_cwd: Option<String> = transaction
@@ -435,7 +435,7 @@ fn start(
         && text(stored, "providerThreadId") == text(&provider_thread, "id")
         && attempt_instance.as_deref() == Some(instance.as_str());
     if !reusable {
-        return leave("its folder or provider thread changed while it waited (PR 16)");
+        return leave("its folder or provider thread changed while it waited");
     }
 
     let provider_thread_id = text(&provider_thread, "id").unwrap_or_default().to_owned();

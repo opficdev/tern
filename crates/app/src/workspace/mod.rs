@@ -18,7 +18,7 @@ use tern_connections::servers::{self, ServerKey, ServerProject, ServerThread, Se
 use tern_connections::{folders, local_server, project, saved};
 use tern_connections_view::connect::{ConnectForm, add_server, render_connect};
 use tern_connections_view::folder_browser::FolderBrowser;
-use tern_connections_view::local::{LocalState, local_settings_changed, look_for_local};
+use tern_connections_view::local::add_local_on_launch;
 use tern_connections_view::presence::Watcher;
 use tern_connections_view::text::t as servers_text;
 use tern_conversation::file_links::LinkItem;
@@ -124,7 +124,6 @@ pub use archive_page::CONTEXT as ARCHIVE_CONTEXT;
 pub use providers::install_providers;
 pub use scheduled::{install_scheduled, open_thread, thread_title};
 pub use tern_connections_view::front::finish_fronts;
-pub use tern_connections_view::local::finish_local_server;
 
 /// A server tern follows, and what it sent.
 struct Server {
@@ -341,8 +340,6 @@ pub struct Workspace {
     claude: accounts::ClaudeAccounts,
     /// The connect form, shown while no server is connected.
     connect_form: ConnectForm,
-    /// This Mac's server, which tern pairs with and starts on its own.
-    local: LocalState,
     _thread_view_events: Subscription,
     /// Keeps the Changes tab on the thread's turns as they end.
     _thread_view_changes: Subscription,
@@ -400,8 +397,7 @@ impl Workspace {
             .new(|cx| InputState::new(window, cx).placeholder(sidebar_text(cx).search_placeholder));
         let language_changes = cx.observe_global_in::<prefs::Prefs>(window, |this, window, cx| {
             this.relocalize(window, cx);
-            local_settings_changed(this, window, cx);
-            tern_connections_view::front::front_settings_changed(this, cx);
+            tern_connections_view::front::front_settings_changed(cx);
             // Such as the thread panel pinned or unpinned.
             cx.notify();
         });
@@ -494,7 +490,6 @@ impl Workspace {
         });
         let mut this = Self {
             connect_form,
-            local: LocalState::default(),
             servers: Servers::default(),
             selected: None,
             picked: Selection::default(),
@@ -632,7 +627,7 @@ impl Workspace {
                 this.notice = Some(error);
             }
         }
-        look_for_local(&mut this, true, window, cx);
+        add_local_on_launch(&mut this, cx);
         this.load_claude_accounts(cx);
         this
     }

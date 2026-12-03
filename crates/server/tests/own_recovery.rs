@@ -178,7 +178,7 @@ async fn compare(checkout: &Path, node: &Path, scratch: &Path, continues: bool) 
     drop(upstream);
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     std::fs::write(
         own_base.join("userdata/settings.json"),
         settings_text(&scratch.join("upstream")).unwrap(),

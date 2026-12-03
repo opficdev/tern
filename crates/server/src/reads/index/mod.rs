@@ -203,15 +203,15 @@ pub fn list(reads: &Reads, root: &str) -> Result<Value, Box<EntriesFailure>> {
     Ok(entries_value(&found.entries, found.truncated))
 }
 
-/// A search's root, or the error upstream answers for it; `None` to leave
-/// the request to upstream.
+/// A search's root, or the error upstream answers for it; `None` when Rust
+/// does not answer.
 fn root_of(reads: &Reads, cwd: &str) -> Option<Result<String, RootError>> {
     normalize_workspace_root(cwd, reads.home()?)
 }
 
 pub fn search_entries(reads: &Reads, payload: &Value) -> Outcome {
     let Some(fields) = Fields::of(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let (Some(cwd), Some(query), Some(limit), Some(kind), Some(image_only)) = (
         fields.trimmed_non_empty("cwd"),
@@ -222,7 +222,7 @@ pub fn search_entries(reads: &Reads, payload: &Value) -> Outcome {
         fields.optional_literal("kind", &["file", "directory"]),
         fields.optional_boolean("imageOnly"),
     ) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let limit = limit as usize;
     let error = |failure: EntriesFailure| {
@@ -236,7 +236,7 @@ pub fn search_entries(reads: &Reads, payload: &Value) -> Outcome {
         ))
     };
     let root = match root_of(reads, cwd) {
-        None => return Outcome::Forward,
+        None => return Outcome::Unanswered,
         Some(Err(root_error)) => return error(root_error.into()),
         Some(Ok(root)) => root,
     };
@@ -350,7 +350,7 @@ fn nested_worktree_files(cwd: &str, query: &str, indexed: &[Entry]) -> Vec<Entry
 
 pub fn search_contents(reads: &Reads, payload: &Value) -> Outcome {
     let Some(fields) = Fields::of(payload) else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let (
         Some(cwd),
@@ -371,7 +371,7 @@ pub fn search_contents(reads: &Reads, payload: &Value) -> Outcome {
         fields.boolean("useRegex"),
     )
     else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let limit = limit as usize;
     let error = |failure: EntriesFailure| {
@@ -385,7 +385,7 @@ pub fn search_contents(reads: &Reads, payload: &Value) -> Outcome {
         ))
     };
     let root = match root_of(reads, cwd) {
-        None => return Outcome::Forward,
+        None => return Outcome::Unanswered,
         Some(Err(root_error)) => return error(root_error.into()),
         Some(Ok(root)) => root,
     };

@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::db::Database;
 use super::legacy::Legacy;
-use crate::shadow::schema::js_trim;
+use crate::orchestration::schema::js_trim;
 
 pub use history::PageError;
 pub use projection::ReadError;
@@ -169,7 +169,7 @@ fn read_cause(thread_id: &str, error: &projection::ReadError) -> Value {
             "message": format!("No orchestration projection exists for thread {thread_id}."),
         }),
         projection::ReadError::Unsupported(what) => {
-            Value::String(format!("tern-server does not read {what} in own mode yet."))
+            Value::String(format!("tern-server does not read {what} yet."))
         }
         projection::ReadError::Payload | projection::ReadError::Sqlite(_) => json!({
             "name": "ProjectionStoreReadError",

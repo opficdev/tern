@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::auth::encoding::base64url_encode;
 use crate::bridge::Bridge;
-use crate::proxy::Body;
+use crate::own::Body;
 
 /// `MCP_HTTP_PATH`.
 pub const PATH: &str = "/mcp";
@@ -368,7 +368,7 @@ fn bearer(request: &Request<Incoming>) -> String {
     };
     match authorization.split_once(' ') {
         Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
-            crate::shadow::schema::js_trim(token).to_owned()
+            crate::orchestration::schema::js_trim(token).to_owned()
         }
         _ => String::new(),
     }

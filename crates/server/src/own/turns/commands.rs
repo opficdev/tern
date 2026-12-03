@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::shadow::schema::{is_js_whitespace, js_trim};
+use crate::orchestration::schema::{is_js_whitespace, js_trim};
 
 /// `isSlashCommand` (`composerTrigger.ts`): a command name with nothing attached. A steer that is
 /// one waits for its own turn, since a provider runs it in place of the turn's task.

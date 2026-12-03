@@ -1,31 +1,25 @@
-//! Rust's shadow answer to `orchestration.getArchivedShellSnapshot`, checked byte for byte
-//! against the frame a scratch upstream sent for the same rows (`fixtures/record-shell.ts`), on
-//! a database built from the schema recorded at the baseline, and the cases Rust leaves to
-//! upstream.
+//! Rust's answers to `orchestration.getArchivedShellSnapshot` and `orchestration.subscribeShell`,
+//! checked byte for byte against the frames a scratch upstream sent for the same rows
+//! (`fixtures/record-shell.ts`), on a database built from the schema recorded at the baseline,
+//! and the cases Rust does not answer.
+
+mod fixture_db;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use fixture_db::{Live, Reader};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
-use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use tern_server::envelope;
-use tern_server::shadow::enrich::{Available, Enrichment, Resolve};
-use tern_server::shadow::identity::{Identity, Root};
-use tern_server::shadow::shell::stream;
-use tern_server::shadow::{self, Forward, Shadow, Sources};
-use tern_server::store::{Store, Timing};
+use tern_server::orchestration::enrich::{Available, Enrichment, Resolve};
+use tern_server::orchestration::identity::{Identity, Root};
+use tern_server::orchestration::shell::{self, stream};
+use tern_server::store::Source;
 
-const BASELINE: &str = include_str!("fixtures/statev2-baseline.sql");
 const ROWS: &str = include_str!("fixtures/shell-rows.json");
-const PORT: u16 = 3913;
-
-const TIMING: Timing = Timing {
-    follow: Duration::from_millis(20),
-    poll: Duration::from_millis(5),
-};
 
 /// Tables whose rows the projection's triggers write; the recorded rows replace what the
 /// triggers wrote while the others went in.
@@ -34,21 +28,19 @@ const COUNTS: &[&str] = &[
     "orchestration_v2_projection_thread_item_counts",
 ];
 
+/// The recorded rows in a scratch database, the connection that writes it, and the feed shell
+/// streams follow it by.
 struct Upstream {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+    reader: Reader,
+    live: Live,
     writer: Connection,
 }
 
 impl Upstream {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join("userdata");
-        std::fs::create_dir(&state).unwrap();
-        let writer = Connection::open(state.join("statev2.sqlite")).unwrap();
-        writer
-            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-            .unwrap();
-        writer.execute_batch(BASELINE).unwrap();
+        let (reader, writer) = fixture_db::create(dir.path());
         let rows: Value = serde_json::from_str(ROWS).unwrap();
         let tables = rows["tables"].as_object().unwrap();
         let insert = |table: &str, rows: &Value| {
@@ -75,22 +67,17 @@ impl Upstream {
             writer.execute(&format!("DELETE FROM {table}"), []).unwrap();
             insert(table, &tables[*table]);
         }
-        let state = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "port": PORT,
-            "startedAt": "2026-12-02T05:53:52.204Z",
-        });
-        std::fs::write(
-            dir.path().join("userdata/server-runtime.json"),
-            state.to_string(),
-        )
-        .unwrap();
-        Self { dir, writer }
+        let live = Live::new(reader.0.clone());
+        Self {
+            _dir: dir,
+            reader,
+            live,
+            writer,
+        }
     }
 
-    fn store(&self) -> Store {
-        Store::follow(Some(self.dir.path().to_owned()), PORT, TIMING)
+    fn store(&self) -> &Reader {
+        &self.reader
     }
 
     fn edit_thread(&self, id: &str, edit: impl FnOnce(&mut Map<String, Value>)) {
@@ -213,16 +200,32 @@ fn roots(answer: &Value) -> Vec<String> {
         .collect()
 }
 
-fn answer(store: &Store, enrichment: &Enrichment, payload: &str) -> Result<Value, Forward> {
-    let payload = RawValue::from_string(payload.to_owned()).unwrap();
-    shadow::answer(
-        Shadow::ArchivedShell,
-        Some(&payload),
-        Sources {
-            store: Some(store),
-            enrichment: Some(enrichment),
-        },
-    )
+/// Why Rust does not answer the archived shell.
+#[derive(Debug, PartialEq)]
+enum Unanswered {
+    /// A row it does not port.
+    Row,
+    /// An identity upstream's providers could refine.
+    Enrichment,
+}
+
+/// The archived shell, with each project's identity as `enrichProjectShells` adds it.
+fn answer(store: &Reader, enrichment: &Enrichment) -> Result<Value, Unanswered> {
+    let archived = store
+        .view(shell::archived)
+        .unwrap()
+        .map_err(|_| Unanswered::Row)?;
+    let identities = archived
+        .projects
+        .iter()
+        .map(
+            |project| match enrichment.get_available(&project.workspace_root) {
+                Available::Known { identity, .. } => Ok(identity),
+                Available::Unsure => Err(Unanswered::Enrichment),
+            },
+        )
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(shell::archived_answer(&archived, &identities))
 }
 
 #[test]
@@ -235,7 +238,7 @@ fn answers_the_archived_shell_as_upstream_sent_it() {
     warm(&enrichment, &roots(&recorded));
     let messages = envelope::read_frame(&request).unwrap();
     let id = messages[0].id.clone().unwrap();
-    let value = answer(&store, &enrichment, messages[0].payload.unwrap().get()).unwrap();
+    let value = answer(store, &enrichment).unwrap();
     assert_eq!(envelope::success_exit(&id, &value), exit);
 }
 
@@ -248,7 +251,7 @@ fn before_any_lookup_finishes_every_identity_is_null() {
     for project in expected["projects"].as_array_mut().unwrap() {
         project["repositoryIdentity"] = Value::Null;
     }
-    assert_eq!(answer(&store, &enrichment, "{}").unwrap(), expected);
+    assert_eq!(answer(store, &enrichment).unwrap(), expected);
 }
 
 struct Unsure;
@@ -267,17 +270,17 @@ impl Resolve for Unsure {
 }
 
 #[test]
-fn an_identity_upstream_could_refine_goes_upstream() {
+fn an_identity_upstream_could_refine_is_not_answered() {
     let upstream = Upstream::new();
     let store = upstream.store();
     let recorded = recorded_value(&recorded().1);
     let enrichment = Enrichment::new(Unsure);
     warm(&enrichment, &roots(&recorded));
-    assert_eq!(answer(&store, &enrichment, "{}"), Err(Forward::Enrichment));
+    assert_eq!(answer(store, &enrichment), Err(Unanswered::Enrichment));
 }
 
 #[test]
-fn rows_rust_does_not_port_go_upstream() {
+fn rows_rust_does_not_port_are_not_answered() {
     type Edit = fn(&Upstream);
     let cases: &[(&str, Edit)] = &[
         ("a pending runtime request", |upstream| {
@@ -335,11 +338,7 @@ fn rows_rust_does_not_port_go_upstream() {
         edit(&upstream);
         let store = upstream.store();
         let enrichment = Enrichment::new(Unsure);
-        assert_eq!(
-            answer(&store, &enrichment, "{}"),
-            Err(Forward::Row),
-            "{case}"
-        );
+        assert_eq!(answer(store, &enrichment), Err(Unanswered::Row), "{case}");
     }
 }
 
@@ -360,21 +359,7 @@ fn rows_of_active_and_deleted_threads_do_not_matter() {
     let expected = recorded_value(&recorded().1);
     let enrichment = Enrichment::new(Recorded::from(&expected));
     warm(&enrichment, &roots(&expected));
-    assert_eq!(answer(&store, &enrichment, "{}").unwrap(), expected);
-}
-
-#[test]
-fn payloads_upstream_refuses_and_closed_stores_go_upstream() {
-    let upstream = Upstream::new();
-    let store = upstream.store();
-    let enrichment = Enrichment::new(Unsure);
-    assert_eq!(answer(&store, &enrichment, "[]"), Err(Forward::Payload));
-    assert_eq!(answer(&store, &enrichment, "null"), Err(Forward::Payload));
-    let payload = RawValue::from_string("{}".to_owned()).unwrap();
-    assert_eq!(
-        shadow::answer(Shadow::ArchivedShell, Some(&payload), Sources::default()),
-        Err(Forward::Store)
-    );
+    assert_eq!(answer(store, &enrichment).unwrap(), expected);
 }
 
 // ---- The shell stream ----
@@ -409,13 +394,13 @@ fn warmed() -> Enrichment {
 }
 
 fn start(
-    store: &Store,
+    store: &Reader,
     enrichment: &Enrichment,
     payload: Value,
-) -> Result<stream::Start, stream::Handoff> {
+) -> Result<stream::Start, stream::Stop> {
     let input = stream::Input::read(&payload).expect("Rust answers this input");
     store
-        .read(|snapshot| stream::start(snapshot, enrichment, &input))
+        .view(|snapshot| stream::start(snapshot, enrichment, &input))
         .unwrap()
 }
 
@@ -434,6 +419,7 @@ impl Upstream {
                 (kind, stream_id, event_type, payload.to_string()),
             )
             .unwrap();
+        self.live.committed();
         self.writer.last_insert_rowid()
     }
 
@@ -458,6 +444,7 @@ impl Upstream {
             serde_json::json!({}),
         );
         self.writer.execute_batch("COMMIT").unwrap();
+        self.live.committed();
         sequence
     }
 }
@@ -473,7 +460,7 @@ fn streams_the_shell_and_a_resume_as_upstream_sent_them() {
         let messages = envelope::read_frame(&request).unwrap();
         let id = messages[0].id.clone().unwrap();
         let payload: Value = serde_json::from_str(messages[0].payload.unwrap().get()).unwrap();
-        let Ok(stream::Start::Items { chunks, .. }) = start(&store, &enrichment, payload.clone())
+        let Ok(stream::Start::Items { chunks, .. }) = start(store, &enrichment, payload.clone())
         else {
             panic!("Rust answers {payload}");
         };
@@ -492,14 +479,14 @@ fn each_committed_event_updates_its_aggregate() {
     let enrichment = warmed();
     let Ok(stream::Start::Items {
         cursor, subagents, ..
-    }) = start(&store, &enrichment, serde_json::json!({}))
+    }) = start(store, &enrichment, serde_json::json!({}))
     else {
         panic!("Rust answers the snapshot");
     };
     let mut follow = stream::Follow::new(cursor, subagents);
     let mut next = || {
         store
-            .read(|snapshot| follow.next(snapshot, &enrichment))
+            .view(|snapshot| follow.next(snapshot, &enrichment))
             .unwrap()
             .unwrap()
             .0
@@ -649,7 +636,7 @@ fn a_cursor_upstream_could_not_replay_gets_a_snapshot() {
         let store = upstream.store();
         let enrichment = warmed();
         let snapshot = start(
-            &store,
+            store,
             &enrichment,
             serde_json::json!({ "afterSequence": after }),
         );
@@ -667,7 +654,7 @@ fn a_cursor_upstream_could_not_replay_gets_a_snapshot() {
         let fallback = serde_json::json!({ "afterSequence": after, "httpSnapshotFallback": true });
         assert!(
             matches!(
-                start(&store, &enrichment, fallback),
+                start(store, &enrichment, fallback),
                 Ok(stream::Start::Required)
             ),
             "{case}"
@@ -676,11 +663,9 @@ fn a_cursor_upstream_could_not_replay_gets_a_snapshot() {
     // Up to the head, a resume replays.
     let upstream = Upstream::new();
     let store = upstream.store();
-    let Ok(stream::Start::Items { chunks, .. }) = start(
-        &store,
-        &warmed(),
-        serde_json::json!({ "afterSequence": 54 }),
-    ) else {
+    let Ok(stream::Start::Items { chunks, .. }) =
+        start(store, &warmed(), serde_json::json!({ "afterSequence": 54 }))
+    else {
         panic!("a resume");
     };
     assert!(
@@ -692,7 +677,7 @@ fn a_cursor_upstream_could_not_replay_gets_a_snapshot() {
 }
 
 #[test]
-fn rows_rust_does_not_port_send_the_stream_upstream() {
+fn rows_rust_does_not_port_stop_the_stream() {
     let upstream = Upstream::new();
     upstream
         .writer
@@ -705,24 +690,24 @@ fn rows_rust_does_not_port_send_the_stream_upstream() {
         .unwrap();
     let store = upstream.store();
     assert!(matches!(
-        start(&store, &warmed(), serde_json::json!({})),
-        Err(stream::Handoff::Row(_))
+        start(store, &warmed(), serde_json::json!({})),
+        Err(stream::Stop::Row(_))
     ));
     let enrichment = Enrichment::new(Unsure);
     warm(&enrichment, &roots(&recorded_value(&recorded().1)));
     let upstream = Upstream::new();
     assert!(matches!(
-        start(&upstream.store(), &enrichment, serde_json::json!({})),
-        Err(stream::Handoff::Enrichment)
+        start(upstream.store(), &enrichment, serde_json::json!({})),
+        Err(stream::Stop::Enrichment)
     ));
 }
 
-/// What the stream sent: chunks, its end, or the call handed upstream.
+/// What the stream sent: chunks, its end, or that it stopped, after chunks or before.
 #[derive(Debug, PartialEq)]
 enum Sent {
     Chunk(Vec<Value>),
     Finish,
-    HandOff(Option<Value>),
+    Stop { streaming: bool },
 }
 
 struct Link(tokio::sync::mpsc::UnboundedSender<Sent>);
@@ -736,8 +721,8 @@ impl stream::Link for Link {
         let _ = self.0.send(Sent::Finish);
     }
 
-    async fn hand_off(&self, _why: stream::Handoff, payload: Option<Value>) {
-        let _ = self.0.send(Sent::HandOff(payload));
+    async fn stop(&self, _why: stream::Stop, streaming: bool) {
+        let _ = self.0.send(Sent::Stop { streaming });
     }
 }
 
@@ -749,14 +734,9 @@ async fn sent(received: &mut tokio::sync::mpsc::UnboundedReceiver<Sent>) -> Sent
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_waiting_client_gets_the_latest_shell_and_upstream_takes_what_rust_cannot_answer() {
+async fn a_waiting_client_gets_the_latest_shell_and_the_stream_stops_where_rust_cannot_answer() {
     let upstream = Upstream::new();
-    let store = tokio::task::spawn_blocking({
-        let dir = upstream.dir.path().to_owned();
-        move || Store::follow(Some(dir), PORT, TIMING)
-    })
-    .await
-    .unwrap();
+    let store = upstream.live.clone();
     let enrichment = tokio::task::spawn_blocking(warmed).await.unwrap();
     let (link, mut received) = tokio::sync::mpsc::unbounded_channel();
     let (acks, ack_received) = tokio::sync::mpsc::unbounded_channel();
@@ -807,8 +787,7 @@ async fn a_waiting_client_gets_the_latest_shell_and_upstream_takes_what_rust_can
         assert_eq!(latest[0]["thread"]["title"], "Two", "{latest:?}");
     }
 
-    // A thread that now waits on the user needs upstream: the call resumes there from the last
-    // event the client has.
+    // A thread that now waits on the user holds a row Rust does not port: the stream stops.
     upstream
         .writer
         .execute(
@@ -824,21 +803,13 @@ async fn a_waiting_client_gets_the_latest_shell_and_upstream_takes_what_rust_can
         "thread.metadata-updated",
         serde_json::json!({}),
     );
-    assert_eq!(
-        sent(&mut received).await,
-        Sent::HandOff(Some(serde_json::json!({ "afterSequence": last })))
-    );
+    assert_eq!(sent(&mut received).await, Sent::Stop { streaming: true });
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_resume_rust_cannot_replay_asks_for_the_http_snapshot_and_ends() {
     let upstream = Upstream::new();
-    let store = tokio::task::spawn_blocking({
-        let dir = upstream.dir.path().to_owned();
-        move || Store::follow(Some(dir), PORT, TIMING)
-    })
-    .await
-    .unwrap();
+    let store = upstream.live.clone();
     let (link, mut received) = tokio::sync::mpsc::unbounded_channel();
     let (acks, ack_received) = tokio::sync::mpsc::unbounded_channel();
     let payload = serde_json::json!({ "afterSequence": 1_000, "httpSnapshotFallback": true });
@@ -856,15 +827,10 @@ async fn a_resume_rust_cannot_replay_asks_for_the_http_snapshot_and_ends() {
     acks.send(()).unwrap();
     assert_eq!(sent(&mut received).await, Sent::Finish);
 
-    // Trims Rust does not port go upstream as they came.
+    // Trims Rust does not port stop the stream before it sends anything.
     let (link, mut received) = tokio::sync::mpsc::unbounded_channel();
     let (_acks, ack_received) = tokio::sync::mpsc::unbounded_channel();
-    let store = tokio::task::spawn_blocking({
-        let dir = upstream.dir.path().to_owned();
-        move || Store::follow(Some(dir), PORT, TIMING)
-    })
-    .await
-    .unwrap();
+    let store = upstream.live.clone();
     let payload = serde_json::json!({ "omitOlderSettled": true });
     tokio::spawn(stream::run(
         Link(link),
@@ -873,5 +839,5 @@ async fn a_resume_rust_cannot_replay_asks_for_the_http_snapshot_and_ends() {
         Enrichment::new(Unsure),
         payload,
     ));
-    assert_eq!(sent(&mut received).await, Sent::HandOff(None));
+    assert_eq!(sent(&mut received).await, Sent::Stop { streaming: false });
 }

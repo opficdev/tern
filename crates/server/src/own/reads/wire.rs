@@ -9,8 +9,8 @@ use serde_json::{Map, Value};
 
 use super::js;
 use super::tool_output::{command_indicates_failure, compact_dynamic_tool_output};
-use crate::shadow::schema::js_trim;
-use crate::shadow::turn_item::truncate;
+use crate::orchestration::schema::js_trim;
+use crate::orchestration::turn_item::truncate;
 
 const MAX_WIRE_CHECKPOINT_FILES: usize = 200;
 const MAX_DETAIL_STRING_BYTES: usize = 32_768;
@@ -214,7 +214,7 @@ fn summarize_dynamic_value(value: Option<&Value>) -> Value {
         None => return js::undefined(),
         Some(value) if js::is_undefined(value) => return js::undefined(),
         Some(Value::String(text))
-            if crate::shadow::schema::utf16_len(text) > MAX_DYNAMIC_VALUE_BYTES =>
+            if crate::orchestration::schema::utf16_len(text) > MAX_DYNAMIC_VALUE_BYTES =>
         {
             text.clone()
         }
@@ -270,7 +270,7 @@ fn summarize_dynamic_value(value: Option<&Value>) -> Value {
         let cut = String::from_utf16_lossy(&first_line[..end]);
         format!(
             "{}…",
-            cut.trim_end_matches(crate::shadow::schema::is_js_whitespace)
+            cut.trim_end_matches(crate::orchestration::schema::is_js_whitespace)
         )
     };
     serde_json::json!({ "summary": summary, "truncated": true })
@@ -278,7 +278,7 @@ fn summarize_dynamic_value(value: Option<&Value>) -> Value {
 
 /// JavaScript's `/\s/u` for one character.
 fn is_js_space(c: char) -> bool {
-    crate::shadow::schema::is_js_whitespace(c)
+    crate::orchestration::schema::is_js_whitespace(c)
 }
 
 /// `hasDynamicValue`.

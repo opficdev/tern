@@ -257,7 +257,7 @@ pub fn selection_change(
     }
     if current["instanceId"] != model_selection["instanceId"] {
         return Err(refused(
-            "a steer that moves the running turn to another provider instance (PR 16)",
+            "a steer that moves the running turn to another provider instance",
         ));
     }
     let target_id = target.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -279,7 +279,7 @@ pub fn selection_change(
         )),
         _ => Err(refused(
             "a steer whose model change restarts the provider's session or hands its context \
-             over (PR 16)",
+             over",
         )),
     }
 }
@@ -814,7 +814,7 @@ pub fn promote(
     }
     if queued_message.contains_key("scheduledTaskId") {
         return Ok(Err(Refusal::NotApplied(
-            "a scheduled task's prompt promoted to steer (PR 16)".to_owned(),
+            "a scheduled task's prompt promoted to steer".to_owned(),
         )));
     }
     let model_selection = queued_selection(transaction, thread_id, &thread, queued)?;
@@ -838,7 +838,7 @@ pub fn promote(
         super::commands::is_compaction(&stored_text(message), &stored_attachments(message))
     }) {
         return Ok(Err(refused(
-            "skipping a compaction to send a queued message (PR 16)",
+            "skipping a compaction to send a queued message",
         )));
     }
     if queued.get("freshContext") == Some(&json!(true)) {

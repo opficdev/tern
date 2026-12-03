@@ -30,9 +30,9 @@ impl Workspace {
                 } else {
                     self.notice = Some((t.server_session_rejected)(&name).into());
                 }
-                // This Mac's server can be paired with again on its own.
-                if local_server::is_loopback(from.origin()) {
-                    tern_connections_view::local::relook_local(self, cx);
+                // tern runs this Mac's server, so it adds it again.
+                if from.origin() == tern_connections_view::local::local_origin(cx) {
+                    tern_connections_view::local::add_local(self, cx);
                 }
                 cx.notify();
                 return;

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use crate::shadow::shell::stream::{Commits, Feed};
+use crate::orchestration::shell::stream::{Commits, Feed};
 use crate::store::baseline::{self, Mismatch};
 use crate::store::{ReadError, Snapshot, Source};
 

@@ -1,6 +1,6 @@
 [package]
 name = "tern-connections"
-description = "Servers: the servers tern follows, pairing, the server on this Mac and the t3 CLI that runs it, a server's folders, project changes, and the saved servers and tokens"
+description = "Servers: the servers tern follows, pairing, the server tern runs on this Mac, a server's folders, project changes, and the saved servers and tokens"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,10 +11,6 @@ publish.workspace = true
 layer = "feature"
 feature = "connections"
 part = "logic"
-
-[features]
-# A server found on this Mac.
-testing = []
 
 [dependencies]
 serde.workspace = true

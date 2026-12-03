@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 
-pub use crate::shadow::schema::is_js_whitespace;
+pub use crate::orchestration::schema::is_js_whitespace;
 
 pub fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
