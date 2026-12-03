@@ -339,6 +339,41 @@ impl Turns {
             .map_err(Failure::BeforeRunning)?;
         self.mark_busy(&session);
 
+        // A provider that cannot truncate lost the kept conversation in a rewind: the run moves
+        // to a fresh native session with it handed over (`handoff`).
+        let run_ordinal = context.run["ordinal"].as_i64().unwrap_or(0);
+        let recovering = {
+            let (thread, provider_thread) = (&context.thread, &context.provider_thread);
+            self.db
+                .read(|transaction| {
+                    super::rollback::native_session_misses_kept_turns(
+                        transaction,
+                        thread,
+                        provider_thread,
+                        run_ordinal,
+                    )
+                })
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+        };
+        let recovery = if recovering {
+            match self
+                .recover_context(
+                    &bridge,
+                    &session,
+                    &context,
+                    &model_selection,
+                    &runtime_policy,
+                )
+                .await
+                .map_err(Failure::BeforeRunning)?
+            {
+                Some(recovered) => Some(recovered),
+                None => return Ok(false),
+            }
+        } else {
+            None
+        };
+
         // Load the provider thread into the session.
         let provider_thread_id = text(&context.provider_thread, "id").to_owned();
         let wanted = load_key(&context.provider_thread, &model_selection, &runtime_policy);
@@ -348,7 +383,9 @@ impl Turns {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&thread_id)
             == Some(&wanted);
-        let loaded = if already_loaded {
+        let loaded = if let Some((replacement, _)) = &recovery {
+            replacement.clone()
+        } else if already_loaded {
             context.provider_thread.clone()
         } else if context.provider_thread["nativeThreadRef"].is_null() {
             let mut input = json!({
@@ -481,17 +518,27 @@ impl Turns {
             run_scoped("run-attempt.updated", &running_attempt),
             run_scoped("node.updated", &running_root),
         ];
+        // Shown only once the replacement session commits with the running transition.
+        if let Some((_, recovered)) = &recovery {
+            events.insert(
+                2,
+                Domain {
+                    kind: "turn-item.updated",
+                    thread_id: thread_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    provider_instance_id: Some(instance_id.clone()),
+                    occurred_at: now.clone(),
+                    payload: recovered.item.clone(),
+                    ..Domain::default()
+                },
+            );
+        }
         let session_writer = Writer {
             command_id: None,
             provider_session_id: Some(&session.id),
         };
-        let writers = [
-            session_writer,
-            Writer::default(),
-            Writer::default(),
-            Writer::default(),
-            Writer::default(),
-        ];
+        let mut writers = vec![session_writer];
+        writers.resize(events.len(), Writer::default());
         let db = self.db.clone();
         let (guard_thread, guard_run, guard_attempt) =
             (thread_id.clone(), run_id.clone(), attempt_id.clone());
@@ -552,7 +599,44 @@ impl Turns {
         // The turn starts once the baseline is captured.
         let _ = baseline.await;
         let message = &context.message;
-        let input = json!({
+        // `startWithHandoffs`: the handed over conversation rides ahead of the user's text.
+        let user_text = message["text"].as_str().unwrap_or_default().to_owned();
+        let mut prompt = user_text.clone();
+        let mut delivered = Vec::new();
+        if let Some((_, recovered)) = &recovery {
+            let delivery = bridge
+                .request(
+                    "handoffs.deliver",
+                    json!({
+                        "sessionId": session.id,
+                        "handoffs": [recovered.handoff],
+                        "providerThread": running_thread,
+                        "modelSelection": model_selection,
+                        "cwd": context.cwd,
+                        "userText": user_text,
+                        "attachments": message["attachments"],
+                        "nativeContextEstimate": 0,
+                        "alreadyDeliveredItemIds": [],
+                        "deferInline": false,
+                    }),
+                )
+                .await;
+            match delivery {
+                Ok(delivery) => {
+                    let list = |key: &str| delivery[key].as_array().cloned().unwrap_or_default();
+                    self.persist_handoffs(&thread_id, &context.run, &list("persisted"));
+                    delivered = list("delivered");
+                    prompt = super::handoff::with_inline_context(
+                        delivery["context"].as_str().unwrap_or_default(),
+                        &user_text,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the kept conversation could not be handed over");
+                }
+            }
+        }
+        let mut input = json!({
             "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
             "threadId": thread_id,
             "runId": run_id,
@@ -564,7 +648,7 @@ impl Turns {
             "providerThread": running_thread,
             "message": {
                 "messageId": message["id"],
-                "text": message["text"],
+                "text": prompt,
                 "attachments": message["attachments"],
                 "createdBy": message["createdBy"],
                 "creationSource": message["creationSource"],
@@ -572,6 +656,10 @@ impl Turns {
             "modelSelection": model_selection,
             "runtimePolicy": runtime_policy,
         });
+        if prompt != user_text {
+            input["inlineContextLength"] =
+                json!(prompt.encode_utf16().count() - user_text.encode_utf16().count());
+        }
         if let Err(error) = bridge
             .request(
                 "turn.start",
@@ -606,6 +694,8 @@ impl Turns {
             }
             return Err(Failure::Running(message));
         }
+        // After the provider accepted the turn, the handed over conversation is delivered.
+        self.persist_handoffs(&thread_id, &context.run, &delivered);
         Ok(true)
     }
 

@@ -15,6 +15,7 @@ mod checkpoint;
 pub mod continuation;
 mod control;
 mod diff;
+mod handoff;
 pub mod ids;
 mod ingest;
 pub mod intake;
