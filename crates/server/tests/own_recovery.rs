@@ -4,8 +4,9 @@
 //!
 //! When it is killed, one thread waits on an approval, one on a question, one streams a long
 //! turn with a message queued behind it, and one finished its turn and keeps its session.
-//! Continuing a cut turn (`continueThreadsAfterServerUpdate`) is turned off, as own mode does not
-//! continue turns yet.
+//! It runs twice: with continuing a cut turn (`continueThreadsAfterServerUpdate`) off, and on,
+//! when both continue the cut turns through the Replay agent (own mode with its provider
+//! bridge) and are compared once those turns settle.
 //!
 //! ```sh
 //! TERN_UPSTREAM_DIR=<installed checkout> TERN_NODE=<node 26.13.1> \
@@ -21,12 +22,21 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tern_server::bridge;
+use tern_server::own::turns::continuation;
 use tern_server::own::{self, Own};
 
 use harness::replay::*;
 use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
+
+/// Values that differ between two runs of one turn: how long a plan step took.
+static DURATION: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r#"(\\?"durationMs\\?":)\d+"#).unwrap());
+
+/// The continuation notice's summary as upstream words it, which names its product.
+const UPSTREAM_SUMMARY: &str = "T3 Code restarted and resumed this turn";
 
 /// The time in a reconcile's command id, which an event id carries percent-encoded.
 static ENCODED_TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -59,7 +69,7 @@ const RUNNING: &str = "SELECT COUNT(*) FROM orchestration_v2_projection_provider
      WHERE thread_id = ?1 AND status = 'running'";
 
 /// The threads under way when upstream is killed.
-async fn script(address: &str, db: &Path) {
+async fn script(address: &str, db: &Path, streaming: bool) {
     let mut socket = open(address).await;
     let mut id = 0;
     let mut dispatch = async |socket: &mut Socket, command: Value| {
@@ -71,7 +81,15 @@ async fn script(address: &str, db: &Path) {
         ("t-idle", "todo-list"),
         ("t-approval", "approval"),
         ("t-question", "question"),
-        ("t-stream", "bench-stream"),
+        // A continued turn plays the scenario again: a short one when it is continued.
+        (
+            "t-stream",
+            if streaming {
+                "bench-stream"
+            } else {
+                "showcase"
+            },
+        ),
     ] {
         dispatch(&mut socket, create_thread(thread, scenario)).await;
     }
@@ -86,7 +104,32 @@ async fn script(address: &str, db: &Path) {
     let mut queued = message("t-stream", 1);
     queued["dispatchMode"] = json!({ "type": "queue_after_active" });
     dispatch(&mut socket, queued).await;
-    until(db, "t-stream", "a streaming message", STREAMING).await;
+    if streaming {
+        until(db, "t-stream", "a streaming message", STREAMING).await;
+    }
+}
+
+/// Waits until no run is under way but those waiting on the user, and no effect is left.
+async fn quiet(db: &Path) {
+    let started = Instant::now();
+    let mut calm = 0;
+    while calm < 5 {
+        let busy = query(
+            db,
+            "SELECT (SELECT COUNT(*) FROM orchestration_v2_projection_runs AS run \
+               WHERE run.status IN ('preparing', 'starting', 'running') AND ?1 = ?1 \
+                 AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request \
+                   WHERE request.thread_id = run.thread_id AND request.status = 'pending')) \
+             + (SELECT COUNT(*) FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running'))",
+            "",
+        );
+        calm = if busy == 0 { calm + 1 } else { 0 };
+        assert!(
+            started.elapsed() < Duration::from_secs(300),
+            "the threads did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 /// Waits until upstream finished the recovery it runs before it takes commands.
@@ -105,20 +148,21 @@ async fn recovered(scratch: &Path) {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs upstream's checkout and Node"]
-async fn differential() {
-    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
-    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
-    let scratch = scratch_dir();
+/// Kills a scratch upstream in `scratch` mid-turn, restarts it and recovers a copy in own mode,
+/// with turns a restart cut short continued or not, and returns how the two differ.
+async fn compare(checkout: &Path, node: &Path, scratch: &Path, continues: bool) -> Vec<String> {
     let root = scratch.join("workspace");
     std::fs::create_dir_all(root.join("main")).unwrap();
     let userdata = scratch.join("upstream/userdata");
     std::fs::create_dir_all(&userdata).unwrap();
-    let mut settings = settings(&node, &checkout);
-    settings["continueThreadsAfterServerUpdate"] = json!(false);
+    let mut settings = settings(node, checkout);
+    settings["continueThreadsAfterServerUpdate"] = json!(continues);
+    if continues {
+        // The continued turns store what they stream once they end, whatever the timing.
+        settings["responseStreamingMode"] = json!("turn");
+    }
     std::fs::write(userdata.join("settings.json"), settings.to_string()).unwrap();
-    let upstream = start_upstream(&checkout, &node, &scratch);
+    let upstream = start_upstream(checkout, node, scratch);
     let upstream_db = upstream.base_dir.join("userdata/statev2.sqlite");
     let address = format!(
         "ws://127.0.0.1:{}/ws?orchestrationProtocol=2#{}",
@@ -129,7 +173,7 @@ async fn differential() {
     let exit = call(&mut socket, 1, "projects.mutate", &project).await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
     drop(socket);
-    script(&address, &upstream_db).await;
+    script(&address, &upstream_db, !continues).await;
     // Killed as a crash would end it: nothing reconciles before it ends.
     drop(upstream);
 
@@ -141,11 +185,20 @@ async fn differential() {
     )
     .unwrap();
 
-    let upstream = start_upstream(&checkout, &node, &scratch);
-    recovered(&scratch).await;
+    let upstream = start_upstream(checkout, node, scratch);
+    recovered(scratch).await;
+    if continues {
+        quiet(&upstream_db).await;
+    }
     let started = Instant::now();
     let (own, _): (std::sync::Arc<Own>, String) = start_own(&own_base).await;
+    if continues {
+        own.attach_bridge(bridge_command(node, checkout, scratch));
+    }
     own.recover(own::turns::recovery::Trigger::Startup).await;
+    if continues {
+        quiet(own.db.path()).await;
+    }
     eprintln!(
         "own mode recovered in {:.1} s",
         started.elapsed().as_secs_f64()
@@ -160,7 +213,12 @@ async fn differential() {
                 let rows = rows
                     .into_iter()
                     .filter(|row| !row.contains(r#""projection_name":"event-log-prune-mark""#))
-                    .map(|row| ENCODED_TIME.replace_all(&row, "<time>").into_owned())
+                    .map(|row| {
+                        let row = ENCODED_TIME.replace_all(&row, "<time>");
+                        DURATION
+                            .replace_all(&row, "${1}<ms>")
+                            .replace(UPSTREAM_SUMMARY, continuation::SUMMARY)
+                    })
                     .collect::<Vec<_>>();
                 (table, rows)
             })
@@ -170,10 +228,40 @@ async fn differential() {
         &comparable_dump(&upstream_db),
         &comparable_dump(own.db.path()),
     );
-    eprintln!("{} differences", differences.len());
+    drop(upstream);
+    differences
+}
+
+/// The bridge own mode runs: from source, with the scratch home and only Node and the system
+/// tools on its path, as the scratch upstream runs its providers.
+fn bridge_command(node: &Path, checkout: &Path, scratch: &Path) -> bridge::Command {
+    let home = scratch.join("bridge-home");
+    let tmp = scratch.join("bridge-tmp");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let path = format!("{}:/usr/bin:/bin", node.parent().unwrap().display());
+    let mut command = own::source_bridge(node, checkout)
+        .env("HOME", &home)
+        .env("PATH", path)
+        .env("TMPDIR", &tmp);
+    command.clear_env = true;
+    command
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs upstream's checkout and Node"]
+async fn differential() {
+    let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
+    let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
+    let scratch = scratch_dir();
+    let mut differences = Vec::new();
+    for (name, continues) in [("off", false), ("on", true)] {
+        let found = compare(&checkout, &node, &scratch.join(name), continues).await;
+        eprintln!("continuation {name}: {} differences", found.len());
+        differences.extend(found.into_iter().map(|line| format!("{name}: {line}")));
+    }
     for difference in &differences {
         eprintln!("  {difference}");
     }
-    drop(upstream);
     assert!(differences.is_empty(), "{} differences", differences.len());
 }
