@@ -50,7 +50,7 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 
 `thread.project.adopt-folder` is a command only the server sends at the baseline: upstream's `dispatchCommand` refuses it with a schema defect, and own mode answers the same way. tern no longer sends it; moving a thread to another project continues it in a new thread there.
 
-`thread.delete` and `thread.settle` also close terminals and device sessions (`orchestration-v2/ResourceCleanupService.ts`, `ThreadSettlementService.ts`), so their side effects are finished in PRs 11 and 13.
+`thread.delete` and `thread.settle` also close terminals and device sessions (`orchestration-v2/ResourceCleanupService.ts`, `ThreadSettlementService.ts`), so their side effects are finished in PRs 11 and 13. Own mode closes terminals since 11a and settles threads automatically since 11c; storage cleanup (`server.runStorageCleanup`, `server.getStorageCleanupReport`) stays not ported, as tern calls neither and its rules are off by default.
 
 ### Methods tern does not port
 
