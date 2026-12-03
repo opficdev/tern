@@ -18,6 +18,10 @@
 //! - `checkpoint.capture`: records the run's checkpoint (`turns`).
 //! - `scheduled-tasks.cleanup`: deletes the thread's scheduled tasks and their deliveries.
 //! - `thread-content.purge`: `purgeDeletedThread` (`purge`).
+//! - `runtime-request.respond`: hands the recorded answer to the session that asked (`turns`). A
+//!   delivery that fails sends `runtime-request.delivery.fail`, which shows it in the timeline.
+//! - `provider-turn.interrupt`: stops the turn and waits for it to settle (`turns`), then sends
+//!   `thread.background-work.settle`.
 //! - `thread-title.generate`: own mode generates no titles yet (PR 15), so a launch's title
 //!   ends as a failed generation does: the thread keeps the title it was launched with
 //!   (`launch`).
@@ -28,6 +32,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 
+use super::command::{Command, Kind};
 use super::decide::Effect;
 use super::purge;
 use super::thread::iso;
@@ -182,6 +187,8 @@ const RUNS: &[&str] = &[
     "provider-turn.start",
     "checkpoint.capture",
     "thread-title.generate",
+    "runtime-request.respond",
+    "provider-turn.interrupt",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
@@ -193,6 +200,7 @@ pub fn run(
     state_dir: &Path,
     thread_id: &str,
     turns: &Arc<Turns>,
+    dispatch: &dyn Fn(&Command),
 ) -> rusqlite::Result<()> {
     loop {
         let Some(claimed) = db.write(|transaction| claim(transaction, thread_id))? else {
@@ -221,6 +229,36 @@ pub fn run(
             "checkpoint.capture" => turns
                 .capture_checkpoint(thread_id, &field("runId"), &field("scopeId"))
                 .map_err(|error| error.to_string()),
+            "runtime-request.respond" => {
+                let delivered = tokio::runtime::Handle::current()
+                    .block_on(turns.respond(thread_id, &claimed.request));
+                if delivered.is_err() {
+                    // The answer stays recorded; the timeline shows that it may not have arrived.
+                    dispatch(&Command {
+                        command_id: format!("{}:delivery-failed", claimed.command_id),
+                        thread_id: thread_id.to_owned(),
+                        kind: Kind::DeliveryFail {
+                            request_id: field("requestId"),
+                        },
+                    });
+                }
+                delivered
+            }
+            "provider-turn.interrupt" => {
+                let interrupted = tokio::runtime::Handle::current()
+                    .block_on(turns.interrupt(thread_id, &claimed.request));
+                if interrupted.is_ok() {
+                    dispatch(&Command {
+                        command_id: format!("{}:background-work-settled", claimed.id),
+                        thread_id: thread_id.to_owned(),
+                        kind: Kind::BackgroundWorkSettle {
+                            provider_thread_id: field("providerThreadId"),
+                            provider_turn_id: field("providerTurnId"),
+                        },
+                    });
+                }
+                interrupted
+            }
             "provider-session.detach" => {
                 tokio::runtime::Handle::current()
                     .block_on(turns.detach(thread_id, &field("providerSessionId")));
@@ -250,6 +288,16 @@ pub fn run(
             match claimed.kind.as_str() {
                 "scheduled-tasks.cleanup" => delete_scheduled_tasks(transaction, thread_id)?,
                 "thread-content.purge" => purge::purge_deleted_thread(transaction, thread_id)?,
+                "checkpoint.capture" => {
+                    succeed(transaction, &claimed.id)?;
+                    // A completed run's queue starts once its checkpoint is recorded.
+                    return crate::own::turns::queue::start_next(
+                        transaction,
+                        thread_id,
+                        &crate::own::turns::queue::Options::default(),
+                    )
+                    .map(|_| ());
+                }
                 "thread-title.generate" => {
                     if let Err(error) = super::launch::complete_title(
                         transaction,

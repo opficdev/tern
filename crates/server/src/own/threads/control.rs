@@ -1,0 +1,1157 @@
+//! The commands that act on a thread's work in flight, ported from `Orchestrator.ts`:
+//! `runtime-request.respond` (`dispatchRuntimeRequestRespond`), `thread.stop`
+//! (`dispatchThreadStop`, `dispatchRunInterrupt`, `markStoppedRun`, `holdStoppedThread`),
+//! `queued-run.cancel`, `queued-run.edit`, `queue.resume` and `queued-run.start`, and the two
+//! commands effects send: `thread.background-work.settle` and `runtime-request.delivery.fail`.
+//!
+//! Each decision reads the projection in the command's transaction, as `decide` does. What own
+//! mode does not hold yet (subagents and delegated tasks, background work, usage-limit holds,
+//! pull request watches, steering, answers the provider takes as a message) is refused before
+//! anything is written, with the PR that brings it.
+
+use std::collections::HashSet;
+
+use rusqlite::{OptionalExtension, Transaction};
+use serde_json::{Map, Value, json};
+
+use super::command::Command;
+use super::decide::{Effect, Event, Plan, Refusal, load, not_applied, thread_event};
+use super::thread::iso;
+use crate::own::turns::ids;
+use crate::own::turns::schemas::{self, RUN, ordered};
+use crate::shadow::schema::js_trim;
+
+type Decided = Result<Plan, Refusal>;
+
+/// `RUN_STOPPED_BY_USER_REASON`.
+const STOPPED_BY_USER: &str = "Stopped by user";
+/// `RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE`.
+const DELIVERY_FAILED: &str = "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
+
+fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    payload.get(key).and_then(Value::as_str)
+}
+
+fn decode(stored: String) -> Option<Map<String, Value>> {
+    serde_json::from_str(&stored).ok()
+}
+
+/// The stored payloads a query returns, in its order.
+fn payloads(
+    transaction: &Transaction<'_>,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<Map<String, Value>>> {
+    Ok(transaction
+        .prepare_cached(sql)?
+        .query_map(params, |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect())
+}
+
+fn payload(
+    transaction: &Transaction<'_>,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    Ok(transaction
+        .prepare_cached(sql)?
+        .query_row(params, |row| row.get::<_, String>(0))
+        .optional()?
+        .and_then(decode))
+}
+
+/// The thread's runs by ordinal.
+pub(crate) fn runs(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<Vec<Map<String, Value>>> {
+    payloads(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ?1 \
+         ORDER BY ordinal ASC",
+        [thread_id],
+    )
+}
+
+fn node(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Map<String, Value>>> {
+    payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ?1",
+        [id],
+    )
+}
+
+fn attempt(
+    transaction: &Transaction<'_>,
+    id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ?1",
+        [id],
+    )
+}
+
+pub(crate) fn provider_thread(
+    transaction: &Transaction<'_>,
+    id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    Ok(payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+         WHERE provider_thread_id = ?1",
+        [id],
+    )?
+    .map(|stored| schemas::provider_thread(&stored).unwrap_or(stored)))
+}
+
+pub(crate) fn message(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_messages \
+         WHERE thread_id = ?1 AND message_id = ?2",
+        [thread_id, id],
+    )
+}
+
+/// A message the server or a provider sent on its own: a wake, a delegated result, a scheduled
+/// task's prompt.
+pub(crate) fn automatic(message: &Map<String, Value>) -> bool {
+    ["notification", "delegatedCompletion", "scheduledTaskId"]
+        .iter()
+        .any(|key| message.get(*key).is_some_and(|value| !value.is_null()))
+        || text(message, "createdBy") != Some("user")
+}
+
+/// `isActiveRun`.
+pub(crate) fn is_active(run: &Map<String, Value>) -> bool {
+    matches!(
+        text(run, "status"),
+        Some("preparing" | "starting" | "running" | "waiting")
+    )
+}
+
+/// `latestExecutedRun`: the run that ran last, a queued run or one cancelled before it started
+/// left out.
+pub(crate) fn latest_executed(runs: &[Map<String, Value>]) -> Option<&Map<String, Value>> {
+    let end = |run: &Map<String, Value>| {
+        text(run, "completedAt")
+            .and_then(super::thread::parse_millis)
+            .unwrap_or(i64::MAX)
+    };
+    let ordinal =
+        |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+    runs.iter()
+        .filter(|run| text(run, "status") != Some("queued"))
+        .filter(|run| {
+            !(text(run, "status") == Some("cancelled")
+                && run.get("startedAt").is_none_or(Value::is_null))
+        })
+        .max_by_key(|run| (end(run), ordinal(run)))
+}
+
+/// `latestRootProviderFailure`'s class: the failed run's last error on its root node.
+pub(crate) fn root_failure_class(
+    transaction: &Transaction<'_>,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<Option<String>> {
+    if text(run, "status") != Some("failed") {
+        return Ok(None);
+    }
+    transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.failure.class') \
+             FROM orchestration_v2_projection_turn_items \
+             WHERE run_id = ?1 AND node_id = ?2 AND type = 'error' AND status = 'failed' \
+             ORDER BY updated_at DESC, ordinal DESC, turn_item_id DESC LIMIT 1",
+        )?
+        .query_row(
+            [
+                text(run, "id").unwrap_or_default(),
+                text(run, "rootNodeId").unwrap_or_default(),
+            ],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(Option::flatten)
+}
+
+/// Whether the thread's latest run stopped on a usage limit, which holds its queue
+/// (`usageLimitHoldsQueue`, without the session's last error).
+pub(crate) fn usage_limited(
+    transaction: &Transaction<'_>,
+    runs: &[Map<String, Value>],
+) -> rusqlite::Result<bool> {
+    match latest_executed(runs) {
+        Some(run) => Ok(root_failure_class(transaction, run)?.as_deref() == Some("usage_limit")),
+        None => Ok(false),
+    }
+}
+
+/// An event of the command, scoped as `emit` scopes it.
+fn scoped(
+    kind: &'static str,
+    thread_id: &str,
+    run_id: Option<&str>,
+    node_id: Option<&str>,
+    provider_instance_id: Option<&str>,
+    now: &str,
+    payload: Map<String, Value>,
+) -> Event {
+    Event {
+        kind,
+        thread_id: thread_id.to_owned(),
+        run_id: run_id.map(str::to_owned),
+        node_id: node_id.map(str::to_owned),
+        provider_instance_id: provider_instance_id.map(str::to_owned),
+        occurred_at: now.to_owned(),
+        payload,
+        ..Event::default()
+    }
+}
+
+/// `{ ...payload, status, completedAt }`.
+fn settled(payload: &Map<String, Value>, status: &str, now: &str) -> Map<String, Value> {
+    let mut out = payload.clone();
+    out.insert("status".into(), json!(status));
+    out.insert("completedAt".into(), json!(now));
+    out
+}
+
+/// A run's `run.updated` with its queue hold changed: run, provider instance, no node.
+pub(crate) fn hold_event(
+    thread_id: &str,
+    run: &Map<String, Value>,
+    held: bool,
+    now: &str,
+) -> Event {
+    scoped(
+        "run.updated",
+        thread_id,
+        text(run, "id"),
+        None,
+        text(run, "providerInstanceId"),
+        now,
+        schemas::with(run, &[("queueHeld", json!(held))], RUN),
+    )
+}
+
+/// `dispatchRuntimeRequestRespond` for a live approval or question.
+pub fn respond(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    request_id: &str,
+    decision: Option<&str>,
+    answers: Option<&Value>,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    let thread = match load(transaction, &command.thread_id)? {
+        Ok(thread) => thread,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let thread_id = &command.thread_id;
+    let dispatch = |cause: String| Ok(Err(Refusal::Dispatch(cause)));
+    let Some(request) = payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_runtime_requests \
+         WHERE thread_id = ?1 AND runtime_request_id = ?2",
+        [thread_id.as_str(), request_id],
+    )?
+    else {
+        return dispatch(format!("Runtime request {request_id} was not found."));
+    };
+    let status = text(&request, "status").unwrap_or_default();
+    if status != "pending" {
+        return dispatch(format!("Runtime request {request_id} is {status}."));
+    }
+    let capability = request
+        .get("responseCapability")
+        .cloned()
+        .unwrap_or(Value::Null);
+    match capability["type"].as_str() {
+        Some("not_resumable") => {
+            return dispatch(capability["reason"].as_str().unwrap_or_default().to_owned());
+        }
+        Some("live") => {}
+        _ => {
+            return Ok(Err(not_applied(
+                "an answer the provider takes as a message",
+                "PR 10",
+            )));
+        }
+    }
+    let session_id = capability["providerSessionId"].as_str().unwrap_or_default();
+    let node_id = text(&request, "nodeId").unwrap_or_default().to_owned();
+    let session = payload(
+        transaction,
+        "SELECT session.payload_json FROM orchestration_v2_projection_provider_sessions AS session \
+         JOIN orchestration_v2_projection_provider_session_bindings AS binding \
+           ON binding.provider_session_id = session.provider_session_id \
+         WHERE binding.thread_id = ?1 AND session.provider_session_id = ?2",
+        [thread_id.as_str(), session_id],
+    )?;
+    let Some(session) = session else {
+        return dispatch(format!("Provider session {session_id} was not found."));
+    };
+    // `decodeUserInputAnswers`: text, a list of choices, or `{ answers }`, which is unwrapped.
+    let mut answers = answers.cloned();
+    if text(&request, "kind") == Some("user_input")
+        && let Some(Value::Object(given)) = &answers
+    {
+        let mut decoded = Map::new();
+        for (question, answer) in given {
+            let answer = match answer {
+                Value::String(_) => answer.clone(),
+                Value::Array(items) if items.iter().all(Value::is_string) => answer.clone(),
+                Value::Object(wrapped)
+                    if wrapped
+                        .get("answers")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| items.iter().all(Value::is_string)) =>
+                {
+                    wrapped["answers"].clone()
+                }
+                _ => {
+                    return Ok(Err(not_applied(
+                        "an answer that is not text or a list of choices",
+                        "upstream refuses it with its schema's message",
+                    )));
+                }
+            };
+            decoded.insert(question.clone(), answer);
+        }
+        answers = Some(Value::Object(decoded));
+    }
+    let request_node = node(transaction, &node_id)?
+        .filter(|node| text(node, "threadId") == Some(thread_id.as_str()));
+    let item = payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+         WHERE thread_id = ?1 AND node_id = ?2 \
+           AND type IN ('approval_request', 'user_input_request') \
+           AND json_extract(payload_json, '$.requestId') = ?3 \
+         ORDER BY ordinal ASC LIMIT 1",
+        [thread_id.as_str(), node_id.as_str(), request_id],
+    )?;
+    let resolved_status = if matches!(decision, Some("decline" | "cancel")) {
+        "cancelled"
+    } else {
+        "completed"
+    };
+    let now_iso = iso(now);
+    let driver = text(&session, "driver").map(str::to_owned);
+    let instance = text(&session, "providerInstanceId").map(str::to_owned);
+    let with_session = |mut event: Event| {
+        event.driver = driver.clone();
+        event.provider_instance_id = instance.clone();
+        event
+    };
+    let mut resolved = request.clone();
+    resolved.insert("status".into(), json!("resolved"));
+    resolved.insert("resolvedAt".into(), json!(now_iso));
+    if let Some(decision) = decision {
+        resolved.insert("decision".into(), json!(decision));
+    }
+    if let Some(answers) = &answers {
+        resolved.insert("answers".into(), answers.clone());
+    }
+    let run_id = request_node
+        .as_ref()
+        .and_then(|node| text(node, "runId"))
+        .map(str::to_owned);
+    let mut events = vec![with_session(scoped(
+        "runtime-request.updated",
+        thread_id,
+        run_id.as_deref(),
+        Some(&node_id),
+        None,
+        &now_iso,
+        resolved,
+    ))];
+    if let Some(request_node) = &request_node {
+        events.push(with_session(scoped(
+            "node.updated",
+            thread_id,
+            text(request_node, "runId"),
+            text(request_node, "id"),
+            None,
+            &now_iso,
+            settled(request_node, resolved_status, &now_iso),
+        )));
+    }
+    if let Some(item) = &item {
+        let mut updated = item.clone();
+        if text(item, "type") == Some("user_input_request")
+            && let Some(answers) = &answers
+        {
+            let questions: Map<String, Value> = item
+                .get("questions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|question| {
+                    Some((
+                        question["id"].as_str()?.to_owned(),
+                        question["question"].clone(),
+                    ))
+                })
+                .collect();
+            updated.insert(
+                "questionAnswer".into(),
+                json!({
+                    "requestId": request_id,
+                    "questionTextById": questions,
+                    "answers": answers,
+                    "attachmentsByQuestionId": {},
+                }),
+            );
+        }
+        updated.insert("status".into(), json!(resolved_status));
+        updated.insert("completedAt".into(), json!(now_iso));
+        updated.insert("updatedAt".into(), json!(now_iso));
+        events.push(with_session(scoped(
+            "turn-item.updated",
+            thread_id,
+            text(item, "runId"),
+            text(item, "nodeId"),
+            None,
+            &now_iso,
+            updated,
+        )));
+    }
+    if text(&request, "kind") == Some("user_input")
+        && resolved_status == "completed"
+        && thread.has("snoozedUntil")
+    {
+        let mut awake = thread.clone();
+        awake.set("snoozedUntil", Value::Null);
+        awake.set("snoozedAt", Value::Null);
+        awake.set("updatedAt", json!(now_iso));
+        match thread_event("thread.unsnoozed", &awake, &now_iso) {
+            Ok(event) => events.push(event),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    let mut effect_request = json!({
+        "type": "runtime-request.respond",
+        "providerSessionId": session_id,
+        "requestId": request_id,
+    });
+    if let Some(decision) = decision {
+        effect_request["decision"] = json!(decision);
+    }
+    if let Some(answers) = answers {
+        effect_request["answers"] = answers;
+    }
+    Ok(Ok(Plan {
+        events,
+        effects: vec![Effect {
+            id: format!(
+                "effect:{}:runtime-request.respond:{request_id}",
+                command.command_id
+            ),
+            request: effect_request,
+        }],
+        ..Plan::default()
+    }))
+}
+
+/// `runtime-request.delivery.fail`: an error item on the request's node, as the answer may not
+/// have reached the agent.
+pub fn delivery_fail(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    request_id: &str,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    let thread = match load(transaction, &command.thread_id)? {
+        Ok(thread) => thread,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if thread.deleted() {
+        return Ok(Ok(Plan::default()));
+    }
+    let node_id: Option<String> = transaction
+        .prepare_cached(
+            "SELECT node_id FROM orchestration_v2_projection_runtime_requests \
+             WHERE thread_id = ?1 AND runtime_request_id = ?2",
+        )?
+        .query_row([command.thread_id.as_str(), request_id], |row| row.get(0))
+        .optional()?;
+    let Some(node) = (match node_id {
+        Some(id) => node(transaction, &id)?,
+        None => None,
+    }) else {
+        return Ok(Ok(Plan::default()));
+    };
+    let now_iso = iso(now);
+    let item = ordered(&[
+        (
+            "id",
+            json!(format!(
+                "turn-item:runtime-request-delivery-failure:{request_id}"
+            )),
+        ),
+        ("threadId", json!(command.thread_id)),
+        ("runId", node.get("runId").cloned().unwrap_or(Value::Null)),
+        ("nodeId", node["id"].clone()),
+        (
+            "providerThreadId",
+            node.get("providerThreadId").cloned().unwrap_or(Value::Null),
+        ),
+        (
+            "providerTurnId",
+            node.get("providerTurnId").cloned().unwrap_or(Value::Null),
+        ),
+        ("nativeItemRef", Value::Null),
+        ("parentItemId", Value::Null),
+        ("ordinal", json!(0)),
+        ("status", json!("failed")),
+        ("title", json!("Answer delivery not confirmed")),
+        ("startedAt", json!(now_iso)),
+        ("completedAt", json!(now_iso)),
+        ("updatedAt", json!(now_iso)),
+        ("type", json!("error")),
+        (
+            "failure",
+            json!({ "class": "transport_error", "message": DELIVERY_FAILED, "code": null, "retryable": null }),
+        ),
+    ]);
+    Ok(Ok(Plan {
+        events: vec![scoped(
+            "turn-item.updated",
+            &command.thread_id,
+            text(&node, "runId"),
+            text(&node, "id"),
+            thread.provider_instance_id(),
+            &now_iso,
+            item,
+        )],
+        ..Plan::default()
+    }))
+}
+
+/// The interrupt request item Stop leaves on a run (`run_interrupt_request`).
+fn interrupt_request(
+    thread_id: &str,
+    run: &Map<String, Value>,
+    provider_thread_id: &Value,
+    provider_turn_id: &Value,
+    reason: &str,
+    now: &str,
+) -> Map<String, Value> {
+    let run_id = text(run, "id").unwrap_or_default();
+    ordered(&[
+        (
+            "id",
+            json!(ids::run_signal_item(run_id, "interrupt-request")),
+        ),
+        ("threadId", json!(thread_id)),
+        ("runId", json!(run_id)),
+        ("nodeId", run["rootNodeId"].clone()),
+        ("providerThreadId", provider_thread_id.clone()),
+        ("providerTurnId", provider_turn_id.clone()),
+        ("nativeItemRef", Value::Null),
+        ("parentItemId", Value::Null),
+        // `normalizeEvents` gives it its place in the run's range.
+        ("ordinal", json!(0)),
+        ("status", json!("completed")),
+        ("title", json!("Interrupt requested")),
+        ("startedAt", json!(now)),
+        ("completedAt", json!(now)),
+        ("updatedAt", json!(now)),
+        ("type", json!("run_interrupt_request")),
+        ("message", json!(reason)),
+    ])
+}
+
+/// `hasRunInterruptRequest`.
+fn stop_reached(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<bool> {
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
+        )?
+        .query_row([thread_id, run_id], |row| row.get(0))
+}
+
+/// `holdStoppedThread` for the queues own mode holds: each queued run not held yet is held.
+fn hold_queue(thread_id: &str, runs: &[Map<String, Value>], now: &str, events: &mut Vec<Event>) {
+    for run in runs {
+        if text(run, "status") == Some("queued") && run.get("queueHeld") != Some(&json!(true)) {
+            events.push(hold_event(thread_id, run, true, now));
+        }
+    }
+}
+
+/// `dispatchThreadStop`: interrupts the run under way, or records that Stop reached the last
+/// run, and holds the queue.
+pub fn stop(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    reason: Option<&str>,
+    live_sessions: &HashSet<String>,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    let thread = match load(transaction, &command.thread_id)? {
+        Ok(thread) => thread,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if thread.deleted() {
+        return Ok(Ok(Plan::default()));
+    }
+    let thread_id = command.thread_id.as_str();
+    let work = super::records::read(transaction, thread_id)?;
+    let subagents: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    if subagents || work.cohorts() {
+        return Ok(Err(not_applied(
+            "stopping a thread with subagents or delegated tasks",
+            "PR 10",
+        )));
+    }
+    let watched = thread
+        .get("pullRequests")
+        .and_then(Value::as_array)
+        .is_some_and(|links| links.iter().any(|link| link.get("watch").is_some()));
+    if watched {
+        return Ok(Err(not_applied("ending a pull request watch", "PR 12")));
+    }
+    let runs = runs(transaction, thread_id)?;
+    let limited = thread
+        .get("limitRecovery")
+        .is_some_and(|value| !value.is_null())
+        || usage_limited(transaction, &runs)?;
+    if limited {
+        return Ok(Err(not_applied(
+            "stopping a thread that waits for a usage limit",
+            "PR 10",
+        )));
+    }
+    for run in runs
+        .iter()
+        .filter(|run| text(run, "status") == Some("queued"))
+    {
+        let message = match text(run, "userMessageId") {
+            Some(id) => message(transaction, thread_id, id)?,
+            None => None,
+        };
+        if message.is_none_or(|message| automatic(&message)) {
+            return Ok(Err(not_applied(
+                "stopping a thread whose queue holds an automatic message",
+                "PR 10",
+            )));
+        }
+    }
+    let now_iso = iso(now);
+    let reason = reason.unwrap_or(STOPPED_BY_USER);
+    let mut events = Vec::new();
+    let target = runs.iter().rev().find(|run| {
+        matches!(
+            text(run, "status"),
+            Some("preparing" | "starting" | "running")
+        )
+    });
+    // Work that outlives its turn: tool calls of other runs still open, or tasks a provider
+    // thread reports. The run Stop interrupts takes its own tool calls down with it.
+    let background: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+               WHERE thread_id = ?1 AND run_id IS NOT ?2 \
+                 AND type IN ('command_execution', 'dynamic_tool', 'subagent') \
+                 AND status IN ('pending', 'running', 'waiting')) \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads \
+               WHERE thread_id = ?1 \
+                 AND json_array_length(payload_json, '$.pendingBackgroundTasks') > 0)",
+        )?
+        .query_row(
+            rusqlite::params![thread_id, target.and_then(|run| text(run, "id"))],
+            |row| row.get(0),
+        )?;
+    if background {
+        return Ok(Err(not_applied("stopping background work", "PR 10")));
+    }
+    let Some(run) = target else {
+        // Stop reached the thread's last run even though nothing runs.
+        if let Some(executed) = latest_executed(&runs)
+            && !is_active(executed)
+            && executed.get("rootNodeId").is_some_and(|id| !id.is_null())
+            && executed
+                .get("providerThreadId")
+                .is_some_and(|id| !id.is_null())
+            && !stop_reached(
+                transaction,
+                thread_id,
+                text(executed, "id").unwrap_or_default(),
+            )?
+        {
+            events.push(scoped(
+                "turn-item.updated",
+                thread_id,
+                text(executed, "id"),
+                text(executed, "rootNodeId"),
+                text(executed, "providerInstanceId"),
+                &now_iso,
+                interrupt_request(
+                    thread_id,
+                    executed,
+                    &executed["providerThreadId"],
+                    &Value::Null,
+                    reason,
+                    &now_iso,
+                ),
+            ));
+        }
+        hold_queue(thread_id, &runs, &now_iso, &mut events);
+        return Ok(Ok(Plan {
+            events,
+            ..Plan::default()
+        }));
+    };
+    if text(run, "status") == Some("preparing") {
+        return Ok(Err(not_applied(
+            "stopping a run while its workspace is prepared",
+            "PR 11",
+        )));
+    }
+    let run_id = text(run, "id").unwrap_or_default();
+    let instance = text(run, "providerInstanceId");
+    let root = match text(run, "rootNodeId") {
+        Some(id) => node(transaction, id)?,
+        None => None,
+    };
+    let provider_thread = match text(run, "providerThreadId") {
+        Some(id) => provider_thread(transaction, id)?,
+        None => None,
+    };
+    let (Some(root), Some(provider_thread)) = (root, provider_thread) else {
+        return Ok(Err(not_applied(
+            "stopping a run whose root node or provider thread is missing",
+            "PR 10",
+        )));
+    };
+    let running = text(run, "status") == Some("running");
+    let provider_turn = payloads(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_provider_turns \
+         WHERE thread_id = ?1 AND run_attempt_id = ?2 ORDER BY ordinal ASC",
+        [thread_id, text(run, "activeAttemptId").unwrap_or_default()],
+    )?
+    .into_iter()
+    .rev()
+    .find(|turn| running || text(turn, "status") == Some("running"));
+    let root_id = text(&root, "id");
+    let request = interrupt_request(
+        thread_id,
+        run,
+        &provider_thread["id"],
+        &provider_turn
+            .as_ref()
+            .map_or(Value::Null, |turn| turn["id"].clone()),
+        reason,
+        &now_iso,
+    );
+    let request_id = text(&request, "id").unwrap_or_default().to_owned();
+    let event = |kind: &'static str, payload: Map<String, Value>| {
+        scoped(
+            kind,
+            thread_id,
+            Some(run_id),
+            root_id,
+            instance,
+            &now_iso,
+            payload,
+        )
+    };
+    let Some(provider_turn) = provider_turn else {
+        // Interrupted before its provider turn started.
+        let Some(attempt) = attempt(
+            transaction,
+            text(run, "activeAttemptId").unwrap_or_default(),
+        )?
+        else {
+            return Ok(Err(Refusal::Dispatch(format!(
+                "Run {run_id} has no active attempt to interrupt."
+            ))));
+        };
+        let result = ordered(&[
+            (
+                "id",
+                json!(ids::run_signal_item(run_id, "interrupt-result")),
+            ),
+            ("threadId", json!(thread_id)),
+            ("runId", json!(run_id)),
+            ("nodeId", root["id"].clone()),
+            ("providerThreadId", provider_thread["id"].clone()),
+            ("providerTurnId", Value::Null),
+            ("nativeItemRef", Value::Null),
+            ("parentItemId", json!(request_id)),
+            ("ordinal", json!(0)),
+            ("status", json!("interrupted")),
+            ("title", json!("Interrupted")),
+            ("startedAt", json!(now_iso)),
+            ("completedAt", json!(now_iso)),
+            ("updatedAt", json!(now_iso)),
+            ("type", json!("run_interrupt_result")),
+            ("message", json!("Run interrupted before provider start")),
+        ]);
+        events.push(event("turn-item.updated", request));
+        events.push(event("turn-item.updated", result));
+        events.push(event(
+            "run-attempt.updated",
+            settled(&attempt, "interrupted", &now_iso),
+        ));
+        events.push(event(
+            "node.updated",
+            settled(&root, "interrupted", &now_iso),
+        ));
+        events.push(event("run.updated", settled(run, "interrupted", &now_iso)));
+        hold_queue(thread_id, &runs, &now_iso, &mut events);
+        return Ok(Ok(Plan {
+            events,
+            effects: Vec::new(),
+            cancel_unsettled: Some((
+                &["provider-turn.start", "provider-turn.restart"],
+                format!("Run {run_id} was interrupted before its provider turn started."),
+            )),
+        }));
+    };
+    let Some(session_id) = text(&provider_thread, "providerSessionId") else {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Provider thread {} has no active provider session.",
+            text(&provider_thread, "id").unwrap_or_default()
+        ))));
+    };
+    if !live_sessions.contains(session_id) {
+        return Ok(Err(not_applied(
+            "stopping a run whose provider session is gone",
+            "PR 10, with recovery",
+        )));
+    }
+    let provider_turn_id = text(&provider_turn, "id").unwrap_or_default();
+    events.push(event("turn-item.updated", request));
+    hold_queue(thread_id, &runs, &now_iso, &mut events);
+    Ok(Ok(Plan {
+        events,
+        effects: vec![Effect {
+            id: format!(
+                "effect:{}:provider-turn.interrupt:{provider_turn_id}",
+                command.command_id
+            ),
+            request: json!({
+                "type": "provider-turn.interrupt",
+                "providerSessionId": session_id,
+                "providerThreadId": provider_thread["id"],
+                "providerTurnId": provider_turn_id,
+            }),
+        }],
+        ..Plan::default()
+    }))
+}
+
+/// A queued run of the command's thread, or why it is not one.
+fn queued_run(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    run_id: &str,
+) -> rusqlite::Result<Result<Map<String, Value>, Refusal>> {
+    if let Err(refusal) = load(transaction, &command.thread_id)? {
+        return Ok(Err(refusal));
+    }
+    let run = runs(transaction, &command.thread_id)?
+        .into_iter()
+        .find(|run| text(run, "id") == Some(run_id) && text(run, "status") == Some("queued"));
+    Ok(run.ok_or_else(|| Refusal::Dispatch(format!("Run {run_id} is not queued."))))
+}
+
+/// `dispatchQueuedRunCancel`: the run, its attempt and its root node cancelled.
+pub fn queued_cancel(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    run_id: &str,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    let run = match queued_run(transaction, command, run_id)? {
+        Ok(run) => run,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let thread_id = command.thread_id.as_str();
+    let queued_message = match text(&run, "userMessageId") {
+        Some(id) => message(transaction, thread_id, id)?,
+        None => None,
+    };
+    if queued_message.as_ref().is_some_and(|message| {
+        message.contains_key("delegatedCompletion")
+            || message
+                .get("context")
+                .is_some_and(|context| context.get("guest").is_some())
+    }) {
+        return Ok(Err(not_applied(
+            "cancelling a delegated result or a guest's message",
+            "PR 10",
+        )));
+    }
+    Ok(Ok(Plan {
+        events: cancellation(transaction, thread_id, &run, &iso(now))?,
+        ..Plan::default()
+    }))
+}
+
+/// `queuedRunCancellationEvents`.
+pub(crate) fn cancellation(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run: &Map<String, Value>,
+    now: &str,
+) -> rusqlite::Result<Vec<Event>> {
+    let run_id = text(run, "id");
+    let instance = text(run, "providerInstanceId");
+    let root = match text(run, "rootNodeId") {
+        Some(id) => node(transaction, id)?,
+        None => None,
+    };
+    let attempt = match text(run, "activeAttemptId") {
+        Some(id) => attempt(transaction, id)?,
+        None => None,
+    };
+    let mut cancelled = run.clone();
+    cancelled.insert("status".into(), json!("cancelled"));
+    cancelled.insert("queuePosition".into(), Value::Null);
+    cancelled.insert("completedAt".into(), json!(now));
+    let mut events = vec![scoped(
+        "run.updated",
+        thread_id,
+        run_id,
+        text(run, "rootNodeId"),
+        instance,
+        now,
+        cancelled,
+    )];
+    if let (Some(attempt), Some(root)) = (&attempt, &root) {
+        events.push(scoped(
+            "run-attempt.updated",
+            thread_id,
+            run_id,
+            text(root, "id"),
+            instance,
+            now,
+            settled(attempt, "cancelled", now),
+        ));
+    }
+    if let Some(root) = &root {
+        events.push(scoped(
+            "node.updated",
+            thread_id,
+            run_id,
+            text(root, "id"),
+            instance,
+            now,
+            settled(root, "cancelled", now),
+        ));
+    }
+    Ok(events)
+}
+
+/// `dispatchQueuedRunEdit` of the text.
+pub fn queued_edit(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    run_id: &str,
+    new_text: &str,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    if js_trim(new_text).is_empty() {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Queued run {run_id} cannot be edited to an empty message."
+        ))));
+    }
+    let run = match queued_run(transaction, command, run_id)? {
+        Ok(run) => run,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let thread_id = command.thread_id.as_str();
+    let Some(queued_message) = (match text(&run, "userMessageId") {
+        Some(id) => message(transaction, thread_id, id)?,
+        None => None,
+    }) else {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Queued run {run_id} has no user message."
+        ))));
+    };
+    if queued_message.contains_key("delegatedCompletion")
+        || queued_message.contains_key("notification")
+    {
+        return Ok(Err(Refusal::Dispatch(
+            "Automatic completion deliveries cannot be edited.".to_owned(),
+        )));
+    }
+    if queued_message
+        .get("context")
+        .is_some_and(|context| context.get("guest").is_some())
+    {
+        return Ok(Err(Refusal::Dispatch(
+            "A guest's message cannot be edited. Cancel it instead.".to_owned(),
+        )));
+    }
+    if js_trim(new_text).starts_with('/') {
+        return Ok(Err(not_applied("a slash command", "PR 10")));
+    }
+    if run.contains_key("steerWhenReadyRunId") || run.contains_key("outputSchema") {
+        return Ok(Err(not_applied(
+            "editing a run that waits to steer or owes a result",
+            "PR 10",
+        )));
+    }
+    let now_iso = iso(now);
+    let instance = text(&run, "providerInstanceId");
+    let root_id = text(&run, "rootNodeId");
+    let mut edited = queued_message.clone();
+    edited.insert("text".into(), json!(new_text));
+    edited.insert("updatedAt".into(), json!(now_iso));
+    let mut events = vec![scoped(
+        "message.updated",
+        thread_id,
+        Some(run_id),
+        root_id,
+        instance,
+        &now_iso,
+        edited,
+    )];
+    let item = payload(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+         WHERE thread_id = ?1 AND type = 'user_message' \
+           AND json_extract(payload_json, '$.messageId') = ?2 LIMIT 1",
+        [thread_id, text(&queued_message, "id").unwrap_or_default()],
+    )?;
+    if let Some(mut item) = item {
+        item.insert("text".into(), json!(new_text));
+        item.insert("updatedAt".into(), json!(now_iso));
+        events.push(scoped(
+            "turn-item.updated",
+            thread_id,
+            Some(run_id),
+            root_id,
+            instance,
+            &now_iso,
+            item,
+        ));
+    }
+    Ok(Ok(Plan {
+        events,
+        ..Plan::default()
+    }))
+}
+
+/// `queue.resume` and `queued-run.start`: every queued run released. The run starts after the
+/// command commits (`turns::queue`).
+pub fn queue_resume(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    selected: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Decided> {
+    let thread = match load(transaction, &command.thread_id)? {
+        Ok(thread) => thread,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let thread_id = command.thread_id.as_str();
+    if thread.archived() || thread.deleted() {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Thread {thread_id} is not active."
+        ))));
+    }
+    let runs = runs(transaction, thread_id)?;
+    if let Some(selected) = selected {
+        let run = runs
+            .iter()
+            .find(|run| text(run, "id") == Some(selected) && text(run, "status") == Some("queued"));
+        let selected_message = match run.and_then(|run| text(run, "userMessageId")) {
+            Some(id) => message(transaction, thread_id, id)?,
+            None => None,
+        };
+        let startable = selected_message.is_some_and(|message| {
+            !message.contains_key("delegatedCompletion") && !message.contains_key("notification")
+        });
+        if !startable || runs.iter().any(is_active) {
+            return Ok(Err(Refusal::Dispatch(
+                "A queued user message can only be sent now while the thread is stopped."
+                    .to_owned(),
+            )));
+        }
+    }
+    if usage_limited(transaction, &runs)? {
+        return Ok(Err(not_applied(
+            "resuming a queue a usage limit holds",
+            "PR 10",
+        )));
+    }
+    let now_iso = iso(now);
+    let queued: Vec<&Map<String, Value>> = runs
+        .iter()
+        .filter(|run| text(run, "status") == Some("queued"))
+        .collect();
+    if queued.is_empty() {
+        let mut event = match thread_event("thread.metadata-updated", &thread, &now_iso) {
+            Ok(event) => event,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        event.provider_instance_id = None;
+        return Ok(Ok(Plan {
+            events: vec![event],
+            ..Plan::default()
+        }));
+    }
+    Ok(Ok(Plan {
+        events: queued
+            .into_iter()
+            .map(|run| hold_event(thread_id, run, false, &now_iso))
+            .collect(),
+        ..Plan::default()
+    }))
+}
+
+/// `thread.background-work.settle` after an interrupt: own mode's runs settle through their
+/// stream, and it tracks no background work, so this only records the command. A run its
+/// provider did not settle stays running (PR 10, with recovery).
+pub fn background_settle(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    provider_turn_id: &str,
+) -> rusqlite::Result<Decided> {
+    if let Err(refusal) = load(transaction, &command.thread_id)? {
+        return Ok(Err(refusal));
+    }
+    let still_running: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn \
+             JOIN orchestration_v2_projection_run_attempts AS attempt \
+               ON attempt.attempt_id = turn.run_attempt_id \
+             JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id \
+             WHERE turn.thread_id = ?1 AND turn.provider_turn_id = ?2 AND run.status = 'running')",
+        )?
+        .query_row([command.thread_id.as_str(), provider_turn_id], |row| {
+            row.get(0)
+        })?;
+    if still_running {
+        tracing::warn!(
+            thread = command.thread_id,
+            "a stopped run is still running; own mode does not settle it yet"
+        );
+    }
+    Ok(Ok(Plan::default()))
+}

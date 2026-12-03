@@ -178,6 +178,8 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             creation_source: creation_source.clone(),
             prepare: Some(json!({ "type": "root" })),
             title_seed: (generate_title == Some(true)).then(|| title.clone()),
+            queue: false,
+            delivery_intent: None,
         }),
     };
     Ok(Launch {

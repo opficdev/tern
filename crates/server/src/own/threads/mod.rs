@@ -15,6 +15,7 @@
 //! for upstream's per-thread locks.
 
 mod command;
+pub(crate) mod control;
 pub(crate) mod decide;
 pub(crate) mod effects;
 pub mod launch;
@@ -23,6 +24,7 @@ pub mod purge;
 pub(crate) mod records;
 pub(crate) mod thread;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,7 +32,8 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
-use self::command::{Command, Kind, Refused};
+use self::command::Refused;
+pub use self::command::{Command, Kind};
 use self::decide::{Event, Plan, Refusal};
 use self::thread::iso;
 use super::assets::claims;
@@ -39,6 +42,23 @@ use super::turns::write::{self, Domain, Writer};
 use super::turns::{Turns, intake};
 
 pub use self::decide::plan_deletion;
+
+/// The commands only the server sends.
+fn internal(
+    transaction: &Transaction<'_>,
+    command: &Command,
+    now: i64,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    match &command.kind {
+        Kind::BackgroundWorkSettle {
+            provider_turn_id, ..
+        } => control::background_settle(transaction, command, provider_turn_id),
+        Kind::DeliveryFail { request_id } => {
+            control::delivery_fail(transaction, command, request_id, now)
+        }
+        _ => unreachable!("a client's command"),
+    }
+}
 
 /// The generic message upstream's answer falls back to.
 const GENERIC_MESSAGE: &str = "Failed to dispatch orchestration V2 command";
@@ -366,7 +386,7 @@ pub fn commit(
             "UPDATE orchestration_command_receipts SET result_sequence = ?2 WHERE command_id = ?1",
         )?
         .execute(params![command_id, sequence])?;
-    if let Some((types, reason)) = plan.cancel_unsettled {
+    if let Some((types, reason)) = &plan.cancel_unsettled {
         effects::cancel_unsettled(transaction, thread_id, types, reason)?;
     }
     Ok(Committed {
@@ -560,9 +580,27 @@ impl Threads {
                 }
             }
         }
+        // `dispatchWithReceiptEffect`: the run-end start can lag behind a new send, so the queue
+        // starts first and the send waits behind it.
+        if matches!(command.kind, Kind::Message(_)) {
+            self.start_queued(
+                &command.thread_id,
+                super::turns::queue::Options {
+                    latest_run_ended: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
+        // Stop reaches only a session that is live.
+        let live = if matches!(command.kind, Kind::Stop { .. }) {
+            self.turns.live_sessions().await
+        } else {
+            HashSet::new()
+        };
         let this = self.clone();
         let blocking = command.clone();
-        let outcome = tokio::task::spawn_blocking(move || this.run(&blocking))
+        let outcome = tokio::task::spawn_blocking(move || this.run(&blocking, &live))
             .await
             .unwrap_or_else(|error| {
                 Err(rusqlite::Error::InvalidParameterName(format!(
@@ -583,6 +621,18 @@ impl Threads {
         }
         Answer::Exit(match outcome {
             Ok(Outcome::Accepted(sequence)) => {
+                // What the command ended or released may let the next queued run start.
+                let started = match &command.kind {
+                    Kind::QueueResume { run_id } => Some(super::turns::queue::Options {
+                        queued_run_id: run_id.clone(),
+                        ..Default::default()
+                    }),
+                    Kind::Stop { .. } | Kind::QueuedRunCancel { .. } => Some(Default::default()),
+                    _ => None,
+                };
+                if let Some(options) = started {
+                    self.start_queued(&command.thread_id, options).await;
+                }
                 self.run_effects_later(&command.thread_id);
                 Ok(json!({ "sequence": sequence }))
             }
@@ -621,7 +671,13 @@ impl Threads {
             .collect()
     }
 
-    fn run(&self, command: &Command) -> rusqlite::Result<Outcome> {
+    /// Starts the thread's next queued run, if one can start.
+    async fn start_queued(&self, thread_id: &str, options: super::turns::queue::Options) {
+        let (turns, thread_id) = (self.turns.clone(), thread_id.to_owned());
+        let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread_id, &options)).await;
+    }
+
+    fn run(&self, command: &Command, live: &HashSet<String>) -> rusqlite::Result<Outcome> {
         // `ensureCommandTranscripts`: a command imports the thread's V1 transcript first, but for
         // the read-state commands, which never touch messages.
         if !matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread) {
@@ -656,6 +712,33 @@ impl Threads {
                     self.turns.as_ref(),
                     now,
                 )?,
+                Kind::RuntimeRequestRespond {
+                    request_id,
+                    decision,
+                    answers,
+                } => control::respond(
+                    transaction,
+                    command,
+                    request_id,
+                    decision.as_deref(),
+                    answers.as_ref(),
+                    now,
+                )?,
+                Kind::Stop { reason } => {
+                    control::stop(transaction, command, reason.as_deref(), live, now)?
+                }
+                Kind::QueueResume { run_id } => {
+                    control::queue_resume(transaction, command, run_id.as_deref(), now)?
+                }
+                Kind::QueuedRunCancel { run_id } => {
+                    control::queued_cancel(transaction, command, run_id, now)?
+                }
+                Kind::QueuedRunEdit { run_id, text } => {
+                    control::queued_edit(transaction, command, run_id, text, now)?
+                }
+                Kind::BackgroundWorkSettle { .. } | Kind::DeliveryFail { .. } => {
+                    internal(transaction, command, now)?
+                }
                 _ => decide::decide(transaction, command, now)?,
             };
             let refused = match decided {
@@ -732,6 +815,23 @@ impl Threads {
         })
     }
 
+    /// Commits a command the server sends itself, an effect's follow-up, as a client's commits.
+    pub fn dispatch_internal(&self, command: &Command) {
+        match self.run(command, &HashSet::new()) {
+            Ok(Outcome::Accepted(_)) => {}
+            Ok(outcome) => {
+                tracing::warn!(
+                    command = command.command_id,
+                    ?outcome,
+                    "a server command was refused"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(command = command.command_id, %error, "a server command failed");
+            }
+        }
+    }
+
     /// Runs the thread's pending effects off the async threads, as upstream's effect worker
     /// claims them after a commit.
     pub fn run_effects_later(self: &Arc<Self>, thread_id: &str) {
@@ -749,7 +849,15 @@ impl Threads {
 
     /// Runs the thread's pending effects now, one at a time in the order they were queued.
     pub fn run_effects(&self, thread_id: &str) -> rusqlite::Result<()> {
-        effects::run(&self.db, &self.state_dir, thread_id, &self.turns)
+        effects::run(
+            &self.db,
+            &self.state_dir,
+            thread_id,
+            &self.turns,
+            &|command| {
+                self.dispatch_internal(command);
+            },
+        )
     }
 
     pub fn db(&self) -> &Arc<Database> {

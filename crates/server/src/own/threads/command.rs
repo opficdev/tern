@@ -70,6 +70,38 @@ pub enum Kind {
         model_selection: Value,
         plan: Option<crate::own::turns::selection::Plan>,
     },
+    /// `runtime-request.respond` with a decision or answers.
+    RuntimeRequestRespond {
+        request_id: String,
+        decision: Option<String>,
+        answers: Option<Value>,
+    },
+    /// `thread.stop`.
+    Stop {
+        reason: Option<String>,
+    },
+    /// `queue.resume`, or `queued-run.start` with the run to start.
+    QueueResume {
+        run_id: Option<String>,
+    },
+    /// `queued-run.cancel`.
+    QueuedRunCancel {
+        run_id: String,
+    },
+    /// `queued-run.edit` of the text only.
+    QueuedRunEdit {
+        run_id: String,
+        text: String,
+    },
+    /// `thread.background-work.settle`, which only the `provider-turn.interrupt` effect sends.
+    BackgroundWorkSettle {
+        provider_thread_id: String,
+        provider_turn_id: String,
+    },
+    /// `runtime-request.delivery.fail`, which only the `runtime-request.respond` effect sends.
+    DeliveryFail {
+        request_id: String,
+    },
 }
 
 impl Command {
@@ -95,6 +127,14 @@ impl Command {
             Kind::Create(_) => "thread.create",
             Kind::Message(_) => "message.dispatch",
             Kind::ModelSelectionSet { .. } => "thread.model-selection.set",
+            Kind::RuntimeRequestRespond { .. } => "runtime-request.respond",
+            Kind::Stop { .. } => "thread.stop",
+            Kind::QueueResume { run_id: None } => "queue.resume",
+            Kind::QueueResume { run_id: Some(_) } => "queued-run.start",
+            Kind::QueuedRunCancel { .. } => "queued-run.cancel",
+            Kind::QueuedRunEdit { .. } => "queued-run.edit",
+            Kind::BackgroundWorkSettle { .. } => "thread.background-work.settle",
+            Kind::DeliveryFail { .. } => "runtime-request.delivery.fail",
         }
     }
 }
@@ -122,6 +162,14 @@ const RUNTIME_MODES: &[&str] = &[
     "full-access",
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
+/// `ProviderApprovalDecision`.
+const APPROVAL_DECISIONS: &[&str] = &[
+    "accept",
+    "acceptForSession",
+    "acceptAlways",
+    "decline",
+    "cancel",
+];
 
 /// Fields of `thread.metadata.update` own mode does not apply, with the PR that brings them.
 const METADATA_NOT_APPLIED: &[&str] = &[
@@ -184,6 +232,13 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             | "thread.unsnooze"
             | "thread.create"
             | "message.dispatch"
+            | "runtime-request.respond"
+            | "thread.stop"
+            | "queue.resume"
+            | "queued-run.start"
+            | "queued-run.cancel"
+            | "queued-run.edit"
+            | "queued-message.promote-to-steer"
             | "thread.project.adopt-folder" => invalid(),
             _ => not_applied(format!("`{command_type}`")),
         });
@@ -310,6 +365,74 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             Err(None) => return Err(invalid()),
             Err(Some(what)) => return Err(not_applied(what)),
         },
+        "runtime-request.respond" => {
+            let decision = match object.get("decision") {
+                None => None,
+                Some(_) => Some(literal("decision", APPROVAL_DECISIONS)?),
+            };
+            let answers = match object.get("answers") {
+                None => None,
+                Some(Value::Object(answers)) => Some(Value::Object(answers.clone())),
+                Some(_) => return Err(invalid()),
+            };
+            if object.contains_key("feedback") {
+                return Err(not_applied(
+                    "feedback on an approval, which tern does not send".to_owned(),
+                ));
+            }
+            if object.contains_key("attachmentsByQuestionId") {
+                return Err(not_applied(
+                    "files attached to an answer (PR 13)".to_owned(),
+                ));
+            }
+            Kind::RuntimeRequestRespond {
+                request_id: trimmed(object, "requestId").ok_or_else(invalid)?,
+                decision,
+                answers,
+            }
+        }
+        "thread.stop" => {
+            let reason = match object.get("reason") {
+                None => None,
+                Some(Value::String(reason)) => Some(reason.clone()),
+                Some(_) => return Err(invalid()),
+            };
+            match object.get("stopDelegatedTasks") {
+                None | Some(Value::Bool(_)) => {}
+                Some(_) => return Err(invalid()),
+            }
+            Kind::Stop { reason }
+        }
+        "queue.resume" => Kind::QueueResume { run_id: None },
+        "queued-run.start" => Kind::QueueResume {
+            run_id: Some(trimmed(object, "runId").ok_or_else(invalid)?),
+        },
+        "queued-run.cancel" => Kind::QueuedRunCancel {
+            run_id: trimmed(object, "runId").ok_or_else(invalid)?,
+        },
+        "queued-run.edit" => {
+            if let Some(key) = ["modelSelection", "context", "attachments"]
+                .iter()
+                .find(|key| object.contains_key(**key))
+            {
+                return Err(not_applied(format!("`{key}` of `queued-run.edit`")));
+            }
+            Kind::QueuedRunEdit {
+                run_id: trimmed(object, "runId").ok_or_else(invalid)?,
+                text: string("text")?,
+            }
+        }
+        // A provider without active steering takes a steer by interrupting its turn and starting
+        // it again, which needs the restart own mode does not run yet.
+        "queued-message.promote-to-steer" => {
+            for key in ["queuedRunId", "targetRunId"] {
+                trimmed(object, key).ok_or_else(invalid)?;
+            }
+            return Err(not_applied(
+                "a queued message promoted to steer the running turn (PR 10, with the restart that steering needs)"
+                    .to_owned(),
+            ));
+        }
         other => return Err(not_applied(format!("`{other}`"))),
     };
     Ok(Command {

@@ -57,7 +57,7 @@ pub struct Plan {
     pub events: Vec<Event>,
     pub effects: Vec<Effect>,
     /// `cancelUnsettledEffects`: the effect types to cancel and why.
-    pub cancel_unsettled: Option<(&'static [&'static str], &'static str)>,
+    pub cancel_unsettled: Option<(&'static [&'static str], String)>,
 }
 
 impl Event {
@@ -91,16 +91,16 @@ pub enum Refusal {
 
 type Decided = Result<Plan, Refusal>;
 
-fn not_applied(what: &str, pr: &str) -> Refusal {
+pub(super) fn not_applied(what: &str, pr: &str) -> Refusal {
     Refusal::NotApplied(format!("{what} ({pr})"))
 }
 
-fn unreadable(_: Unreadable) -> Refusal {
+pub(super) fn unreadable(_: Unreadable) -> Refusal {
     Refusal::NotApplied("a thread whose stored payload Rust cannot write back exactly".to_owned())
 }
 
 /// Reads the thread a command names.
-fn load(
+pub(super) fn load(
     transaction: &Transaction<'_>,
     thread_id: &str,
 ) -> rusqlite::Result<Result<Thread, Refusal>> {
@@ -111,7 +111,11 @@ fn load(
 }
 
 /// The event a thread change commits, with the thread as its payload.
-fn thread_event(kind: &'static str, updated: &Thread, now: &str) -> Result<Event, Refusal> {
+pub(super) fn thread_event(
+    kind: &'static str,
+    updated: &Thread,
+    now: &str,
+) -> Result<Event, Refusal> {
     let payload = updated.encode().map_err(unreadable)?;
     Ok(Event {
         kind,
@@ -437,7 +441,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         if work.unfinished() {
             return Ok(Err(not_applied(
                 "a model change while a run is queued or under way",
-                "PR 9b",
+                "PR 10",
             )));
         }
     }
@@ -468,7 +472,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     {
         return Ok(Err(not_applied(
             "detaching a session that runs background work",
-            "PR 9b",
+            "PR 10",
         )));
     }
     let now_iso = iso(now);
@@ -719,7 +723,17 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             updated.set("updatedAt", now_value.clone());
             "thread.model-selection-updated"
         }
-        Kind::Visit { .. } | Kind::Delete { .. } | Kind::Create(_) | Kind::Message(_) => {
+        Kind::Visit { .. }
+        | Kind::Delete { .. }
+        | Kind::Create(_)
+        | Kind::Message(_)
+        | Kind::RuntimeRequestRespond { .. }
+        | Kind::Stop { .. }
+        | Kind::QueueResume { .. }
+        | Kind::QueuedRunCancel { .. }
+        | Kind::QueuedRunEdit { .. }
+        | Kind::BackgroundWorkSettle { .. }
+        | Kind::DeliveryFail { .. } => {
             unreachable!("decided elsewhere")
         }
     };
@@ -741,7 +755,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         if cancels || work.cohorts() {
             return Ok(Err(not_applied(
                 "archiving a thread with queued runs or delegated tasks",
-                "PR 9b",
+                "PR 10",
             )));
         }
         // Ending a guest share releases the files its waiting messages hold.
@@ -856,7 +870,7 @@ fn check_settle(
     if automatic_queued > 0 || !work.pending_requests.is_empty() {
         return Ok(Err(not_applied(
             "settling a thread with automatic queued runs or open questions",
-            "PR 9b",
+            "PR 10",
         )));
     }
     Ok(Ok(()))
@@ -908,7 +922,7 @@ fn check_snooze(
         if latest_executed_failed {
             return Ok(Err(not_applied(
                 "snoozing a thread whose queue waits for a usage limit",
-                "PR 9b",
+                "PR 10",
             )));
         }
         return Ok(Err(Refusal::Dispatch(format!(
@@ -951,7 +965,7 @@ fn delete(
         Ok(mut plan) => {
             plan.cancel_unsettled = Some((
                 &["provider-runtime.continue", "thread-title.generate"],
-                "Thread deleted.",
+                "Thread deleted.".to_owned(),
             ));
             Ok(Ok(plan))
         }
@@ -974,7 +988,7 @@ pub fn plan_deletion(
     if active || !work.pending_requests.is_empty() || work.cohorts() {
         return Ok(Err(not_applied(
             "deleting a thread with runs or questions in flight",
-            "PR 9b",
+            "PR 10",
         )));
     }
     let attachment_ids = match records::attachment_ids(transaction, thread.id())? {
