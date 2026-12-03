@@ -36,6 +36,7 @@ pub mod lock;
 pub mod projects;
 pub mod reads;
 pub mod runtime;
+mod scopes;
 mod secrets;
 pub mod settings;
 pub mod shell;
@@ -353,7 +354,7 @@ async fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body>
     let verdict =
         tokio::task::spawn_blocking(move || access.authenticate_upgrade(&upgrade, now_ms())).await;
     let session = match verdict {
-        Ok(Ok(verified)) => verified.session_id,
+        Ok(Ok(verified)) => verified,
         Ok(Err(access::Error::Refused(refusal))) => {
             return http::respond(access::http::auth_invalid(&refusal));
         }

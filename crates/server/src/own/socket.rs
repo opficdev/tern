@@ -23,7 +23,8 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Outcome, Own, config, reads, shell, threads};
+use super::{Outcome, Own, config, reads, scopes, shell, threads};
+use crate::auth::Verified;
 use crate::envelope::{self, RequestKey};
 use crate::shadow::shell::stream;
 
@@ -39,6 +40,9 @@ struct Call {
 
 struct Socket {
     own: Arc<Own>,
+    /// The scopes of the session that opened the socket, as upstream captures them at the
+    /// upgrade.
+    scopes: Vec<String>,
     out: mpsc::Sender<Message>,
     /// A call leaves this map in the same critical section that sends its
     /// exit, so an `Interrupt` finds it here or finds it already ended.
@@ -73,10 +77,14 @@ impl Socket {
     }
 }
 
-pub async fn serve<S>(socket: WebSocketStream<S>, own: Arc<Own>, session: String)
+pub async fn serve<S>(socket: WebSocketStream<S>, own: Arc<Own>, verified: Verified)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let Verified {
+        session_id: session,
+        scopes,
+    } = verified;
     let access = own.access.clone();
     {
         let (access, session) = (access.clone(), session.clone());
@@ -99,6 +107,7 @@ where
     });
     let socket = Arc::new(Socket {
         own,
+        scopes,
         out,
         calls: Mutex::default(),
     });
@@ -162,6 +171,16 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
     }
     let tag = message.method.as_deref().unwrap_or_default();
     let payload: Option<Box<RawValue>> = message.payload.map(ToOwned::to_owned);
+    let decoded: Option<Value> = payload
+        .as_ref()
+        .filter(|_| scopes::reads_payload(tag))
+        .and_then(|payload| serde_json::from_str(payload.get()).ok());
+    if let Some(scope) = scopes::missing(tag, decoded.as_ref(), &socket.scopes) {
+        socket
+            .send(envelope::failure_exit(id, &scopes::refusal(&scope)))
+            .await;
+        return;
+    }
     match tag {
         "server.probe" => {
             let answer = crate::local::probe(Timestamp::now());

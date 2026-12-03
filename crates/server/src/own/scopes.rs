@@ -1,0 +1,294 @@
+//! The scope each RPC needs on an own-mode socket, as upstream's `RpcScopeAuthorization`
+//! middleware checks it (`auth/RpcAuthorization.ts`): the method's scope from
+//! `RPC_REQUIRED_SCOPES`, recorded in `baseline/rpc-scopes.json` by
+//! `bridge/scripts/record-own-baseline.ts`, or for the methods own mode serves whose scope
+//! depends on the payload, what the payload asks for.
+//!
+//! Upstream decodes a payload before it checks the scope, so a payload that does not decode
+//! fails as such even on a session without the scope; own mode checks the scope first, and
+//! either way the call is refused.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+const ORCHESTRATION_READ: &str = "orchestration:read";
+const ORCHESTRATION_OPERATE: &str = "orchestration:operate";
+const SETTINGS_WRITE: &str = "settings:write";
+const PROVIDERS_MANAGE: &str = "providers:manage";
+const ACCESS_WRITE: &str = "access:write";
+const FILESYSTEM_READ: &str = "filesystem:read";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recorded {
+    methods: HashMap<String, String>,
+    required_scope_of: HashMap<String, String>,
+}
+
+static RECORDED: LazyLock<Recorded> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("baseline/rpc-scopes.json"))
+        .expect("the recorded RPC scopes are JSON")
+});
+
+/// The first scope `tag` needs with `payload` that `held` lacks. `None` when the session holds
+/// them all, or the method is not in upstream's group, which answers it as an unknown tag.
+pub fn missing(tag: &str, payload: Option<&Value>, held: &[String]) -> Option<String> {
+    payload
+        .and_then(|payload| required(tag, payload))
+        .or_else(|| RECORDED.methods.get(tag).map(|scope| vec![scope.clone()]))?
+        .into_iter()
+        .find(|scope| !held.contains(scope))
+}
+
+/// Whether the scope `tag` needs depends on its payload, which the check then reads.
+pub fn reads_payload(tag: &str) -> bool {
+    matches!(
+        tag,
+        "server.updateSettings"
+            | "projects.mutate"
+            | "assets.createUrl"
+            | "orchestration.dispatchCommand"
+            | "orchestration.launchThread"
+    )
+}
+
+/// `EnvironmentAuthorizationError` for a missing `permission`.
+pub fn refusal(permission: &str) -> Value {
+    let scope = RECORDED
+        .required_scope_of
+        .get(permission)
+        .map_or(permission, String::as_str);
+    json!({
+        "_tag": "EnvironmentAuthorizationError",
+        "message": format!("The authenticated token is missing required scope: {permission}."),
+        "requiredScope": scope,
+        "requiredPermission": permission,
+    })
+}
+
+/// The scopes of the methods own mode serves whose scope depends on the payload
+/// (`requiredScopesForRpcCall`). `None` takes the method's own scope.
+fn required(tag: &str, payload: &Value) -> Option<Vec<String>> {
+    let scopes = |list: &[&str]| list.iter().map(|&scope| scope.to_owned()).collect();
+    match tag {
+        "server.updateSettings" => Some(settings_update(payload)),
+        "projects.mutate" => Some(project_mutation(payload)),
+        "assets.createUrl" => {
+            let resource = &payload["resource"];
+            let files = matches!(
+                resource["_tag"].as_str(),
+                Some("workspace-file" | "media-file" | "draft-workspace-file")
+            ) || (resource["_tag"] == "native-app-icon"
+                && resource["app"]["_tag"] == "app-path");
+            Some(scopes(&[if files {
+                FILESYSTEM_READ
+            } else {
+                ORCHESTRATION_READ
+            }]))
+        }
+        "orchestration.dispatchCommand" | "orchestration.launchThread" => {
+            let base = RECORDED.methods.get(tag)?.clone();
+            let mut required = vec![base];
+            if sends_sign_out_prompt(tag, payload) {
+                required.push(PROVIDERS_MANAGE.into());
+            }
+            Some(required)
+        }
+        _ => None,
+    }
+}
+
+/// `isProviderSignOutPrompt`: `/logout` with no attachments.
+fn is_sign_out(text: Option<&str>, attachments: Option<&Value>) -> bool {
+    let empty = attachments
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    empty && text.is_some_and(|text| crate::reads::wire::js_trim(text).to_lowercase() == "/logout")
+}
+
+/// `sendsProviderSignOutPrompt`.
+fn sends_sign_out_prompt(tag: &str, payload: &Value) -> bool {
+    if tag == "orchestration.launchThread" {
+        let message = &payload["initialMessage"];
+        return message.is_object()
+            && is_sign_out(message["text"].as_str(), message.get("attachments"));
+    }
+    match payload["type"].as_str() {
+        Some("message.dispatch") => {
+            is_sign_out(payload["text"].as_str(), payload.get("attachments"))
+        }
+        Some("queued-run.edit") => {
+            payload.get("attachments").is_some()
+                && is_sign_out(payload["text"].as_str(), payload.get("attachments"))
+        }
+        Some("delegated_task.request") => is_sign_out(payload["task"].as_str(), None),
+        _ => false,
+    }
+}
+
+/// `isSecretReference`, and `containsSecretReference` anywhere below.
+fn contains_secret_reference(value: &Value) -> bool {
+    let Value::Object(object) = value else {
+        return match value {
+            Value::Array(items) => items.iter().any(contains_secret_reference),
+            _ => false,
+        };
+    };
+    let named = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    };
+    (named("provider") && named("reference")) || object.values().any(contains_secret_reference)
+}
+
+fn values(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_object().into_iter().flat_map(Map::values)
+}
+
+/// `requiredScopesForServerSettingsPatch`.
+fn settings_patch(patch: &Value) -> Vec<String> {
+    let (mut settings, mut providers, mut access) = (false, false, false);
+    for key in patch.as_object().into_iter().flat_map(Map::keys) {
+        match key.as_str() {
+            "requireConnectDeviceApproval" | "enablePreviewTunnel" => access = true,
+            "providers" | "providerInstances" | "usageLimitSources" | "textGenerators"
+            | "secretProviders" | "mcpServers" => providers = true,
+            _ => settings = true,
+        }
+    }
+    if contains_secret_reference(patch) {
+        providers = true;
+    }
+    if values(&patch["secretProviders"]).any(Value::is_null) {
+        settings = true;
+    }
+    if values(&patch["projectSettingsOverrides"])
+        .any(|entry| values(&entry["mcpServers"]).any(|server| server.get("transport").is_some()))
+    {
+        providers = true;
+    }
+    let scripts = patch.get("defaultProjectScripts").is_some()
+        || values(&patch["projectScriptOverrides"]).any(|scripts| !scripts.is_null())
+        || values(&patch["projectSettingsOverrides"])
+            .any(|entry| entry.get("defaultProjectScripts").is_some());
+    let mut required = Vec::new();
+    if settings || (!providers && !access) {
+        required.push(SETTINGS_WRITE.to_owned());
+    }
+    if providers {
+        required.push(PROVIDERS_MANAGE.to_owned());
+    }
+    if access {
+        required.push(ACCESS_WRITE.to_owned());
+    }
+    if scripts {
+        required.push(ORCHESTRATION_OPERATE.to_owned());
+    }
+    required
+}
+
+/// `requiredScopesForSettingsUpdate`.
+fn settings_update(payload: &Value) -> Vec<String> {
+    let patch = &payload["patch"];
+    let mut required = settings_patch(patch);
+    if payload.get("providerInstanceMutation").is_none() {
+        return required;
+    }
+    if patch.as_object().is_none_or(Map::is_empty) {
+        return vec![PROVIDERS_MANAGE.to_owned()];
+    }
+    if !required.iter().any(|scope| scope == PROVIDERS_MANAGE) {
+        required.push(PROVIDERS_MANAGE.to_owned());
+    }
+    required
+}
+
+/// `requiredScopesForProjectMutation`.
+fn project_mutation(payload: &Value) -> Vec<String> {
+    let mut required = vec![ORCHESTRATION_OPERATE.to_owned()];
+    if payload["type"] == "project.delete" || payload.get("scripts").is_none() {
+        return required;
+    }
+    for scope in settings_patch(&json!({ "defaultProjectScripts": payload["scripts"] })) {
+        if !required.contains(&scope) {
+            required.push(scope);
+        }
+    }
+    required
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(scopes: &[&str]) -> Vec<String> {
+        scopes.iter().map(|&scope| scope.to_owned()).collect()
+    }
+
+    #[test]
+    fn payloads_ask_for_the_scopes_upstream_asks_for() {
+        let operate = held(&[ORCHESTRATION_READ, ORCHESTRATION_OPERATE]);
+        let check = |tag: &str, payload: Value| missing(tag, Some(&payload), &operate);
+        assert_eq!(check("server.probe", json!({})), None);
+        assert_eq!(
+            check(
+                "server.updateSettings",
+                json!({ "patch": { "mcpServers": {} } })
+            ),
+            Some(PROVIDERS_MANAGE.into())
+        );
+        assert_eq!(
+            check(
+                "server.updateSettings",
+                json!({ "patch": { "enablePreviewTunnel": true } })
+            ),
+            Some(ACCESS_WRITE.into())
+        );
+        assert_eq!(
+            check(
+                "server.updateSettings",
+                json!({ "patch": { "x": { "provider": "op", "reference": "vault/item" } } })
+            ),
+            Some(SETTINGS_WRITE.into())
+        );
+        assert_eq!(
+            check(
+                "projects.mutate",
+                json!({ "type": "project.delete", "scripts": [] })
+            ),
+            None
+        );
+        assert_eq!(
+            check(
+                "assets.createUrl",
+                json!({ "resource": { "_tag": "attachment" } })
+            ),
+            None
+        );
+        assert_eq!(
+            check(
+                "orchestration.dispatchCommand",
+                json!({ "type": "message.dispatch", "text": " /LOGOUT ", "attachments": [] })
+            ),
+            Some(PROVIDERS_MANAGE.into())
+        );
+        assert_eq!(
+            check(
+                "orchestration.dispatchCommand",
+                json!({ "type": "message.dispatch", "text": "/logout", "attachments": [{}] })
+            ),
+            None
+        );
+        // A tag outside upstream's group is answered as unknown, not refused.
+        assert_eq!(missing("no.such.method", Some(&json!({})), &[]), None);
+        assert_eq!(
+            missing("terminal.open", Some(&json!({})), &[]),
+            Some("terminal:operate".into())
+        );
+    }
+}
