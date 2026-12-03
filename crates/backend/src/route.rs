@@ -23,6 +23,9 @@ pub enum Route {
     /// Through the proxy at this WebSocket origin, such as
     /// `ws://127.0.0.1:54321`.
     Via(String),
+    /// To tern's own server at this WebSocket origin, which serves a copy of
+    /// the server's data and gave tern a session of its own.
+    Own { origin: String, token: String },
 }
 
 impl Route {
@@ -32,12 +35,16 @@ impl Route {
     }
 
     /// The endpoint to dial for `endpoint`'s server, or `None` while the
-    /// route is being decided. The token is the server's: a proxy passes it
-    /// through.
+    /// route is being decided. The token is the server's, which a proxy
+    /// passes through, but for tern's own server, which issued its own.
     pub fn dial(&self, endpoint: &Endpoint) -> Option<Endpoint> {
         match self {
             Self::Deciding => None,
             Self::Direct => Some(endpoint.clone()),
+            Self::Own { origin, token } => Some(Endpoint {
+                origin: origin.clone(),
+                bearer_token: token.clone(),
+            }),
             Self::Via(origin) => Some(Endpoint {
                 origin: origin.clone(),
                 bearer_token: endpoint.bearer_token.clone(),
@@ -94,6 +101,22 @@ mod tests {
             .build()
             .unwrap()
             .block_on(future)
+    }
+
+    #[test]
+    fn tern_s_own_server_gets_its_own_session() {
+        let own = Route::Own {
+            origin: "ws://127.0.0.1:54321".into(),
+            token: "own".into(),
+        }
+        .dial(&endpoint());
+        assert_eq!(
+            own,
+            Some(Endpoint {
+                origin: "ws://127.0.0.1:54321".into(),
+                bearer_token: "own".into(),
+            })
+        );
     }
 
     #[test]
