@@ -402,6 +402,76 @@ impl Turns {
     }
 }
 
+impl Turns {
+    /// The `provider-session.apply-model-selection` effect: only while the turn it was queued for
+    /// still runs on that session.
+    pub async fn apply_model_selection(
+        &self,
+        thread_id: &str,
+        request: &Value,
+    ) -> Result<(), String> {
+        let db = self.db.clone();
+        let thread = thread_id.to_owned();
+        let running = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| {
+                let Some((session_id, provider_thread_id)) =
+                    crate::own::threads::records::running_turn_session(transaction, &thread)?
+                else {
+                    return Ok(None);
+                };
+                let stored: Option<String> = transaction
+                    .prepare_cached(
+                        "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+                         WHERE provider_thread_id = ?1",
+                    )?
+                    .query_row([&provider_thread_id], |row| row.get(0))
+                    .optional()?;
+                Ok(stored
+                    .and_then(|stored| serde_json::from_str::<Map<String, Value>>(&stored).ok())
+                    .map(|stored| {
+                        (
+                            session_id,
+                            provider_thread_id,
+                            schemas::provider_thread(&stored).unwrap_or(stored),
+                        )
+                    }))
+            })
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error: rusqlite::Error| error.to_string())?;
+        let Some((session_id, provider_thread_id, provider_thread)) = running else {
+            return Ok(());
+        };
+        if request["providerSessionId"] != session_id.as_str()
+            || request["providerThreadId"] != provider_thread_id.as_str()
+        {
+            return Ok(());
+        }
+        let session = self.sessions.lock().await.get(&session_id).cloned();
+        let (Some(session), Some(bridge)) = (session, self.bridge()) else {
+            return Ok(());
+        };
+        if !session.has_operation("thread.applyModelSelection") {
+            return Ok(());
+        }
+        bridge
+            .request(
+                "thread.applyModelSelection",
+                json!({
+                    "sessionId": session.id,
+                    "input": {
+                        "providerThread": provider_thread,
+                        "modelSelection": request["modelSelection"],
+                    },
+                }),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
 /// `writeReleasedRuntimeRequestEvents`: the requests a released session asked that nobody
 /// answered can no longer be answered. Each expires with its node and its item cancelled.
 fn expire_requests(

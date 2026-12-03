@@ -13,6 +13,8 @@
 //! - `preview.cleanup`: nothing to close (PR 13 brings previews).
 //! - `provider-session.apply-thread-title`: gives the thread's live session the new title, when
 //!   its driver takes one (`turns`).
+//! - `provider-session.apply-model-selection`: gives the running turn's session the thread's new
+//!   model, when its driver takes one while it runs (`turns`).
 //! - `provider-session.detach`: takes the thread off its live session and releases it (`turns`).
 //! - `attachment.cleanup`: removes a deleted thread's attachment files and their text.
 //! - `provider-turn.start`: starts the run's turn through the bridge (`turns`). A turn that
@@ -207,6 +209,7 @@ const RUNS: &[&str] = &[
     "terminal.cleanup",
     "preview.cleanup",
     "provider-session.apply-thread-title",
+    "provider-session.apply-model-selection",
     "provider-session.detach",
     "attachment.cleanup",
     "scheduled-tasks.cleanup",
@@ -369,6 +372,8 @@ pub fn run(
             }),
             "provider-session.apply-thread-title" => tokio::runtime::Handle::current()
                 .block_on(turns.apply_title(thread_id, &field("title"))),
+            "provider-session.apply-model-selection" => tokio::runtime::Handle::current()
+                .block_on(turns.apply_model_selection(thread_id, &claimed.request)),
             "attachment.cleanup" => {
                 let ids: Vec<String> = claimed.request["attachmentIds"]
                     .as_array()

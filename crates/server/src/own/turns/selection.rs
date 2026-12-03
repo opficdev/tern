@@ -30,6 +30,9 @@ pub struct Plan {
     /// The target instance, when no adapter is registered for it.
     pub missing_adapter: Option<String>,
     pub release: Vec<String>,
+    /// The live sessions that can apply a selection to a running turn
+    /// (`applyModelSelection`).
+    pub applies_in_session: Vec<String>,
 }
 
 /// `canonicalModelSelectionOptions`: each option as its id and its value's text.
@@ -157,6 +160,7 @@ impl Turns {
                     instance_changed: true,
                     missing_adapter: Some(instance.to_owned()),
                     release: Vec::new(),
+                    applies_in_session: Vec::new(),
                 }));
             }
             let transition = match self.driver(instance) {
@@ -180,6 +184,7 @@ impl Turns {
                 instance_changed: true,
                 missing_adapter: None,
                 release,
+                applies_in_session: Vec::new(),
             }));
         }
         let on_instance: Vec<&Bound> = context
@@ -246,12 +251,21 @@ impl Turns {
             })
             .map(|session| session.id.clone())
             .collect();
+        let applies_in_session = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .filter(|session| session.has_operation("thread.applyModelSelection"))
+            .map(|session| session.id.clone())
+            .collect();
         Ok(Some(Plan {
             transition,
             has_current,
             instance_changed: false,
             missing_adapter: None,
             release,
+            applies_in_session,
         }))
     }
 }
