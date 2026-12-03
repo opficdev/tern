@@ -15,6 +15,16 @@
 //   and the `requiredScope` a refusal names for each scope
 //   (`authScopeRequiredResponse`), which own mode checks on its sockets.
 //
+// - settings-secrets.json: the settings fields upstream keeps in its secret
+//   store (`secretSettingsFields` of each group `settingsSecrets.ts` maps),
+//   which own mode moves there, fills in for the bridge and hides from clients,
+//   and the secret provider kinds this build loads.
+// - text-generation.json: what `fallbackTextGenerationModelSelection` and
+//   `resolveProviderInstanceEnabled` read, for the text generation provider
+//   check upstream applies to every settings value it hands out: each fallback
+//   driver's default model, the drivers disabled with no config, and the
+//   default instances enabled when settings do not list them.
+//
 //   TERN_UPSTREAM_DIR=<installed checkout> HOME=<scratch> node \
 //     --import ./src/dev.mjs scripts/record-own-baseline.ts <scratch base dir>
 //
@@ -25,12 +35,33 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AntigravitySettings,
   AuthEnvironmentScope,
+  ClaudeSettings,
+  CloudSpeechCredentials,
+  CodexSettings,
+  EasDeviceHostConfig,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  SimlockDeviceHostConfig,
+  TextGeneratorConfig,
+  UsageLimitSourceConfig,
+  isUnconfiguredDefaultInstanceEnabled,
+  resolveProviderInstanceEnabled,
+  secretSettingsFields,
   ServerConfigIssue,
   ResolvedKeybindingsConfig,
   ServerSettings,
   authScopeRequiredResponse,
 } from "@t3tools/contracts";
+import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
+import { cursorClient } from "@t3tools/provider-cursor/client";
+import { grokClient } from "@t3tools/provider-grok/client";
+import { kiroClient } from "@t3tools/provider-kiro/client";
+import { museClient } from "@t3tools/provider-muse/client";
+import { openCodeClient } from "@t3tools/provider-opencode/client";
+import { piClient } from "@t3tools/provider-pi/client";
+import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Mime from "effect/http/Mime";
 import * as Layer from "effect/Layer";
@@ -41,6 +72,9 @@ import * as ServerConfig from "#upstream/apps/server/src/config.ts";
 import { SAFE_IMAGE_FILE_EXTENSIONS } from "#upstream/apps/server/src/imageMime.ts";
 import * as Keybindings from "#upstream/apps/server/src/keybindings.ts";
 import * as Settings from "#upstream/apps/server/src/serverSettings.ts";
+import { BUILT_IN_DRIVERS } from "#upstream/apps/server/src/provider/builtInDrivers.ts";
+import { secretProviderDefinitions } from "#upstream/apps/server/src/secrets/secretProviderDefinitions.ts";
+import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "#upstream/apps/server/src/sourceControl/sourceControlHostSecrets.ts";
 
 const baseDir = process.argv[2];
 if (!baseDir) throw new Error("pass a scratch base folder");
@@ -99,6 +133,61 @@ for (const scope of AuthEnvironmentScope.literals) {
   refusals[scope] = authScopeRequiredResponse(scope).requiredScope;
 }
 write("rpc-scopes.json", { methods, requiredScopeOf: refusals });
+
+// The groups and fields of `providerSecretFields` and the others in `settingsSecrets.ts`.
+write("settings-secrets.json", {
+  providerConfig: Object.fromEntries([
+    ["codex", secretSettingsFields(CodexSettings)],
+    ["claudeAgent", secretSettingsFields(ClaudeSettings)],
+    ["antigravity", secretSettingsFields(AntigravitySettings)],
+    ...[
+      cursorClient,
+      grokClient,
+      kiroClient,
+      museClient,
+      openCodeClient,
+      piClient,
+      acpRegistryClient,
+    ].map((definition) => [definition.driverKind, secretSettingsFields(definition.settingsSchema)]),
+  ]),
+  sourceControlHosts: Object.fromEntries(SOURCE_CONTROL_HOST_SECRET_FIELDS),
+  usageLimitSources: secretSettingsFields(UsageLimitSourceConfig),
+  textGenerators: secretSettingsFields(TextGeneratorConfig),
+  cloudSpeechCredentials: secretSettingsFields(CloudSpeechCredentials),
+  easDeviceHosts: secretSettingsFields(EasDeviceHostConfig),
+  simlockDeviceHosts: secretSettingsFields(SimlockDeviceHostConfig),
+  // Secret provider kinds this build loads; another kind's config never reaches a client.
+  secretProviderKinds: secretProviderDefinitions.definitions.map((definition) => String(definition.kind)),
+});
+
+// Each driver's default text generation model, read back through the fallback with only that
+// driver's default instance enabled; the order of `TEXT_GENERATION_FALLBACK_DRIVERS` is kept.
+const drivers = BUILT_IN_DRIVERS.map((driver) => String(driver.driverKind));
+const fallbackModels: Array<[string, string]> = [];
+for (const driver of drivers) {
+  const selection = fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === driver);
+  if (selection !== null) fallbackModels.push([driver, selection.model]);
+}
+const fallbackOrder = fallbackModels
+  .map(([driver]) => driver)
+  .sort(
+    (a, b) =>
+      // The fallback tries default instances in its own order: the first enabled one wins.
+      (fallbackTextGenerationModelSelection({}, (id) => id === a || id === b)?.instanceId === a
+        ? -1
+        : 1),
+  );
+write("text-generation.json", {
+  fallbackDrivers: fallbackOrder,
+  defaultModels: Object.fromEntries(fallbackModels),
+  // Any other driver is enabled without config.
+  disabledWithoutConfig: drivers.filter(
+    (driver) => !resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make(driver), config: {} }),
+  ),
+  defaultInstancesEnabled: drivers.filter((driver) =>
+    isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(driver)),
+  ),
+});
 
 await Effect.runPromise(
   program.pipe(

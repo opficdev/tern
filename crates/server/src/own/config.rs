@@ -32,7 +32,7 @@ pub fn snapshot(own: &Own) -> Value {
             "otlpMetricsEnabled": false,
             "otlpLogsEnabled": false,
         },
-        "settings": own.settings.current(),
+        "settings": own.settings.for_client(&own.settings.current()),
     });
     if let Some(environment) = own.environment() {
         config["environment"] = environment.descriptor();

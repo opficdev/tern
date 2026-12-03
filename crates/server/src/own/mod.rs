@@ -42,6 +42,7 @@ pub mod runtime;
 mod scopes;
 mod secrets;
 pub mod settings;
+pub mod settings_secrets;
 pub mod shell;
 mod socket;
 pub mod source_control;
@@ -210,7 +211,7 @@ impl Own {
         options.initialize = Box::new(move || {
             json!({
                 "paths": { "cwd": own.cwd, "baseDir": own.base_dir },
-                "settings": own.settings.current(),
+                "settings": own.settings.for_bridge(&own.settings.current()),
             })
         });
         options
@@ -252,7 +253,7 @@ impl Own {
                 let Some(own) = own.upgrade() else { return };
                 // The settings as they are now: a change queued from before
                 // the bridge started must not send it older ones.
-                let settings = own.settings.current();
+                let settings = own.settings.for_bridge(&own.settings.current());
                 if let Some(client) = bridge.running().await {
                     let _ = client.notify("settings.changed", json!({ "settings": settings }));
                 }

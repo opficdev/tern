@@ -1,11 +1,17 @@
 //! The server settings file, `userdata/settings.json`, as own mode keeps it.
 //!
 //! The file holds only what differs from the defaults, as upstream writes it.
-//! The settings clients see are the defaults recorded from upstream
-//! (`baseline/settings-defaults.json`) with the file laid over them. Own mode
-//! applies the changes tern makes, exactly as upstream's
-//! `applyServerSettingsPatch` does, and refuses the rest until a client
-//! needs them; `docs/server-orchestration.md` lists what is left out.
+//! The settings are the defaults recorded from upstream
+//! (`baseline/settings-defaults.json`) with the file laid over them, read as
+//! upstream reads them: comments and trailing commas allowed, the idle
+//! compaction mode in both its fields, and a text generation selection whose
+//! provider is off replaced by the first one that is on. Credentials live in
+//! the secret store (`settings_secrets`): clients see them hidden
+//! ([`Settings::for_client`]) and the bridge sees them filled in
+//! ([`Settings::for_bridge`]). Own mode applies the changes tern makes,
+//! exactly as upstream's `applyServerSettingsPatch` does, and refuses the rest
+//! until a client needs them; `docs/server-orchestration.md` lists what is
+//! left out.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -15,7 +21,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 
+use super::{secrets, settings_secrets};
+
 const DEFAULTS: &str = include_str!("baseline/settings-defaults.json");
+const TEXT_GENERATION: &str = include_str!("baseline/text-generation.json");
 
 /// Patch keys own mode applies. Upstream's patch has many more; those are
 /// refused, so no change is half applied.
@@ -37,6 +46,8 @@ const SETTLE: Duration = Duration::from_millis(100);
 
 pub struct Settings {
     path: PathBuf,
+    /// Upstream's secret store beside the file, which holds the credentials settings name.
+    secrets_dir: PathBuf,
     defaults: Map<String, Value>,
     /// The file as last read. `Err` holds why it could not be read, and
     /// then the defaults are served and writes are refused, as upstream does.
@@ -91,17 +102,63 @@ impl Settings {
             Ok(Value::Object(defaults)) => defaults,
             _ => unreachable!("the recorded defaults are an object"),
         };
+        let secrets_dir = secrets::dir(path.parent().unwrap_or(Path::new(".")));
         let file = read(&path);
         let settings = Arc::new(Self {
             path,
+            secrets_dir,
             defaults,
             file: Mutex::new(file),
             last: Mutex::new(Value::Null),
             changes: broadcast::channel(16).0,
             writing: tokio::sync::Mutex::new(()),
         });
+        settings.move_inline_secrets();
         *settings.last.lock().expect("last lock") = settings.current();
         settings
+    }
+
+    /// Moves credentials the file holds inline to the secret store and writes the file without
+    /// them, as upstream does when it reads the file. A value that cannot be stored stays.
+    fn move_inline_secrets(&self) {
+        let mut file = self.file.lock().expect("file lock");
+        let Ok(stored) = &*file else { return };
+        let secrets_dir = self.secrets_dir.clone();
+        let moved =
+            settings_secrets::move_inline(&Value::Object(stored.clone()), &mut |name, value| {
+                secrets::set(&secrets_dir, name, value.as_bytes()).is_ok()
+            });
+        let Some(Value::Object(moved)) = moved else {
+            return;
+        };
+        match write(&self.path, &moved) {
+            Ok(()) => *file = Ok(moved),
+            Err(cause) => {
+                tracing::warn!(%cause, "cannot write settings without their inline secrets")
+            }
+        }
+    }
+
+    /// The value the secret store holds for `name`, as text.
+    fn stored_secret(&self, name: &str) -> Option<String> {
+        match secrets::get(&self.secrets_dir, name) {
+            Ok(Some(bytes)) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "cannot read a settings secret");
+                None
+            }
+        }
+    }
+
+    /// `settings` as the bridge reads them: each saved credential filled in.
+    pub fn for_bridge(&self, settings: &Value) -> Value {
+        settings_secrets::materialize(settings, &|name| self.stored_secret(name))
+    }
+
+    /// `settings` as a client sees them: credentials hidden, as upstream answers tern.
+    pub fn for_client(&self, settings: &Value) -> Value {
+        settings_secrets::redact(&self.for_bridge(settings))
     }
 
     pub fn path(&self) -> &Path {
@@ -120,6 +177,10 @@ impl Settings {
                 fold_enabled(instance);
             }
         }
+        if let Ok(file) = &*file {
+            idle_compaction(file, &mut settings);
+        }
+        resolve_text_generation(&mut settings);
         settings
     }
 
@@ -199,8 +260,18 @@ impl Settings {
             self.set(&mut file, "providerInstances", Value::Object(stored));
         }
 
-        write(&self.path, &file)
-            .map_err(|cause| self.error("write-file", Some(cause.to_string()), None))?;
+        // Credentials move to the secret store; the file keeps only that one is saved.
+        let (stored, changes) = settings_secrets::persist(&current, &Value::Object(file));
+        let Value::Object(file) = stored else {
+            unreachable!("settings stay an object")
+        };
+        let undo = self
+            .apply_secret_changes(&changes)
+            .map_err(|(operation, cause)| self.error(operation, Some(cause), None))?;
+        if let Err(cause) = write(&self.path, &file) {
+            self.undo_secret_changes(undo);
+            return Err(self.error("write-file", Some(cause.to_string()), None));
+        }
         *self.file.lock().expect("file lock") = Ok(file);
         let settings = self.current();
         self.publish(settings.clone());
@@ -304,6 +375,52 @@ impl Settings {
         Ok(watcher)
     }
 
+    /// Applies a write's secret changes, and returns what each slot held before, so a write
+    /// that fails later puts them back. A change that fails puts back those before it.
+    #[allow(clippy::type_complexity)]
+    fn apply_secret_changes(
+        &self,
+        changes: &[settings_secrets::Change],
+    ) -> Result<Vec<(String, Option<Vec<u8>>)>, (&'static str, String)> {
+        let mut applied = Vec::new();
+        for change in changes {
+            let name = change.name();
+            let previous = match secrets::get(&self.secrets_dir, name) {
+                Ok(previous) => previous,
+                Err(error) => {
+                    self.undo_secret_changes(applied);
+                    return Err(("read-secret", error.to_string()));
+                }
+            };
+            applied.push((name.to_owned(), previous));
+            let done = match change {
+                settings_secrets::Change::Write { value, .. } => {
+                    secrets::set(&self.secrets_dir, name, value.as_bytes())
+                        .map_err(|error| ("write-secret", error.to_string()))
+                }
+                settings_secrets::Change::Remove { .. } => secrets::remove(&self.secrets_dir, name)
+                    .map_err(|error| ("remove-secret", error.to_string())),
+            };
+            if let Err(error) = done {
+                self.undo_secret_changes(applied);
+                return Err(error);
+            }
+        }
+        Ok(applied)
+    }
+
+    fn undo_secret_changes(&self, applied: Vec<(String, Option<Vec<u8>>)>) {
+        for (name, previous) in applied.into_iter().rev() {
+            let undone = match previous {
+                Some(value) => secrets::set(&self.secrets_dir, &name, &value),
+                None => secrets::remove(&self.secrets_dir, &name),
+            };
+            if let Err(cause) = undone {
+                tracing::warn!(%cause, "failed to roll back settings secret");
+            }
+        }
+    }
+
     fn publish(&self, settings: Value) {
         let mut last = self.last.lock().expect("last lock");
         if *last != settings {
@@ -348,10 +465,188 @@ fn read(path: &Path) -> Result<Map<String, Value>, String> {
     if text.trim().is_empty() {
         return Ok(Map::new());
     }
-    match serde_json::from_str(&text) {
+    match serde_json::from_str(&lenient(&text)) {
         Ok(Value::Object(file)) => Ok(file),
         Ok(_) => Err("settings.json does not hold an object".to_owned()),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The file as plain JSON: upstream's reader (`fromLenientJson`) allows comments and a comma
+/// before a closing bracket, which this drops outside strings.
+fn lenient(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            plain.push(c);
+            if c == '\\' {
+                if let Some(escaped) = chars.next() {
+                    plain.push(escaped);
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                plain.push(c);
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                while chars.peek().is_some_and(|&next| next != '\n') {
+                    chars.next();
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut last = '\0';
+                for next in chars.by_ref() {
+                    if last == '*' && next == '/' {
+                        break;
+                    }
+                    last = next;
+                }
+                plain.push(' ');
+            }
+            ',' => {
+                let rest: String = chars.clone().collect();
+                let after = lenient_skip(&rest);
+                if !matches!(after.chars().next(), Some('}' | ']')) {
+                    plain.push(c);
+                }
+            }
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
+/// `text` past whitespace and comments.
+fn lenient_skip(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        if let Some(rest) = text.strip_prefix("//") {
+            text = rest.split_once('\n').map_or("", |(_, rest)| rest);
+        } else if let Some(rest) = text.strip_prefix("/*") {
+            text = rest.split_once("*/").map_or("", |(_, rest)| rest);
+        } else {
+            return text;
+        }
+    }
+}
+
+/// `withIdleCompaction(settings, globalIdleCompaction(settings))`: a file from before the mode
+/// kept it in `compactIdleThreads`, as a boolean or the mode; both fields show the mode.
+fn idle_compaction(file: &Map<String, Value>, settings: &mut Value) {
+    let mode = match (file.get("idleCompaction"), file.get("compactIdleThreads")) {
+        (Some(Value::String(mode)), _) | (_, Some(Value::String(mode))) => mode.clone(),
+        (_, Some(Value::Bool(true))) => "beforeCacheExpires".to_owned(),
+        _ => "onReturn".to_owned(),
+    };
+    settings["compactIdleThreads"] = json!(mode == "beforeCacheExpires");
+    settings["idleCompaction"] = json!(mode);
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TextGenerationTable {
+    fallback_drivers: Vec<String>,
+    default_models: Map<String, Value>,
+    disabled_without_config: Vec<String>,
+    default_instances_enabled: Vec<String>,
+}
+
+fn text_generation_table() -> &'static TextGenerationTable {
+    static TABLE: std::sync::OnceLock<TextGenerationTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(TEXT_GENERATION).expect("the recorded table reads"))
+}
+
+/// `resolveProviderInstanceEnabled`.
+fn instance_enabled(instance: &Value) -> bool {
+    let config_enabled = instance["config"]["enabled"].as_bool();
+    let enabled = instance["enabled"].as_bool();
+    if enabled == Some(false) || config_enabled == Some(false) {
+        return false;
+    }
+    enabled.or(config_enabled).unwrap_or_else(|| {
+        let driver = instance["driver"].as_str().unwrap_or_default();
+        !text_generation_table()
+            .disabled_without_config
+            .iter()
+            .any(|disabled| disabled == driver)
+    })
+}
+
+/// `resolveTextGenerationProvider`, which upstream applies to every settings value it hands
+/// out: a selection whose provider is off gives way to the first provider that is on
+/// (`fallbackTextGenerationModelSelection`), and stays when none is.
+fn resolve_text_generation(settings: &mut Value) {
+    let table = text_generation_table();
+    let selection = &settings["textGenerationModelSelection"];
+    let Some(selected) = selection["instanceId"].as_str() else {
+        return;
+    };
+    let instances = settings["providerInstances"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let selected_enabled = match settings["textGenerators"].get(selected) {
+        Some(generator) => generator["enabled"] == true,
+        None => match instances.get(selected) {
+            Some(instance) => instance_enabled(instance),
+            None => table
+                .default_instances_enabled
+                .iter()
+                .any(|id| id == selected),
+        },
+    };
+    if selected_enabled {
+        return;
+    }
+    let thread_default = settings["defaultModelSelection"].clone();
+    let candidates = table
+        .fallback_drivers
+        .iter()
+        .map(|driver| (driver.clone(), driver.clone()))
+        .chain(instances.iter().filter_map(|(id, instance)| {
+            let driver = instance["driver"].as_str()?;
+            table
+                .fallback_drivers
+                .iter()
+                .any(|fallback| fallback == driver)
+                .then(|| (id.clone(), driver.to_owned()))
+        }));
+    for (instance_id, driver) in candidates {
+        let enabled = match instances.get(&instance_id) {
+            Some(instance) => instance_enabled(instance),
+            None => instance_enabled(&json!({ "driver": driver, "config": {} })),
+        };
+        if !enabled {
+            continue;
+        }
+        let custom = thread_default["instanceId"] == instance_id.as_str()
+            && instances
+                .get(&instance_id)
+                .and_then(|instance| instance["config"]["customModels"].as_array())
+                .is_some_and(|models| {
+                    models.iter().any(|model| {
+                        let slug = model.as_str().or_else(|| model["slug"].as_str());
+                        slug.map(str::trim).filter(|slug| !slug.is_empty())
+                            == thread_default["model"].as_str()
+                    })
+                });
+        settings["textGenerationModelSelection"] = if custom {
+            thread_default
+        } else {
+            json!({
+                "instanceId": instance_id,
+                "model": table.default_models.get(&driver).cloned().unwrap_or(Value::Null),
+            })
+        };
+        return;
     }
 }
 
@@ -620,6 +915,73 @@ mod tests {
             json!({ "defaultRuntimeMode": "auto", "promptSuggestionsEnabled": true })
         );
         assert_eq!(changes.recv().await.unwrap(), after);
+    }
+
+    #[tokio::test]
+    async fn the_file_is_read_as_upstream_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("userdata/settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{
+              // Comments and trailing commas are allowed.
+              "defaultRuntimeMode": "auto", /* "x": 1, */
+              "compactIdleThreads": true,
+              "providerInstances": { "codex": { "driver": "codex", "enabled": false, }, },
+            }"#,
+        )
+        .unwrap();
+        let current = Settings::open(&path).current();
+        assert_eq!(current["defaultRuntimeMode"], json!("auto"));
+        assert_eq!(current["idleCompaction"], json!("beforeCacheExpires"));
+        assert_eq!(current["compactIdleThreads"], json!(true));
+        // Codex is off, so titles and commit messages fall back to Claude's default.
+        assert_eq!(
+            current["textGenerationModelSelection"],
+            json!({ "instanceId": "claudeAgent", "model": "claude-haiku-5-5" })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_inline_credential_moves_to_the_secret_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("userdata/settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{ "providerInstances": { "ag": { "driver": "antigravity", "config": { "apiKey": "k-1" } } } }"#,
+        )
+        .unwrap();
+        let settings = Settings::open(&path);
+        let stored = file(&settings);
+        assert_eq!(
+            stored["providerInstances"]["ag"]["config"]["apiKey"],
+            json!(settings_secrets::SECRET_REDACTED)
+        );
+        let current = settings.current();
+        assert_eq!(
+            settings.for_bridge(&current)["providerInstances"]["ag"]["config"]["apiKey"],
+            json!("k-1")
+        );
+        assert_eq!(
+            settings.for_client(&current)["providerInstances"]["ag"]["config"]["apiKey"],
+            json!(settings_secrets::SECRET_REDACTED)
+        );
+        // Removing the instance removes its secret.
+        settings
+            .update(&json!({
+                "patch": {},
+                "providerInstanceMutation": { "operation": "remove", "instanceId": "ag" },
+            }))
+            .await
+            .unwrap();
+        assert!(
+            std::fs::read_dir(dir.path().join("userdata/secrets"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
     }
 
     #[tokio::test]

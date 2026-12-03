@@ -191,7 +191,11 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
                 .and_then(|payload| serde_json::from_str(payload.get()).ok())
                 .unwrap_or(Value::Null);
             start(socket, id, None, |socket, id, _| async move {
-                let outcome = socket.own.settings.update(&input).await;
+                let settings = &socket.own.settings;
+                let outcome = settings
+                    .update(&input)
+                    .await
+                    .map(|updated| settings.for_client(&updated));
                 socket.finish(&id, outcome).await;
             })
             .await;
@@ -534,12 +538,15 @@ async fn stream_config(socket: &Socket, id: &RequestKey, mut acks: mpsc::Unbound
         let Some(first) = next_change(&socket.own, &mut changes).await else {
             return;
         };
-        let mut values = vec![config::settings_updated(first)];
+        let settings = &socket.own.settings;
+        let mut values = vec![config::settings_updated(settings.for_client(&first))];
         loop {
             match changes.try_recv() {
-                Ok(settings) => values.push(config::settings_updated(settings)),
+                Ok(changed) => values.push(config::settings_updated(settings.for_client(&changed))),
                 Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    values.push(config::settings_updated(socket.own.settings.current()));
+                    values.push(config::settings_updated(
+                        settings.for_client(&settings.current()),
+                    ));
                 }
                 Err(_) => break,
             }

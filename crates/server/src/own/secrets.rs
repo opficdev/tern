@@ -78,3 +78,48 @@ pub fn get_or_create(secrets_dir: &Path, name: &str, bytes: usize) -> io::Result
         Err(error) => Err(error),
     }
 }
+
+/// Refuses a name with a path separator, which would leave the folder (`resolveSecretPath`).
+fn checked(name: &str) -> io::Result<()> {
+    if name.contains(['/', '\\', '\0']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("Refused secret {name:?}: a secret name cannot contain a path separator."),
+        ));
+    }
+    Ok(())
+}
+
+/// `get`: the secret `name`, or `None` when it is not stored.
+pub fn get(secrets_dir: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+    checked(name)?;
+    read_secret(&path(secrets_dir, name))
+}
+
+/// `set`: writes `value` as secret `name`, replacing what was there, through a temporary file
+/// renamed into place.
+pub fn set(secrets_dir: &Path, name: &str, value: &[u8]) -> io::Result<()> {
+    checked(name)?;
+    prepare(secrets_dir)?;
+    let target = path(secrets_dir, name);
+    let temp = secrets_dir.join(format!("{name}.bin.{}.tmp", uuid::Uuid::new_v4()));
+    let written = (|| {
+        std::fs::write(&temp, value)?;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&temp, &target)?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// `remove`: deletes secret `name`; one that is not stored is already gone.
+pub fn remove(secrets_dir: &Path, name: &str) -> io::Result<()> {
+    checked(name)?;
+    match std::fs::remove_file(path(secrets_dir, name)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}

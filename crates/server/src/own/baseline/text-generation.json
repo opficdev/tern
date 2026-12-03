@@ -1,0 +1,36 @@
+{
+  "fallbackDrivers": [
+    "codex",
+    "claudeAgent",
+    "cursor",
+    "grok",
+    "muse",
+    "pi",
+    "opencode",
+    "antigravity"
+  ],
+  "defaultModels": {
+    "codex": "gpt-6-luna",
+    "claudeAgent": "claude-haiku-5-5",
+    "cursor": "composer-2",
+    "grok": "grok-build",
+    "opencode": "opencode/big-pickle",
+    "antigravity": "antigravity-default",
+    "pi": "default",
+    "muse": "default"
+  },
+  "disabledWithoutConfig": [
+    "cursor",
+    "grok",
+    "fx",
+    "opencode",
+    "antigravity",
+    "kiro",
+    "pi",
+    "muse"
+  ],
+  "defaultInstancesEnabled": [
+    "codex",
+    "claudeAgent"
+  ]
+}
