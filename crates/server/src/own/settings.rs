@@ -594,7 +594,8 @@ fn resolve_text_generation(settings: &mut Value) {
         .cloned()
         .unwrap_or_default();
     let selected_enabled = match settings["textGenerators"].get(selected) {
-        Some(generator) => generator["enabled"] == true,
+        // `enabled` decodes to true when the file leaves it out.
+        Some(generator) => generator["enabled"] != false,
         None => match instances.get(selected) {
             Some(instance) => instance_enabled(instance),
             None => table
@@ -675,10 +676,12 @@ fn write(path: &Path, file: &Map<String, Value>) -> std::io::Result<()> {
     result
 }
 
-/// Lays `over` on `base`: objects merge key by key, anything else replaces.
+/// Lays `over` on `base`: objects merge key by key, anything else replaces. A model selection
+/// (an object with `instanceId`) replaces too, since its schema decodes it whole and its
+/// `options` have no default.
 fn merge(base: &mut Value, over: &Value) {
     match (base, over) {
-        (Value::Object(base), Value::Object(over)) => {
+        (Value::Object(base), Value::Object(over)) if !over.contains_key("instanceId") => {
             for (key, value) in over {
                 match base.get_mut(key) {
                     Some(existing) => merge(existing, value),
@@ -941,6 +944,27 @@ mod tests {
             current["textGenerationModelSelection"],
             json!({ "instanceId": "claudeAgent", "model": "claude-haiku-5-5" })
         );
+    }
+
+    #[tokio::test]
+    async fn a_text_generator_that_does_not_say_it_is_off_keeps_the_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("userdata/settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let selection = json!({ "instanceId": "local", "model": "m1" });
+        std::fs::write(
+            &path,
+            json!({
+                "textGenerators": {
+                    "local": { "kind": "openaiCompatible", "baseUrl": "http://127.0.0.1:1/v1" },
+                },
+                "textGenerationModelSelection": selection,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let current = Settings::open(&path).current();
+        assert_eq!(current["textGenerationModelSelection"], selection);
     }
 
     #[tokio::test]
