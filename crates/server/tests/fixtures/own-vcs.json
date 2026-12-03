@@ -1,0 +1,819 @@
+[
+  {
+    "call": "status plain",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": true,
+        "workingTree": {
+          "rootPath": "/W/plain",
+          "files": [
+            {
+              "path": "a.txt",
+              "insertions": 3,
+              "deletions": 1
+            },
+            {
+              "path": "b dir/",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "bin.dat",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "Über.txt",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "z.txt",
+              "insertions": 0,
+              "deletions": 1
+            }
+          ],
+          "insertions": 3,
+          "deletions": 2
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status plain/nested/sub",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": true,
+        "workingTree": {
+          "rootPath": "/W/plain",
+          "files": [
+            {
+              "path": "a.txt",
+              "insertions": 3,
+              "deletions": 1
+            },
+            {
+              "path": "b dir/",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "bin.dat",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "Über.txt",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "z.txt",
+              "insertions": 0,
+              "deletions": 1
+            }
+          ],
+          "insertions": 3,
+          "deletions": 2
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status link",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": true,
+        "workingTree": {
+          "rootPath": "/W/plain",
+          "files": [
+            {
+              "path": "a.txt",
+              "insertions": 3,
+              "deletions": 1
+            },
+            {
+              "path": "b dir/",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "bin.dat",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "Über.txt",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "z.txt",
+              "insertions": 0,
+              "deletions": 1
+            }
+          ],
+          "insertions": 3,
+          "deletions": 2
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status tracked",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/tracked",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": true,
+        "aheadCount": 2,
+        "behindCount": 1,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status feature",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": false,
+        "refName": "feature/x",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/feature",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 1,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 1,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status gone",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": false,
+        "refName": "shipped",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/gone",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": true,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status github",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "sourceControlProvider": {
+          "kind": "github",
+          "name": "GitHub",
+          "baseUrl": "https://github.com"
+        },
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/github",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status forge",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "sourceControlProvider": {
+          "kind": "unknown",
+          "name": "code.example.invalid",
+          "baseUrl": "https://code.example.invalid"
+        },
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/forge",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status codeberg",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "sourceControlProvider": {
+          "kind": "forgejo",
+          "name": "Forgejo",
+          "baseUrl": "https://codeberg.org"
+        },
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/codeberg",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status lab",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "sourceControlProvider": {
+          "kind": "gitlab",
+          "name": "GitLab Self-Hosted",
+          "baseUrl": "https://gitlab.example.com"
+        },
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/lab",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status detached",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": false,
+        "refName": null,
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/detached",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status unborn",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": true,
+        "workingTree": {
+          "rootPath": "/W/unborn",
+          "files": [
+            {
+              "path": "staged.txt",
+              "insertions": 1,
+              "deletions": 0
+            }
+          ],
+          "insertions": 1,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status locked",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitVcsDriver.statusDetails.indexPath",
+            "command": "git",
+            "cwd": "/W/locked",
+            "detail": "Git index is locked. Status will resume when the index lock is removed."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "status not-a-repo",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": false,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": false,
+        "refName": null,
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status padded",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": false,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": true,
+        "workingTree": {
+          "rootPath": "/W/plain",
+          "files": [
+            {
+              "path": "a.txt",
+              "insertions": 3,
+              "deletions": 1
+            },
+            {
+              "path": "b dir/",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "bin.dat",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "Über.txt",
+              "insertions": 0,
+              "deletions": 0
+            },
+            {
+              "path": "z.txt",
+              "insertions": 0,
+              "deletions": 1
+            }
+          ],
+          "insertions": 3,
+          "deletions": 2
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status local only",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": true,
+        "refName": "main",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/tracked",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": true,
+        "aheadCount": 2,
+        "behindCount": 1,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "status no cwd",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "<schema refusal>"
+        }
+      ]
+    }
+  },
+  {
+    "call": "refs tracked",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isAtRepositoryRoot": true,
+        "refs": [
+          {
+            "name": "main",
+            "isRemote": false,
+            "upstreamRef": "refs/remotes/origin/main",
+            "current": true,
+            "isDefault": true,
+            "worktreePath": "/W/tracked"
+          },
+          {
+            "name": "origin/topic",
+            "isRemote": true,
+            "remoteName": "origin",
+            "current": false,
+            "isDefault": false,
+            "worktreePath": null
+          }
+        ],
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "nextCursor": null,
+        "totalCount": 2
+      }
+    }
+  },
+  {
+    "call": "switch to a remote branch",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "topic"
+      }
+    }
+  },
+  {
+    "call": "status after switch",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": false,
+        "refName": "topic",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/switching",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": true,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 1,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "switch back",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "main"
+      }
+    }
+  },
+  {
+    "call": "switch to a local branch",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "local-only"
+      }
+    }
+  },
+  {
+    "call": "switch to the remote branch again",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "topic"
+      }
+    }
+  },
+  {
+    "call": "switch to a missing ref",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitVcsDriver.switchRef.checkout",
+            "command": "git",
+            "cwd": "/W/switching",
+            "argumentCount": 3,
+            "exitCode": 128,
+            "stdoutLength": 0,
+            "stderrLength": 31,
+            "reason": "ref_not_found",
+            "detail": "git checkout failed"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "switch over local edits",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitVcsDriver.switchRef.checkout",
+            "command": "git",
+            "cwd": "/W/dirty",
+            "argumentCount": 3,
+            "exitCode": 1,
+            "stdoutLength": 0,
+            "stderrLength": 168,
+            "detail": "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "switch outside a repository",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitWorkflowService.switchRef",
+            "command": "vcs-route",
+            "cwd": "/W/not-a-repo",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "cause": {
+              "name": "VcsUnsupportedOperationError",
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at /W/not-a-repo."
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "switch to an option",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitVcsDriver.switchRef",
+            "command": "git",
+            "cwd": "/W/switching",
+            "detail": "Ref names cannot start with '-'."
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "switch to a blank name",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Die",
+          "defect": "<schema refusal>"
+        }
+      ]
+    }
+  },
+  {
+    "call": "create and switch",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "made"
+      }
+    }
+  },
+  {
+    "call": "create without switching",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "refName": "also-made"
+      }
+    }
+  },
+  {
+    "call": "create an existing branch",
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "operation": "GitVcsDriver.createRef",
+            "command": "git",
+            "cwd": "/W/creating",
+            "argumentCount": 3,
+            "exitCode": 128,
+            "stdoutLength": 0,
+            "stderrLength": 44,
+            "reason": "branch_already_exists",
+            "detail": "git branch create failed"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "call": "status after create",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "isDefaultRef": false,
+        "refName": "made",
+        "hasWorkingTreeChanges": false,
+        "workingTree": {
+          "rootPath": "/W/creating",
+          "files": [],
+          "insertions": 0,
+          "deletions": 0
+        },
+        "hasUpstream": false,
+        "aheadCount": 0,
+        "behindCount": 0,
+        "aheadOfDefaultCount": 0,
+        "pr": null
+      }
+    }
+  },
+  {
+    "call": "refs after create",
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "isAtRepositoryRoot": true,
+        "refs": [
+          {
+            "name": "made",
+            "isRemote": false,
+            "current": true,
+            "isDefault": false,
+            "worktreePath": "/W/creating"
+          },
+          {
+            "name": "main",
+            "isRemote": false,
+            "upstreamRef": "refs/remotes/origin/main",
+            "current": false,
+            "isDefault": true,
+            "worktreePath": null
+          },
+          {
+            "name": "also-made",
+            "isRemote": false,
+            "current": false,
+            "isDefault": false,
+            "worktreePath": null
+          },
+          {
+            "name": "origin/topic",
+            "isRemote": true,
+            "remoteName": "origin",
+            "current": false,
+            "isDefault": false,
+            "worktreePath": null
+          }
+        ],
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "nextCursor": null,
+        "totalCount": 4
+      }
+    }
+  }
+]
