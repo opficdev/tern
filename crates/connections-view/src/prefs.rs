@@ -20,6 +20,11 @@ pub struct Prefs {
     pub local_port: Option<u16>,
     /// Whether tern connects to this Mac's server through `tern-server`.
     pub via_tern_server: bool,
+    /// Whether tern runs its own server on a copy of this Mac's server's data
+    /// in place of that server.
+    pub own_server: bool,
+    /// The Node the user chose to run tern's own server; `None` finds it.
+    pub node_path: Option<String>,
     /// The origins of this Mac's servers the user removed.
     pub dismissed_local: BTreeSet<String>,
     /// Saves a change to `t3_cli`.

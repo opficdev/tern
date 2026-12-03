@@ -47,6 +47,12 @@ pub struct Text {
     pub front_not_started: fn(&str) -> String,
     /// `tern-server` stopped on its own.
     pub front_stopped: &'static str,
+    /// tern's own server would not start, with why, so tern runs T3 Code's.
+    pub own_not_started: fn(&str) -> String,
+    /// tern's own server stopped on its own.
+    pub own_stopped: &'static str,
+    /// No Node to run tern's own server.
+    pub own_no_node: &'static str,
     pub retry: &'static str,
     pub local_ask_title: &'static str,
     pub local_ask_body: &'static str,
@@ -104,6 +110,13 @@ static EN: Text = Text {
         )
     },
     front_stopped: "tern-server stopped, so tern connects to the server on this Mac directly.",
+    own_not_started: |reason| {
+        format!(
+            "tern's own server didn't start, so tern uses the existing server on this Mac: {reason}"
+        )
+    },
+    own_stopped: "tern's own server stopped, so tern connects to the server on this Mac directly.",
+    own_no_node: "Node isn't installed or is too old. Install Node 24 or later, or choose it under ‘Local server’ in Settings",
     retry: "Retry",
     local_ask_title: "Start a server on this Mac?",
     local_ask_body: "No server is running on this Mac. tern can run `t3 serve` in the background, connect to it, and stop it when you quit. You can change this anytime under ‘Local server’ in Settings.",
@@ -164,6 +177,11 @@ static KO: Text = Text {
         format!("tern-server를 시작하지 못해서 이 Mac의 서버에 바로 연결해요: {reason}")
     },
     front_stopped: "tern-server가 멈춰서 이 Mac의 서버에 바로 연결해요.",
+    own_not_started: |reason| {
+        format!("tern 자체 서버를 시작하지 못해서 이 Mac의 기존 서버를 써요: {reason}")
+    },
+    own_stopped: "tern 자체 서버가 멈춰서 이 Mac의 서버에 바로 연결해요.",
+    own_no_node: "Node가 없거나 너무 오래된 버전이에요. Node 24 이상을 설치하거나 설정의 ‘로컬 서버’에서 위치를 선택하세요",
     retry: "다시 시도",
     local_ask_title: "이 Mac에서 서버를 시작할까요?",
     local_ask_body: "이 Mac에서 실행 중인 서버가 없어요. tern이 백그라운드에서 `t3 serve`를 실행해 연결하고 tern을 종료하면 서버도 함께 종료돼요. 설정의 ‘로컬 서버’에서 언제든 바꿀 수 있어요.",
