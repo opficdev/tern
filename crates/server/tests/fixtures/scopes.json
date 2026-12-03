@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "name": "probe without orchestration:read",
+      "scopes": [
+        "terminal:read"
+      ],
+      "tag": "server.probe",
+      "payload": {},
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: orchestration:read.",
+              "requiredScope": "orchestration:read",
+              "requiredPermission": "orchestration:read"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the config stream",
+      "scopes": [
+        "terminal:read"
+      ],
+      "tag": "subscribeServerConfig",
+      "payload": {},
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: orchestration:read.",
+              "requiredScope": "orchestration:read",
+              "requiredPermission": "orchestration:read"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the shell stream",
+      "scopes": [
+        "terminal:read"
+      ],
+      "tag": "orchestration.subscribeShell",
+      "payload": {},
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: orchestration:read.",
+              "requiredScope": "orchestration:read",
+              "requiredPermission": "orchestration:read"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a setting",
+      "scopes": [
+        "orchestration:read",
+        "orchestration:operate"
+      ],
+      "tag": "server.updateSettings",
+      "payload": {
+        "patch": {
+          "promptSuggestionsEnabled": false
+        }
+      },
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: settings:write.",
+              "requiredScope": "orchestration:operate",
+              "requiredPermission": "settings:write"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a provider instance",
+      "scopes": [
+        "orchestration:read",
+        "orchestration:operate"
+      ],
+      "tag": "server.updateSettings",
+      "payload": {
+        "patch": {},
+        "providerInstanceMutation": {
+          "operation": "remove",
+          "instanceId": "nope"
+        }
+      },
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: providers:manage.",
+              "requiredScope": "orchestration:operate",
+              "requiredPermission": "providers:manage"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a project with scripts",
+      "scopes": [
+        "orchestration:read",
+        "orchestration:operate"
+      ],
+      "tag": "projects.mutate",
+      "payload": {
+        "type": "project.create",
+        "commandId": "scope-project",
+        "projectId": "scope-project",
+        "title": "Scoped",
+        "workspaceRoot": "/tmp/scope-project",
+        "scripts": []
+      },
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: settings:write.",
+              "requiredScope": "orchestration:operate",
+              "requiredPermission": "settings:write"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a workspace file URL",
+      "scopes": [
+        "orchestration:read",
+        "orchestration:operate"
+      ],
+      "tag": "assets.createUrl",
+      "payload": {
+        "resource": {
+          "_tag": "workspace-file",
+          "threadId": "scope-thread",
+          "path": "a.txt"
+        }
+      },
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: filesystem:read.",
+              "requiredScope": "orchestration:read",
+              "requiredPermission": "filesystem:read"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sign-out prompt",
+      "scopes": [
+        "orchestration:read",
+        "orchestration:operate"
+      ],
+      "tag": "orchestration.dispatchCommand",
+      "payload": {
+        "type": "message.dispatch",
+        "commandId": "scope-8",
+        "threadId": "scope-thread",
+        "messageId": "scope-message-8",
+        "text": "/logout",
+        "attachments": [],
+        "createdBy": "user",
+        "creationSource": "web",
+        "dispatchMode": {
+          "type": "start_immediately"
+        },
+        "deliveryIntent": "auto"
+      },
+      "exit": {
+        "_tag": "Failure",
+        "cause": [
+          {
+            "_tag": "Fail",
+            "error": {
+              "_tag": "EnvironmentAuthorizationError",
+              "message": "The authenticated token is missing required scope: providers:manage.",
+              "requiredScope": "orchestration:operate",
+              "requiredPermission": "providers:manage"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
