@@ -484,7 +484,11 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
         | "provider.auth.logout"
         | "provider.install.start"
         | "provider.install.cancel"
-        | "provider.install.remove" => {
+        | "provider.install.remove"
+        | "terminal.write"
+        | "terminal.resize"
+        | "terminal.clear"
+        | "terminal.close" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
             let method = tag.to_owned();
@@ -509,7 +513,10 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
-        "provider.auth.subscribe" | "provider.install.subscribe" => {
+        "provider.auth.subscribe"
+        | "provider.install.subscribe"
+        | "terminal.attach"
+        | "subscribeTerminalMetadata" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
             let method = tag.to_owned();

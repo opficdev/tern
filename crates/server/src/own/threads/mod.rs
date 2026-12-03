@@ -634,6 +634,12 @@ impl Threads {
                 if let Some(options) = started {
                     self.start_queued(&command.thread_id, options).await;
                 }
+                // `ThreadSettlementService.cleanUpSettledThread`: a settled thread closes its
+                // terminals that stop on settle and those idle at a prompt.
+                if matches!(command.kind, Kind::Settle { .. }) {
+                    let (turns, thread_id) = (self.turns.clone(), command.thread_id.clone());
+                    tokio::spawn(async move { turns.settle_terminals(&thread_id).await });
+                }
                 self.run_effects_later(&command.thread_id);
                 Ok(json!({ "sequence": sequence }))
             }

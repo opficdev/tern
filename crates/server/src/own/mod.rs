@@ -338,6 +338,16 @@ impl bridge::Handler for Requests {
                     .await
                     .map_err(joined)?
                 }
+                "threads.worktree" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let db = own.db.clone();
+                    let path =
+                        tokio::task::spawn_blocking(move || thread_worktree(&db, &thread_id))
+                            .await
+                            .map_err(joined)?
+                            .map_err(|error| failed(error.to_string()))?;
+                    Ok(json!({ "worktreePath": path }))
+                }
                 "environment.id" => {
                     let state = own.state_dir();
                     let id =
@@ -367,6 +377,24 @@ impl bridge::Handler for Requests {
             }
         })
     }
+}
+
+/// A thread's worktree, as the shell has it (`getThreadShell`), for the terminals the bridge
+/// opens; `None` for a thread without one, deleted or missing.
+fn thread_worktree(db: &db::Database, thread_id: &str) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    db.read(|transaction| {
+        transaction
+            .query_row(
+                "SELECT json_extract(payload_json, '$.worktreePath') \
+                 FROM orchestration_v2_projection_threads \
+                 WHERE thread_id = ?1 AND deleted_at IS NULL",
+                [thread_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    })
 }
 
 /// The bridge's `credentials.*` and `secrets.*`, on own mode's secret store. Values cross as

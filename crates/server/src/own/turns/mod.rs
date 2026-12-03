@@ -249,6 +249,44 @@ impl Turns {
             .map_err(|error| error.to_string())
     }
 
+    /// One request to the bridge only while it runs: `None` when it does not, since a bridge
+    /// that is not running holds no terminals.
+    pub(crate) async fn ask_running_bridge(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Option<Value>, String> {
+        let Some(bridge) = self.bridge() else {
+            return Ok(None);
+        };
+        let Some(client) = bridge.running().await else {
+            return Ok(None);
+        };
+        client
+            .request(method, params)
+            .await
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Stops every terminal of the thread and deletes their history
+    /// (`ResourceCleanupService.cleanupTerminals`), which the terminals' bridge runs.
+    pub(crate) async fn close_terminals(&self, thread_id: &str) -> Result<(), String> {
+        self.ask_running_bridge("terminals.closeThread", json!({ "threadId": thread_id }))
+            .await
+            .map(drop)
+    }
+
+    /// What a settled thread's terminals do (`TerminalManager.closeOnSettle`).
+    pub(crate) async fn settle_terminals(&self, thread_id: &str) {
+        if let Err(error) = self
+            .ask_running_bridge("terminals.closeOnSettle", json!({ "threadId": thread_id }))
+            .await
+        {
+            tracing::warn!(thread_id, %error, "closing a settled thread's terminals failed");
+        }
+    }
+
     /// Whether a project's threads continue a turn a restart cut short.
     pub(crate) fn continues_after_restart(&self, project_id: &str) -> bool {
         continues_after_restart(&self.settings.current(), project_id)

@@ -6,9 +6,11 @@
 //! and records each as upstream does: claimed (`running`, one attempt, a lease), then
 //! `succeeded` with the lease cleared.
 //!
-//! What each effect does in own mode, which has no terminals, previews or devices yet:
+//! What each effect does in own mode, which has no previews or devices yet:
 //!
-//! - `terminal.cleanup` and `preview.cleanup`: nothing to close (PR 11 and 13 bring them).
+//! - `terminal.cleanup`: stops the thread's terminals and deletes their history, in the bridge
+//!   that runs them (`turns`). Devices are not ported.
+//! - `preview.cleanup`: nothing to close (PR 13 brings previews).
 //! - `provider-session.apply-thread-title`: gives the thread's live session the new title, when
 //!   its driver takes one (`turns`).
 //! - `provider-session.detach`: takes the thread off its live session and releases it (`turns`).
@@ -304,6 +306,9 @@ pub fn run(
                 tokio::runtime::Handle::current()
                     .block_on(turns.detach(thread_id, &field("providerSessionId")));
                 Ok(())
+            }
+            "terminal.cleanup" => {
+                tokio::runtime::Handle::current().block_on(turns.close_terminals(thread_id))
             }
             "provider-session.apply-thread-title" => tokio::runtime::Handle::current()
                 .block_on(turns.apply_title(thread_id, &field("title"))),
