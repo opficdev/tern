@@ -23,7 +23,7 @@ use serde_json::{Map, Value, json};
 
 use super::db::Database;
 use super::threads::thread::iso;
-use crate::shadow::schema::{js_trim, utf16_len};
+use crate::orchestration::schema::{js_trim, utf16_len};
 
 /// `IMPORT_EVENT_PREFIX`.
 const PREFIX: &str = "migration:v1";
@@ -51,7 +51,7 @@ impl std::fmt::Display for ImportError {
             Self::NotApplied(what) => {
                 write!(
                     f,
-                    "tern-server does not import a V1 transcript holding {what} in own mode yet."
+                    "tern-server does not import a V1 transcript holding {what} yet."
                 )
             }
             Self::Sqlite(error) => error.fmt(f),
@@ -731,7 +731,7 @@ fn record_projected_sequence(transaction: &Transaction<'_>, sequence: i64) -> ru
              last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
         )?
         .execute(params![
-            crate::shadow::shell::SCHEMA_VERSION,
+            crate::orchestration::shell::SCHEMA_VERSION,
             sequence,
             iso(Timestamp::now().as_millisecond())
         ])?;

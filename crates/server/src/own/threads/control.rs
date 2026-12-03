@@ -15,11 +15,13 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
 
 use super::command::Command;
-use super::decide::{Effect, Event, Plan, Refusal, load, not_applied, thread_event};
+use super::decide::{
+    Effect, Event, Plan, Refusal, load, not_applied, not_applied_yet, thread_event,
+};
 use super::thread::iso;
+use crate::orchestration::schema::js_trim;
 use crate::own::turns::ids;
 use crate::own::turns::schemas::{self, RUN, ordered};
-use crate::shadow::schema::js_trim;
 
 type Decided = Result<Plan, Refusal>;
 
@@ -291,9 +293,8 @@ pub fn respond(
         }
         Some("live") => {}
         _ => {
-            return Ok(Err(not_applied(
+            return Ok(Err(not_applied_yet(
                 "an answer the provider takes as a message",
-                "PR 16",
             )));
         }
     }
@@ -631,7 +632,7 @@ pub fn stop(
     if subagents || work.cohorts() {
         return Ok(Err(not_applied(
             "stopping a thread with subagents or delegated tasks",
-            "PR 16, and the delegation tools are not ported",
+            "the delegation tools are not ported",
         )));
     }
     let watched = thread
@@ -647,9 +648,8 @@ pub fn stop(
         .is_some_and(|value| !value.is_null())
         || usage_limited(transaction, &runs)?;
     if limited {
-        return Ok(Err(not_applied(
+        return Ok(Err(not_applied_yet(
             "stopping a thread that waits for a usage limit",
-            "PR 16",
         )));
     }
     for run in runs
@@ -661,9 +661,8 @@ pub fn stop(
             None => None,
         };
         if message.is_none_or(|message| automatic(&message) && !scheduled(&message)) {
-            return Ok(Err(not_applied(
+            return Ok(Err(not_applied_yet(
                 "stopping a thread whose queue holds an automatic message",
-                "PR 16",
             )));
         }
     }
@@ -695,7 +694,7 @@ pub fn stop(
     // A run under way is interrupted and its background work settled after it; work left with
     // nothing running is not stopped yet.
     if background && target.is_none() {
-        return Ok(Err(not_applied("stopping background work", "PR 16")));
+        return Ok(Err(not_applied_yet("stopping background work")));
     }
     let Some(run) = target else {
         // Stop reached the thread's last run even though nothing runs.
@@ -735,9 +734,8 @@ pub fn stop(
         }));
     };
     if text(run, "status") == Some("preparing") {
-        return Ok(Err(not_applied(
+        return Ok(Err(not_applied_yet(
             "stopping a run while its workspace is prepared",
-            "PR 16",
         )));
     }
     let run_id = text(run, "id").unwrap_or_default();
@@ -1326,10 +1324,7 @@ pub fn queue_resume(
         }
     }
     if usage_limited(transaction, &runs)? {
-        return Ok(Err(not_applied(
-            "resuming a queue a usage limit holds",
-            "PR 16",
-        )));
+        return Ok(Err(not_applied_yet("resuming a queue a usage limit holds")));
     }
     let now_iso = iso(now);
     let queued: Vec<&Map<String, Value>> = runs

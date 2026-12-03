@@ -8,7 +8,7 @@ use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed}
 use serde_json::{Value, json};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::shadow::schema::is_js_whitespace;
+use crate::orchestration::schema::is_js_whitespace;
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 const SEARCH_RECENCY_HALF_LIFE_MS: f64 = 14.0 * DAY_MS;

@@ -19,8 +19,8 @@ use regex::Regex;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
+use tern_server::orchestration::identity::Tools;
 use tern_server::own::{self, Own};
-use tern_server::shadow::identity::Tools;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -99,6 +99,35 @@ pub async fn call(socket: &mut Socket, id: u64, method: &str, payload: &Value) -
             }
         }
     }
+}
+
+/// Copies a scratch upstream's database into `state_dir` as own mode's `statev2.sqlite`, in one
+/// consistent read (`VACUUM INTO`), and checks it is at tern's baseline.
+pub fn copy_database(source: &Path, state_dir: &Path) {
+    std::fs::create_dir_all(state_dir).unwrap();
+    let destination = state_dir.join(own::db::FILE_NAME);
+    assert!(!destination.exists(), "{} exists", destination.display());
+    let connection = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .unwrap();
+    connection
+        .set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        )
+        .unwrap();
+    connection
+        .execute("VACUUM INTO ?1", [destination.to_string_lossy()])
+        .unwrap();
+    drop(connection);
+    let copy = Connection::open(&destination).unwrap();
+    assert_eq!(
+        tern_server::store::baseline::check(&copy).unwrap(),
+        Ok(()),
+        "the scratch upstream's database is at tern's baseline"
+    );
 }
 
 pub async fn start_own(base_dir: &Path) -> (Arc<Own>, String) {

@@ -621,7 +621,7 @@ async fn differential() {
     let background_base = scratch.join("own-background");
     let demand_base = scratch.join("own-demand");
     for base in [&background_base, &demand_base] {
-        own::copy::copy_database(&upstream_db, &base.join("userdata")).unwrap();
+        harness::copy_database(&upstream_db, &base.join("userdata"));
     }
 
     let upstream = start_upstream(&checkout, &node, &scratch);
@@ -811,7 +811,7 @@ async fn measure() {
     let background_base = scratch.join("own-background");
     let demand_base = scratch.join("own-demand");
     for base in [&background_base, &demand_base] {
-        own::copy::copy_database(&upstream_db, &base.join("userdata")).unwrap();
+        harness::copy_database(&upstream_db, &base.join("userdata"));
     }
 
     let upstream = start_upstream(&checkout, &node, &scratch);

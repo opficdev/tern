@@ -31,7 +31,7 @@ use serde_json::json;
 use super::{Own, access, http, now_ms};
 use crate::auth::Upgrade;
 use crate::bridge::Bridge;
-use crate::proxy::Body;
+use crate::own::Body;
 
 /// `DEVICE_HUB_ROUTE_PREFIX`.
 const PREFIX: &str = "/api/device-hub";

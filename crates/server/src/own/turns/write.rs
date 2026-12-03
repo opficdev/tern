@@ -300,7 +300,7 @@ pub fn record_projected_sequence(
              last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
         )?
         .execute(params![
-            crate::shadow::shell::SCHEMA_VERSION,
+            crate::orchestration::shell::SCHEMA_VERSION,
             sequence,
             iso(jiff::Timestamp::now().as_millisecond())
         ])?;

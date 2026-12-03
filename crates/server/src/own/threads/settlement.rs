@@ -31,7 +31,9 @@ use super::control::{latest_executed, runs};
 use super::decide::{self, Decided, Refusal};
 use super::thread::{self, parse_millis};
 use super::{Outcome, Threads, workspace};
-use crate::shadow::shell::rows::{Location, is_idle_compaction_message, is_silent_shell_run};
+use crate::orchestration::shell::rows::{
+    Location, is_idle_compaction_message, is_silent_shell_run,
+};
 use crate::store::Snapshot;
 
 const DAY_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
@@ -531,9 +533,9 @@ fn candidates(transaction: &Transaction<'_>) -> rusqlite::Result<Vec<Candidate>>
     }
     let snapshot = Snapshot::owned(transaction);
     let shells = |ids: &[String]| -> rusqlite::Result<Option<HashMap<String, Map<String, Value>>>> {
-        let read = crate::shadow::shell::threads(
+        let read = crate::orchestration::shell::threads(
             &snapshot,
-            &crate::shadow::shell::rows::Filter {
+            &crate::orchestration::shell::rows::Filter {
                 thread_id: None,
                 location: Location::Active,
                 thread_ids: Some(ids),

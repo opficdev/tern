@@ -1,44 +1,32 @@
-//! Rust's shadow answers to `orchestration.searchThreads`, checked byte for byte against frames
+//! Rust's answers to `orchestration.searchThreads`, checked byte for byte against frames
 //! a scratch upstream sent for the same rows (`fixtures/record-search.ts`), with its search
 //! index and without it, on a database built from the schema recorded at the baseline, and the
-//! cases Rust leaves to upstream.
+//! cases Rust does not answer.
+
+mod fixture_db;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
+use fixture_db::Reader;
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::Value;
-use serde_json::value::RawValue;
 use tern_server::envelope;
-use tern_server::shadow::search::{self, Input, Refusal};
-use tern_server::shadow::{self, Forward, Shadow, Sources};
-use tern_server::store::{Store, Timing};
+use tern_server::orchestration::search::{self, Input, Refusal};
 
-const BASELINE: &str = include_str!("fixtures/statev2-baseline.sql");
 const ROWS: &str = include_str!("fixtures/search-rows.json");
-const PORT: u16 = 3914;
 
-const TIMING: Timing = Timing {
-    follow: Duration::from_millis(20),
-    poll: Duration::from_millis(5),
-};
-
+/// The recorded rows in a scratch database, and the connection that writes it.
 struct Upstream {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+    reader: Reader,
     writer: Connection,
 }
 
 impl Upstream {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join("userdata");
-        std::fs::create_dir(&state).unwrap();
-        let writer = Connection::open(state.join("statev2.sqlite")).unwrap();
-        writer
-            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-            .unwrap();
-        writer.execute_batch(BASELINE).unwrap();
+        let (reader, writer) = fixture_db::create(dir.path());
         let rows: Value = serde_json::from_str(ROWS).unwrap();
         // In the recorded order, so the index's triggers see each thread before its messages.
         for (table, rows) in rows["tables"].as_object().unwrap() {
@@ -56,18 +44,15 @@ impl Upstream {
                     .unwrap();
             }
         }
-        let state = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "port": PORT,
-            "startedAt": "2026-12-02T05:53:52.204Z",
-        });
-        std::fs::write(state_path(&dir), state.to_string()).unwrap();
-        Self { dir, writer }
+        Self {
+            _dir: dir,
+            reader,
+            writer,
+        }
     }
 
-    fn store(&self) -> Store {
-        Store::follow(Some(self.dir.path().to_owned()), PORT, TIMING)
+    fn store(&self) -> &Reader {
+        &self.reader
     }
 
     /// As on an SQLite without FTS5 trigrams, or after `record-search.ts` drops it.
@@ -81,10 +66,6 @@ impl Upstream {
             )
             .unwrap();
     }
-}
-
-fn state_path(dir: &tempfile::TempDir) -> PathBuf {
-    dir.path().join("userdata/server-runtime.json")
 }
 
 fn sql_value(value: &Value) -> Sql {
@@ -127,9 +108,9 @@ fn recorded(file: &str) -> Vec<Call> {
         .collect()
 }
 
-/// Checks every recorded call: Rust answers each success byte for byte, and leaves each
-/// refusal to upstream. Returns how many it answered.
-fn replay(store: &Store, file: &str) -> usize {
+/// Checks every recorded call: Rust answers each success byte for byte, and reads no payload
+/// upstream refused. Returns how many it answered.
+fn replay(store: &Reader, file: &str) -> usize {
     let mut answered = 0;
     for call in recorded(file) {
         let messages = envelope::read_frame(&call.request).unwrap();
@@ -143,15 +124,15 @@ fn replay(store: &Store, file: &str) -> usize {
         match Input::read(&input) {
             Some(read) => {
                 assert!(succeeded, "{input} is refused upstream");
-                let value = search::answer(Some(store), &read, call.at)
-                    .unwrap_or_else(|why| panic!("{input} went upstream: {why:?}"));
+                let value = search::answer(store, &read, call.at)
+                    .unwrap_or_else(|why| panic!("{input} was not answered: {why:?}"));
                 assert_eq!(envelope::success_exit(&id, &value), call.exit, "{input}");
                 answered += 1;
             }
-            // Refusals are upstream's to word, and older settled rows are upstream's to add.
+            // A payload upstream refused, or older settled rows, which Rust does not add.
             None => assert!(
                 !succeeded || input.get("olderSettledBefore").is_some(),
-                "{input} went upstream"
+                "{input} was not read"
             ),
         }
     }
@@ -161,14 +142,14 @@ fn replay(store: &Store, file: &str) -> usize {
 #[test]
 fn answers_every_search_as_upstream_sent_it() {
     let upstream = Upstream::new();
-    assert_eq!(replay(&upstream.store(), "shadow-search.jsonl"), 98);
+    assert_eq!(replay(upstream.store(), "shadow-search.jsonl"), 98);
 }
 
 #[test]
 fn without_the_index_answers_as_upstream_does_by_scanning() {
     let upstream = Upstream::new();
     upstream.drop_index();
-    assert_eq!(replay(&upstream.store(), "shadow-search-scan.jsonl"), 91);
+    assert_eq!(replay(upstream.store(), "shadow-search-scan.jsonl"), 91);
 }
 
 fn input(query: &str) -> Input {
@@ -190,7 +171,7 @@ const NOW: f64 = 1_796_198_900_000.0;
 fn a_new_message_is_found_at_once() {
     let upstream = Upstream::new();
     let store = upstream.store();
-    let before = search::answer(Some(&store), &input("lighthouse"), NOW).unwrap();
+    let before = search::answer(store, &input("lighthouse"), NOW).unwrap();
     assert!(thread_ids(&before).is_empty());
     upstream
         .writer
@@ -203,15 +184,15 @@ fn a_new_message_is_found_at_once() {
         )
         .unwrap();
     // No poll interval: every read starts at the newest commit.
-    let after = search::answer(Some(&store), &input("lighthouse"), NOW).unwrap();
+    let after = search::answer(store, &input("lighthouse"), NOW).unwrap();
     assert_eq!(thread_ids(&after), ["t-quiet"]);
 }
 
 #[test]
-fn a_time_rust_cannot_compare_as_upstream_goes_upstream() {
+fn a_time_rust_cannot_compare_as_upstream_is_refused() {
     let upstream = Upstream::new();
     let store = upstream.store();
-    assert!(search::answer(Some(&store), &input("parser"), NOW).is_ok());
+    assert!(search::answer(store, &input("parser"), NOW).is_ok());
     // `localeCompare` and `Date.parse` read this differently from its text.
     upstream
         .writer
@@ -222,15 +203,15 @@ fn a_time_rust_cannot_compare_as_upstream_goes_upstream() {
         )
         .unwrap();
     assert_eq!(
-        search::answer(Some(&store), &input("parser"), NOW),
+        search::answer(store, &input("parser"), NOW),
         Err(Refusal::Row)
     );
     // A search that never compares those messages still answers.
-    assert!(search::answer(Some(&store), &input("istanbul"), NOW).is_ok());
+    assert!(search::answer(store, &input("istanbul"), NOW).is_ok());
 }
 
 #[test]
-fn a_row_upstream_would_fail_to_decode_goes_upstream() {
+fn a_row_upstream_would_fail_to_decode_is_refused() {
     let upstream = Upstream::new();
     let store = upstream.store();
     upstream
@@ -242,64 +223,48 @@ fn a_row_upstream_would_fail_to_decode_goes_upstream() {
         )
         .unwrap();
     assert_eq!(
-        search::answer(Some(&store), &input("cafe"), NOW),
+        search::answer(store, &input("cafe"), NOW),
         Err(Refusal::Row)
     );
 }
 
 #[test]
-fn searches_go_upstream_while_the_store_does_not_read() {
+fn a_search_for_titles_only_reads_nothing() {
     let upstream = Upstream::new();
-    let store = upstream.store();
-    assert!(search::answer(Some(&store), &input("sidebar"), NOW).is_ok());
-    assert_eq!(
-        search::answer(None::<&Store>, &input("sidebar"), NOW),
-        Err(Refusal::Store)
-    );
-    // The runtime file names another server: this one stopped.
-    let state = serde_json::json!({ "version": 1, "pid": std::process::id(), "port": PORT + 1 });
-    std::fs::write(state_path(&upstream.dir), state.to_string()).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while search::answer(Some(&store), &input("sidebar"), NOW).is_ok() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the store kept reading"
-        );
-        std::thread::sleep(TIMING.follow);
-    }
-    assert_eq!(
-        search::answer(Some(&store), &input("sidebar"), NOW),
-        Err(Refusal::Store)
-    );
-    // A search for titles only reads nothing, as upstream reads nothing for it.
     let titles = Input::read(&serde_json::json!({ "query": "sidebar", "titlesOnly": true }));
+    let missing = Reader(upstream.store().0.with_file_name("missing.sqlite"));
     assert_eq!(
-        search::answer(None::<&Store>, &titles.unwrap(), NOW).unwrap(),
+        search::answer(&missing, &titles.unwrap(), NOW).unwrap(),
         serde_json::json!({ "matches": [] })
     );
 }
 
 #[test]
-fn the_route_forwards_what_rust_does_not_answer() {
+fn what_rust_does_not_answer() {
     let upstream = Upstream::new();
-    let store = upstream.store();
-    let route = |payload: &str| {
-        let payload = RawValue::from_string(payload.to_owned()).unwrap();
-        shadow::answer(
-            Shadow::SearchThreads,
-            Some(&payload),
-            Sources {
-                store: Some(&store),
-                enrichment: None,
-            },
-        )
+    let answer = |payload: Value| {
+        let input = Input::read(&payload).ok_or("refused payload")?;
+        search::answer(upstream.store(), &input, NOW).map_err(|_| "refused search")
     };
-    assert!(route(r#"{"query":"sidebar"}"#).is_ok());
-    assert_eq!(route(r#"{"query":"a"}"#), Err(Forward::Payload));
+    assert!(answer(serde_json::json!({ "query": "sidebar" })).is_ok());
     assert_eq!(
-        route(r#"{"query":"sidebar","olderSettledBefore":"2026-12-01T00:00:00.000Z"}"#),
-        Err(Forward::Payload)
+        answer(serde_json::json!({ "query": "a" })),
+        Err("refused payload")
+    );
+    assert_eq!(
+        answer(serde_json::json!({
+            "query": "sidebar",
+            "olderSettledBefore": "2026-12-01T00:00:00.000Z",
+        })),
+        Err("refused payload")
     );
     // A query word that is only a combining mark, which Rust cannot match as upstream does.
-    assert_eq!(route("{\"query\":\"\u{301} sidebar\"}"), Err(Forward::Row));
+    assert_eq!(
+        search::answer(
+            upstream.store(),
+            &Input::read(&serde_json::json!({ "query": "\u{301} sidebar" })).unwrap(),
+            NOW
+        ),
+        Err(Refusal::Row)
+    );
 }

@@ -434,7 +434,7 @@ impl Threads {
         if project.tracks_folders {
             let failure = Failure::new(
                 "provision-worktree",
-                "tern-server does not apply a worktree for a project that tracks other folders in own mode yet.",
+                "tern-server does not apply a worktree for a project that tracks other folders yet.",
             );
             return Err(wrap(
                 json!("Failed to launch thread"),

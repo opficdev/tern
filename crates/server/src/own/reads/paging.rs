@@ -225,7 +225,7 @@ pub struct InvalidCursor;
 
 /// `decodeThreadHistoryCursor`.
 pub fn decode_cursor(text: &str) -> Result<Cursor, InvalidCursor> {
-    let length = crate::shadow::schema::utf16_len(text);
+    let length = crate::orchestration::schema::utf16_len(text);
     if length == 0 || length > CURSOR_MAX_LENGTH {
         return Err(InvalidCursor);
     }

@@ -1,11 +1,11 @@
 //! Own mode: `tern-server --own <base dir>` serves a base folder itself, with
-//! no upstream server behind it. It is the development target of the write
-//! path (`docs/server-orchestration.md`, "Phase 2: own mode") and runs on
-//! scratch folders only; users stay on the proxy.
+//! the provider bridge running upstream's provider adapters
+//! (`docs/server-orchestration.md`, "Phase 2: own mode"). A folder with no
+//! database starts with an empty one.
 //!
-//! It takes the folder's owner lock as upstream does (`lock`), so the two
-//! never serve one folder at once, and opens the database read-write on
-//! upstream's schema (`db`).
+//! It takes the folder's owner lock as upstream does (`lock`), so two
+//! servers never serve one folder at once, and opens the database read-write
+//! on upstream's schema (`db`).
 //!
 //! What it serves so far: `server.probe`, the settings file with
 //! `server.updateSettings` and `subscribeServerConfig`, the provider
@@ -29,7 +29,6 @@ pub mod access;
 pub mod assets;
 pub mod command_output;
 mod config;
-pub mod copy;
 pub mod db;
 pub mod devices;
 pub mod environment;
@@ -74,11 +73,13 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::bridge;
-use crate::proxy::Body;
-use crate::shadow::enrich::{self, Enrichment};
-use crate::shadow::identity;
+use crate::orchestration::enrich::{self, Enrichment};
+use crate::orchestration::identity;
 pub use settings::Settings;
 pub use threads::thread::iso;
+
+/// The body of a response own mode sends.
+pub type Body = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
 
 /// What own mode serves from one base folder.
 pub struct Own {
@@ -102,6 +103,8 @@ pub struct Own {
     pub providers: Arc<providers::Providers>,
     pub devices: Arc<devices::DeviceHub>,
     pub scheduled_tasks: Arc<scheduled_tasks::ScheduledTasks>,
+    /// The stateless reads: host resources, browsing, file reads and search.
+    pub file_reads: Arc<crate::reads::Reads>,
     _lock: lock::OwnerLock,
 }
 
@@ -174,6 +177,8 @@ impl Own {
         let vcs = vcs::Vcs::new(db.clone(), settings.clone(), source_control.clone());
         let scheduled_tasks =
             scheduled_tasks::ScheduledTasks::new(db.clone(), threads.clone(), state.clone());
+        let file_reads =
+            crate::reads::Reads::new(crate::reads::ServerPaths::own(&base_dir, &state));
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -193,6 +198,7 @@ impl Own {
             providers: providers::Providers::new(),
             devices: devices::DeviceHub::new(),
             scheduled_tasks,
+            file_reads,
             _lock: lock,
         }))
     }
@@ -663,58 +669,6 @@ pub fn packed_bridge(node: &Path, folder: &Path) -> bridge::Command {
 pub fn packed_bridge_beside(exe: &Path) -> Option<PathBuf> {
     let folder = exe.parent()?.parent()?.join("Resources/bridge");
     folder.join(PACKED_BRIDGE_ENTRY).is_file().then_some(folder)
-}
-
-/// How long the settings check may take. It loads upstream's settings module only.
-const SETTINGS_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Asks the bridge `command` runs what upstream's server makes of the settings file at `path`
-/// (`bin.mjs __check-settings`, `bridge/src/settingsCheck.ts`).
-pub fn check_settings(command: &bridge::Command, path: &Path) -> copy::SettingsVerdict {
-    let mut process = std::process::Command::new(&command.program);
-    process
-        .args(&command.args)
-        .arg("__check-settings")
-        .arg(path)
-        .envs(command.env.iter().map(|(key, value)| (key, value)))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
-    if command.clear_env {
-        process.env_clear();
-    }
-    let Ok(mut child) = process.spawn() else {
-        return copy::SettingsVerdict::Unchecked;
-    };
-    let deadline = std::time::Instant::now() + SETTINGS_CHECK_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    match status.and_then(|status| status.code()) {
-        Some(0) => copy::SettingsVerdict::Reads,
-        Some(2) => {
-            let mut reason = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = std::io::Read::read_to_string(&mut stderr, &mut reason);
-            }
-            tracing::warn!(
-                reason = reason.trim(),
-                "upstream would read the copied settings as the defaults"
-            );
-            copy::SettingsVerdict::Rejects
-        }
-        _ => copy::SettingsVerdict::Unchecked,
-    }
 }
 
 /// Upstream's state folder for a base folder given on the command line.

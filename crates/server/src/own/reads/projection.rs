@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use super::js;
 use super::visibility::{self, Visibility};
-use crate::shadow::shell::rows::presented_shell_run_id;
+use crate::orchestration::shell::rows::presented_shell_run_id;
 
 pub type Record = Map<String, Value>;
 

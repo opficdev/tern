@@ -1,14 +1,10 @@
-//! `orchestration.subscribeShell` from upstream's database (`subscribeOrchestrationV2Shell` in
-//! `ws.ts`): the snapshot or a resume, the completion marker, then an update per committed
-//! event and each enrichment refresh, one chunk at a time as the client acknowledges them.
+//! `orchestration.subscribeShell` (`subscribeOrchestrationV2Shell` in `ws.ts`): the snapshot or
+//! a resume, the completion marker, then an update per committed event and each enrichment
+//! refresh, one chunk at a time as the client acknowledges them.
 //!
-//! What Rust cannot answer exactly goes upstream. Before the first chunk the request is
-//! forwarded as it came. After it, Rust hands the call over as a resume from the last event
-//! its sent items cover (`afterSequence`), which is what a client that reconnects asks: upstream
-//! replays the rest, or sends a snapshot when it cannot.
-//!
-//! The stream reads a [`Feed`]: the proxy's store of upstream's file, or own mode's database,
-//! whose [`Link`] has no upstream and ends the call with upstream's error for the reason.
+//! The stream reads a [`Feed`], own mode's database. Where Rust cannot answer exactly, the
+//! stream [`Stop`]s, and its [`Link`] ends the call with upstream's error for the reason
+//! (`own::shell::stream_end`).
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -21,8 +17,8 @@ use super::items::{self, Buffer, Dedupe, ProjectShell, Skip};
 use super::project::{self, Project};
 use super::rows::{self, Filter, Location};
 use super::thread::Unported;
-use crate::shadow::enrich::{Available, Change, Enrichment};
-use crate::store::{ReadError, Snapshot, Source, Status, Store};
+use crate::orchestration::enrich::{Available, Change, Enrichment};
+use crate::store::{ReadError, Snapshot, Source};
 
 /// `SHELL_RESUME_MAX_GAP`.
 const RESUME_MAX_GAP: i64 = 1_000;
@@ -43,7 +39,7 @@ pub struct Input {
 
 impl Input {
     /// `None` for a payload upstream refuses, and for the trims Rust does not port
-    /// (`omitIdleSubagents`, `omitOlderSettled`), which go upstream.
+    /// (`omitIdleSubagents`, `omitOlderSettled`).
     pub fn read(payload: &Value) -> Option<Self> {
         let object = payload.as_object()?;
         let after_sequence = match object.get("afterSequence") {
@@ -85,34 +81,34 @@ impl Input {
     }
 }
 
-/// Why upstream takes the call.
+/// Why the stream stops before the client ends it.
 #[derive(Debug)]
-pub enum Handoff {
+pub enum Stop {
     /// A payload Rust does not read: one upstream refuses, or a trim Rust does not port.
     Input,
     /// A row needs a feature Rust does not port.
     Row(Unported),
     /// An identity upstream's source control providers could refine.
     Enrichment,
-    /// The store closed, or the file changed under it.
+    /// A read failed.
     Store,
     /// The client fell further behind than upstream's live budget allows.
     Overflow,
 }
 
-impl From<Unported> for Handoff {
+impl From<Unported> for Stop {
     fn from(why: Unported) -> Self {
         Self::Row(why)
     }
 }
 
-impl From<ReadError> for Handoff {
+impl From<ReadError> for Stop {
     fn from(_: ReadError) -> Self {
         Self::Store
     }
 }
 
-type Read<T> = Result<T, Handoff>;
+type Read<T> = Result<T, Stop>;
 
 /// What the stream reads and follows.
 pub trait Feed: Source + Clone {
@@ -126,20 +122,6 @@ pub trait Feed: Source + Clone {
 pub trait Commits: Send + 'static {
     /// Waits for the next commit: `false` once the feed stops reading.
     fn next(&mut self) -> impl Future<Output = bool> + Send;
-}
-
-impl Feed for Store {
-    type Commits = tokio::sync::watch::Receiver<Status>;
-
-    fn commits(&self) -> Self::Commits {
-        self.changes()
-    }
-}
-
-impl Commits for tokio::sync::watch::Receiver<Status> {
-    async fn next(&mut self) -> bool {
-        self.changed().await.is_ok() && matches!(*self.borrow_and_update(), Status::Open { .. })
-    }
 }
 
 /// How the stream begins.
@@ -298,7 +280,7 @@ fn enrich(enrichment: &Enrichment, projects: &[Project]) -> Read<(Vec<ProjectShe
             resolved: found,
         } = available
         else {
-            return Err(Handoff::Enrichment);
+            return Err(Stop::Enrichment);
         };
         if found {
             resolved.push(project.workspace_root.clone());
@@ -363,7 +345,7 @@ pub fn group(
                         Available::Known { identity, .. } => {
                             items::project_updated(event.sequence, project.shell(&identity))
                         }
-                        Available::Unsure => return Ok(Err(Handoff::Enrichment)),
+                        Available::Unsure => return Ok(Err(Stop::Enrichment)),
                     }
                 }
             },
@@ -381,7 +363,7 @@ pub fn refresh(snapshot: &Snapshot<'_>, changes: &[Change]) -> rusqlite::Result<
             Available::Known { identity, .. } => {
                 identities.insert(&change.workspace_root, identity);
             }
-            Available::Unsure => return Ok(Err(Handoff::Enrichment)),
+            Available::Unsure => return Ok(Err(Stop::Enrichment)),
         }
     }
     let sequence = rows::application_sequence(snapshot)?;
@@ -454,23 +436,18 @@ impl Follow {
     }
 }
 
-/// Where the stream's messages go: the client, or upstream once Rust hands the call over.
+/// Where the stream's messages go.
 pub trait Link: Send + Sync + 'static {
     /// Sends a chunk of items to the client.
     fn chunk(&self, values: Vec<Value>) -> impl Future<Output = ()> + Send;
     /// Ends the call with success.
     fn finish(&self) -> impl Future<Output = ()> + Send;
-    /// Sends the call upstream for `why`, with `payload` in place of the client's when given,
-    /// which it is once a chunk was sent. Rust sends nothing more for it.
-    fn hand_off(&self, why: Handoff, payload: Option<Value>) -> impl Future<Output = ()> + Send;
-    /// Whether enrichment changes the stream missed end Rust's part of it. Upstream's own
-    /// subscription drops them unseen; the proxy hands over so upstream sends what it has.
-    fn hands_off_missed_lookups(&self) -> bool {
-        true
-    }
+    /// Ends the call for `why`, once chunks were sent (`streaming`) or before. Rust sends
+    /// nothing more for it.
+    fn stop(&self, why: Stop, streaming: bool) -> impl Future<Output = ()> + Send;
 }
 
-/// Runs the stream until the client interrupts it, the socket closes, or upstream takes it.
+/// Runs the stream until the client interrupts it, the socket closes, or it stops.
 pub async fn run<F: Feed>(
     link: impl Link,
     mut acks: mpsc::UnboundedReceiver<()>,
@@ -479,7 +456,7 @@ pub async fn run<F: Feed>(
     payload: Value,
 ) {
     let Some(input) = Input::read(&payload) else {
-        return link.hand_off(Handoff::Input, None).await;
+        return link.stop(Stop::Input, false).await;
     };
     // Subscribed before the snapshot is read, so no lookup that finishes meanwhile is missed.
     let mut changes = enrichment.changes();
@@ -508,10 +485,10 @@ pub async fn run<F: Feed>(
             return;
         }
         Ok(Err(why)) => {
-            tracing::debug!(?why, "shell stream forwarded");
-            return link.hand_off(why, None).await;
+            tracing::debug!(?why, "shell stream stopped before its first chunk");
+            return link.stop(why, false).await;
         }
-        Err(_) => return link.hand_off(Handoff::Store, None).await,
+        Err(_) => return link.stop(Stop::Store, false).await,
     };
 
     let mut dedupe = Dedupe::default();
@@ -538,15 +515,13 @@ pub async fn run<F: Feed>(
     // Every event through here is in a chunk the client has.
     let mut delivered = cursor;
     let mut awaiting = false;
-    let mut stop: Option<Handoff> = None;
+    let mut stop: Option<Stop> = None;
     let mut catch_up = true;
     loop {
         if !awaiting {
             if let Some(why) = stop.take() {
-                tracing::debug!(?why, after = delivered, "shell stream handed upstream");
-                return link
-                    .hand_off(why, Some(resume_payload(&payload, delivered)))
-                    .await;
+                tracing::debug!(?why, after = delivered, "shell stream stopped");
+                return link.stop(why, true).await;
             }
             if !buffer.is_empty() {
                 delivered = follow.as_ref().map_or(delivered, |follow| follow.cursor);
@@ -574,7 +549,7 @@ pub async fn run<F: Feed>(
                     catch_up = more;
                     for item in items {
                         if buffer.push(item).is_err() {
-                            stop = Some(Handoff::Overflow);
+                            stop = Some(Stop::Overflow);
                             break;
                         }
                     }
@@ -599,21 +574,15 @@ pub async fn run<F: Feed>(
                 if open {
                     catch_up = true;
                 } else {
-                    stop = Some(Handoff::Store);
+                    stop = Some(Stop::Store);
                     buffer = Buffer::default();
                 }
             }
             change = changes.recv(), if stop.is_none() => {
                 let mut group = match change {
                     Ok(change) => vec![change],
-                    // Missed lookups: upstream's resume sends the identities it has.
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if link.hands_off_missed_lookups() {
-                            stop = Some(Handoff::Enrichment);
-                            buffer = Buffer::default();
-                        }
-                        continue;
-                    }
+                    // Upstream's own subscription drops missed lookups unseen.
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => return,
                 };
                 let window = tokio::time::sleep(REFRESH_WINDOW);
@@ -646,18 +615,6 @@ pub async fn run<F: Feed>(
     }
 }
 
-/// The client's request as a resume from `after`. The marker was sent already, and the
-/// identities the client named belonged to the stream's start.
-fn resume_payload(payload: &Value, after: i64) -> Value {
-    let mut payload = payload.clone();
-    if let Some(object) = payload.as_object_mut() {
-        object.insert("afterSequence".to_owned(), Value::from(after));
-        object.remove("requestCompletionMarker");
-        object.remove("knownProjectIdentities");
-    }
-    payload
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -665,7 +622,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rust_answers_the_inputs_it_ports_and_forwards_the_rest() {
+    fn rust_reads_the_inputs_it_ports_and_refuses_the_rest() {
         let read = |payload: Value| Input::read(&payload);
         assert_eq!(
             read(json!({ "requestCompletionMarker": true })),
@@ -703,19 +660,5 @@ mod tests {
         ] {
             assert_eq!(read(refused.clone()), None, "{refused}");
         }
-    }
-
-    #[test]
-    fn a_handoff_resumes_from_the_last_delivered_event() {
-        let payload = json!({
-            "requestCompletionMarker": true,
-            "knownProjectIdentities": "x",
-            "httpSnapshotFallback": true,
-            "afterSequence": 3,
-        });
-        assert_eq!(
-            resume_payload(&payload, 41),
-            json!({ "httpSnapshotFallback": true, "afterSequence": 41 })
-        );
     }
 }

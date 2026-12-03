@@ -1,25 +1,21 @@
 //! Rust's verdict on `/ws` upgrades against upstream's, from
 //! `tests/fixtures/auth.json`: credentials a scratch upstream issued, how it
 //! answered an upgrade with each, its signing key and its session rows
-//! (recorded with `tests/fixtures/record-auth.ts`). The store reads them from
-//! a database built from the baseline schema, as it reads upstream's.
+//! (recorded with `tests/fixtures/record-auth.ts`). The rows are read from a
+//! database built from the baseline schema.
 
-use std::path::Path;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use hyper::HeaderMap;
 use hyper::header::{HeaderName, HeaderValue};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tern_server::auth::dpop::{DpopFailure, ProofError};
-use tern_server::auth::{self, Cause, Failure, Undecided, Upgrade, Verified};
-use tern_server::scopes::{self, Source};
-use tern_server::store::{Status, Store, Timing};
+use tern_server::auth::{self, Cause, Failure, SessionRow, Sessions, Undecided, Upgrade, Verified};
 
 const BASELINE: &str = include_str!("fixtures/statev2-baseline.sql");
 const FIXTURE: &str = include_str!("fixtures/auth.json");
-const PORT: u16 = 3931;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,61 +63,53 @@ fn fixture() -> Fixture {
     serde_json::from_str(FIXTURE).unwrap()
 }
 
-/// Upstream's base folder as the fixture's server left it: the database
-/// with its session rows, the signing key, and a runtime file naming this
-/// process on `port`.
-struct Upstream {
-    dir: tempfile::TempDir,
+/// The fixture's signing key and session rows, read as own mode reads its own.
+struct Recorded {
+    key: Arc<[u8]>,
+    db: Mutex<Connection>,
 }
 
-impl Upstream {
-    fn new(fixture: &Fixture, port: u16) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join("userdata");
-        std::fs::create_dir_all(state.join("secrets")).unwrap();
-        write_database(&state.join("statev2.sqlite"), &fixture.sessions);
-        let key = decode_base64(&fixture.signing_key);
-        std::fs::write(state.join("secrets/server-signing-key.bin"), key).unwrap();
-        let runtime = serde_json::json!({
-            "version": 1,
-            "pid": std::process::id(),
-            "host": "127.0.0.1",
-            "port": port,
-            "origin": format!("http://127.0.0.1:{port}"),
-            "startedAt": "2026-12-02T05:00:57.113Z",
-        });
-        std::fs::write(state.join("server-runtime.json"), runtime.to_string()).unwrap();
-        Self { dir }
-    }
-
-    fn follow(&self) -> Store {
-        Store::follow(
-            Some(self.dir.path().to_owned()),
-            PORT,
-            Timing {
-                follow: Duration::from_millis(20),
-                poll: Duration::from_millis(5),
-            },
-        )
-    }
-
-    async fn store(&self) -> Store {
-        let store = self.follow();
-        let mut changes = store.changes();
-        tokio::time::timeout(
-            Duration::from_secs(10),
-            changes.wait_for(|status| *status != Status::Closed),
-        )
-        .await
-        .expect("the store looks in time")
-        .unwrap();
-        store
+impl Recorded {
+    fn new(fixture: &Fixture) -> Self {
+        Self {
+            key: decode_base64(&fixture.signing_key).into(),
+            db: Mutex::new(write_database(&fixture.sessions)),
+        }
     }
 }
 
-fn write_database(path: &Path, sessions: &[Map<String, Value>]) {
-    let writer = Connection::open(path).unwrap();
-    writer.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+impl Sessions for Recorded {
+    fn signing_key(&self) -> Result<Arc<[u8]>, Undecided> {
+        Ok(self.key.clone())
+    }
+
+    fn row(&self, session_id: &str) -> Result<Option<SessionRow>, Undecided> {
+        let columns = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT session_id, subject, scopes, method, client_label, \
+                 client_ip_address, client_user_agent, client_device_type, client_os, \
+                 client_browser, issued_at, expires_at, last_connected_at, revoked_at \
+                 FROM auth_sessions WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    (0..14)
+                        .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                },
+            )
+            .optional()
+            .map_err(|_| Undecided::Store)?;
+        columns
+            .map(|columns| auth::decode_row(&columns).ok_or(Undecided::Row))
+            .transpose()
+    }
+}
+
+fn write_database(sessions: &[Map<String, Value>]) -> Connection {
+    let writer = Connection::open_in_memory().unwrap();
     writer.execute_batch(BASELINE).unwrap();
     for row in sessions {
         let columns: Vec<&String> = row.keys().collect();
@@ -149,6 +137,7 @@ fn write_database(path: &Path, sessions: &[Map<String, Value>]) {
             .execute(&sql, rusqlite::params_from_iter(values))
             .unwrap();
     }
+    writer
 }
 
 fn decode_base64(text: &str) -> Vec<u8> {
@@ -206,24 +195,18 @@ fn expected_cause(name: &str) -> Cause {
     }
 }
 
-/// Upstream records each proof it accepts; Rust checks a proof only after
-/// upstream accepted the upgrade and records nothing, so it cannot see a
-/// replay and need not.
+/// Upstream records each proof it accepts. `auth::verify` records nothing;
+/// own mode records the proofs it checked (`own::access`), so the replay is
+/// its to refuse.
 const REPLAYED: &str = "DPoP, replayed proof";
 
-#[tokio::test]
-async fn decides_every_recorded_upgrade_as_upstream_did() {
+#[test]
+fn decides_every_recorded_upgrade_as_upstream_did() {
     let fixture = fixture();
-    let upstream = Upstream::new(&fixture, PORT);
-    let store = upstream.store().await;
+    let store = Recorded::new(&fixture);
     assert!(fixture.cases.len() >= 40);
     for case in &fixture.cases {
-        let verdict = tokio::task::spawn_blocking({
-            let (store, upgrade, at) = (store.clone(), case.upgrade(), case.at);
-            move || auth::verify(&upgrade, &store, at)
-        })
-        .await
-        .unwrap();
+        let verdict = auth::verify(&case.upgrade(), &store, case.at);
         let name = &case.name;
         match (case.upstream.status, verdict) {
             (101, Ok(verified)) => {
@@ -258,22 +241,18 @@ fn case<'a>(fixture: &'a Fixture, name: &str) -> &'a Case {
         .unwrap_or_else(|| panic!("no case {name:?}"))
 }
 
-async fn verify(store: &Store, upgrade: Upgrade, at: i64) -> Result<Verified, Failure> {
-    let store = store.clone();
-    tokio::task::spawn_blocking(move || auth::verify(&upgrade, &store, at))
-        .await
-        .unwrap()
+fn verify(store: &Recorded, upgrade: Upgrade, at: i64) -> Result<Verified, Failure> {
+    auth::verify(&upgrade, store, at)
 }
 
-#[tokio::test]
-async fn a_session_with_fewer_scopes_grants_only_those() {
+#[test]
+fn a_session_with_fewer_scopes_grants_only_those() {
     let fixture = fixture();
-    let upstream = Upstream::new(&fixture, PORT);
-    let store = upstream.store().await;
+    let store = Recorded::new(&fixture);
     let case = case(&fixture, "bearer, fewer scopes");
-    let verified = verify(&store, case.upgrade(), case.at).await.unwrap();
+    let verified = verify(&store, case.upgrade(), case.at).unwrap();
     assert_eq!(verified.scopes, ["orchestration:read"]);
-    // A file read needs `filesystem:read`, so the proxy forwards it.
+    // A file read needs `filesystem:read`, which this session does not hold.
     assert!(
         !verified
             .scopes
@@ -282,74 +261,43 @@ async fn a_session_with_fewer_scopes_grants_only_those() {
     );
 }
 
-#[tokio::test]
-async fn expiry_is_judged_when_the_socket_opened() {
+#[test]
+fn expiry_is_judged_when_the_socket_opened() {
     let fixture = fixture();
-    let upstream = Upstream::new(&fixture, PORT);
-    let store = upstream.store().await;
+    let store = Recorded::new(&fixture);
     let case = case(&fixture, "ticket");
-    assert!(verify(&store, case.upgrade(), case.at).await.is_ok());
-    let later = verify(&store, case.upgrade(), case.at + 5 * 60 * 1000).await;
+    assert!(verify(&store, case.upgrade(), case.at).is_ok());
+    let later = verify(&store, case.upgrade(), case.at + 5 * 60 * 1000);
     let Err(Failure::Refused(refusal)) = later else {
         panic!("a ticket holds five minutes: {later:?}");
     };
     assert_eq!(refusal.cause, Cause::Expired);
 }
 
-#[tokio::test]
-async fn falls_back_to_upstream_when_the_store_does_not_read() {
+#[test]
+fn a_session_cookie_is_undecided() {
     let fixture = fixture();
-    // The runtime file names another port, so the store reads nothing.
-    let upstream = Upstream::new(&fixture, PORT + 1);
-    let store = upstream.follow();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(store.status(), Status::Closed);
-    for (name, lookup) in [("bearer", true), ("ticket", false), ("DPoP", false)] {
-        let case = case(&fixture, name);
-        let verdict = verify(&store, case.upgrade(), case.at).await;
-        assert_eq!(verdict, Err(Failure::Undecided(Undecided::Store)), "{name}");
-        let headers = case.upgrade_headers();
-        let query = case.path.split_once('?').map(|(_, query)| query);
-        let credential = scopes::credential(&headers, query);
-        match scopes::source(verdict, credential) {
-            Source::Lookup(_) => assert!(lookup, "{name}"),
-            Source::Unknown => assert!(!lookup, "{name}"),
-            Source::Verified(_) => panic!("{name}"),
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_session_cookie_is_left_to_upstream() {
-    let fixture = fixture();
-    let upstream = Upstream::new(&fixture, PORT);
-    let store = upstream.store().await;
+    let store = Recorded::new(&fixture);
     let case = case(&fixture, "bearer");
     let mut headers = case.upgrade_headers();
     headers.insert(
         "cookie",
         HeaderValue::from_static("theme=dark; t3_session_3931_abc=x"),
     );
-    let verdict = verify(&store, Upgrade::read(&headers, &case.path), case.at).await;
+    let verdict = verify(&store, Upgrade::read(&headers, &case.path), case.at);
     assert_eq!(verdict, Err(Failure::Undecided(Undecided::Cookie)));
     // Other cookies change nothing.
     headers.insert("cookie", HeaderValue::from_static("theme=dark"));
-    assert!(
-        verify(&store, Upgrade::read(&headers, &case.path), case.at)
-            .await
-            .is_ok()
-    );
+    assert!(verify(&store, Upgrade::read(&headers, &case.path), case.at).is_ok());
 }
 
-#[tokio::test]
-async fn a_session_revoked_after_the_upgrade_goes_back_to_upstream() {
+#[test]
+fn a_session_revoked_after_its_ticket_was_issued_is_refused() {
     let fixture = fixture();
-    let upstream = Upstream::new(&fixture, PORT);
-    let store = upstream.store().await;
+    let store = Recorded::new(&fixture);
     // The revoked session's ticket was issued before the revocation, so
     // upstream let a socket open with it until then.
     let case = case(&fixture, "ticket, revoked session");
-    let verdict = verify(&store, case.upgrade(), case.at).await;
+    let verdict = verify(&store, case.upgrade(), case.at);
     assert!(matches!(verdict, Err(Failure::Refused(_))));
-    assert_eq!(scopes::source(verdict, None), Source::Unknown);
 }

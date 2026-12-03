@@ -201,7 +201,7 @@ async fn differential() {
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     let own_base = scratch.join("own");
-    own::copy::copy_database(&upstream_db, &own_base.join("userdata")).unwrap();
+    harness::copy_database(&upstream_db, &own_base.join("userdata"));
     for file in ["secrets/server-signing-key.bin", "environment-id"] {
         let to = own_base.join("userdata").join(file);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();

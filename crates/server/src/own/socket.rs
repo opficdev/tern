@@ -26,7 +26,8 @@ use tokio_tungstenite::tungstenite::Message;
 use super::{Outcome, Own, config, providers, reads, scopes, shell, threads};
 use crate::auth::Verified;
 use crate::envelope::{self, RequestKey};
-use crate::shadow::shell::stream;
+use crate::orchestration::shell::stream;
+use crate::reads::{Outcome as ReadOutcome, Read};
 
 const QUEUE: usize = 64;
 
@@ -203,7 +204,7 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
     }
     match tag {
         "server.probe" => {
-            let answer = crate::local::probe(Timestamp::now());
+            let answer = probe(Timestamp::now());
             socket.send(envelope::success_exit(id, &answer)).await;
         }
         "server.updateSettings" => {
@@ -333,6 +334,38 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "server.getHostResources"
+        | "filesystem.browse"
+        | "filesystem.getMetadata"
+        | "projects.readFile"
+        | "projects.listEntries"
+        | "projects.listIgnoredFiles"
+        | "projects.searchEntries"
+        | "projects.searchContents" => {
+            let read = match tag {
+                "server.getHostResources" => Read::HostResources,
+                "filesystem.browse" => Read::Browse,
+                "filesystem.getMetadata" => Read::Metadata,
+                "projects.readFile" => Read::ReadFile,
+                "projects.listEntries" => Read::ListEntries,
+                "projects.listIgnoredFiles" => Read::ListIgnoredFiles,
+                "projects.searchEntries" => Read::SearchEntries,
+                _ => Read::SearchContents,
+            };
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let reads = socket.own.file_reads.clone();
+                match crate::reads::answer(read, payload.as_deref(), &reads).await {
+                    ReadOutcome::Value(value) => socket.finish(&id, Ok(value)).await,
+                    ReadOutcome::Failure(error) => socket.finish(&id, Err(error)).await,
+                    ReadOutcome::Unanswered => {
+                        let defect = format!("tern-server does not answer this {method} yet");
+                        socket.finish_defect(&id, &defect).await;
+                    }
+                }
+            })
+            .await;
+        }
         "orchestration.getTurnDiff" | "orchestration.getFullThreadDiff" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
@@ -452,7 +485,7 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
                 .and_then(|input| {
                     let id = |key: &str| {
                         let id = input.get(key)?.as_str()?;
-                        let trimmed = crate::shadow::schema::js_trim(id);
+                        let trimmed = crate::orchestration::schema::js_trim(id);
                         (!trimmed.is_empty() && trimmed.len() == id.len()).then(|| id.to_owned())
                     };
                     Some((id("threadId")?, id("itemId")?))
@@ -480,7 +513,7 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
                 .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
                 .and_then(|input| {
                     let id = input.get("threadId")?.as_str()?;
-                    let trimmed = crate::shadow::schema::js_trim(id);
+                    let trimmed = crate::orchestration::schema::js_trim(id);
                     (!trimmed.is_empty() && trimmed.len() == id.len()).then(|| id.to_owned())
                 });
             let Some(thread_id) = thread_id else {
@@ -620,8 +653,8 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
 
 type Acks = (mpsc::UnboundedSender<()>, mpsc::UnboundedReceiver<()>);
 
-/// A shell stream's way to the client. With no upstream to hand it to, own mode ends the call
-/// with upstream's error for the reason (`shell::stream_end`).
+/// A shell stream's way to the client, which ends a stream that stops with upstream's error for
+/// the reason (`shell::stream_end`).
 struct ShellLink {
     socket: Arc<Socket>,
     id: RequestKey,
@@ -636,16 +669,12 @@ impl stream::Link for ShellLink {
         self.socket.finish(&self.id, Ok(Value::Null)).await;
     }
 
-    async fn hand_off(&self, why: stream::Handoff, payload: Option<Value>) {
+    async fn stop(&self, why: stream::Stop, streaming: bool) {
         tracing::debug!(?why, id = %self.id, "shell stream ended");
-        match shell::stream_end(why, payload.is_some()) {
+        match shell::stream_end(why, streaming) {
             threads::Answer::Exit(outcome) => self.socket.finish(&self.id, outcome).await,
             threads::Answer::Defect(defect) => self.socket.finish_defect(&self.id, &defect).await,
         }
-    }
-
-    fn hands_off_missed_lookups(&self) -> bool {
-        false
     }
 }
 
@@ -1039,5 +1068,25 @@ async fn stream_thread(
                 }
             }
         }
+    }
+}
+
+/// `server.probe`'s answer, with the time as JavaScript's `toISOString`
+/// writes it: UTC with milliseconds, as upstream's `DateTime.formatIso`.
+fn probe(now: Timestamp) -> Value {
+    serde_json::json!({ "serverTime": now.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_writes_the_time_as_upstream_does() {
+        let at = |text: &str| probe(text.parse().unwrap())["serverTime"].clone();
+        assert_eq!(at("2026-12-01T06:31:58.866Z"), "2026-12-01T06:31:58.866Z");
+        assert_eq!(at("2026-12-01T06:31:58Z"), "2026-12-01T06:31:58.000Z");
+        assert_eq!(at("2026-12-01T06:31:58.8669Z"), "2026-12-01T06:31:58.866Z");
+        assert_eq!(at("2026-12-01T15:31:58+09:00"), "2026-12-01T06:31:58.000Z");
     }
 }

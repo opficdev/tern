@@ -1,4 +1,4 @@
-//! `orchestration.getTurnItem`: one turn item, read from upstream's
+//! `orchestration.getTurnItem`: one turn item, read from the
 //! projection and sent as upstream sends it.
 //!
 //! Upstream reads the row's `payload_json`, decodes it with
@@ -6,12 +6,12 @@
 //! `projectTurnItemForDetail` (`orchestration-v2/WireProjection.ts`) and
 //! encodes it with `OrchestrationV2TurnItem`. Rust does the same for the
 //! three item types tern fetches (`command_execution`, `file_change` and
-//! `dynamic_tool`, see `needs_fetch` in `tern-conversation`) and forwards
+//! `dynamic_tool`, see `needs_fetch` in `tern-conversation`) and refuses
 //! every other type, so it ports only what tern needs.
 //!
 //! Before it reads, upstream imports a V1 thread's transcript when its import
 //! is pending (`ensureProjectionTranscript` in
-//! `ThreadManagementService.ts`). That writes, so Rust forwards those threads.
+//! `ThreadManagementService.ts`); own mode does that first (`own::legacy`).
 
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value};
@@ -30,7 +30,7 @@ pub struct Input {
 }
 
 impl Input {
-    /// `None` for a payload upstream would refuse, so its refusal is upstream's.
+    /// `None` for a payload upstream would refuse.
     pub fn read(payload: &Value) -> Option<Self> {
         let object = payload.as_object()?;
         let id = |key| {

@@ -27,7 +27,7 @@ use super::db::Database;
 use super::folders::{self, Folder};
 use super::settings::Settings;
 use super::threads::{self, Threads};
-use crate::shadow::enrich::{Available, Enrichment};
+use crate::orchestration::enrich::{Available, Enrichment};
 
 /// How often reading a project brings its found repositories back in step
 /// with the disk (`FOLDER_SYNC_INTERVAL_MS`).
@@ -277,7 +277,7 @@ impl Failure {
         match self {
             Self::NotEmpty => format!("Project {project_id} is not empty."),
             Self::Invalid(detail) => detail.clone(),
-            Self::NotApplied(what) => format!("tern-server does not apply {what} in own mode yet."),
+            Self::NotApplied(what) => format!("tern-server does not apply {what} yet."),
             _ => "Failed to mutate project.".to_owned(),
         }
     }
@@ -1240,8 +1240,8 @@ mod tests {
             turns,
             assets,
         );
-        let enrichment = Enrichment::new(crate::shadow::enrich::Settled(
-            crate::shadow::identity::Tools::system(),
+        let enrichment = Enrichment::new(crate::orchestration::enrich::Settled(
+            crate::orchestration::identity::Tools::system(),
             None,
         ));
         (dir, Projects::new(db, settings, threads, enrichment))

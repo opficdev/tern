@@ -1,7 +1,7 @@
 //! A shell row turned into the thread shell upstream sends: `shellThreadStateFromRow`,
 //! `visibleItemCountForShell` and `shellFromState` in `orchestration-v2/ProjectionStore.ts`.
 //!
-//! Rust ports what an idle or settled thread needs, and a row that needs more goes upstream
+//! Rust ports what an idle or settled thread needs, and a row that needs more is refused
 //! (`Unported`): a pending runtime request or waiting card, pending background work from turn
 //! items or a provider thread, and the rarely set thread fields `issues`, `linkOrigin`,
 //! `delegatedFrom` and `workflowRun`. Values Rust sends are checked as the schemas check them;
@@ -19,7 +19,7 @@ use super::schemas::{
     MODEL_SELECTION, PROVIDER_GOAL, PULL_REQUEST_LINK, TITLE_REGENERATION, TOOL_OVERRIDES, opens,
     tags,
 };
-use crate::shadow::schema::{Kind, TRIMMED, encode};
+use crate::orchestration::schema::{Kind, TRIMMED, encode};
 
 /// Why a row is not answered in Rust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

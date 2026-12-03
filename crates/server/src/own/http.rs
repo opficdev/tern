@@ -21,8 +21,8 @@ use serde_json::{Map, Value};
 use super::reads::PageError;
 use super::{Own, access, now_ms};
 use crate::auth::Upgrade;
-use crate::proxy::Body;
-use crate::shadow::schema::js_trim;
+use crate::orchestration::schema::js_trim;
+use crate::own::Body;
 
 /// `ORCHESTRATION_PROTOCOL_HEADER` and the version it must name.
 const PROTOCOL_HEADER: &str = "x-t3-orchestration-protocol";
@@ -304,7 +304,7 @@ pub async fn history(
             "EnvironmentInternalError",
             "internal_error",
             "orchestration_thread_history_failed",
-            Some(format!("tern-server does not read {what} in own mode yet.")),
+            Some(format!("tern-server does not read {what} yet.")),
         ),
         Ok(Err(PageError::Import(crate::own::legacy::ImportError::NotApplied(what)))) => error(
             StatusCode::INTERNAL_SERVER_ERROR,

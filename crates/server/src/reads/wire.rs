@@ -1,9 +1,8 @@
 //! Reading a request's payload as upstream's schemas decode it, and writing
 //! failures as upstream encodes them.
 //!
-//! A payload Rust cannot read exactly as upstream would is left to upstream,
-//! so its refusal reads as upstream words it: every reader here returns
-//! `None` for anything it is not sure upstream accepts.
+//! Every reader here returns `None` for anything it is not sure upstream
+//! accepts, so Rust answers only payloads it reads exactly as upstream would.
 
 use serde_json::{Map, Value};
 

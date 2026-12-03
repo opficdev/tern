@@ -50,7 +50,7 @@ fn ref_listings_answer_as_upstream() {
             serde_json::from_str(&frame).unwrap()
         })
         .collect();
-    let reads = Reads::with_paths("/HOME", None, 0);
+    let reads = Reads::with_paths("/HOME", None);
     for pair in frames.chunks(2) {
         let payload = &pair[0]["payload"];
         assert_eq!(pair[1]["exit"]["_tag"], "Success", "{payload}");

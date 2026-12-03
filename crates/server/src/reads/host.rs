@@ -30,10 +30,10 @@ pub struct HostState {
 pub fn answer(reads: &Reads, payload: &Value) -> Outcome {
     // Upstream decodes `Schema.Struct({})`, which takes any object.
     if !payload.is_object() {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     }
     let Some(paths) = reads.server_paths() else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let mut cache = reads.host.cache.lock().expect("host cache lock");
     if let Some((at, value)) = cache.as_ref()
@@ -41,7 +41,7 @@ pub fn answer(reads: &Reads, payload: &Value) -> Outcome {
     {
         return Outcome::Value(value.clone());
     }
-    let value = sample(&reads.host, &paths);
+    let value = sample(&reads.host, paths);
     *cache = Some((Instant::now(), value.clone()));
     Outcome::Value(value)
 }

@@ -37,7 +37,7 @@ impl Link {
             _ => return None,
         };
         let text = |key: &str| {
-            let value = crate::shadow::schema::js_trim(object.get(key)?.as_str()?);
+            let value = crate::orchestration::schema::js_trim(object.get(key)?.as_str()?);
             (!value.is_empty()).then(|| value.to_owned())
         };
         let mut fields = Map::new();

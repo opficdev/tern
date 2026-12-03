@@ -11,8 +11,8 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
 
-use crate::shadow::shell::schemas::opens;
-use crate::shadow::shell::thread::exact_json;
+use crate::orchestration::shell::schemas::opens;
+use crate::orchestration::shell::thread::exact_json;
 
 #[derive(Clone, Copy)]
 enum Presence {

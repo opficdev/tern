@@ -3,10 +3,10 @@
 //! `git` on every call.
 //!
 //! Upstream keeps a snapshot of a repository's refs for up to two minutes and
-//! drops it after its own fetches and checkouts. Rust keeps none, so it shares
-//! no cache with upstream and answers what the snapshot stands in for. Anything
-//! Rust cannot answer exactly as upstream would goes upstream: a failing `git`,
-//! a relative folder, or a `.t3code/vcs.json` that picks the VCS.
+//! drops it after its own fetches and checkouts. Rust keeps none, and answers
+//! what the snapshot stands in for. Rust does not answer what it cannot answer
+//! exactly as upstream would: a failing `git`, a relative folder, or a
+//! `.t3code/vcs.json` that picks the VCS.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -76,12 +76,11 @@ pub fn answer(_reads: &Reads, payload: &Value) -> Outcome {
     list(payload)
 }
 
-/// The answer to a `vcs.listRefs` payload, which needs nothing the proxy shares, so own mode
-/// answers it the same way.
+/// The answer to a `vcs.listRefs` payload, which needs nothing [`Reads`] shares.
 pub fn list(payload: &Value) -> Outcome {
     match input(payload).and_then(|input| list_refs(&input)) {
         Some(value) => Outcome::Value(value),
-        None => Outcome::Forward,
+        None => Outcome::Unanswered,
     }
 }
 
@@ -762,17 +761,17 @@ mod tests {
             json!({"cwd": "/a", "includeMatchingRemoteRefs": null}),
             json!([]),
         ] {
-            assert_eq!(answer_of(&payload), Outcome::Forward, "{payload}");
+            assert_eq!(answer_of(&payload), Outcome::Unanswered, "{payload}");
         }
     }
 
     fn answer_of(payload: &Value) -> Outcome {
-        answer(&Reads::with_paths("/home", None, 0), payload)
+        answer(&Reads::with_paths("/home", None), payload)
     }
 
     #[test]
     fn a_relative_folder_or_a_chosen_vcs_goes_upstream() {
-        assert_eq!(answer_of(&json!({"cwd": "app"})), Outcome::Forward);
+        assert_eq!(answer_of(&json!({"cwd": "app"})), Outcome::Unanswered);
         let dir = tempfile::tempdir().unwrap();
         let inner = dir.path().join("repo/src");
         std::fs::create_dir_all(&inner).unwrap();
@@ -783,7 +782,7 @@ mod tests {
         )
         .unwrap();
         let cwd = inner.to_str().unwrap();
-        assert_eq!(answer_of(&json!({ "cwd": cwd })), Outcome::Forward);
+        assert_eq!(answer_of(&json!({ "cwd": cwd })), Outcome::Unanswered);
     }
 
     #[test]

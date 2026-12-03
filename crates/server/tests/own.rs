@@ -282,3 +282,56 @@ fn one_server_owns_a_folder_at_a_time() {
     drop(own);
     assert!(Own::open(dir.path(), dir.path()).is_ok());
 }
+
+#[tokio::test]
+async fn file_reads_are_answered_and_the_servers_own_files_are_refused() {
+    let (dir, own, address) = start().await;
+    let token = session(&own);
+    let mut socket = connect(&address, Some(&token)).await.unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+
+    send(
+        &mut socket,
+        request(
+            1,
+            "projects.readFile",
+            json!({ "cwd": cwd, "relativePath": "src/main.rs" }),
+        ),
+    )
+    .await;
+    let exit = receive(&mut socket).await;
+    assert_eq!(exit["exit"]["_tag"], "Success", "{exit}");
+    assert_eq!(
+        exit["exit"]["value"]["contents"], "fn main() {}\n",
+        "{exit}"
+    );
+
+    // The database tern-server keeps is not a file it serves.
+    let state_dir = dir.path().join("userdata");
+    send(
+        &mut socket,
+        request(
+            2,
+            "projects.readFile",
+            json!({ "cwd": state_dir.to_string_lossy(), "relativePath": "statev2.sqlite" }),
+        ),
+    )
+    .await;
+    let exit = receive(&mut socket).await;
+    assert_eq!(exit["exit"]["_tag"], "Failure", "{exit}");
+
+    send(
+        &mut socket,
+        request(
+            3,
+            "filesystem.browse",
+            json!({ "partialPath": format!("{cwd}/s") }),
+        ),
+    )
+    .await;
+    let exit = receive(&mut socket).await;
+    assert_eq!(exit["exit"]["_tag"], "Success", "{exit}");
+}

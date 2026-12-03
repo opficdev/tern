@@ -117,7 +117,7 @@ fn option_selections(value: &Value) -> Option<Value> {
             .map(Value::Array);
     }
     // `coerceLegacyOptionsObjectToArray` walks `Object.entries`, which lists keys that look like
-    // array indexes first. serde keeps the stored order, so such keys go upstream.
+    // array indexes first. serde keeps the stored order, so such keys are refused.
     let record = value.as_object()?;
     if record
         .keys()

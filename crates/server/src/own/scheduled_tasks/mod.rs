@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::db::Database;
 use super::threads::{Answer, Threads};
-use crate::shadow::schema::js_trim;
+use crate::orchestration::schema::js_trim;
 use schedule::{iso, next_run_after_run, next_run_at};
 
 /// How often the runner looks for due tasks (`Scheduler`'s tick).
@@ -38,7 +38,8 @@ const HELD_OCCURRENCE_ERROR: &str = "A previous occurrence is held in the thread
 const MISSED_RUN_ERROR: &str =
     "Missed a scheduled run because the server was not running at that time.";
 const INTERRUPTED_ERROR: &str = "Run was interrupted by a server restart.";
-const WEBHOOK_REFUSAL: &str = "tern-server does not save webhook tasks in own mode: their route, relay and deliveries are not ported.";
+const WEBHOOK_REFUSAL: &str =
+    "tern-server does not save webhook tasks: their route, relay and deliveries are not ported.";
 
 const ACTORS: &[&str] = &["user", "agent", "system"];
 const SOURCES: &[&str] = &["web", "mobile", "mcp", "provider", "server"];
@@ -1455,7 +1456,7 @@ impl ScheduledTasks {
     ) -> Result<String, String> {
         use super::threads::launch::{Launch, decode_strategy};
         use super::turns::intake::{Create, Message};
-        let refused = |what: &str| format!("tern-server does not apply {what} in own mode yet.");
+        let refused = |what: &str| format!("tern-server does not apply {what} yet.");
         let strategy = match task.workspace_strategy.as_object().map(decode_strategy) {
             Some(Ok(strategy)) => strategy,
             Some(Err(Some(what))) => return Err(refused(&what)),

@@ -17,9 +17,9 @@ pub mod terminal;
 use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 
+use crate::orchestration::schema::{is_js_whitespace, js_trim};
 use crate::own::db::Database;
 use crate::own::threads::thread::parse_millis;
-use crate::shadow::schema::{is_js_whitespace, js_trim};
 
 /// `MAX_FINAL_SOURCE_CHARS`.
 const MAX_FINAL_SOURCE_CHARS: usize = terminal::TAIL_CHARS * 4;

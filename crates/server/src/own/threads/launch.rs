@@ -31,9 +31,9 @@ use serde_json::{Map, Value, json};
 use super::decide::{Event, Plan, Refusal};
 use super::thread::{self, iso};
 use super::{Answer, Threads, commit, insert_receipt, read_receipt, records};
+use crate::orchestration::schema::js_trim;
 use crate::own::assets::claims;
 use crate::own::turns::intake::{self, Create, Message, WORKSPACE_PREPARATION_INPUT};
-use crate::shadow::schema::js_trim;
 
 /// The schema's literals.
 const SOURCES: &[&str] = &["web", "mobile", "mcp", "provider", "server"];
@@ -346,10 +346,7 @@ impl Failure {
     }
 
     fn not_applied(operation: &'static str, what: &str) -> Self {
-        Self::new(
-            operation,
-            format!("tern-server does not apply {what} in own mode yet."),
-        )
+        Self::new(operation, format!("tern-server does not apply {what} yet."))
     }
 }
 

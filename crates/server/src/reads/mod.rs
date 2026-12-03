@@ -1,13 +1,14 @@
 //! The stateless reads: host resources, filesystem browsing, project file
-//! reads and search, and a folder's Git branches. They only read the disk, so Rust answers them in
-//! place of upstream, word for word.
+//! reads and search, and a folder's Git branches, answered word for word as
+//! upstream answers them. They only read the disk.
 //!
 //! Each method takes its project folder as `cwd` in the payload, as
-//! upstream's does, so no upstream state is read to answer it. Upstream's
-//! own folders matter in two places: reads refuse its state files, and the
-//! host's free disk space is measured where it keeps its data. The proxy
-//! learns them from upstream's base folder and answers those methods only
-//! when that folder's runtime file names the upstream it forwards to.
+//! upstream's does. The server's own folders matter in two places: reads
+//! refuse its state files, and the host's free disk space is measured where
+//! it keeps its data ([`ServerPaths`]).
+//!
+//! Own mode answers them on its socket (`own::socket`), and `vcs.listRefs`
+//! with [`refs::list`] through `own::vcs`.
 
 pub mod browse;
 pub(crate) mod collation;
@@ -21,24 +22,21 @@ pub mod read_file;
 pub mod refs;
 pub mod wire;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::shadow::enrich::Enrichment;
-use crate::shadow::identity;
-use crate::store::{Store, Timing};
-
-/// What Rust does with a read it was routed.
+/// What Rust does with a read.
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// The value its `Exit` succeeds with.
     Value(Value),
     /// The error its `Exit` fails with.
     Failure(Value),
-    /// Let upstream answer it after all.
-    Forward,
+    /// Rust has no answer: a payload upstream's schema refuses, or a case
+    /// not ported.
+    Unanswered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,101 +54,41 @@ pub enum Read {
 
 /// What the reads share across sockets.
 pub struct Reads {
-    /// `os.homedir()` of this process, which shares upstream's user.
+    /// `os.homedir()` of this process.
     home: Option<String>,
-    /// Upstream's base folder (`T3CODE_HOME`), as given or as the `t3` CLI
-    /// picks it.
-    base_dir: Option<String>,
-    /// The port upstream listens on, which its runtime file names.
-    upstream_port: u16,
+    /// The folders of the server that answers.
+    paths: Option<ServerPaths>,
     pub(crate) indexes: index::Indexes,
     host: host::HostState,
-    /// Upstream's database and secrets, read-only, followed from the first
-    /// time something needs them.
-    store: Option<LazyStore>,
-}
-
-struct LazyStore {
-    base_dir: Option<PathBuf>,
-    upstream_port: u16,
-    store: OnceLock<Store>,
-    /// Repository identities for the shell, kept as upstream keeps them.
-    enrichment: OnceLock<Enrichment>,
 }
 
 impl Reads {
-    pub fn new(base_dir: Option<PathBuf>, upstream_port: u16) -> Arc<Self> {
-        let store = LazyStore {
-            base_dir: base_dir.clone(),
-            upstream_port,
-            store: OnceLock::new(),
-            enrichment: OnceLock::new(),
-        };
+    /// The reads of the server with `paths`, with this process's home.
+    pub fn new(paths: ServerPaths) -> Arc<Self> {
+        let home = std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned));
+        Self::build(home, Some(paths))
+    }
+
+    /// For tests: a fixed home and server folders.
+    pub fn with_paths(home: &str, paths: Option<ServerPaths>) -> Arc<Self> {
+        Self::build(Some(home.to_owned()), paths)
+    }
+
+    fn build(home: Option<String>, paths: Option<ServerPaths>) -> Arc<Self> {
         Arc::new(Self {
-            home: std::env::home_dir().and_then(|home| home.to_str().map(str::to_owned)),
-            base_dir: base_dir.and_then(|dir| dir.to_str().map(str::to_owned)),
-            upstream_port,
+            home,
+            paths,
             indexes: index::Indexes::default(),
             host: host::HostState::default(),
-            store: Some(store),
         })
-    }
-
-    /// For tests: a fixed home and upstream folders.
-    pub fn with_paths(home: &str, base_dir: Option<&str>, upstream_port: u16) -> Arc<Self> {
-        Arc::new(Self {
-            home: Some(home.to_owned()),
-            base_dir: base_dir.map(str::to_owned),
-            upstream_port,
-            indexes: index::Indexes::default(),
-            host: host::HostState::default(),
-            store: None,
-        })
-    }
-
-    /// Upstream's database, followed while upstream runs. `None` in tests
-    /// built with fixed paths.
-    ///
-    /// The store starts on the first call, so a proxy nobody calls a Rust
-    /// method through holds no connection to upstream's database. That call
-    /// blocks while the store first looks for upstream, so make it off the
-    /// async threads.
-    pub fn store(&self) -> Option<&Store> {
-        let lazy = self.store.as_ref()?;
-        Some(lazy.store.get_or_init(|| {
-            Store::follow(lazy.base_dir.clone(), lazy.upstream_port, Timing::default())
-        }))
-    }
-
-    /// The project enrichment the shell reads, started with the store. `None` in tests built with
-    /// fixed paths.
-    pub fn enrichment(&self) -> Option<&Enrichment> {
-        let lazy = self.store.as_ref()?;
-        Some(
-            lazy.enrichment
-                .get_or_init(|| Enrichment::new(identity::Tools::system())),
-        )
     }
 
     fn home(&self) -> Option<&str> {
         self.home.as_deref()
     }
 
-    /// Upstream's folders, when its runtime file under the base folder names
-    /// the upstream the proxy forwards to. Read each time, so a restarted
-    /// upstream is followed.
-    fn server_paths(&self) -> Option<ServerPaths> {
-        let base_dir = self.base_dir.as_deref()?;
-        // `dev` when upstream runs in development mode, `userdata` otherwise.
-        let state_dirs: Vec<String> = ["userdata", "dev"]
-            .into_iter()
-            .map(|name| node::join(&[base_dir, name]))
-            .filter(|state_dir| runtime_port(state_dir) == Some(self.upstream_port))
-            .collect();
-        (!state_dirs.is_empty()).then(|| ServerPaths {
-            base_dir: base_dir.to_owned(),
-            state_dirs,
-        })
+    fn server_paths(&self) -> Option<&ServerPaths> {
+        self.paths.as_ref()
     }
 
     /// Flags a folder's indexes for a rescan, as upstream does after it
@@ -161,25 +99,18 @@ impl Reads {
     }
 }
 
-fn runtime_port(state_dir: &str) -> Option<u16> {
-    let text = std::fs::read_to_string(Path::new(state_dir).join("server-runtime.json")).ok()?;
-    let state: Value = serde_json::from_str(&text).ok()?;
-    u16::try_from(state.get("port")?.as_u64()?).ok()
-}
-
-/// Upstream's folders.
+/// The server's folders.
 pub struct ServerPaths {
     pub base_dir: String,
-    /// Usually one; both when a stale runtime file names the same port.
-    state_dirs: Vec<String>,
+    state_dir: String,
 }
 
 impl ServerPaths {
-    /// The folders of a base folder own mode serves itself.
+    /// The folders of the base folder the server serves.
     pub fn own(base_dir: &Path, state_dir: &Path) -> Self {
         Self {
             base_dir: base_dir.to_string_lossy().into_owned(),
-            state_dirs: vec![state_dir.to_string_lossy().into_owned()],
+            state_dir: state_dir.to_string_lossy().into_owned(),
         }
     }
 
@@ -195,12 +126,10 @@ impl ServerPaths {
         if node::is_within_root(&file, "/dev/fd") {
             return true;
         }
-        self.state_dirs.iter().any(|state_dir| {
-            let secrets = real_path_or_resolved(&node::join(&[state_dir, "secrets"]));
-            let state_dir = real_path_or_resolved(state_dir);
-            node::is_within_root(&file, &secrets)
-                || (node::dirname(&file) == state_dir && node::basename(&file).contains(".sqlite"))
-        })
+        let secrets = real_path_or_resolved(&node::join(&[&self.state_dir, "secrets"]));
+        let state_dir = real_path_or_resolved(&self.state_dir);
+        node::is_within_root(&file, &secrets)
+            || (node::dirname(&file) == state_dir && node::basename(&file).contains(".sqlite"))
     }
 }
 
@@ -241,7 +170,7 @@ pub async fn answer(
     let Some(payload) =
         payload.and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
     else {
-        return Outcome::Forward;
+        return Outcome::Unanswered;
     };
     let reads = reads.clone();
     tokio::task::spawn_blocking(move || match read {
@@ -256,5 +185,5 @@ pub async fn answer(
         Read::ListRefs => refs::answer(&reads, &payload),
     })
     .await
-    .unwrap_or(Outcome::Forward)
+    .unwrap_or(Outcome::Unanswered)
 }

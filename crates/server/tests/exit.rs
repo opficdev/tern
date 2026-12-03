@@ -13,22 +13,18 @@ use nix::sys::signal::{SigSet, Signal};
 /// Far longer than it takes, so a busy CI machine does not fail it.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-fn proxy(base_dir: &Path) -> Command {
+/// The server on a new base folder, with no provider bridge and no development session.
+fn server(base_dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tern-server"));
     command
-        .args([
-            "--listen",
-            "127.0.0.1:0",
-            "--upstream",
-            "http://127.0.0.1:9",
-        ])
-        .arg("--base-dir")
+        .args(["--listen", "127.0.0.1:0", "--no-dev-session", "--own"])
         .arg(base_dir)
-        .arg("--exit-with-stdin");
+        .arg("--exit-with-stdin")
+        .env_remove("TERN_NODE");
     command
 }
 
-/// Reads up to the line the proxy prints once it listens.
+/// Reads up to the line the server prints once it listens.
 fn listening(stdout: ChildStdout) -> BufReader<ChildStdout> {
     let mut stdout = BufReader::new(stdout);
     let mut line = String::new();
@@ -54,7 +50,7 @@ fn ends(child: &mut Child) -> Option<ExitStatus> {
 #[test]
 fn it_stops_when_the_app_dies_and_takes_standard_error_with_it() {
     let scratch = tempfile::tempdir().unwrap();
-    let mut server = proxy(scratch.path())
+    let mut server = server(scratch.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -63,7 +59,7 @@ fn it_stops_when_the_app_dies_and_takes_standard_error_with_it() {
     let _stdout = listening(server.stdout.take().unwrap());
     let mut stderr = BufReader::new(server.stderr.take().unwrap());
     let mut line = String::new();
-    while !line.contains("forwarding") {
+    while !line.contains("serving the base folder") {
         line.clear();
         assert!(stderr.read_line(&mut line).unwrap() > 0);
     }
@@ -79,18 +75,19 @@ fn it_stops_when_the_app_dies_and_takes_standard_error_with_it() {
 fn it_stops_when_the_app_exits_while_its_standard_input_stays_open() {
     let scratch = tempfile::tempdir().unwrap();
     let go = scratch.path().join("go");
-    // The shell stands in for the app: it starts the proxy on a pipe this
+    // The shell stands in for the app: it starts the server on a pipe this
     // test holds open, and exits once told to.
     let mut app = Command::new("/bin/sh")
         .arg("-c")
         .arg(
             r#"exec 3<&0
-"$0" --listen 127.0.0.1:0 --upstream http://127.0.0.1:9 --base-dir "$1" --exit-with-stdin <&3 &
+"$0" --listen 127.0.0.1:0 --no-dev-session --own "$1" --exit-with-stdin <&3 &
 while [ ! -e "$2" ]; do sleep 0.05; done"#,
         )
         .arg(env!("CARGO_BIN_EXE_tern-server"))
         .arg(scratch.path())
         .arg(&go)
+        .env_remove("TERN_NODE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -100,7 +97,7 @@ while [ ! -e "$2" ]; do sleep 0.05; done"#,
     let mut stdout = listening(app.stdout.take().unwrap());
     std::fs::write(&go, "").unwrap();
     app.wait().unwrap();
-    // The proxy holds the last copy of the pipe; it closes when it exits.
+    // The server holds the last copy of the pipe; it closes when it exits.
     let (closed, closes) = mpsc::channel();
     std::thread::spawn(move || {
         let mut rest = String::new();
@@ -121,7 +118,7 @@ fn sigterm_stops_it_even_when_started_with_signals_blocked() {
     // inherits that mask.
     let mut server = std::thread::spawn(move || {
         SigSet::from(Signal::SIGTERM).thread_block().unwrap();
-        proxy(&base_dir)
+        server(&base_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

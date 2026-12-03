@@ -166,7 +166,7 @@ const USER_FACING_SKIPPED: &[&str] = &[
 fn collect_messages(value: &Value, out: &mut Vec<String>) {
     match value {
         Value::String(text) => {
-            let text = crate::shadow::schema::js_trim(text);
+            let text = crate::orchestration::schema::js_trim(text);
             if !text.is_empty() {
                 out.push(text.to_owned());
             }
@@ -175,7 +175,7 @@ fn collect_messages(value: &Value, out: &mut Vec<String>) {
             if let Some(message) = object
                 .get("message")
                 .and_then(Value::as_str)
-                .map(crate::shadow::schema::js_trim)
+                .map(crate::orchestration::schema::js_trim)
                 .filter(|message| !message.is_empty())
             {
                 out.push(message.to_owned());
@@ -228,7 +228,7 @@ fn not_applied_error(command_id: &str, command_type: &str, what: &str) -> Value 
     let cause = json!({
         "name": "OrchestratorDispatchError",
         "message": format!("Failed to dispatch orchestration command {command_type} ({command_id})."),
-        "cause": format!("tern-server does not apply {what} in own mode yet."),
+        "cause": format!("tern-server does not apply {what} yet."),
     });
     dispatch_error(command_id, command_type, &cause)
 }
@@ -399,7 +399,7 @@ pub fn commit(
                      last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
                 )?
                 .execute(params![
-                    crate::shadow::shell::SCHEMA_VERSION,
+                    crate::orchestration::shell::SCHEMA_VERSION,
                     sequence,
                     iso(Timestamp::now().as_millisecond())
                 ])?;

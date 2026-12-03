@@ -51,7 +51,7 @@ pub fn resolve_relative(attachments_dir: &str, relative: &str) -> Option<String>
 
 /// `toSafeThreadAttachmentSegment`.
 pub fn thread_segment(thread_id: &str) -> Option<String> {
-    let lowered = crate::shadow::schema::js_trim(thread_id).to_lowercase();
+    let lowered = crate::orchestration::schema::js_trim(thread_id).to_lowercase();
     let mut segment = String::with_capacity(lowered.len());
     let mut in_run = false;
     for c in lowered.chars() {

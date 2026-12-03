@@ -18,10 +18,10 @@ use super::command::{Command, Kind};
 use super::opens::record_open;
 use super::records::{self, Work};
 use super::thread::{self, Thread, Unreadable, iso, parse_millis};
+use crate::orchestration::schema::encode;
+use crate::orchestration::shell::rows::{Filter, Location};
+use crate::orchestration::shell::schemas::{LIMIT_RECOVERY, PULL_REQUEST_LINK};
 use crate::own::turns::selection::Transition;
-use crate::shadow::schema::encode;
-use crate::shadow::shell::rows::{Filter, Location};
-use crate::shadow::shell::schemas::{LIMIT_RECOVERY, PULL_REQUEST_LINK};
 use crate::store::Snapshot;
 
 /// An event to append, with the thread row it leaves.
@@ -97,8 +97,14 @@ pub enum Refusal {
 
 pub(super) type Decided = Result<Plan, Refusal>;
 
-pub(crate) fn not_applied(what: &str, pr: &str) -> Refusal {
-    Refusal::NotApplied(format!("{what} ({pr})"))
+/// What own mode does not apply yet, with why or the PR that ports it.
+pub(crate) fn not_applied(what: &str, why: &str) -> Refusal {
+    Refusal::NotApplied(format!("{what} ({why})"))
+}
+
+/// What own mode does not apply yet.
+pub(crate) fn not_applied_yet(what: &str) -> Refusal {
+    Refusal::NotApplied(what.to_owned())
 }
 
 pub(super) fn unreadable(_: Unreadable) -> Refusal {
@@ -223,7 +229,7 @@ fn latest_run_completed_at(
     thread_id: &str,
 ) -> rusqlite::Result<Result<Option<i64>, Refusal>> {
     let snapshot = Snapshot::owned(transaction);
-    let shells = crate::shadow::shell::threads(
+    let shells = crate::orchestration::shell::threads(
         &snapshot,
         &Filter {
             thread_id: Some(thread_id),
@@ -309,7 +315,7 @@ fn visit(
     let opens = opened.then(|| {
         let previous = thread
             .get("opens")
-            .map(crate::shadow::shell::schemas::opens)
+            .map(crate::orchestration::shell::schemas::opens)
             .unwrap_or(Value::Null);
         record_open(&previous, now, search_query)
     });
@@ -434,7 +440,7 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
             Transition::Reject(reason) => {
                 return Ok(Err(not_applied(
                     &format!("a model change the provider refuses: {reason}"),
-                    "the provider switch errors come with PR 16",
+                    "the provider switch errors are not ported",
                 )));
             }
             // No adapter plans this for its own instance today.
@@ -487,9 +493,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     ) && !detached.is_empty()
         && work.background_work
     {
-        return Ok(Err(not_applied(
+        return Ok(Err(not_applied_yet(
             "detaching a session that runs background work",
-            "PR 16",
         )));
     }
     let now_iso = iso(now);
@@ -928,15 +933,13 @@ fn check_settle(
         return Ok(Err(Refusal::Dispatch(format!("Thread {id} {blocker}"))));
     }
     if work.background_work {
-        return Ok(Err(not_applied(
+        return Ok(Err(not_applied_yet(
             "settling a thread whose background work may still run",
-            "PR 16",
         )));
     }
     if automatic_queued > 0 || !work.pending_requests.is_empty() {
-        return Ok(Err(not_applied(
+        return Ok(Err(not_applied_yet(
             "settling a thread with automatic queued runs or open questions",
-            "PR 16",
         )));
     }
     Ok(Ok(()))
@@ -986,9 +989,8 @@ fn check_snooze(
             .max_by_key(|run| run.ordinal)
             .is_some_and(|run| run.status == "failed");
         if latest_executed_failed {
-            return Ok(Err(not_applied(
+            return Ok(Err(not_applied_yet(
                 "snoozing a thread whose queue waits for a usage limit",
-                "PR 16",
             )));
         }
         return Ok(Err(Refusal::Dispatch(format!(

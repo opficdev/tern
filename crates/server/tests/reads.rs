@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use serde_json::value::RawValue;
-use tern_server::reads::{self, Outcome, Read, Reads};
+use tern_server::reads::{self, Outcome, Read, Reads, ServerPaths};
 
 /// Builds the seed under `TERN_SEED_DIR`, for recording fixtures.
 #[test]
@@ -18,10 +18,7 @@ fn seed_for_recording() {
     support::seed(Path::new(&dir));
 }
 
-const UPSTREAM_PORT: u16 = 3791;
-
-/// A seeded workspace and an upstream base folder whose runtime file names
-/// the upstream, as the recording had.
+/// A seeded workspace and the server's base folder, as the recording had.
 struct World {
     _dirs: [tempfile::TempDir; 2],
     seed: String,
@@ -39,12 +36,8 @@ impl World {
         let state = Path::new(&base).join("userdata");
         std::fs::create_dir_all(state.join("secrets")).unwrap();
         std::fs::write(state.join("statev2.sqlite"), b"SQLite format 3\0").unwrap();
-        std::fs::write(
-            state.join("server-runtime.json"),
-            format!(r#"{{"version":1,"pid":1,"port":{UPSTREAM_PORT},"origin":"http://127.0.0.1:{UPSTREAM_PORT}","startedAt":"2026-12-01T00:00:00.000Z"}}"#),
-        )
-        .unwrap();
-        let reads = Reads::with_paths("/HOME", Some(&base), UPSTREAM_PORT);
+        let paths = ServerPaths::own(Path::new(&base), &state);
+        let reads = Reads::with_paths("/HOME", Some(paths));
         Self {
             _dirs: [seed_dir, base_dir],
             seed,
@@ -186,15 +179,15 @@ fn host_resources_carry_upstreams_fields() {
 }
 
 #[test]
-fn host_resources_are_left_to_upstream_without_its_base_folder() {
-    let reads = Reads::with_paths("/HOME", Some("/nonexistent"), UPSTREAM_PORT);
+fn host_resources_are_not_answered_without_the_servers_folders() {
+    let reads = Reads::with_paths("/HOME", None);
     let payload = RawValue::from_string("{}".to_owned()).unwrap();
     let outcome = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
         .block_on(reads::answer(Read::HostResources, Some(&payload), &reads));
-    assert_eq!(outcome, Outcome::Forward);
+    assert_eq!(outcome, Outcome::Unanswered);
 }
 
 #[test]

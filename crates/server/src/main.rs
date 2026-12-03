@@ -1,6 +1,5 @@
-//! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`, or
-//! `tern-server --own <scratch dir>` with no upstream behind it, or
-//! `tern-server auth pairing create --base-dir <dir>` to mint a pairing code for it.
+//! `tern-server --own <dir>` serves its own base folder, or
+//! `tern-server auth pairing create --base-dir <dir>` mints a pairing code for it.
 
 use std::io::{ErrorKind, IsTerminal, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -10,40 +9,31 @@ use std::time::Duration;
 
 use nix::sys::signal::SigSet;
 use tern_server::own;
-use tern_server::proxy::{self, Upstream};
-use tern_server::reads::Reads;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str =
-    "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
-                   [--exit-with-stdin]
-       tern-server [--listen <address:port>] --own <dir> [--copy-from <dir>] [--exit-with-stdin]
+const USAGE: &str = "usage: tern-server [--listen <address:port>] --own <dir> [--exit-with-stdin]
                    [--no-dev-session] [--app-session]
        tern-server auth pairing create --base-dir <dir> [--json] [--label <label>] [--ttl <ttl>]
                    [--scope <scope>]... [--base-url <url>]
 
   --listen           where to accept clients (default 127.0.0.1:3780; port 0 picks a free one)
-  --upstream         the upstream server to forward to
-  --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
+  --own              the base folder to serve; a new one starts with an empty database. Prints a
+                     session token for development to stderr
   --exit-with-stdin  stop when standard input closes or the app that started it exits
-  --own              serve this base folder without an upstream server; prints a session token
-                     for development to stderr
-  --copy-from        in own mode, a T3 home whose data the base folder takes a copy of the
-                     first time, when it holds no database yet (default: none)
-  --no-dev-session   in own mode, issue no session at start; clients pair with a code
-  --app-session      in own mode, issue tern's app a session at start, revoking the one an
-                     earlier start issued, and print `tern-server session <token>` to standard
-                     output before the listening line
+  --no-dev-session   issue no session at start; clients pair with a code
+  --app-session      issue tern's app a session at start, revoking the one an earlier start
+                     issued, and print `tern-server session <token>` to standard output before
+                     the listening line
 
 `auth pairing create` mints a one-time pairing code in the base folder, as `t3 auth pairing
-create` does, whether or not own mode serves it. The code is valid for 5 minutes unless --ttl
+create` does, whether or not the server runs. The code is valid for 5 minutes unless --ttl
 says otherwise (such as 2m, 1h or 30d).
 
 Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
-In own mode, TERN_NODE names the Node that runs the provider bridge. The bridge is the packed one
-in TERN_BRIDGE, else the one beside tern-server in tern.app, else, with TERN_UPSTREAM_DIR (an
+TERN_NODE names the Node that runs the provider bridge. The bridge is the packed one in
+TERN_BRIDGE, else the one beside tern-server in tern.app, else, with TERN_UPSTREAM_DIR (an
 installed upstream checkout), the bridge's source in this repository.
 
 Set RUST_LOG=tern_server=debug to log each RPC and how long it took.";
@@ -55,13 +45,8 @@ struct Args {
 }
 
 enum Mode {
-    Proxy {
-        upstream: String,
-        base_dir: Option<PathBuf>,
-    },
     Own {
         dir: PathBuf,
-        copy_from: Option<PathBuf>,
         dev_session: bool,
         app_session: bool,
     },
@@ -149,9 +134,7 @@ fn parse_pairing(mut args: impl Iterator<Item = String>) -> Result<Pairing, Stri
             .collect();
     }
     Ok(Pairing {
-        base_dir: base_dir
-            .or_else(default_base_dir)
-            .ok_or("--base-dir is required")?,
+        base_dir: base_dir.ok_or("--base-dir is required")?,
         json,
         label: label
             .map(|label| label.trim().to_owned())
@@ -179,53 +162,25 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         });
     }
     let mut listen = "127.0.0.1:3780".to_owned();
-    let mut upstream = None;
-    let mut base_dir = None;
     let mut exit_with_stdin = false;
     let mut own = None;
     let mut dev_session = true;
-    let mut copy_from = None;
     let mut app_session = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
-            "--upstream" => upstream = Some(args.next().ok_or("--upstream needs a value")?),
-            "--base-dir" => {
-                base_dir = Some(PathBuf::from(
-                    args.next().ok_or("--base-dir needs a value")?,
-                ));
-            }
             "--exit-with-stdin" => exit_with_stdin = true,
             "--own" => own = Some(PathBuf::from(args.next().ok_or("--own needs a value")?)),
             "--no-dev-session" => dev_session = false,
             "--app-session" => app_session = true,
-            "--copy-from" => {
-                copy_from = Some(PathBuf::from(
-                    args.next().ok_or("--copy-from needs a value")?,
-                ));
-            }
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let mode = match (own, upstream) {
-        (Some(_), Some(_)) => return Err("--own and --upstream exclude each other".into()),
-        (Some(_), None) if base_dir.is_some() => {
-            return Err("--own names the base folder; leave out --base-dir".into());
-        }
-        (Some(dir), None) => Mode::Own {
-            dir,
-            copy_from,
-            dev_session,
-            app_session,
-        },
-        (None, _) if copy_from.is_some() || app_session => {
-            return Err("--copy-from and --app-session need --own".into());
-        }
-        (None, upstream) => Mode::Proxy {
-            upstream: upstream.ok_or("--upstream is required")?,
-            base_dir: base_dir.or_else(default_base_dir),
-        },
+    let mode = Mode::Own {
+        dir: own.ok_or("--own is required")?,
+        dev_session,
+        app_session,
     };
     Ok(Args {
         listen,
@@ -234,27 +189,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     })
 }
 
-/// The base folder the `t3` CLI picks: `T3CODE_HOME`, else `~/.t3`.
-fn default_base_dir() -> Option<PathBuf> {
-    let home = std::env::home_dir();
-    let chosen = std::env::var("T3CODE_HOME").ok();
-    match chosen
-        .as_deref()
-        .map(str::trim)
-        .filter(|dir| !dir.is_empty())
-    {
-        None => Some(home?.join(".t3")),
-        Some("~") => home,
-        Some(dir) => match dir.strip_prefix("~/") {
-            Some(rest) => Some(home?.join(rest)),
-            None => Some(PathBuf::from(dir)),
-        },
-    }
-}
-
-/// How often the proxy checks that the app that started it still runs.
+/// How often the server checks that the app that started it still runs.
 const PARENT_CHECK: Duration = Duration::from_millis(500);
-/// How long tasks have to end once the proxy stops on Ctrl-C.
+/// How long tasks have to end once the server stops.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// Stops the process once the app that started it goes. The app holds the
@@ -331,21 +268,13 @@ fn main() -> ExitCode {
         .build()
         .expect("the Tokio runtime starts");
     let code = match args.mode {
-        Mode::Proxy { upstream, base_dir } => runtime.block_on(run_proxy(
-            &args.listen,
-            &upstream,
-            base_dir,
-            args.exit_with_stdin,
-        )),
         Mode::Own {
             dir,
-            copy_from,
             dev_session,
             app_session,
         } => runtime.block_on(run_own(
             &args.listen,
             dir,
-            copy_from,
             args.exit_with_stdin,
             Sessions {
                 dev: dev_session,
@@ -383,36 +312,6 @@ async fn bind<F: Future<Output = ()>>(
         exit_with_parent();
     }
     Some((listener, address))
-}
-
-async fn run_proxy(
-    listen: &str,
-    upstream_origin: &str,
-    base_dir: Option<PathBuf>,
-    exit_with_stdin: bool,
-) -> ExitCode {
-    let upstream = match Upstream::new(upstream_origin) {
-        Ok(upstream) => upstream,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::from(2);
-        }
-    };
-    let Some((listener, listen)) = bind(listen, exit_with_stdin, |_| async {}).await else {
-        return ExitCode::FAILURE;
-    };
-    tracing::info!(%listen, upstream = upstream_origin, "forwarding");
-    let reads = Reads::new(base_dir, upstream.port());
-    tokio::select! {
-        result = proxy::serve(listener, upstream, reads) => {
-            if let Err(error) = result {
-                eprintln!("stopped accepting connections: {error}");
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
-        _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
-    }
 }
 
 /// `auth pairing create`: writes a pairing link to the base folder's database and prints its
@@ -524,10 +423,6 @@ fn bridge_command() -> Option<tern_server::bridge::Command> {
     Some(own::source_bridge(&node, upstream.as_ref()))
 }
 
-/// The exit code when the T3 home's database is off tern's baseline, so own mode cannot take
-/// it; tern then runs the upstream server behind the proxy.
-const EXIT_OFF_BASELINE: u8 = 3;
-
 /// The sessions own mode issues at start.
 struct Sessions {
     /// One for development, printed to standard error.
@@ -542,39 +437,12 @@ const APP_SESSION: &str = "tern-server session ";
 async fn run_own(
     listen: &str,
     dir: PathBuf,
-    copy_from: Option<PathBuf>,
     exit_with_stdin: bool,
     sessions: Sessions,
 ) -> ExitCode {
     // Caught before the listening line, which tells a parent it may stop the server.
     let signals = ShutdownSignals::catch();
     let bridge = bridge_command();
-    if let Some(t3_home) = copy_from {
-        let (home, base, check) = (t3_home.clone(), dir.clone(), bridge.clone());
-        let copied = tokio::task::spawn_blocking(move || {
-            own::copy::copy_home(&home, &base, |settings| match &check {
-                Some(command) => own::check_settings(command, settings),
-                None => own::copy::SettingsVerdict::Unchecked,
-            })
-        })
-        .await;
-        match copied {
-            Ok(Ok(copied)) => {
-                if let own::copy::Copied::Copied(settings) = copied {
-                    tracing::info!(from = %t3_home.display(), ?settings, "took a copy of the T3 home");
-                }
-            }
-            Ok(Err(own::copy::CopyError::Mismatch(mismatch))) => {
-                eprintln!("cannot take a copy of {}: {mismatch}", t3_home.display());
-                return ExitCode::from(EXIT_OFF_BASELINE);
-            }
-            Ok(Err(error)) => {
-                eprintln!("cannot take a copy of {}: {error}", t3_home.display());
-                return ExitCode::FAILURE;
-            }
-            Err(_) => return ExitCode::FAILURE,
-        }
-    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
     let own = match own::Own::open(&dir, cwd) {
         Ok(own) => own,
