@@ -207,18 +207,32 @@ pub fn identity(tools: &Tools, root: &Root) -> Identity {
     finish(resolve(tools, root).and_then(|found| found.map(refine).transpose()))
 }
 
+/// Upstream's providers' refine of an encoded identity, which own mode asks of the bridge;
+/// `None` when it could not answer.
+pub type Refine = std::sync::Arc<RefineFn>;
+pub type RefineFn = dyn Fn(&Value) -> Option<Value> + Send + Sync;
+
 /// The identity own mode sends, which has no upstream to ask
 /// (`docs/server-orchestration.md`, "The shell in own mode"). Where only a
-/// provider's refine could change it, the identity before the refine, which
-/// is what upstream sends when no source control CLI claims the host; where
-/// Rust cannot read the remotes exactly, `None`, which is what upstream sends
-/// for a lookup that failed.
-pub fn settled(tools: &Tools, root: &Root) -> Identity {
+/// provider's refine could change it, the identity `ask` refines, or before
+/// the refine without one, which is what upstream sends when no source
+/// control CLI claims the host; where Rust cannot read the remotes exactly,
+/// `None`, which is what upstream sends for a lookup that failed.
+pub fn settled(tools: &Tools, root: &Root, ask: Option<&RefineFn>) -> Identity {
     let identity = match resolve(tools, root) {
         Err(Unsure) | Ok(None) => return Identity::None,
         Ok(Some(found)) => match refine(found.clone()) {
             Ok(refined) => finish(Ok(Some(refined))),
-            Err(Unsure) => finish(Ok(Some(found))),
+            Err(Unsure) => match (finish(Ok(Some(found))), ask) {
+                (Identity::Found(encoded), Some(ask)) => {
+                    let encoded = Value::Object(encoded);
+                    match ask(&encoded).unwrap_or(encoded) {
+                        Value::Object(refined) => Identity::Found(refined),
+                        _ => Identity::None,
+                    }
+                }
+                (identity, _) => identity,
+            },
         },
     };
     match identity {

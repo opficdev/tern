@@ -162,6 +162,33 @@ impl Shell {
         Answer::Exit(Ok(shell::archived_answer(&archived, &identities)))
     }
 
+    /// `ProjectService.listShells`, or its shells of `ids`: the projects not deleted, each with
+    /// its repository identity as `enrichShell` adds it. It blocks.
+    pub fn project_shells(&self, ids: Option<&[String]>) -> Result<Value, String> {
+        let projects = match self.db.view(shell::projects) {
+            Ok(Ok(projects)) => projects,
+            Ok(Err(why)) => return Err(unported(why)),
+            Err(error) => {
+                return Err(match read_error(&error) {
+                    Value::String(text) => text,
+                    other => other.to_string(),
+                });
+            }
+        };
+        let projects: Vec<Project> = projects
+            .into_iter()
+            .filter(|project| ids.is_none_or(|ids| ids.contains(&project.id)))
+            .collect();
+        let identities = self.identities(&projects);
+        Ok(Value::Array(
+            projects
+                .iter()
+                .zip(&identities)
+                .map(|(project, identity)| project.shell(identity))
+                .collect(),
+        ))
+    }
+
     /// Each project's repository identity as `enrichProjectShells` adds it.
     pub fn identities(&self, projects: &[Project]) -> Vec<Value> {
         projects

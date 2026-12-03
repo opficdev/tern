@@ -1242,6 +1242,7 @@ mod tests {
         );
         let enrichment = Enrichment::new(crate::shadow::enrich::Settled(
             crate::shadow::identity::Tools::system(),
+            None,
         ));
         (dir, Projects::new(db, settings, threads, enrichment))
     }

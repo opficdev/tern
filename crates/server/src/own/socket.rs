@@ -309,6 +309,24 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "pullRequests.checks" | "git.resolvePullRequest" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let vcs = socket.own.vcs.clone();
+                let answer = if method == "pullRequests.checks" {
+                    vcs.checks(input).await
+                } else {
+                    vcs.resolve_pull_request(input).await
+                };
+                match answer {
+                    threads::Answer::Exit(outcome) => socket.finish(&id, outcome).await,
+                    threads::Answer::Defect(defect) => socket.finish_defect(&id, &defect).await,
+                }
+            })
+            .await;
+        }
         "orchestration.subscribeShell" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());

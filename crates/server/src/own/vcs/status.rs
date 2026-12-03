@@ -15,6 +15,9 @@ use crate::reads::{node, real_path};
 pub struct Local {
     pub is_repo: bool,
     pub provider: Option<Value>,
+    /// The remote the provider was read from, by the name `resolveHostingProvider` asks with
+    /// and its URL, so a provider no definition claims can be refined.
+    pub provider_remote: Option<(String, String)>,
     pub has_primary_remote: bool,
     pub is_default_ref: bool,
     pub ref_name: Option<String>,
@@ -36,6 +39,7 @@ impl Local {
         Self {
             is_repo: false,
             provider: None,
+            provider_remote: None,
             has_primary_remote: false,
             is_default_ref: false,
             ref_name: None,
@@ -83,11 +87,14 @@ impl Local {
 
 /// How the branch stands against its upstream and the default branch, as
 /// `VcsStatusRemoteResult` encodes it.
+#[derive(Clone)]
 pub struct Remote {
     pub has_upstream: bool,
     pub ahead_count: u64,
     pub behind_count: u64,
     pub ahead_of_default_count: u64,
+    /// The branch's pull request as `toStatusPr` encodes it, or `null`.
+    pub pr: Value,
 }
 
 impl Remote {
@@ -97,7 +104,19 @@ impl Remote {
         ahead_count: 0,
         behind_count: 0,
         ahead_of_default_count: 0,
+        pr: Value::Null,
     };
+
+    /// `VcsStatusRemoteResult` as the bridge encodes it.
+    pub fn from_wire(value: &Value) -> Option<Self> {
+        Some(Self {
+            has_upstream: value.get("hasUpstream")?.as_bool()?,
+            ahead_count: value.get("aheadCount")?.as_u64()?,
+            behind_count: value.get("behindCount")?.as_u64()?,
+            ahead_of_default_count: value.get("aheadOfDefaultCount")?.as_u64()?,
+            pr: value.get("pr")?.clone(),
+        })
+    }
 
     fn write(&self, out: &mut Map<String, Value>) {
         out.insert("hasUpstream".into(), self.has_upstream.into());
@@ -107,8 +126,7 @@ impl Remote {
             "aheadOfDefaultCount".into(),
             self.ahead_of_default_count.into(),
         );
-        // Own mode asks no source control CLI yet, as upstream finds none when none answers.
-        out.insert("pr".into(), Value::Null);
+        out.insert("pr".into(), self.pr.clone());
     }
 }
 
@@ -279,14 +297,18 @@ pub fn local(cwd: &str) -> Result<Local> {
     }
     stats.sort_by_cached_key(|file| SortKey::new(&file.path, false));
 
-    let provider = if has_remote {
-        hosting_provider(cwd, ref_name.as_deref())
+    let (provider, provider_remote) = if has_remote {
+        match hosting_provider(cwd, ref_name.as_deref()) {
+            Some((provider, remote)) => (Some(provider), Some(remote)),
+            None => (None, None),
+        }
     } else {
-        None
+        (None, None)
     };
     Ok(Local {
         is_repo: true,
         provider,
+        provider_remote,
         has_primary_remote: has_remote,
         is_default_ref,
         ref_name,
@@ -483,7 +505,7 @@ fn primary_remote_name(cwd: &str) -> Result<Option<String>> {
 
 /// `resolveHostingProvider`: what forge the branch's remote, else `origin`, is on. A host no
 /// definition claims is sent as it is, as upstream sends it when no CLI claims it.
-fn hosting_provider(cwd: &str, branch: Option<&str>) -> Option<Value> {
+fn hosting_provider(cwd: &str, branch: Option<&str>) -> Option<(Value, (String, String))> {
     let preferred = match branch {
         None => "origin".to_owned(),
         Some(branch) => git::config_value(cwd, &format!("branch.{branch}.remote"))
@@ -492,7 +514,7 @@ fn hosting_provider(cwd: &str, branch: Option<&str>) -> Option<Value> {
             .unwrap_or_else(|| "origin".to_owned()),
     };
     let url = remote_url(cwd, &preferred).or_else(|| remote_url(cwd, "origin"))?;
-    provider::recognize(&url)
+    Some((provider::recognize(&url)?, (preferred, url)))
 }
 
 /// `GitManager.readRemoteUrl`, with failures read as none.
@@ -514,6 +536,8 @@ fn remote_url(cwd: &str, remote: &str) -> Option<String> {
 pub struct RemoteDetails {
     pub is_repo: bool,
     pub remote: Remote,
+    /// `GitRemoteStatusDetails`, which the pull request lookup reads.
+    pub details: Value,
 }
 
 /// `statusDetailsRemote` with `includeAheadOfDefault`, after `fetch` brought the branch's
@@ -522,6 +546,7 @@ pub fn remote(cwd: &str, fetch: impl FnOnce(&str, &str)) -> Result<RemoteDetails
     let not_a_repository = RemoteDetails {
         is_repo: false,
         remote: Remote::EMPTY,
+        details: Value::Null,
     };
     let head_args = ["rev-parse", "--symbolic-full-name", "HEAD"];
     let head = Call::new("GitVcsDriver.statusDetailsRemote.branch", cwd, &head_args).run()?;
@@ -610,6 +635,18 @@ pub fn remote(cwd: &str, fetch: impl FnOnce(&str, &str)) -> Result<RemoteDetails
         }
         _ => 0,
     };
+    let details = serde_json::json!({
+        "isRepo": true,
+        "hasPrimaryRemote": has_primary_remote,
+        "defaultBranch": default_branch,
+        "isDefaultBranch": is_default_branch,
+        "branch": branch,
+        "upstreamRef": upstream_ref,
+        "hasUpstream": upstream_ref.is_some(),
+        "aheadCount": ahead_count,
+        "behindCount": behind_count,
+        "aheadOfDefaultCount": ahead_of_default_count,
+    });
     Ok(RemoteDetails {
         is_repo: true,
         remote: Remote {
@@ -617,7 +654,9 @@ pub fn remote(cwd: &str, fetch: impl FnOnce(&str, &str)) -> Result<RemoteDetails
             ahead_count,
             behind_count,
             ahead_of_default_count,
+            pr: Value::Null,
         },
+        details,
     })
 }
 

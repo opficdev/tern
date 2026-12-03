@@ -8,6 +8,10 @@
 //! `vcs.refreshStatus`, which reads the repository again every time. So own mode keeps only what a
 //! later call reads back, the remote part a `localOnly` refresh returns, and reads the rest on
 //! every call. What it leaves out is in `docs/server-orchestration.md` ("Git in own mode").
+//!
+//! The pull request in a status, `pullRequests.checks`, `git.resolvePullRequest` and the refine of
+//! a status provider ask upstream's source control providers in the bridge
+//! ([`SourceControl`]).
 
 mod checkout;
 mod git;
@@ -22,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::db::Database;
 use super::settings::Settings;
+use super::source_control::{Exit, SourceControl};
 use super::threads::Answer;
 use crate::reads::{Outcome, node, real_path, refs, wire};
 use git::Fail;
@@ -48,15 +53,21 @@ pub struct Vcs {
     fetched: Arc<Mutex<HashMap<(String, String), Instant>>>,
     /// The remote part each folder's last full refresh read, with the branch it was read on.
     remotes: Mutex<HashMap<String, (Option<String>, status::Remote)>>,
+    source_control: Arc<SourceControl>,
 }
 
 impl Vcs {
-    pub fn new(db: Arc<Database>, settings: Arc<Settings>) -> Arc<Self> {
+    pub fn new(
+        db: Arc<Database>,
+        settings: Arc<Settings>,
+        source_control: Arc<SourceControl>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             settings,
             fetched: Arc::default(),
             remotes: Mutex::default(),
+            source_control,
         })
     }
 
@@ -117,7 +128,7 @@ impl Vcs {
             return Ok(status::merge(&status::Local::not_a_repository(), None));
         };
         if local_only {
-            let local = status::local(cwd)?;
+            let local = self.local(cwd)?;
             let remotes = self.remotes.lock().unwrap_or_else(|e| e.into_inner());
             let remote = remotes
                 .get(cwd)
@@ -135,17 +146,91 @@ impl Vcs {
                 fetch_for_status(&fetched, common_dir, remote);
             }
         })?;
-        let local = status::local(cwd)?;
+        let local = self.local(cwd)?;
         if !remote.is_repo {
             self.forget(cwd);
             return Ok(status::merge(&local, None));
         }
-        let value = status::merge(&local, Some(&remote.remote));
+        let remote = match self.source_control.remote_status(cwd, remote.details) {
+            Some(Exit::Success(value)) => match status::Remote::from_wire(&value) {
+                Some(found) => found,
+                // `GitWorkflowService.remoteStatus` found no repository since.
+                None if value.is_null() => {
+                    self.forget(cwd);
+                    return Ok(status::merge(&local, None));
+                }
+                None => remote.remote,
+            },
+            Some(Exit::Failure(error)) => return Err(Fail::Git(error)),
+            // No bridge, or one that could not answer: no source control CLI answered.
+            Some(Exit::Invalid) | None => remote.remote,
+        };
+        let value = status::merge(&local, Some(&remote));
         self.remotes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(cwd.to_owned(), (local.ref_name.clone(), remote.remote));
+            .insert(cwd.to_owned(), (local.ref_name.clone(), remote));
         Ok(value)
+    }
+
+    /// The local part, with a provider no definition claims refined as
+    /// `GitManager.resolveHostingProvider` refines it.
+    fn local(&self, cwd: &str) -> git::Result<status::Local> {
+        let mut local = status::local(cwd)?;
+        if let (Some(provider), Some((remote_name, remote_url))) =
+            (&local.provider, &local.provider_remote)
+            && provider.get("kind").and_then(Value::as_str) == Some("unknown")
+            && let Some(refined) =
+                self.source_control
+                    .refine_provider(cwd, provider, remote_name, remote_url)
+        {
+            local.provider = Some(refined);
+        }
+        Ok(local)
+    }
+
+    /// `pullRequests.checks`, answered by upstream's `PullRequestService` in the bridge.
+    pub async fn checks(&self, payload: Option<Value>) -> Answer {
+        let detail = "tern-server reads pull request checks through the provider bridge, which is not running.";
+        self.through_bridge("pullRequests.checks", payload, || {
+            json!({ "_tag": "PullRequestOperationError", "operation": "checks", "detail": detail })
+        })
+        .await
+    }
+
+    /// `git.resolvePullRequest`, answered by upstream's `GitWorkflowService` in the bridge.
+    pub async fn resolve_pull_request(&self, payload: Option<Value>) -> Answer {
+        let cwd = payload
+            .as_ref()
+            .and_then(|payload| payload.get("cwd"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        self.through_bridge("git.resolvePullRequest", payload, || {
+            refusal(
+                "GitWorkflowService.resolvePullRequest",
+                &cwd,
+                "pull requests without the provider bridge",
+            )
+        })
+        .await
+    }
+
+    async fn through_bridge(
+        &self,
+        method: &str,
+        payload: Option<Value>,
+        without: impl FnOnce() -> Value,
+    ) -> Answer {
+        match self.source_control.rpc(method, payload).await {
+            Some(Ok(Exit::Success(value))) => Answer::Exit(Ok(value)),
+            Some(Ok(Exit::Failure(error))) => Answer::Exit(Err(error)),
+            Some(Ok(Exit::Invalid)) => defect(method),
+            Some(Err(why)) => {
+                Answer::Defect(format!("{method} failed in the provider bridge: {why}"))
+            }
+            None => Answer::Exit(Err(without())),
+        }
     }
 
     fn forget(&self, cwd: &str) {

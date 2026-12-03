@@ -44,6 +44,7 @@ mod secrets;
 pub mod settings;
 pub mod shell;
 mod socket;
+pub mod source_control;
 pub mod threads;
 pub mod turns;
 pub mod vcs;
@@ -91,6 +92,7 @@ pub struct Own {
     pub legacy: Arc<legacy::Legacy>,
     pub assets: Arc<assets::Assets>,
     pub vcs: Arc<vcs::Vcs>,
+    pub source_control: Arc<source_control::SourceControl>,
     _lock: lock::OwnerLock,
 }
 
@@ -147,7 +149,12 @@ impl Own {
             turns.clone(),
             assets.clone(),
         );
-        let enrichment = Enrichment::new(enrich::Settled(tools));
+        let source_control = source_control::SourceControl::new();
+        let refine: identity::Refine = {
+            let source_control = source_control.clone();
+            Arc::new(move |identity: &Value| source_control.refine_identity(identity))
+        };
+        let enrichment = Enrichment::new(enrich::Settled(tools, Some(refine)));
         let projects = projects::Projects::new(
             db.clone(),
             settings.clone(),
@@ -155,7 +162,7 @@ impl Own {
             enrichment.clone(),
         );
         let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
-        let vcs = vcs::Vcs::new(db.clone(), settings.clone());
+        let vcs = vcs::Vcs::new(db.clone(), settings.clone(), source_control.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -171,6 +178,7 @@ impl Own {
             legacy,
             assets,
             vcs,
+            source_control,
             _lock: lock,
         }))
     }
@@ -212,10 +220,16 @@ impl Own {
     /// change. It starts now, as upstream loads its adapters when it starts, so the first turn
     /// does not wait for it.
     pub fn attach_bridge(self: &Arc<Self>, command: bridge::Command) {
-        let options = self.bridge_options(command, Arc::new(turns::Questions));
+        let options = self.bridge_options(
+            command,
+            Arc::new(Requests {
+                own: Arc::downgrade(self),
+            }),
+        );
         let (bridge, events) = bridge::Bridge::new(options);
         self.turns.attach(bridge.clone(), events);
         self.assets.attach(bridge.clone());
+        self.source_control.attach(bridge.clone());
         self.follow_settings(bridge.clone());
         tokio::spawn(async move {
             if let Err(error) = bridge.client().await {
@@ -244,6 +258,39 @@ impl Own {
                 }
             }
         });
+    }
+}
+
+/// What the bridge asks own mode: the turns' questions, and the project shells upstream's
+/// `PullRequestService` reads through `ProjectService`.
+struct Requests {
+    own: std::sync::Weak<Own>,
+}
+
+impl bridge::Handler for Requests {
+    fn request(
+        &self,
+        method: String,
+        params: Value,
+    ) -> futures_util::future::BoxFuture<'static, Result<Value, bridge::RpcError>> {
+        if method != "projects.shells" {
+            return turns::Questions.request(method, params);
+        }
+        let own = self.own.clone();
+        Box::pin(async move {
+            let own = own.upgrade().ok_or_else(|| {
+                bridge::RpcError::new(bridge::RpcError::INTERNAL, "own mode stopped")
+            })?;
+            let ids: Option<Vec<String>> = params
+                .get("projectIds")
+                .and_then(|ids| serde_json::from_value(ids.clone()).ok());
+            tokio::task::spawn_blocking(move || own.shell.project_shells(ids.as_deref()))
+                .await
+                .map_err(|error| {
+                    bridge::RpcError::new(bridge::RpcError::INTERNAL, error.to_string())
+                })?
+                .map_err(|error| bridge::RpcError::new(bridge::RpcError::FAILED, error))
+        })
     }
 }
 

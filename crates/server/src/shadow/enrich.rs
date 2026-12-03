@@ -71,8 +71,9 @@ impl Resolve for Tools {
 }
 
 /// Own mode's lookups: Git as upstream runs it, with no upstream to forward an identity it
-/// could refine to (`identity::settled`), so a read never gets [`Available::Unsure`].
-pub struct Settled(pub Tools);
+/// could refine to (`identity::settled`), so a read never gets [`Available::Unsure`]. The
+/// refine, when given, runs upstream's providers' refine on an identity Rust cannot refine.
+pub struct Settled(pub Tools, pub Option<identity::Refine>);
 
 impl Resolve for Settled {
     fn root(&self, cwd: &str) -> Option<Root> {
@@ -80,7 +81,7 @@ impl Resolve for Settled {
     }
 
     fn identity(&self, root: &Root) -> Identity {
-        identity::settled(&self.0, root)
+        identity::settled(&self.0, root, self.1.as_deref())
     }
 }
 
