@@ -87,30 +87,14 @@ pub struct Prefs {
     /// The `git` CLI the user pointed tern at, tried before tern looks for
     /// one itself.
     pub git_cli: Option<String>,
-    /// Whether tern pairs with the T3 server running on this Mac on its own.
-    pub local_auto_connect: bool,
-    /// Whether tern starts a server on this Mac when none runs: `None`
-    /// until the user answers when tern first asks.
-    pub local_auto_start: Option<bool>,
-    /// Whether the server tern started keeps running after tern quits.
-    pub local_keep_running: bool,
-    /// The port the server tern started took, which it starts on again.
+    /// The port this Mac's server was saved under by an earlier tern, which
+    /// still names it in the sidebar (`docs/server.md`).
     pub local_port: Option<u16>,
-    /// Whether tern connects to the server on this Mac through
-    /// `tern-server`, which it starts in front of it.
-    pub via_tern_server: bool,
-    /// Whether tern runs its own server on a copy of the server on this
-    /// Mac's data, in place of that server (`docs/server.md`). On by default;
-    /// turned off, tern uses T3 Code's server as before.
-    pub own_server: bool,
-    /// The Node the user pointed tern at for its own server, tried before
-    /// tern looks for one itself.
+    /// The Node the user pointed tern at for its server, tried before tern
+    /// looks for one itself.
     pub node_path: Option<String>,
-    /// The `t3` CLI the user pointed tern at, tried before tern looks for
-    /// one itself.
-    pub t3_cli: Option<String>,
-    /// The origins of servers on this Mac the user removed from tern, which
-    /// tern does not pair with again on its own.
+    /// The origins of this Mac's server the user removed from tern, which
+    /// tern does not add again on its own.
     pub dismissed_local: BTreeSet<String>,
     /// The keyboard shortcuts the user changed from tern's defaults.
     pub keybindings: Overrides,
@@ -146,14 +130,8 @@ impl Default for Prefs {
             xcode_path: None,
             docker_cli: None,
             git_cli: None,
-            local_auto_connect: true,
-            local_auto_start: None,
-            local_keep_running: false,
             local_port: None,
-            via_tern_server: true,
-            own_server: true,
             node_path: None,
-            t3_cli: None,
             dismissed_local: BTreeSet::new(),
             keybindings: Overrides::default(),
         }
@@ -467,35 +445,12 @@ fn parse(text: &str) -> Prefs {
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
-        local_auto_connect: value
-            .get("localServerAutoConnect")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
-        local_auto_start: value
-            .get("localServerAutoStart")
-            .and_then(serde_json::Value::as_bool),
-        local_keep_running: value
-            .get("localServerKeepRunning")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
         local_port: value
             .get("localServerPort")
             .and_then(serde_json::Value::as_u64)
             .and_then(|port| u16::try_from(port).ok())
             .filter(|port| *port != 0),
-        via_tern_server: value
-            .get("localServerViaTernServer")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
-        own_server: value
-            .get("localServerOwn")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
         node_path: key("nodePath")
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned),
-        t3_cli: key("t3CliPath")
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .map(str::to_owned),
@@ -514,6 +469,17 @@ fn strings(value: Option<&serde_json::Value>) -> impl Iterator<Item = &str> {
         .flatten()
         .filter_map(serde_json::Value::as_str)
 }
+
+/// Keys of settings tern no longer has: pairing with, starting and fronting
+/// the server it used to connect to on this Mac.
+const RETIRED: [&str; 6] = [
+    "localServerAutoConnect",
+    "localServerAutoStart",
+    "localServerKeepRunning",
+    "localServerViaTernServer",
+    "localServerOwn",
+    "t3CliPath",
+];
 
 /// `existing`, the file as it was, with `prefs` written over it. Fields tern
 /// does not know stay as they were, so a setting another version keeps there
@@ -584,13 +550,8 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
         ("followUpBehavior", json!(prefs.follow_up.key())),
         ("dockerCliPath", json!(prefs.docker_cli)),
         ("gitCliPath", json!(prefs.git_cli)),
-        ("localServerAutoConnect", json!(prefs.local_auto_connect)),
-        ("localServerKeepRunning", json!(prefs.local_keep_running)),
         ("localServerPort", json!(prefs.local_port)),
-        ("localServerViaTernServer", json!(prefs.via_tern_server)),
-        ("localServerOwn", json!(prefs.own_server)),
         ("nodePath", json!(prefs.node_path)),
-        ("t3CliPath", json!(prefs.t3_cli)),
         ("localServersDismissed", json!(prefs.dismissed_local)),
     ];
     for (name, value) in fields {
@@ -615,11 +576,11 @@ fn merged(existing: Option<&str>, prefs: &Prefs) -> String {
     } else {
         object.insert("keybindings".to_owned(), prefs.keybindings.write());
     }
-    // Left out until the user answers, so tern asks.
-    match prefs.local_auto_start {
-        Some(on) => object.insert("localServerAutoStart".to_owned(), json!(on)),
-        None => object.remove("localServerAutoStart"),
-    };
+    // Settings for the server tern used to pair with, which it no longer
+    // does.
+    for name in RETIRED {
+        object.remove(name);
+    }
     serde_json::Value::Object(object).to_string()
 }
 
@@ -824,51 +785,7 @@ pub fn set_git_cli(path: Option<String>, cx: &mut App) {
     }
 }
 
-/// Points tern at a `t3` CLI, or lets it look for one itself with `None`,
-/// and keeps it for the next launch.
-pub fn set_t3_cli(path: Option<String>, cx: &mut App) {
-    let path = path
-        .map(|path| path.trim().to_owned())
-        .filter(|path| !path.is_empty());
-    if get(cx).t3_cli != path {
-        update(cx, |prefs| prefs.t3_cli = path);
-    }
-}
-
-/// Turns pairing with this Mac's server on its own on or off, and keeps it
-/// for the next launch.
-pub fn set_local_auto_connect(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.local_auto_connect = on);
-}
-
-/// Sets whether tern starts a server on this Mac when none runs, and keeps
-/// it for the next launch.
-pub fn set_local_auto_start(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.local_auto_start = Some(on));
-}
-
-/// Remembers the port the server tern started took, for the next start.
-pub fn set_local_port(port: u16, cx: &mut App) {
-    if get(cx).local_port != Some(port) {
-        update(cx, |prefs| prefs.local_port = Some(port));
-    }
-}
-
-/// Sets whether the server tern started keeps running after tern quits, and
-/// keeps it for the next launch.
-pub fn set_local_keep_running(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.local_keep_running = on);
-}
-
-pub fn set_via_tern_server(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.via_tern_server = on);
-}
-
-pub fn set_own_server(on: bool, cx: &mut App) {
-    update(cx, |prefs| prefs.own_server = on);
-}
-
-/// Points tern at a Node for its own server; empty or `None` finds it.
+/// Points tern at a Node for its server; empty or `None` finds it.
 pub fn set_node_path(path: Option<String>, cx: &mut App) {
     let path = path
         .map(|path| path.trim().to_owned())
@@ -879,7 +796,7 @@ pub fn set_node_path(path: Option<String>, cx: &mut App) {
 }
 
 /// Remembers that the user removed this Mac's server at `origin`, or with
-/// `dismissed` false, that they paired with it again.
+/// `dismissed` false, that they added it again.
 pub fn set_local_dismissed(origin: &str, dismissed: bool, cx: &mut App) {
     if get(cx).dismissed_local.contains(origin) != dismissed {
         update(cx, |prefs| {
@@ -931,18 +848,9 @@ pub fn install(prefs: Prefs, cx: &mut App) {
         save_docker_cli: set_docker_cli,
     });
     cx.set_global(tern_connections_view::prefs::Prefs {
-        t3_cli: prefs.t3_cli.clone(),
-        local_auto_connect: prefs.local_auto_connect,
-        local_auto_start: prefs.local_auto_start,
-        local_keep_running: prefs.local_keep_running,
         local_port: prefs.local_port,
-        via_tern_server: prefs.via_tern_server,
-        own_server: prefs.own_server,
         node_path: prefs.node_path.clone(),
         dismissed_local: prefs.dismissed_local.clone(),
-        save_t3_cli: set_t3_cli,
-        save_local_auto_start: set_local_auto_start,
-        save_local_port: set_local_port,
         save_local_dismissed: set_local_dismissed,
     });
     cx.set_global(text::ChosenLocale(prefs.language.locale()));
@@ -1061,11 +969,7 @@ mod tests {
             xcode_path: Some("/Applications/Xcode-beta.app".into()),
             docker_cli: Some("/opt/docker/bin/docker".into()),
             git_cli: Some("/opt/git/bin/git".into()),
-            local_auto_connect: false,
-            local_auto_start: Some(true),
-            local_keep_running: true,
             local_port: Some(59527),
-            t3_cli: Some("/opt/t3/bin/t3".into()),
             dismissed_local: ["ws://127.0.0.1:3773".to_owned()].into(),
             keybindings: Overrides::read(
                 Some(&json!({"sidebar.toggle": "cmd-shift-b", "chat.new": null})),
@@ -1099,20 +1003,12 @@ mod tests {
     }
 
     #[test]
-    fn tern_asks_before_starting_a_server_until_answered() {
-        let fresh = Prefs::default();
-        assert!(fresh.local_auto_connect);
-        assert_eq!(fresh.local_auto_start, None);
-        let text = merged(None, &fresh);
-        assert!(!text.contains("localServerAutoStart"));
-        assert_eq!(parse(&text).local_auto_start, None);
-        let declined = Prefs {
-            local_auto_start: Some(false),
-            ..fresh
-        };
-        assert_eq!(
-            parse(&merged(Some(&text), &declined)).local_auto_start,
-            Some(false)
-        );
+    fn settings_for_pairing_with_another_server_are_dropped() {
+        let old = r#"{"t3CliPath": "/opt/t3/bin/t3", "localServerAutoStart": true, "localServerOwn": false, "nodePath": "/opt/node"}"#;
+        let text = merged(Some(old), &parse(old));
+        for name in RETIRED {
+            assert!(!text.contains(name), "{text}");
+        }
+        assert_eq!(parse(&text).node_path.as_deref(), Some("/opt/node"));
     }
 }

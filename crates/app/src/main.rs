@@ -435,11 +435,9 @@ fn main() {
                 .detach();
             }
             set_menus(cx);
-            // tern-server stops with it, and so does the server tern started,
-            // unless the user keeps it.
+            // tern's server stops with it.
             cx.on_app_quit(|cx| {
                 workspace::finish_fronts(cx);
-                workspace::finish_local_server(cx);
                 async {}
             })
             .detach();

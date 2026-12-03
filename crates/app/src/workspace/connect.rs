@@ -14,14 +14,6 @@ impl Host for Workspace {
         &mut self.connect_form
     }
 
-    fn local(&self) -> &LocalState {
-        &self.local
-    }
-
-    fn local_mut(&mut self) -> &mut LocalState {
-        &mut self.local
-    }
-
     fn following_any(&self) -> bool {
         !self.servers.is_empty()
     }
