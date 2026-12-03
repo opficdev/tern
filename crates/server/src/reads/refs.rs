@@ -73,6 +73,12 @@ fn input(payload: &Value) -> Option<Input<'_>> {
 }
 
 pub fn answer(_reads: &Reads, payload: &Value) -> Outcome {
+    list(payload)
+}
+
+/// The answer to a `vcs.listRefs` payload, which needs nothing the proxy shares, so own mode
+/// answers it the same way.
+pub fn list(payload: &Value) -> Outcome {
     match input(payload).and_then(|input| list_refs(&input)) {
         Some(value) => Outcome::Value(value),
         None => Outcome::Forward,
@@ -299,7 +305,7 @@ fn git_in(
 
 /// Whether a `.t3code/vcs.json` in the folder or above it picks the VCS,
 /// found as `VcsProjectConfig` looks for it.
-fn picks_vcs(cwd: &str) -> bool {
+pub(crate) fn picks_vcs(cwd: &str) -> bool {
     let mut current = cwd.to_owned();
     loop {
         if std::path::Path::new(&node::join(&[&current, ".t3code", "vcs.json"])).exists() {
@@ -316,7 +322,7 @@ fn picks_vcs(cwd: &str) -> bool {
 /// The folder's work tree, as `VcsDriverRegistry.detect` finds one: any
 /// refusal of `git rev-parse` reads as none. The outer `None` when Git could
 /// not run.
-fn detect(cwd: &str) -> Option<Option<Layout>> {
+pub(crate) fn detect(cwd: &str) -> Option<Option<Layout>> {
     let output = git_in(
         cwd,
         &[
@@ -356,19 +362,19 @@ fn detect(cwd: &str) -> Option<Option<Layout>> {
 /// folder in a work tree. Upstream asks Git for both again when it lists
 /// refs (`resolveRepositoryPaths`); the same Git in the same folder prints
 /// the same paths, so they are read once.
-struct Layout {
-    root: String,
-    common_dir: String,
+pub(crate) struct Layout {
+    pub(crate) root: String,
+    pub(crate) common_dir: String,
 }
 
-struct RepositoryPaths {
-    git_common_dir: String,
-    worktree_root: String,
+pub(crate) struct RepositoryPaths {
+    pub(crate) git_common_dir: String,
+    pub(crate) worktree_root: String,
     is_at_repository_root: Option<bool>,
 }
 
 /// Upstream's `resolveRepositoryPaths` for a folder in a work tree.
-fn repository_paths(cwd: &str, layout: &Layout) -> Option<RepositoryPaths> {
+pub(crate) fn repository_paths(cwd: &str, layout: &Layout) -> Option<RepositoryPaths> {
     let (common_dir, root) = (layout.common_dir.as_str(), layout.root.as_str());
     // Git names a relative common dir from the physical folder.
     let physical_cwd = super::real_path(cwd).ok();
@@ -688,7 +694,7 @@ fn branch_exists(cwd: &str, branch: &str) -> bool {
 
 /// `trimAsciiWhitespace`: Git's own whitespace, keeping Unicode spaces that
 /// are valid in ref names.
-fn trim_ascii_whitespace(value: &str) -> &str {
+pub(crate) fn trim_ascii_whitespace(value: &str) -> &str {
     value.trim_matches(|c: char| c == ' ' || ('\t'..='\r').contains(&c))
 }
 

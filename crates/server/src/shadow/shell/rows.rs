@@ -39,7 +39,7 @@ fn is_idle_compaction_message(alias: &str) -> String {
 }
 
 /// Mirrors `isSilentRunForShell`.
-fn is_silent_shell_run(run: &str) -> String {
+pub(crate) fn is_silent_shell_run(run: &str) -> String {
     let prompt = is_idle_compaction_message("prompt");
     format!(
         "(

@@ -11,7 +11,7 @@
 
 pub mod browse;
 pub(crate) mod collation;
-mod git;
+pub(crate) mod git;
 pub mod host;
 pub mod index;
 pub mod listing;

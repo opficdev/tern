@@ -20,7 +20,7 @@
 //! - The remote picked by name sorts remote names holding something other
 //!   than printable ASCII, which `localeCompare` orders by ICU's collation.
 
-mod remote;
+pub(crate) mod remote;
 mod run;
 
 use std::ffi::{OsStr, OsString};
