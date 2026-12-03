@@ -1525,6 +1525,7 @@ impl ScheduledTasks {
                 fresh_context: false,
                 scheduled_task_id: Some(task.id.clone()),
                 explicit_queue: false,
+                steer: None,
             }),
             strategy,
             create: Create {
