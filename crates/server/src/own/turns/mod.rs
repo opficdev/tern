@@ -25,6 +25,7 @@ pub mod schemas;
 pub mod selection;
 mod sessions;
 mod start;
+pub mod steer;
 pub mod stream;
 pub mod write;
 

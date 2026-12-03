@@ -741,6 +741,17 @@ impl Threads {
                 Kind::QueuedRunCancel { run_id } => {
                     control::queued_cancel(transaction, command, run_id, now)?
                 }
+                Kind::PromoteToSteer {
+                    queued_run_id,
+                    target_run_id,
+                } => super::turns::steer::promote(
+                    transaction,
+                    &command.command_id,
+                    &command.thread_id,
+                    queued_run_id,
+                    target_run_id,
+                    jiff::Timestamp::now().as_millisecond().max(now),
+                )?,
                 Kind::QueuedRunEdit { run_id, text } => {
                     control::queued_edit(transaction, command, run_id, text, now)?
                 }

@@ -34,6 +34,14 @@ pub fn root_node(run_id: &str) -> String {
     join("node", &["run", run_id, "root"])
 }
 
+/// `derive.rootNodeAttempt`: the root node of a run's later attempt.
+pub fn root_node_attempt(run_id: &str, attempt: i64) -> String {
+    join(
+        "node",
+        &["run", run_id, "attempt", &attempt.to_string(), "root"],
+    )
+}
+
 /// `derive.messageTurnItem`.
 pub fn message_item(message_id: &str) -> String {
     join("turn-item", &["message", message_id])

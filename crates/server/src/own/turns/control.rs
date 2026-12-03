@@ -119,8 +119,14 @@ impl Turns {
             .map_err(|error| error.to_string())
     }
 
-    /// The `provider-turn.interrupt` effect.
-    pub async fn interrupt(&self, thread_id: &str, request: &Value) -> Result<(), String> {
+    /// The `provider-turn.interrupt` effect, and the interrupt of `provider-turn.restart`
+    /// (`interruptAndAwaitTerminal`), which asks for no runtime restart.
+    pub async fn interrupt(
+        &self,
+        thread_id: &str,
+        request: &Value,
+        restart_runtime: bool,
+    ) -> Result<(), String> {
         let session_id = request["providerSessionId"]
             .as_str()
             .unwrap_or_default()
@@ -159,10 +165,17 @@ impl Turns {
                 "turn.interrupt",
                 json!({
                     "sessionId": session.id,
-                    "input": {
-                        "providerThread": provider_thread,
-                        "providerTurnId": provider_turn_id,
-                        "requestRuntimeRestart": true,
+                    "input": if restart_runtime {
+                        json!({
+                            "providerThread": provider_thread,
+                            "providerTurnId": provider_turn_id,
+                            "requestRuntimeRestart": true,
+                        })
+                    } else {
+                        json!({
+                            "providerThread": provider_thread,
+                            "providerTurnId": provider_turn_id,
+                        })
                     },
                 }),
             )
@@ -194,6 +207,15 @@ impl Turns {
             }
         }
         Ok(())
+    }
+
+    /// Waits until the turn under way on the thread's live session has been read to its end:
+    /// the run reading it holds the session's events until it has settled.
+    pub async fn await_turn_end(&self, thread_id: &str) {
+        let session = self.sessions.lock().await.get(thread_id).cloned();
+        if let Some(session) = session {
+            drop(session.events.lock().await);
+        }
     }
 
     /// `getProviderControlContext`: the provider thread (decoded), the provider turn and its

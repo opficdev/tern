@@ -75,11 +75,22 @@ const RUNTIME_MODES: &[&str] = &[
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
 
-/// A message that steers the run under way: a provider without active steering takes it by
-/// interrupting its turn and starting it again, which needs the restart own mode does not run
-/// yet, and one with it (Claude, Codex) runs only once the cutover brings the other providers.
-const STEERS: &str =
-    "a message that steers a running turn (PR 10, with the restart that steering needs)";
+/// A steer own mode does not take yet: an explicit `steer_active` or `restart_active` dispatch
+/// mode, one for a turn that has not started (upstream parks it until the turn runs), and one
+/// for a run that Stop reached.
+const STEERS: &str = "a steer for a turn that is not running (PR 10e)";
+
+/// A steer a provider with active steering (Claude, Codex) takes into its running turn, which
+/// own mode runs once the cutover brings those providers.
+const ACTIVE_STEERING: &str = "a steer into a provider's running turn (with the cutover)";
+
+/// Whether the message's model differs from the one the target run runs on.
+fn model_switch_changes(target: &Map<String, Value>, model_selection: &Value) -> bool {
+    !super::selection::selections_equal(
+        target.get("modelSelection").unwrap_or(&Value::Null),
+        model_selection,
+    )
+}
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
 const MAX_INPUT_CHARS: usize = 120_000;
@@ -507,6 +518,7 @@ pub fn message(
     }
     // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it.
     let active_run = runs.iter().find(|run| control::is_active(run));
+    let mut steer_target = None;
     if let (Some(intent), Some(run)) = (&message.delivery_intent, active_run) {
         let status = run_text(run, "status").unwrap_or_default();
         let attempt = run_text(run, "activeAttemptId").unwrap_or_default();
@@ -541,10 +553,28 @@ pub fn message(
                 |row| row.get(0),
             )?;
         if steers && !(intent == "auto" && stopped) {
-            return Ok(Err(not_applied(STEERS)));
+            if stopped || status != "running" || !turn_running {
+                return Ok(Err(not_applied(STEERS)));
+            }
+            // `decideSteeringExecution`: a provider without active steering takes the message
+            // by interrupting its turn and starting it again.
+            let turns = session_turn_capabilities(transaction, run)?;
+            if turns["supportsActiveSteering"] == true && intent != "restart" {
+                return Ok(Err(not_applied(ACTIVE_STEERING)));
+            }
+            if turns["supportsInterrupt"] != true
+                || turns["supportsSteeringByInterruptRestart"] != true
+            {
+                return Ok(Err(not_applied(STEERS)));
+            }
+            steer_target = Some(run);
         }
     }
-    let queue_behind = active_run;
+    let queue_behind = if steer_target.is_some() {
+        None
+    } else {
+        active_run
+    };
     let blocked = transaction
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
@@ -664,6 +694,28 @@ pub fn message(
             payload,
             ..Event::default()
         });
+    }
+    if let Some(target) = steer_target {
+        if model_switch_changes(target, &model_selection) {
+            return Ok(Err(not_applied(
+                "a steer that changes the running turn's model (PR 10e)",
+            )));
+        }
+        return super::steer::restart(
+            transaction,
+            super::steer::Restart {
+                thread_id,
+                command_id,
+                message,
+                target,
+                model_selection: &model_selection,
+                cwd: &cwd,
+                model_switch,
+                intent: "steer",
+                now: iso(jiff::Timestamp::now().as_millisecond().max(now)),
+            },
+            events,
+        );
     }
     let mut effects = Vec::new();
     // A thread seeded with its first message gets its title generated, unless it was named
@@ -1250,7 +1302,7 @@ fn queue(
 }
 
 /// The turn capabilities of the session a run's provider thread runs in.
-fn session_turn_capabilities(
+pub(crate) fn session_turn_capabilities(
     transaction: &Transaction<'_>,
     run: &Map<String, Value>,
 ) -> rusqlite::Result<Value> {

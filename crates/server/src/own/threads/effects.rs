@@ -24,6 +24,8 @@
 //!   delivery that fails sends `runtime-request.delivery.fail`, which shows it in the timeline.
 //! - `provider-turn.interrupt`: stops the turn and waits for it to settle (`turns`), then sends
 //!   `thread.background-work.settle`.
+//! - `provider-turn.restart`: a steer's restart: stops the running turn, waits for it to
+//!   settle and starts the run's new attempt (`turns`).
 //! - `provider-runtime.continue`: sends the message that continues a turn a restart cut short
 //!   (`turns::continuation`).
 //! - `thread-title.generate`: generates the title through the bridge in the background and
@@ -198,6 +200,7 @@ const RUNS: &[&str] = &[
     "runtime-request.respond",
     "provider-turn.interrupt",
     "provider-runtime.continue",
+    "provider-turn.restart",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
@@ -264,8 +267,11 @@ pub fn run(
                 delivered
             }
             "provider-turn.interrupt" => {
-                let interrupted = tokio::runtime::Handle::current()
-                    .block_on(turns.interrupt(thread_id, &claimed.request));
+                let interrupted = tokio::runtime::Handle::current().block_on(turns.interrupt(
+                    thread_id,
+                    &claimed.request,
+                    true,
+                ));
                 if interrupted.is_ok() {
                     dispatch(&Command {
                         command_id: format!("{}:background-work-settled", claimed.id),
@@ -277,6 +283,17 @@ pub fn run(
                     });
                 }
                 interrupted
+            }
+            "provider-turn.restart" => {
+                let handle = tokio::runtime::Handle::current();
+                handle
+                    .block_on(turns.interrupt(thread_id, &claimed.request, false))
+                    .and_then(|()| {
+                        // The interrupted turn's run lets its session go idle once it has
+                        // settled; the new attempt starts after that.
+                        handle.block_on(turns.await_turn_end(thread_id));
+                        handle.block_on(turns.start(thread_id, &field("runId")))
+                    })
             }
             "provider-runtime.continue" => {
                 let source = field("sourceRunId");

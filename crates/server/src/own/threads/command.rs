@@ -90,6 +90,11 @@ pub enum Kind {
     QueuedRunCancel {
         run_id: String,
     },
+    /// `queued-message.promote-to-steer`.
+    PromoteToSteer {
+        queued_run_id: String,
+        target_run_id: String,
+    },
     /// `queued-run.edit` of the text only.
     QueuedRunEdit {
         run_id: String,
@@ -134,6 +139,7 @@ impl Command {
             Kind::QueueResume { run_id: None } => "queue.resume",
             Kind::QueueResume { run_id: Some(_) } => "queued-run.start",
             Kind::QueuedRunCancel { .. } => "queued-run.cancel",
+            Kind::PromoteToSteer { .. } => "queued-message.promote-to-steer",
             Kind::QueuedRunEdit { .. } => "queued-run.edit",
             Kind::BackgroundWorkSettle { .. } => "thread.background-work.settle",
             Kind::DeliveryFail { .. } => "runtime-request.delivery.fail",
@@ -433,17 +439,10 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
                 text: string("text")?,
             }
         }
-        // A provider without active steering takes a steer by interrupting its turn and starting
-        // it again, which needs the restart own mode does not run yet.
-        "queued-message.promote-to-steer" => {
-            for key in ["queuedRunId", "targetRunId"] {
-                trimmed(object, key).ok_or_else(invalid)?;
-            }
-            return Err(not_applied(
-                "a queued message promoted to steer the running turn (PR 10, with the restart that steering needs)"
-                    .to_owned(),
-            ));
-        }
+        "queued-message.promote-to-steer" => Kind::PromoteToSteer {
+            queued_run_id: trimmed(object, "queuedRunId").ok_or_else(invalid)?,
+            target_run_id: trimmed(object, "targetRunId").ok_or_else(invalid)?,
+        },
         other => return Err(not_applied(format!("`{other}`"))),
     };
     Ok(Command {
