@@ -43,6 +43,7 @@ pub mod projects;
 pub mod providers;
 pub mod reads;
 pub mod runtime;
+pub mod scheduled_tasks;
 mod scopes;
 mod secrets;
 pub mod settings;
@@ -100,6 +101,7 @@ pub struct Own {
     pub source_control: Arc<source_control::SourceControl>,
     pub providers: Arc<providers::Providers>,
     pub devices: Arc<devices::DeviceHub>,
+    pub scheduled_tasks: Arc<scheduled_tasks::ScheduledTasks>,
     _lock: lock::OwnerLock,
 }
 
@@ -170,6 +172,8 @@ impl Own {
         );
         let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
         let vcs = vcs::Vcs::new(db.clone(), settings.clone(), source_control.clone());
+        let scheduled_tasks =
+            scheduled_tasks::ScheduledTasks::new(db.clone(), threads.clone(), state.clone());
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
@@ -188,6 +192,7 @@ impl Own {
             source_control,
             providers: providers::Providers::new(),
             devices: devices::DeviceHub::new(),
+            scheduled_tasks,
             _lock: lock,
         }))
     }
@@ -215,6 +220,12 @@ impl Own {
     /// (`ThreadSettlementService`).
     pub fn settle_threads_automatically(&self) {
         self.threads.settle_automatically();
+    }
+
+    /// Starts the scheduled task runner (`ScheduledTaskService`): runs a restart left are
+    /// recorded as interrupted, then due tasks start every five seconds.
+    pub fn run_scheduled_tasks(&self) {
+        self.scheduled_tasks.start();
     }
 
     pub fn base_dir(&self) -> &Path {
