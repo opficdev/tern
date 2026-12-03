@@ -43,7 +43,15 @@ pub struct Message {
     pub attachments: Vec<Value>,
     pub created_by: String,
     pub creation_source: String,
+    /// `defer_start`'s workspace strategy: the run waits in `preparing` until its workspace is
+    /// ready (`threads::launch`).
+    pub prepare: Option<Value>,
+    /// `titleSeed`: the launch's title, which the thread keeps while one is generated.
+    pub title_seed: Option<String>,
 }
+
+/// `WORKSPACE_PREPARATION_INPUT`: the command a preparing run shows.
+pub const WORKSPACE_PREPARATION_INPUT: &str = "Preparing workspace";
 
 /// Why a command's input is not applied: `None` for one the schema refuses, else what own mode
 /// does not apply.
@@ -219,6 +227,8 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         attachments,
         created_by,
         creation_source: literal(object, "creationSource", SOURCES)?,
+        prepare: None,
+        title_seed: None,
     })
 }
 
@@ -396,7 +406,7 @@ fn model_switch_since(
 
 /// The thread's project folder, as `RuntimePolicy.resolve` finds it for a thread with no
 /// worktree, and whether the project tracks other folders, whose turns own mode does not run yet.
-fn workspace(
+pub(crate) fn workspace(
     transaction: &Transaction<'_>,
     thread: &Thread,
 ) -> rusqlite::Result<Option<(String, bool)>> {
@@ -589,6 +599,39 @@ pub fn message(
             ..Event::default()
         });
     }
+    let mut effects = Vec::new();
+    // A thread seeded with its first message gets its title generated, unless it was named
+    // before on purpose.
+    if let Some(seed) = &message.title_seed
+        && message_count(transaction, thread_id)? == 0
+        && !title_set_before_first_message(&thread, seed)
+    {
+        thread.set("title", json!(seed));
+        thread.set(
+            "titleRegeneration",
+            json!({ "requestId": command_id, "startedAt": iso(now) }),
+        );
+        thread.set("updatedAt", json!(iso(now)));
+        let Ok(payload) = thread.encode() else {
+            return Ok(Err(not_applied("a thread Rust cannot write exactly")));
+        };
+        events.push(Event {
+            kind: "thread.metadata-updated",
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
+            occurred_at: iso(now),
+            thread: Some(payload.clone()),
+            payload,
+            ..Event::default()
+        });
+        effects.push(Effect {
+            id: format!("effect:{command_id}:thread-title.generate"),
+            request: json!({
+                "type": "thread-title.generate",
+                "kind": { "type": "initial", "messageId": message.message_id },
+            }),
+        });
+    }
     let at = jiff::Timestamp::now().as_millisecond().max(now);
     let now = iso(at);
     let ordinal = runs.iter().map(|run| run.ordinal).max().unwrap_or(0) + 1;
@@ -662,15 +705,31 @@ pub fn message(
             ("userMessageId", json!(message.message_id)),
             ("rootNodeId", json!(root_node_id)),
             ("activeAttemptId", json!(attempt_id)),
-            ("status", json!("starting")),
+            (
+                "status",
+                json!(if message.prepare.is_some() {
+                    "preparing"
+                } else {
+                    "starting"
+                }),
+            ),
             ("queuePosition", Value::Null),
             ("requestedAt", json!(now)),
             ("startedAt", Value::Null),
             ("completedAt", Value::Null),
             ("checkpointId", Value::Null),
             ("contextHandoffId", Value::Null),
+            (
+                "workspacePreparation",
+                message.prepare.clone().unwrap_or(Value::Null),
+            ),
         ]),
     ));
+    if message.prepare.is_none()
+        && let Some(run) = events.last_mut()
+    {
+        run.payload.shift_remove("workspacePreparation");
+    }
     events.push(run_scoped(
         "run-attempt.created",
         ordered(&[
@@ -702,12 +761,20 @@ pub fn message(
             ("providerTurnId", Value::Null),
             ("nativeItemRef", Value::Null),
             ("runtimeRequestId", Value::Null),
-            ("checkpointScopeId", json!(scope_id)),
+            (
+                "checkpointScopeId",
+                // A preparing run gets its scope when its workspace is ready.
+                if message.prepare.is_some() {
+                    Value::Null
+                } else {
+                    json!(scope_id)
+                },
+            ),
             ("startedAt", Value::Null),
             ("completedAt", Value::Null),
         ]),
     ));
-    events.push(run_scoped(
+    let scope = run_scoped(
         "checkpoint-scope.created",
         ordered(&[
             ("id", json!(scope_id)),
@@ -722,7 +789,10 @@ pub fn message(
             ("cwd", json!(cwd)),
             ("createdAt", json!(now)),
         ]),
-    ));
+    );
+    if message.prepare.is_none() {
+        events.push(scope);
+    }
     events.push(run_scoped(
         "message.updated",
         ordered(&[
@@ -773,12 +843,73 @@ pub fn message(
     {
         item.payload.shift_remove("modelSwitch");
     }
-    Ok(Ok(Plan {
-        events,
-        effects: vec![Effect {
+    if message.prepare.is_some() {
+        events.push(run_scoped(
+            "turn-item.updated",
+            ordered(&[
+                (
+                    "id",
+                    json!(ids::provider_item(
+                        &driver,
+                        &format!("workspace-preparation:{run_id}")
+                    )),
+                ),
+                ("threadId", json!(thread_id)),
+                ("runId", json!(run_id)),
+                ("nodeId", json!(root_node_id)),
+                ("providerThreadId", json!(provider_thread_id)),
+                ("providerTurnId", Value::Null),
+                ("nativeItemRef", Value::Null),
+                ("parentItemId", Value::Null),
+                ("ordinal", json!(0)),
+                ("status", json!("running")),
+                ("title", json!(WORKSPACE_PREPARATION_INPUT)),
+                ("startedAt", json!(now)),
+                ("completedAt", Value::Null),
+                ("updatedAt", json!(now)),
+                ("type", json!("command_execution")),
+                ("input", json!(WORKSPACE_PREPARATION_INPUT)),
+            ]),
+        ));
+    } else {
+        effects.push(Effect {
             id: format!("effect:{command_id}:provider-turn.start:{run_id}"),
             request: json!({ "type": "provider-turn.start", "runId": run_id }),
-        }],
+        });
+    }
+    Ok(Ok(Plan {
+        events,
+        effects,
         ..Plan::default()
     }))
+}
+
+/// `getMessageCount`.
+fn message_count(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<i64> {
+    transaction
+        .prepare_cached(
+            "SELECT COUNT(*) FROM orchestration_v2_projection_messages WHERE thread_id = ?1",
+        )?
+        .query_row([thread_id], |row| row.get(0))
+}
+
+/// `hasTitleSetBeforeFirstMessage`: a title other than the seed, chosen before the first
+/// message, stays.
+fn title_set_before_first_message(thread: &Thread, seed: &str) -> bool {
+    if thread.get("titleRenamed") == Some(&json!(true)) {
+        return true;
+    }
+    let title = js_trim(thread.text("title").unwrap_or_default());
+    let placeholder = title.rsplit_once(" thread ").is_some_and(|(_, number)| {
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    !thread.has("forkedFrom")
+        && thread
+            .get("lineage")
+            .and_then(|lineage| lineage.get("sideChat"))
+            != Some(&json!(true))
+        && !title.is_empty()
+        && title != "New thread"
+        && !placeholder
+        && title != js_trim(seed)
 }
