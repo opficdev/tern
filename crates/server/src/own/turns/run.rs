@@ -255,7 +255,18 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
             &run,
             &state,
             move |transaction, batch, run, state| {
-                if state.finalized {
+                // A run something else ended, as a delete cancels it, stays as it ended.
+                let status: Option<String> = transaction
+                    .prepare_cached(
+                        "SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ?1",
+                    )?
+                    .query_row([run.id()], |row| row.get(0))
+                    .optional()?;
+                let ended = !matches!(
+                    status.as_deref(),
+                    Some("preparing" | "starting" | "running" | "waiting")
+                );
+                if state.finalized || ended {
                     return Ok(());
                 }
                 process(transaction, batch, run, state, &terminal)

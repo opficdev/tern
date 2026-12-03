@@ -293,7 +293,7 @@ pub fn respond(
         _ => {
             return Ok(Err(not_applied(
                 "an answer the provider takes as a message",
-                "PR 10",
+                "PR 16",
             )));
         }
     }
@@ -631,7 +631,7 @@ pub fn stop(
     if subagents || work.cohorts() {
         return Ok(Err(not_applied(
             "stopping a thread with subagents or delegated tasks",
-            "PR 10",
+            "PR 16, and the delegation tools are not ported",
         )));
     }
     let watched = thread
@@ -649,7 +649,7 @@ pub fn stop(
     if limited {
         return Ok(Err(not_applied(
             "stopping a thread that waits for a usage limit",
-            "PR 10",
+            "PR 16",
         )));
     }
     for run in runs
@@ -663,7 +663,7 @@ pub fn stop(
         if message.is_none_or(|message| automatic(&message) && !scheduled(&message)) {
             return Ok(Err(not_applied(
                 "stopping a thread whose queue holds an automatic message",
-                "PR 10",
+                "PR 16",
             )));
         }
     }
@@ -693,7 +693,7 @@ pub fn stop(
             |row| row.get(0),
         )?;
     if background {
-        return Ok(Err(not_applied("stopping background work", "PR 10")));
+        return Ok(Err(not_applied("stopping background work", "PR 16")));
     }
     let Some(run) = target else {
         // Stop reached the thread's last run even though nothing runs.
@@ -751,7 +751,7 @@ pub fn stop(
     let (Some(root), Some(provider_thread)) = (root, provider_thread) else {
         return Ok(Err(not_applied(
             "stopping a run whose root node or provider thread is missing",
-            "PR 10",
+            "not ported",
         )));
     };
     let running = text(run, "status") == Some("running");
@@ -849,7 +849,7 @@ pub fn stop(
     if !live_sessions.contains(session_id) {
         return Ok(Err(not_applied(
             "stopping a run whose provider session is gone",
-            "PR 10, with recovery",
+            "PR 16",
         )));
     }
     let provider_turn_id = text(&provider_turn, "id").unwrap_or_default();
@@ -912,7 +912,7 @@ pub fn queued_cancel(
     }) {
         return Ok(Err(not_applied(
             "cancelling a delegated result or a guest's message",
-            "PR 10",
+            "the delegation tools and guest links are not ported",
         )));
     }
     Ok(Ok(Plan {
@@ -983,10 +983,66 @@ pub(crate) fn archive_cancellation(
     thread_id: &str,
     now: &str,
 ) -> rusqlite::Result<Vec<Event>> {
+    cancel_runs(transaction, thread_id, &["queued", "preparing"], true, now)
+}
+
+/// What deleting a thread cancels (`planThreadDeletion`): its runs that have not ended, their
+/// attempts and nodes under way, and the questions nobody answered.
+pub(crate) fn deletion_cancellation(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    now: &str,
+) -> rusqlite::Result<Vec<Event>> {
+    let mut events = cancel_runs(
+        transaction,
+        thread_id,
+        &["preparing", "queued", "starting", "running", "waiting"],
+        false,
+        now,
+    )?;
+    let requests: Vec<String> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_runtime_requests \
+             WHERE thread_id = ?1 AND status = 'pending' \
+             ORDER BY created_at ASC, runtime_request_id ASC",
+        )?
+        .query_map([thread_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for request in requests {
+        let mut payload: Map<String, Value> = serde_json::from_str(&request).unwrap_or_default();
+        let node_id = text(&payload, "nodeId").map(str::to_owned);
+        payload.insert("status".into(), json!("cancelled"));
+        payload.insert(
+            "responseCapability".into(),
+            json!({ "type": "not_resumable", "reason": "The thread was deleted." }),
+        );
+        payload.insert("resolvedAt".into(), json!(now));
+        events.push(scoped(
+            "runtime-request.updated",
+            thread_id,
+            None,
+            node_id.as_deref(),
+            None,
+            now,
+            payload,
+        ));
+    }
+    Ok(events)
+}
+
+/// The runs of `statuses` cancelled, with the workspace preparation of a preparing one when
+/// `preparation`, and their attempts and nodes under way.
+fn cancel_runs(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    statuses: &[&str],
+    preparation: bool,
+    now: &str,
+) -> rusqlite::Result<Vec<Event>> {
     let runs = runs(transaction, thread_id)?;
     let cancelled: Vec<&Map<String, Value>> = runs
         .iter()
-        .filter(|run| matches!(text(run, "status"), Some("queued" | "preparing")))
+        .filter(|run| text(run, "status").is_some_and(|status| statuses.contains(&status)))
         .collect();
     let ids: Vec<&str> = cancelled.iter().filter_map(|run| text(run, "id")).collect();
     let instance_of = |run_id: Option<&str>| {
@@ -1023,7 +1079,7 @@ pub(crate) fn archive_cancellation(
     };
     for run in cancelled
         .iter()
-        .filter(|run| text(run, "status") == Some("preparing"))
+        .filter(|run| preparation && text(run, "status") == Some("preparing"))
     {
         let run_id = text(run, "id");
         let item = rows(
@@ -1074,7 +1130,8 @@ pub(crate) fn archive_cancellation(
     for node in rows(
         "SELECT payload_json FROM orchestration_v2_projection_nodes \
          WHERE thread_id = ?1 AND run_id IN (SELECT value FROM json_each(?2)) \
-           AND status IN ('pending', 'running', 'waiting') ORDER BY rowid ASC",
+           AND status IN ('pending', 'running', 'waiting') \
+         ORDER BY COALESCE(started_at, ''), node_id ASC",
     )? {
         let run_id = text(&node, "runId").map(str::to_owned);
         events.push(scoped(
@@ -1134,7 +1191,7 @@ pub fn queued_edit(
     if run.contains_key("outputSchema") {
         return Ok(Err(not_applied(
             "editing a run that owes a result",
-            "PR 10m",
+            "requested results come with the orchestration tools, not ported",
         )));
     }
     let now_iso = iso(now);
@@ -1239,7 +1296,7 @@ pub fn queue_resume(
     if usage_limited(transaction, &runs)? {
         return Ok(Err(not_applied(
             "resuming a queue a usage limit holds",
-            "PR 10",
+            "PR 16",
         )));
     }
     let now_iso = iso(now);
@@ -1269,7 +1326,7 @@ pub fn queue_resume(
 
 /// `thread.background-work.settle` after an interrupt: own mode's runs settle through their
 /// stream, and it tracks no background work, so this only records the command. A run its
-/// provider did not settle stays running (PR 10, with recovery).
+/// provider did not settle stays running (PR 16).
 pub fn background_settle(
     transaction: &Transaction<'_>,
     command: &Command,

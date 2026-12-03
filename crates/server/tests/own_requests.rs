@@ -1,8 +1,8 @@
 //! Own mode's runtime requests, queued turns and Stop against upstream's: turns of the dev Replay
 //! agent that wait on an approval or a question, answered, declined or stopped, with messages
-//! queued behind them, edited, cancelled, started and resumed, and a thread archived with queued
-//! messages, compared table by table, answer by answer and item by item of
-//! `orchestration.subscribeThread`.
+//! queued behind them, edited, cancelled, started and resumed, a thread archived with queued
+//! messages, and one deleted while its turn waits, compared table by table, answer by answer and
+//! item by item of `orchestration.subscribeThread`.
 //!
 //! A turn that waits on the user is where both servers hold still, so every command lands at the
 //! same point of its turn whatever the timing. `differential` starts a scratch upstream server
@@ -305,6 +305,18 @@ fn steps(thread: &'static str) -> Vec<Step> {
             ),
             Idle,
         ],
+        // Deleting a thread whose turn waits on an approval, with a message queued behind it,
+        // cancels both and the question.
+        "r-delete" => vec![
+            Dispatch("m0", to(0, "auto")),
+            Pending,
+            Dispatch("m1 queued", to(1, "queue")),
+            Dispatch(
+                "delete",
+                command("thread.delete", "c-r-delete", thread, json!({})),
+            ),
+            Idle,
+        ],
         _ => unreachable!(),
     }
 }
@@ -314,6 +326,7 @@ const THREADS: &[(&str, &str)] = &[
     ("r-question", "question"),
     ("r-stop", "approval"),
     ("r-archive", "approval"),
+    ("r-delete", "approval"),
 ];
 
 /// Runs the script: each thread created, then its steps. Each thread's `subscribeThread` stream

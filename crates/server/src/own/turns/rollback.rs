@@ -317,7 +317,7 @@ pub fn dispatch(
     let Some(capabilities) = session_capabilities(transaction, provider_session_id)? else {
         return Ok(Err(not_applied(
             "a rollback whose provider session left no record",
-            "PR 10",
+            "not ported",
         )));
     };
     if let Some((capability, detail)) = ensure_rollback(&capabilities) {
