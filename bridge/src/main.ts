@@ -58,6 +58,7 @@ import {
   type SettingsFeed,
   watchSettings,
 } from "./host.ts";
+import { makeSourceControlRuntime, sourceControlMethods } from "./sourceControl.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
@@ -328,6 +329,7 @@ const invalidParams = (method: string, error: unknown) =>
 const main = async () => {
   let runtime: ManagedRuntime.ManagedRuntime<any, never> | undefined;
   let feed: SettingsFeed | undefined;
+  let sourceControl: ReturnType<typeof makeSourceControlRuntime> | undefined;
   const sessions = new Map<string, OpenSession>();
   /** Continuation offers waiting for Rust, by id. */
   const offers = new Map<string, ProviderContinuationRequests.ProviderContinuationRequest>();
@@ -414,6 +416,11 @@ const main = async () => {
             current,
           );
           runtime = ManagedRuntime.make(layer as Layer.Layer<any, never, never>);
+          sourceControl = makeSourceControlRuntime(
+            input,
+            settingsFeed,
+            (askMethod, askParams) => peer.request(askMethod, askParams),
+          );
           await run(Effect.void);
           void run(watchSettings(settingsFeed)).catch((error) => {
             if (!(error instanceof RpcError && error.code === ErrorCode.cancelled)) {
@@ -428,6 +435,7 @@ const main = async () => {
             await run(Scope.close(open.scope, Exit.void)).catch(() => undefined);
           }
           sessions.clear();
+          await sourceControl?.dispose().catch(() => undefined);
           return null;
         }
         case "document.ensureText":
@@ -533,6 +541,15 @@ const main = async () => {
           return null;
         }
         default: {
+          const sourceControlMethod = sourceControlMethods[method];
+          if (sourceControlMethod !== undefined) {
+            if (sourceControl === undefined) throw new RpcError(ErrorCode.internal, "initialize first");
+            const exit = await sourceControl
+              .get()
+              .runPromiseExit(sourceControlMethod(fields), { signal });
+            if (Exit.isSuccess(exit)) return exit.value;
+            throw toRpcError(exit.cause);
+          }
           const operation = operations[method];
           if (operation === undefined) throw new RpcError(ErrorCode.methodNotFound, `unknown method ${method}`);
           const open = session(fields.sessionId);
