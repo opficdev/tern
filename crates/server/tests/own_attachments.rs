@@ -1,8 +1,9 @@
 //! Own mode's attachment uploads, asset URLs and messages with attachments against upstream's:
 //! `attachments.createUploadUrl` and its upload route, `assets.createUrl` and the asset route,
-//! and turns of the dev Replay agent whose messages carry the uploads, compared answer by
-//! answer, HTTP response by response (status, headers and body), table by table, file by file
-//! in the attachments folder, and item by item of `orchestration.subscribeThread`.
+//! turns of the dev Replay agent whose messages carry the uploads, and the deletes of a thread
+//! and of a fork that shows its files, compared answer by answer, HTTP response by response
+//! (status, headers and body), table by table, file by file in the attachments folder, and item
+//! by item of `orchestration.subscribeThread`.
 //!
 //! `differential` starts a scratch upstream server whose only provider is the Replay agent, with
 //! `responseStreamingMode: "turn"`, copies its database once the project exists, runs the same
@@ -766,7 +767,23 @@ async fn script(server: &Server, root: &Path) -> (Vec<(String, Value)>, Vec<Valu
     .await;
     drop(socket);
 
-    // Deleting the thread, whose session is live, removes its files.
+    // A fork shows the thread's files through its run, so deleting the thread keeps them; they
+    // go with the fork, which is the last to show them.
+    run.call(
+        "fork the thread",
+        DISPATCH,
+        json!({
+            "type": "thread.fork",
+            "commandId": "c-fork",
+            "createdBy": "user",
+            "creationSource": "web",
+            "sourceThreadId": "t-att",
+            "targetThreadId": "t-att-fork",
+            "sourcePoint": { "type": "latest_stable" },
+        }),
+    )
+    .await;
+    // Deleting the thread, whose session is live, keeps the files the fork shows.
     run.call(
         "delete the thread",
         DISPATCH,
@@ -776,6 +793,17 @@ async fn script(server: &Server, root: &Path) -> (Vec<(String, Value)>, Vec<Valu
     quiet(&server.db, "t-att", 0).await;
     run.steps.push((
         "attachments folder after the delete".to_owned(),
+        json!(folder(server)),
+    ));
+    run.call(
+        "delete the fork",
+        DISPATCH,
+        json!({ "type": "thread.delete", "commandId": "c-delete-fork", "threadId": "t-att-fork" }),
+    )
+    .await;
+    quiet(&server.db, "t-att-fork", 0).await;
+    run.steps.push((
+        "attachments folder after the fork's delete".to_owned(),
         json!(folder(server)),
     ));
     (run.steps, streamed.items)

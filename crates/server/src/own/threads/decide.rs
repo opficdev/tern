@@ -783,16 +783,17 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
     };
     if let Kind::Archive = kind {
         // Archive cancels queued and preparing runs and disposes delegated cohorts.
-        let cancels = work
-            .runs
-            .iter()
-            .any(|run| run.status == "queued" || run.status == "preparing");
-        if cancels || work.cohorts() {
+        if work.cohorts() {
             return Ok(Err(not_applied(
-                "archiving a thread with queued runs or delegated tasks",
-                "PR 10",
+                "archiving a thread with delegated tasks",
+                "PR 13",
             )));
         }
+        plan.events.extend(super::control::archive_cancellation(
+            transaction,
+            id,
+            &now_iso,
+        )?);
         // Ending a guest share releases the files its waiting messages hold.
         if thread.has("guestShare") {
             return Ok(Err(not_applied(

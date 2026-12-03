@@ -185,29 +185,14 @@ pub enum Attachments {
     NotApplied(&'static str, &'static str),
 }
 
-/// `getThreadAttachmentIds` for a thread that is not a run fork and has no live run forks and no
-/// guest share: the files its messages carry, then those its answered questions carry, each id
-/// once. HTML renders, MCP apps and preview recordings, which the agent tools make, are left to
-/// PR 13.
+/// `getThreadAttachmentIds` for a thread without a guest share: the files its messages and
+/// answered questions carry that no live run fork still shows, and the files of its deleted
+/// fork sources that only it showed, each id once. HTML renders, MCP apps and preview
+/// recordings, which the agent tools make, are left to PR 13.
 pub fn attachment_ids(
     transaction: &Transaction<'_>,
     thread_id: &str,
 ) -> rusqlite::Result<Attachments> {
-    let forks = exists(
-        transaction,
-        "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1 \
-           AND json_extract(payload_json, '$.forkedFrom.type') = 'run' \
-         UNION ALL SELECT 1 FROM orchestration_v2_projection_context_transfers \
-           WHERE source_thread_id = ?1 AND type = 'fork' \
-         LIMIT 1",
-        thread_id,
-    )?;
-    if forks {
-        return Ok(Attachments::NotApplied(
-            "deleting the attachment files of a run fork or its source",
-            "PR 10m",
-        ));
-    }
     let guest = exists(
         transaction,
         "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ?1 \
@@ -220,44 +205,162 @@ pub fn attachment_ids(
             "guest links are not ported",
         ));
     }
-    let renders = exists(
-        transaction,
-        "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 \
-           AND type = 'dynamic_tool' \
-           AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%' \
-             OR payload_json LIKE '%preview_recording_stop%') \
-         LIMIT 1",
-        thread_id,
-    )?;
-    if renders {
-        return Ok(Attachments::NotApplied(
-            "deleting the files an agent tool rendered",
-            "PR 13",
-        ));
+    // Deleting a fork also frees what its deleted sources kept only for it.
+    let deleted_sources: Vec<String> = transaction
+        .prepare_cached(
+            "WITH RECURSIVE source(thread_id) AS ( \
+               SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId') \
+               FROM orchestration_v2_projection_threads AS thread \
+               WHERE thread.thread_id = ?1 \
+                 AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run' \
+                 AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1 \
+               UNION \
+               SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId') \
+               FROM orchestration_v2_projection_threads AS thread \
+               JOIN source USING (thread_id) \
+               WHERE thread.deleted_at IS NOT NULL \
+                 AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run' \
+                 AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1 \
+             ) \
+             SELECT thread.thread_id FROM source \
+             JOIN orchestration_v2_projection_threads AS thread USING (thread_id) \
+             WHERE thread.deleted_at IS NOT NULL",
+        )?
+        .query_map([thread_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for thread in std::iter::once(thread_id).chain(deleted_sources.iter().map(String::as_str)) {
+        let renders = exists(
+            transaction,
+            "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 \
+               AND type = 'dynamic_tool' \
+               AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%' \
+                 OR payload_json LIKE '%preview_recording_stop%') \
+             LIMIT 1",
+            thread,
+        )?;
+        if renders {
+            return Ok(Attachments::NotApplied(
+                "deleting the files an agent tool rendered",
+                "PR 13",
+            ));
+        }
     }
-    let mut ids: Vec<String> = Vec::new();
+    let after = |ordinal: Option<i64>| ordinal.map_or(-1, |ordinal| ordinal + 1);
+    let own = last_runs_shown_by_live_forks(transaction, thread_id, thread_id)?;
+    let mut ids = unshown_run_attachment_ids(transaction, thread_id, after(own.0), i64::MAX)?;
+    for source in &deleted_sources {
+        let (with_fork, without_fork) =
+            last_runs_shown_by_live_forks(transaction, source, thread_id)?;
+        if let Some(with_fork) = with_fork {
+            ids.extend(unshown_run_attachment_ids(
+                transaction,
+                source,
+                after(without_fork),
+                with_fork,
+            )?);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(Attachments::Ids(ids))
+}
+
+/// `lastRunsShownByLiveForks`: a run fork shows its source's history through the fork run
+/// without copying it, and every run fork below it shows that history too. The last source run
+/// live forks show, with and without `leaving_fork_id`.
+fn last_runs_shown_by_live_forks(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    leaving_fork_id: &str,
+) -> rusqlite::Result<(Option<i64>, Option<i64>)> {
+    transaction
+        .prepare_cached(
+            "WITH RECURSIVE showing(thread_id, deleted_at, through) AS ( \
+               SELECT fork.thread_id, fork.deleted_at, fork_run.ordinal \
+               FROM orchestration_v2_projection_context_transfers AS transfer \
+               JOIN orchestration_v2_projection_threads AS fork \
+                 ON fork.thread_id = transfer.target_thread_id \
+               JOIN orchestration_v2_projection_runs AS fork_run \
+                 ON fork_run.run_id = json_extract(fork.payload_json, '$.forkedFrom.runId') \
+               WHERE transfer.source_thread_id = ?1 \
+                 AND transfer.type = 'fork' \
+                 AND fork_run.thread_id = ?1 \
+                 AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run' \
+                 AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ?1 \
+                 AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1 \
+               UNION \
+               SELECT child.thread_id, child.deleted_at, showing.through \
+               FROM showing \
+               JOIN orchestration_v2_projection_context_transfers AS transfer \
+                 ON transfer.source_thread_id = showing.thread_id AND transfer.type = 'fork' \
+               JOIN orchestration_v2_projection_threads AS child \
+                 ON child.thread_id = transfer.target_thread_id \
+               WHERE json_extract(child.payload_json, '$.forkedFrom.type') = 'run' \
+                 AND json_extract(child.payload_json, '$.forkedFrom.threadId') = showing.thread_id \
+                 AND json_extract(child.payload_json, '$.lineage.sideChat') IS NOT 1 \
+             ) \
+             SELECT MAX(through), MAX(CASE WHEN thread_id <> ?2 THEN through END) \
+             FROM showing WHERE deleted_at IS NULL",
+        )?
+        .query_row([thread_id, leaving_fork_id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+}
+
+/// `runAttachmentIds`: the files of the thread's messages and answered questions whose runs'
+/// ordinals lie in `from..=through`; a row with no run predates every run (-1).
+fn run_attachment_ids(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    from: i64,
+    through: i64,
+) -> rusqlite::Result<Vec<String>> {
+    let mut ids = Vec::new();
     for sql in [
         "SELECT DISTINCT json_extract(attachment.value, '$.id') \
          FROM orchestration_v2_projection_messages AS message, \
            json_each(message.payload_json, '$.attachments') AS attachment \
-         WHERE message.thread_id = ?1",
+         WHERE message.thread_id = ?1 \
+           AND COALESCE((SELECT run.ordinal FROM orchestration_v2_projection_runs AS run \
+             WHERE run.run_id = message.run_id), -1) BETWEEN ?2 AND ?3",
         "SELECT DISTINCT json_extract(attachment.value, '$.id') \
          FROM orchestration_v2_projection_turn_items AS item, \
            json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS question, \
            json_each(question.value) AS attachment \
-         WHERE item.thread_id = ?1 AND item.type = 'user_input_request'",
+         WHERE item.thread_id = ?1 AND item.type = 'user_input_request' \
+           AND COALESCE((SELECT run.ordinal FROM orchestration_v2_projection_runs AS run \
+             WHERE run.run_id = item.run_id), -1) BETWEEN ?2 AND ?3",
     ] {
         let found = transaction
             .prepare_cached(sql)?
-            .query_map([thread_id], |row| row.get::<_, Option<String>>(0))?
+            .query_map(rusqlite::params![thread_id, from, through], |row| {
+                row.get::<_, Option<String>>(0)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in found.into_iter().flatten() {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
+        ids.extend(found.into_iter().flatten());
     }
-    Ok(Attachments::Ids(ids))
+    Ok(ids)
+}
+
+/// `unshownRunAttachmentIds`: those of `from..=through` that no earlier run's rows carry too.
+fn unshown_run_attachment_ids(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    from: i64,
+    through: i64,
+) -> rusqlite::Result<Vec<String>> {
+    let candidates = run_attachment_ids(transaction, thread_id, from, through)?;
+    if from <= -1 || candidates.is_empty() {
+        return Ok(candidates);
+    }
+    let retained: std::collections::HashSet<String> =
+        run_attachment_ids(transaction, thread_id, -1, from - 1)?
+            .into_iter()
+            .collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|id| !retained.contains(id))
+        .collect())
 }
 
 /// A queued run's message, as the settle and snooze decisions read it.
