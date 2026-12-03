@@ -9,8 +9,9 @@
 //! [`Backend::with_connection`] and [`Backend::on_connect`], and its events
 //! reach the UI as [`Event::Feature`].
 //!
-//! The backend dials the server where its [`Route`] leads, directly or
-//! through a proxy, and moves the connection when the route changes.
+//! The backend dials the server where its [`Route`] leads, at its own
+//! address or at the server tern runs on this Mac, and moves the connection
+//! when the route changes.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
@@ -892,8 +893,8 @@ async fn run(
             Err(error) => error.to_string(),
         };
         let _ = events.send(Event::Status(ConnectionStatus::Disconnected(reason)));
-        // A route that changes meanwhile, as when the proxy stopped, is
-        // dialed at once.
+        // A route that changes meanwhile, as when tern started its server
+        // again, is dialed at once.
         tokio::select! {
             () = tokio::time::sleep(RETRY_DELAY) => {}
             () = route::moved(route, endpoint, &dialed) => {}

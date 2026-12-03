@@ -7,15 +7,11 @@ use tern_connections::servers::ServerKey;
 use tern_core::Endpoint;
 
 use crate::connect::ConnectForm;
-use crate::local::LocalState;
 
 pub trait Host: Sized + 'static {
     /// The connect form's fields and what pairing from it is doing.
     fn connect_form(&self) -> &ConnectForm;
     fn connect_form_mut(&mut self) -> &mut ConnectForm;
-    /// What tern knows of this Mac's server.
-    fn local(&self) -> &LocalState;
-    fn local_mut(&mut self) -> &mut LocalState;
     /// Whether tern follows any server.
     fn following_any(&self) -> bool;
     /// Whether tern follows the server at `key`.
