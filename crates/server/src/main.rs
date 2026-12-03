@@ -438,22 +438,42 @@ fn create_pairing(pairing: &Pairing) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Waits for Ctrl-C or SIGTERM.
-async fn shutdown_signal() {
-    let mut terminate =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        () = async {
-            match terminate.as_mut() {
-                Some(terminate) => { terminate.recv().await; }
+/// Ctrl-C and SIGTERM, caught from when it is made: a signal that comes before the server waits
+/// for it still stops it cleanly, rather than with the default action.
+struct ShutdownSignals {
+    interrupt: Option<tokio::signal::unix::Signal>,
+    terminate: Option<tokio::signal::unix::Signal>,
+}
+
+impl ShutdownSignals {
+    fn catch() -> Self {
+        use tokio::signal::unix::{SignalKind, signal};
+        Self {
+            interrupt: signal(SignalKind::interrupt()).ok(),
+            terminate: signal(SignalKind::terminate()).ok(),
+        }
+    }
+
+    /// Waits for Ctrl-C or SIGTERM.
+    async fn wait(mut self) {
+        async fn next(signal: Option<&mut tokio::signal::unix::Signal>) {
+            match signal {
+                Some(signal) => {
+                    signal.recv().await;
+                }
                 None => std::future::pending().await,
             }
-        } => {}
+        }
+        tokio::select! {
+            () = next(self.interrupt.as_mut()) => {}
+            () = next(self.terminate.as_mut()) => {}
+        }
     }
 }
 
 async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session: bool) -> ExitCode {
+    // Caught before the listening line, which tells a parent it may stop the server.
+    let signals = ShutdownSignals::catch();
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
     let own = match own::Own::open(&dir, cwd) {
         Ok(own) => own,
@@ -513,7 +533,7 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
                 ExitCode::SUCCESS
             }
         }
-        () = shutdown_signal() => ExitCode::SUCCESS,
+        () = signals.wait() => ExitCode::SUCCESS,
     };
     own.recover(own::turns::recovery::Trigger::Shutdown).await;
     clear_runtime_file();
