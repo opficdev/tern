@@ -583,7 +583,7 @@ pub(super) fn release(
             )));
         }
     };
-    let Some((cwd, _)) = intake::workspace(transaction, &thread)? else {
+    let Some(cwd) = intake::workspace(transaction, &thread)? else {
         return Ok(Err(Refusal::Dispatch(
             "The thread's project is gone.".to_owned(),
         )));

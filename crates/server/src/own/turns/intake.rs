@@ -663,27 +663,22 @@ pub(crate) fn model_switch_since(
     })
 }
 
-/// Where the thread's turns run, and whether its project tracks other folders: its worktree, or
-/// else its project's folder (`RuntimePolicy.resolve`); `None` when its project is gone.
+/// Where the thread's turns run: its worktree, or else its project's folder
+/// (`RuntimePolicy.resolve`); `None` when its project is gone.
 pub(crate) fn workspace(
     transaction: &Transaction<'_>,
     thread: &Thread,
-) -> rusqlite::Result<Option<(String, bool)>> {
-    let project = transaction
+) -> rusqlite::Result<Option<String>> {
+    let root = transaction
         .prepare_cached(
-            "SELECT workspace_root, tracked_folders_json != '[]' FROM projection_projects \
+            "SELECT workspace_root FROM projection_projects \
              WHERE project_id = ?1 AND deleted_at IS NULL",
         )?
         .query_row([thread.text("projectId").unwrap_or_default()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            row.get::<_, String>(0)
         })
         .optional()?;
-    Ok(project.map(|(root, tracks)| {
-        (
-            thread.text("worktreePath").map_or(root, str::to_owned),
-            tracks,
-        )
-    }))
+    Ok(root.map(|root| thread.text("worktreePath").map_or(root, str::to_owned)))
 }
 
 /// Whether `cwd` is in a Git repository, where a turn's checkpoints write refs.
@@ -879,18 +874,9 @@ pub fn message(
             "a /goal command to a provider that tracks goals",
         )));
     }
-    let Some((cwd, tracks_folders)) = workspace(transaction, &thread)? else {
+    let Some(cwd) = workspace(transaction, &thread)? else {
         return Ok(Err(not_applied("a thread whose project is gone")));
     };
-    if tracks_folders {
-        return Ok(Err(not_applied(
-            "a turn in a project that tracks other folders",
-        )));
-    }
-    // Submodules get checkpoints of their own, as tracked folders do.
-    if std::path::Path::new(&cwd).join(".gitmodules").exists() {
-        return Ok(Err(not_applied("a turn in a repository with submodules")));
-    }
 
     // The conversation's provider thread is reused, with the defaults decoding adds
     // (`dispatchProviderThread`); after a provider switch the run goes to a provider thread of

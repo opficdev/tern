@@ -404,7 +404,9 @@ struct Preparation {
 
 impl Threads {
     /// `checkWorktreeBase`, before a launch into a new worktree writes anything: a project that
-    /// tracks other folders is refused, then the bridge checks the base and the branch.
+    /// tracks other folders is refused, since upstream gives its worktree threads a task folder
+    /// (`TaskFolders.create`), which own mode does not lay out; then the bridge checks the base
+    /// and the branch.
     pub(super) async fn check_worktree_base(&self, launch: &Launch) -> Result<(), Answer> {
         if !matches!(launch.strategy, Strategy::Worktree { .. }) {
             return Ok(());
@@ -434,7 +436,7 @@ impl Threads {
         if project.tracks_folders {
             let failure = Failure::new(
                 "provision-worktree",
-                "tern-server does not apply a worktree for a project that tracks other folders yet.",
+                "tern-server does not lay out a task folder for a worktree of a project that tracks other folders yet.",
             );
             return Err(wrap(
                 json!("Failed to launch thread"),

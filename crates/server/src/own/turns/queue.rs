@@ -429,7 +429,7 @@ fn start(
             |row| row.get(0),
         )
         .optional()?;
-    let cwd = intake::workspace(transaction, &app_thread)?.map(|(cwd, _)| cwd);
+    let cwd = intake::workspace(transaction, &app_thread)?;
     let reusable = scope_cwd.is_some()
         && scope_cwd == cwd
         && text(stored, "providerThreadId") == text(&provider_thread, "id")
