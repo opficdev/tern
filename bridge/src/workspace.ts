@@ -20,6 +20,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -386,7 +387,8 @@ const decodeScripts = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Array
 /**
  * `workspace.runScript`: the project's setup (or settle) script in a terminal of the thread, as
  * `ProjectSetupScriptRunner.runForThread` runs it. A setup script that is not asynchronous is
- * waited for. Answers `{status, terminalId?, async?, exitCode?}`.
+ * waited for, and a settle script for up to five minutes. Answers
+ * `{status, terminalId?, async?, exitCode?}`.
  */
 const runScript = (fields: Record<string, unknown>) =>
   answer(
@@ -408,7 +410,17 @@ const runScript = (fields: Record<string, unknown>) =>
       });
       if (run.status !== "started") return { status: run.status };
       const started = { status: "started", terminalId: run.terminalId, async: run.async };
-      if (run.completion === undefined || run.async || trigger === "settle") return started;
+      if (run.completion === undefined) return started;
+      if (trigger === "settle") {
+        // `ThreadSettlementService.runSettleScript`: settle scripts run one at a time, so only the
+        // wait is bounded; a script that never finishes keeps running but stops holding the next.
+        const completion = yield* run.completion.pipe(Effect.forkDetach);
+        const finished = yield* Fiber.await(completion).pipe(Effect.timeoutOption("5 minutes"));
+        return Option.isSome(finished) && Exit.isSuccess(finished.value)
+          ? { ...started, exitCode: finished.value.value.exitCode }
+          : started;
+      }
+      if (run.async) return started;
       const completion = yield* run.completion;
       return { ...started, exitCode: completion.exitCode };
     }),
