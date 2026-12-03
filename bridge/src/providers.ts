@@ -22,7 +22,6 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -45,7 +44,8 @@ import { invalidateSettingsSecrets } from "#upstream/apps/server/src/sourceContr
 import { makeIsManagedWorktreePath } from "#upstream/apps/server/src/worktreesDirectory.ts";
 import * as UsageLimitSources from "#upstream/apps/server/src/usage/UsageLimitSources.ts";
 
-import type { AskServer } from "./host.ts";
+import { type AskServer, ServerAsk } from "./host.ts";
+import { deviceCalls, deviceStreams } from "./devices.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
 import { makeTerminalsLayer, terminalCalls, terminalStreams } from "./terminals.ts";
 
@@ -178,11 +178,6 @@ const workspaceScanDirectory = Effect.fnUntraced(function* (cwd: string) {
   const root = (answer as { readonly workspaceRoot?: unknown } | null)?.workspaceRoot;
   return typeof root === "string" ? root : cwd;
 });
-
-/** Asking Rust, for the handlers that need it. */
-export class ServerAsk extends Context.Service<ServerAsk, { readonly ask: AskServer }>()(
-  "tern/bridge/ServerAsk",
-) {}
 
 /** `server.refreshProviders` as `ws.ts` answers it, for the inputs tern-server serves. */
 const refreshProviders = Effect.fnUntraced(function* (input: any) {
@@ -340,6 +335,7 @@ const calls: Record<string, Handler> = {
       policy.reportClientActivity(caller.authSessionId, caller.rpcClientId, input),
     ),
   ...terminalCalls,
+  ...deviceCalls,
 };
 
 export type StreamHandler = (input: any, caller: Caller) => Stream.Stream<unknown, unknown, any>;
@@ -351,6 +347,7 @@ const streams: Record<string, StreamHandler> = {
   "provider.install.subscribe": (input) =>
     Stream.unwrap(installation((service) => Effect.succeed(service.subscribe(input)))),
   ...terminalStreams,
+  ...deviceStreams,
 };
 
 interface RpcSchemas {

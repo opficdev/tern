@@ -52,6 +52,7 @@ pub fn reads_payload(tag: &str) -> bool {
             | "assets.createUrl"
             | "orchestration.dispatchCommand"
             | "orchestration.launchThread"
+            | "device.list"
     )
 }
 
@@ -88,6 +89,24 @@ fn required(tag: &str, payload: &Value) -> Option<Vec<String>> {
             } else {
                 ORCHESTRATION_READ
             }]))
+        }
+        // `requiredScopeForDeviceList`: retrying a host or updating a tool can install or restart
+        // tools, which a bare inspection never does.
+        "device.list" => {
+            // JavaScript's truthiness, which upstream's check reads the fields with.
+            let truthy = |key: &str| match &payload[key] {
+                Value::Null => false,
+                Value::Bool(value) => *value,
+                Value::String(text) => !text.is_empty(),
+                Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
+                _ => true,
+            };
+            let mut required = vec![ORCHESTRATION_READ.to_owned()];
+            let inspects = truthy("inspectOnly") && !truthy("updateTool");
+            if !inspects && (truthy("retryHostId") || truthy("updateTool")) {
+                required.push(ORCHESTRATION_OPERATE.to_owned());
+            }
+            Some(required)
         }
         "orchestration.dispatchCommand" | "orchestration.launchThread" => {
             let base = RECORDED.methods.get(tag)?.clone();
@@ -262,6 +281,21 @@ mod tests {
                 json!({ "type": "project.delete", "scripts": [] })
             ),
             None
+        );
+        let read = held(&[ORCHESTRATION_READ]);
+        let device_list = |payload: Value| missing("device.list", Some(&payload), &read);
+        assert_eq!(device_list(json!({})), None);
+        assert_eq!(
+            device_list(json!({ "inspectOnly": true, "retryHostId": "h" })),
+            None
+        );
+        assert_eq!(
+            device_list(json!({ "retryHostId": "h" })),
+            Some(ORCHESTRATION_OPERATE.into())
+        );
+        assert_eq!(
+            device_list(json!({ "inspectOnly": true, "updateTool": "hub" })),
+            Some(ORCHESTRATION_OPERATE.into())
         );
         assert_eq!(
             check(

@@ -42,6 +42,8 @@ pub const MCP_CLIENT_SUBJECT: &str = "mcp-client";
 const DEV_SESSION_PREFIX: &str = "dev-auth-";
 /// The route a ticket is checked for: `/ws` is the `rpc` route.
 const TICKET_USE: &str = "rpc";
+/// The use of a ticket for the media routes, such as the device hub.
+const MEDIA_TICKET_USE: &str = "media";
 
 /// `AuthEnvironmentScope` in `packages/contracts/src/auth.ts`.
 const SCOPES: &[&str] = &[
@@ -366,7 +368,18 @@ pub fn verify_proven(
     sessions: &impl Sessions,
     now_ms: i64,
 ) -> Result<(Verified, Option<dpop::Proof>), Failure> {
-    check(upgrade, sessions, now_ms, "GET", true)
+    check(upgrade, sessions, now_ms, "GET", Some(TICKET_USE))
+}
+
+/// Verifies a media request as `authenticateWebSocketUpgrade(request, "media")` does: a ticket
+/// issued for media, or else the request's own credential as `authenticateRequest` reads it.
+pub fn verify_media(
+    upgrade: &Upgrade,
+    sessions: &impl Sessions,
+    now_ms: i64,
+    method: &str,
+) -> Result<(Verified, Option<dpop::Proof>), Failure> {
+    check(upgrade, sessions, now_ms, method, Some(MEDIA_TICKET_USE))
 }
 
 /// Verifies the credential of an HTTP request to `method` as `authenticateRequest` does: a
@@ -377,7 +390,7 @@ pub fn verify_request(
     now_ms: i64,
     method: &str,
 ) -> Result<(Verified, Option<dpop::Proof>), Failure> {
-    check(upgrade, sessions, now_ms, method, false)
+    check(upgrade, sessions, now_ms, method, None)
 }
 
 fn check(
@@ -385,7 +398,7 @@ fn check(
     sessions: &impl Sessions,
     now_ms: i64,
     method: &str,
-    tickets: bool,
+    ticket_use: Option<&str>,
 ) -> Result<(Verified, Option<dpop::Proof>), Failure> {
     if upgrade.unreadable {
         return Err(Failure::Undecided(Undecided::Unreadable));
@@ -414,7 +427,9 @@ fn check(
         .map_err(|error| Failure::Refused(Refusal::new(Cause::Proof(error))))
     };
 
-    if let Some(ticket) = query("wsTicket").filter(|ticket| tickets && !js_trim(ticket).is_empty())
+    if let Some((ticket, ticket_use)) = ticket_use
+        .and_then(|ticket_use| Some((query("wsTicket")?, ticket_use)))
+        .filter(|(ticket, _)| !js_trim(ticket).is_empty())
     {
         let session = verify_ticket(&ticket, sessions, now_ms)?;
         if session.subject == MCP_CLIENT_SUBJECT {
@@ -423,7 +438,7 @@ fn check(
         if session
             .audience
             .as_deref()
-            .is_some_and(|audience| audience != TICKET_USE)
+            .is_some_and(|audience| audience != ticket_use)
         {
             return refuse(Cause::WrongUse);
         }

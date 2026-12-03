@@ -215,6 +215,10 @@ const projectsLayer = (ask: AskServer) => {
   return Layer.succeed(ProjectService.ProjectService, {
     getShell: (projectId: ProjectId) =>
       shells([projectId]).pipe(Effect.map((found) => Option.fromNullishOr(found[0]))),
+    // What the device tools read of a project (`threadWorkspaceRoot`): its folder, which the
+    // shell carries.
+    getById: (projectId: ProjectId) =>
+      shells([projectId]).pipe(Effect.map((found) => Option.fromNullishOr(found[0]))),
     listShells: (options?: { readonly projectIds?: ReadonlyArray<ProjectId> }) =>
       shells(options?.projectIds),
     // The setup script runner's lookup by folder: the first active project rooted there, its

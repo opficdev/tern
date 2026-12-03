@@ -286,6 +286,14 @@ impl Turns {
             .map(drop)
     }
 
+    /// Closes the thread's device sessions, so other threads can claim the devices
+    /// (`ResourceCleanupService.cleanupDevices`).
+    pub(crate) async fn close_devices(&self, thread_id: &str) -> Result<(), String> {
+        self.ask_running_bridge("devices.closeThread", json!({ "threadId": thread_id }))
+            .await
+            .map(drop)
+    }
+
     /// Whether a terminal of the thread still runs a program (`hasActiveSubprocess`).
     pub(crate) async fn has_active_terminal(&self, thread_id: &str) -> bool {
         matches!(

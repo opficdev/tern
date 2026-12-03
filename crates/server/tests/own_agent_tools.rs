@@ -382,7 +382,7 @@ async fn differential() {
 
     // A thread's own credential (own mode alone): its tools act for its thread, refuse a write
     // while the thread runs nothing, and stop once the thread's credentials are revoked.
-    let (thread_token, _) = own.turns.mcp.issue("t-a", "codex", false);
+    let (thread_token, _) = own.turns.mcp.issue("t-a", "codex", false, false);
     let mut thread_client = McpClient::new(own_port, &thread_token);
     thread_client.open().await;
     let listed = thread_client
@@ -406,6 +406,19 @@ async fn differential() {
         "The calling provider no longer owns an active thread run.",
         "{refused}"
     );
+    // The device tools are listed for every thread, as upstream lists them, and run only for a
+    // credential whose thread's settings let agents use devices. Devices are off here, so the
+    // listing answers without starting anything.
+    let off = "Device support is off. Ask the user to enable it in the Device panel before \
+               installing or starting device tools.";
+    let refused = thread_client.call(4, "device_list", json!({})).await;
+    let refused = &refused["result"]["content"][0]["text"];
+    assert!(refused.is_string() && refused != off, "{refused}");
+    let (device_token, _) = own.turns.mcp.issue("t-full", "codex", false, true);
+    let mut device_client = McpClient::new(own_port, &device_token);
+    device_client.open().await;
+    let reached = device_client.call(1, "device_list", json!({})).await;
+    assert_eq!(reached["result"]["content"][0]["text"], off, "{reached}");
     own.turns.mcp.revoke_thread("t-a").await;
     let (status, _) = thread_client
         .post(&json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }), &[])

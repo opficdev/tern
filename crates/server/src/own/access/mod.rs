@@ -417,6 +417,23 @@ impl Access {
         Ok(verified)
     }
 
+    /// Authenticates a media request to `method`, such as the device hub's
+    /// (`authenticateMediaRequest`): a media ticket or the request's credential, its proof
+    /// recorded.
+    pub fn authenticate_media(
+        &self,
+        upgrade: &Upgrade,
+        method: &str,
+        now_ms: i64,
+    ) -> Result<Verified, Error> {
+        let (verified, proof) =
+            auth::verify_media(upgrade, self, now_ms, method).map_err(failure)?;
+        if let Some(proof) = proof {
+            self.consume(&proof, now_ms)?;
+        }
+        Ok(verified)
+    }
+
     /// Authenticates an HTTP request to `method` (`authenticateRequest`), recording its proof.
     /// Returns the session's proof key too, which a ticket for `/ws` binds.
     pub fn authenticate_request(

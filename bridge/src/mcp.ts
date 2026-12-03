@@ -12,10 +12,7 @@
 // docs/server-orchestration.md ("Agent tools in own mode") lists the
 // toolkits served and the ones left out.
 
-import * as NodeHttp from "node:http";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type EnvironmentId,
@@ -43,8 +40,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { McpProtocol, McpServer, Toolkit } from "effect/ai";
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import * as NetAddress from "effect/net/NetAddress";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "#upstream/apps/server/package.json" with { type: "json" };
@@ -62,6 +58,7 @@ import * as Orchestrator from "#upstream/apps/server/src/orchestration-v2/Orches
 import * as ThreadManagementService from "#upstream/apps/server/src/orchestration-v2/ThreadManagementService.ts";
 import { readLoginShellVariables } from "#upstream/apps/server/src/os-jank.ts";
 import * as ProjectService from "#upstream/apps/server/src/project/ProjectService.ts";
+import * as DeviceService from "#upstream/apps/server/src/device/DeviceService.ts";
 import * as GitManager from "#upstream/apps/server/src/git/GitManager.ts";
 import * as PullRequestReviewGuideService from "#upstream/apps/server/src/pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "#upstream/apps/server/src/pullRequest/PullRequestService.ts";
@@ -70,6 +67,7 @@ import { requestUrl } from "#upstream/apps/server/src/requestUrl.ts";
 import * as ServerSettings from "#upstream/apps/server/src/serverSettings.ts";
 
 import type { AskServer } from "./host.ts";
+import { makeLoopbackServer } from "./loopback.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
 
 /** Where Rust puts the credential's scope, and the secret that proves Rust sent it. */
@@ -335,6 +333,7 @@ const servicesLayer = (
     fromRuntime(sourceControl, ProjectService.ProjectService),
     fromRuntime(sourceControl, ServerSettings.ServerSettingsService),
     fromRuntime(main, McpProviderSessions.McpProviderSessions),
+    fromRuntime(main, DeviceService.DeviceService),
     NodeServices.layer,
     NodeCrypto.layer,
   );
@@ -351,6 +350,8 @@ const transportLayer = (secret: string) =>
     registrations: Layer.mergeAll(
       McpHttpServer.toolkitRegistration(ServedPullRequestsToolkit, PullRequestsHandlers.layer as never),
       McpHttpServer.layerToolSearch,
+      // Shown to a credential with the `device` capability only (`EnabledWhen`).
+      McpHttpServer.layerDeviceToolkit,
     ),
   }).pipe(
     Layer.provide(
@@ -368,38 +369,12 @@ export const makeMcpServer = (
   ask: AskServer,
   main: () => ManagedRuntime.ManagedRuntime<any, any>,
   sourceControl: () => ManagedRuntime.ManagedRuntime<any, any>,
-) => {
-  let started: { readonly secret: string; readonly runtime: ManagedRuntime.ManagedRuntime<any, any> } | undefined;
-  const address = async (secret: unknown): Promise<{ port: number }> => {
-    if (typeof secret !== "string" || secret.length < 32) {
-      throw new RpcError(ErrorCode.invalidParams, "mcp.address: a secret of 32 characters or more");
-    }
-    if (started !== undefined && started.secret !== secret) {
-      throw new RpcError(ErrorCode.failed, "the MCP server runs with another secret");
-    }
-    if (started === undefined) {
-      const layer = HttpRouter.serve(transportLayer(secret), { disableLogger: true }).pipe(
-        Layer.provideMerge(NodeHttpServer.layer(() => NodeHttp.createServer(), { host: "127.0.0.1", port: 0 })),
-        Layer.provide(servicesLayer(ask, main, sourceControl)),
-      );
-      started = { secret, runtime: ManagedRuntime.make(layer as Layer.Layer<any, any, never>) };
-    }
-    const runtime = started.runtime;
-    const server = await runtime.runPromise(HttpServer.HttpServer as never).catch(async (error) => {
-      // A server that failed to start is tried again on the next request.
-      if (started?.runtime === runtime) started = undefined;
-      await runtime.dispose().catch(() => undefined);
-      throw error;
-    });
-    const bound = (server as HttpServer.HttpServer["Service"]).address;
-    if (!NetAddress.isInetAddress(bound)) throw new RpcError(ErrorCode.internal, "the MCP server has no port");
-    return { port: bound.port };
-  };
-  return {
-    address,
-    dispose: () => started?.runtime.dispose() ?? Promise.resolve(),
-  };
-};
+) =>
+  makeLoopbackServer("MCP", (secret) =>
+    HttpRouter.serve(transportLayer(secret), { disableLogger: true }).pipe(
+      Layer.provide(servicesLayer(ask, main, sourceControl)),
+    ),
+  );
 
 /** What Rust sends to prepare a thread's MCP session (`mcpSessions.prepare`). */
 const PrepareInput = Schema.Struct({

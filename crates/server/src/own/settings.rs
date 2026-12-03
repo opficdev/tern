@@ -28,7 +28,19 @@ const TEXT_GENERATION: &str = include_str!("baseline/text-generation.json");
 
 /// Patch keys own mode applies. Upstream's patch has many more; those are
 /// refused, so no change is half applied.
-const APPLIED: &[&str] = &["promptSuggestionsEnabled", "setModelFavorites"];
+const APPLIED: &[&str] = &[
+    "promptSuggestionsEnabled",
+    "setModelFavorites",
+    "enableDeviceSupport",
+    "enableAgentDeviceAccess",
+    "deviceOnboardingCompleted",
+];
+/// The keys of `APPLIED` that are booleans written as they come (`device.configure` writes them).
+const FLAGS: &[&str] = &[
+    "enableDeviceSupport",
+    "enableAgentDeviceAccess",
+    "deviceOnboardingCompleted",
+];
 
 /// The maps that hold a project's overrides: the entry itself, and the
 /// per-setting maps upstream still writes beside it
@@ -214,6 +226,19 @@ impl Settings {
 
         if let Some(enabled) = input.patch.get("promptSuggestionsEnabled") {
             self.set(&mut file, "promptSuggestionsEnabled", enabled.clone());
+        }
+        for key in FLAGS {
+            match input.patch.get(*key) {
+                None => {}
+                Some(Value::Bool(value)) => self.set(&mut file, key, Value::Bool(*value)),
+                Some(_) => {
+                    return Err(self.error(
+                        "normalize",
+                        Some(format!("{key} must be a boolean")),
+                        None,
+                    ));
+                }
+            }
         }
         if let Some(changes) = input.patch.get("setModelFavorites") {
             let changes: Vec<FavoriteChange> = serde_json::from_value(changes.clone())
