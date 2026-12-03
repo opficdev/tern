@@ -65,6 +65,7 @@ import * as Providers from "./providers.ts";
 import * as Terminals from "./terminals.ts";
 import { workspaceMethods } from "./workspace.ts";
 import { makeSourceControlRuntime, sourceControlMethods, sourceControlStreams } from "./sourceControl.ts";
+import * as Mcp from "./mcp.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
@@ -342,6 +343,7 @@ const main = async () => {
   let runtime: ManagedRuntime.ManagedRuntime<any, never> | undefined;
   let feed: SettingsFeed | undefined;
   let sourceControl: ReturnType<typeof makeSourceControlRuntime> | undefined;
+  let mcp: ReturnType<typeof Mcp.makeMcpServer> | undefined;
   const sessions = new Map<string, OpenSession>();
   /** Streams Rust subscribed to (`rpc.subscribe`), by its id. */
   const subscriptions = new Map<string, AbortController>();
@@ -446,6 +448,8 @@ const main = async () => {
               return yield* tag;
             })),
           );
+          const scRuntime = sourceControl;
+          mcp = Mcp.makeMcpServer(ask, () => main, () => scRuntime.get());
           await run(Effect.void);
           void run(watchSettings(settingsFeed)).catch((error) => {
             if (!(error instanceof RpcError && error.code === ErrorCode.cancelled)) {
@@ -463,6 +467,7 @@ const main = async () => {
             await run(Scope.close(open.scope, Exit.void)).catch(() => undefined);
           }
           sessions.clear();
+          await mcp?.dispose().catch(() => undefined);
           await sourceControl?.dispose().catch(() => undefined);
           return null;
         }
@@ -477,6 +482,13 @@ const main = async () => {
             }),
             signal,
           );
+        case "mcp.address":
+          if (mcp === undefined) throw new RpcError(ErrorCode.internal, "initialize first");
+          return mcp.address(fields.secret);
+        case "mcpSessions.prepare":
+          return run(Mcp.prepareSession(fields), signal);
+        case "mcpSessions.clear":
+          return run(Mcp.clearSession(fields), signal);
         case "providers.current":
           return run(Providers.currentProviders, signal);
         case "rpc.call":

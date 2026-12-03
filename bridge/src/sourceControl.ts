@@ -549,6 +549,8 @@ export const sourceControlMethods: Record<
     }),
   "threadPullRequests.link": (fields) =>
     linkPullRequest(fields).pipe(Effect.mapError(invalid("threadPullRequests.link"))),
+  "threadPullRequests.unlink": (fields) =>
+    unlinkPullRequest(fields).pipe(Effect.mapError(invalid("threadPullRequests.unlink"))),
 };
 
 const decodeLinks = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink)));
@@ -648,6 +650,68 @@ const linkPullRequest = Effect.fn("tern.linkPullRequest")(function* (fields: Rec
     ...links.filter((entry) => !threadPullRequestKeysEqual(entry, key)),
     link,
   ];
+  const linkedPullRequest =
+    thread.linkedPullRequest &&
+    pullRequests.some(
+      (entry) =>
+        entry.source !== "stack-dismissed" &&
+        threadPullRequestKeysEqual(entry, legacyThreadPullRequestKey(thread.linkedPullRequest!)),
+    )
+      ? thread.linkedPullRequest
+      : null;
+  return {
+    changed: true,
+    pullRequests: yield* encodeLinks(pullRequests),
+    linkedPullRequest: yield* encodeLinked(linkedPullRequest),
+  };
+});
+
+/** `withPullRequestWatch` in `Orchestrator.ts`, with no watch: an ended one is kept as such. */
+const withoutPullRequestWatch = (link: ThreadPullRequestLink): ThreadPullRequestLink => {
+  const { watch: previous, endedWatch, ...rest } = link;
+  const ended = previous ?? endedWatch;
+  return ended === undefined ? rest : { ...rest, endedWatch: ended };
+};
+
+/**
+ * The `thread.pull-request.unlink` case of `Orchestrator.ts`'s thread decider, as
+ * `linkPullRequest` is: a link in a stack stays, dismissed, and any other is removed.
+ */
+const unlinkPullRequest = Effect.fn("tern.unlinkPullRequest")(function* (
+  fields: Record<string, unknown>,
+) {
+  const stored = (fields.thread ?? {}) as Record<string, unknown>;
+  const thread = {
+    ...(stored.pullRequests === undefined
+      ? {}
+      : { pullRequests: yield* decodeLinks(stored.pullRequests) }),
+    ...(stored.linkedPullRequest === undefined
+      ? {}
+      : { linkedPullRequest: yield* decodeLinked(stored.linkedPullRequest) }),
+    ...(stored.branchPullRequest === undefined
+      ? {}
+      : { branchPullRequest: yield* decodeLinked(stored.branchPullRequest) }),
+  };
+  const key = normalizeThreadPullRequestKey(fields.command as LinkCommand);
+  const links = threadPullRequestsOf(thread);
+  const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
+  if (!existing) return { changed: false };
+  const belongsToStack =
+    existing.source === "stack" ||
+    existing.stack !== null ||
+    links.some(
+      (link) =>
+        link.host.toLowerCase() === key.host &&
+        link.repository.toLowerCase() === key.repository &&
+        link.stack?.layers.some((layer) => layer.number === key.number),
+    );
+  const pullRequests = belongsToStack
+    ? links.map((link) =>
+        link === existing
+          ? { ...withoutPullRequestWatch(link), source: "stack-dismissed" as const }
+          : link,
+      )
+    : links.filter((link) => link !== existing);
   const linkedPullRequest =
     thread.linkedPullRequest &&
     pullRequests.some(
