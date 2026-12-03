@@ -9,9 +9,10 @@
 // What it does not get from upstream's server: settings come from Rust (the
 // feed), with secret references resolved by upstream's secret providers,
 // project shells are asked of Rust, text generation runs on the main
-// runtime's provider instances (`textGeneration.ts`), and the services
-// `GitManager` holds for Git actions it is not asked to run here (the provider
-// registry, setup scripts, the thread and project stores) are absent.
+// runtime's provider instances (`textGeneration.ts`), setup scripts run in the
+// main runtime's terminals (`workspace.ts`), and the services `GitManager`
+// holds for Git actions it is not asked to run here (the thread and project
+// stores) are absent.
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -56,6 +57,7 @@ import * as ServerSettings from "#upstream/apps/server/src/serverSettings.ts";
 import * as BuiltInDrivers from "#upstream/apps/server/src/sourceControl/builtInDrivers.ts";
 import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "#upstream/apps/server/src/sourceControl/sourceControlDefinitions.ts";
 import { resolveSourceControlHostSecrets } from "#upstream/apps/server/src/sourceControl/sourceControlHostSecrets.ts";
+import * as TerminalManager from "#upstream/apps/server/src/terminal/Manager.ts";
 import * as SourceControlProviderRegistry from "#upstream/apps/server/src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "#upstream/apps/server/src/textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "#upstream/apps/server/src/vcs/GitVcsDriver.ts";
@@ -243,12 +245,25 @@ export const makeSourceControlLayer = (
       ),
     ),
   );
+  // Setup scripts run in the main runtime's terminals. A thread's origin, which skips them for
+  // a fenced link, is read as none: own mode has no linked environments.
+  const setupScripts = ProjectSetupScriptRunner.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        projectsLayer(ask),
+        fromHost(host, TerminalManager.TerminalManager),
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: () => Effect.succeed(null),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+      ),
+    ),
+  );
   const gitManager = GitManager.layer.pipe(
     Layer.provideMerge(pullRequests),
     Layer.provideMerge(
       Layer.mergeAll(
-        absent(ProviderRegistry.ProviderRegistry),
-        absent(ProjectSetupScriptRunner.ProjectSetupScriptRunner),
+        fromHost(host, ProviderRegistry.ProviderRegistry),
+        setupScripts,
         absent(ProjectionStore.ProjectionStoreV2),
         absent(ProjectStore.ProjectStoreV2),
       ),

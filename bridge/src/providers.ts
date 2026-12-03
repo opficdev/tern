@@ -22,8 +22,10 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -40,6 +42,7 @@ import * as ProviderInstanceRegistry from "#upstream/apps/server/src/provider/Pr
 import * as ProviderRegistry from "#upstream/apps/server/src/provider/ProviderRegistry.ts";
 import * as SettingsService from "#upstream/apps/server/src/serverSettings.ts";
 import { invalidateSettingsSecrets } from "#upstream/apps/server/src/sourceControl/sourceControlHostSecrets.ts";
+import { makeIsManagedWorktreePath } from "#upstream/apps/server/src/worktreesDirectory.ts";
 import * as UsageLimitSources from "#upstream/apps/server/src/usage/UsageLimitSources.ts";
 
 import type { AskServer } from "./host.ts";
@@ -116,6 +119,7 @@ const installationRefreshLayer = Layer.effectDiscard(
 export const makeProvidersLayer = (ask: AskServer) =>
   Layer.mergeAll(
     ProviderAuthService.layer.pipe(Layer.provide(sessionsLayer(ask))),
+    Layer.succeed(ServerAsk, { ask }),
     ProviderInstallation.layer,
     installationRefreshLayer,
     makeTerminalsLayer(ask),
@@ -157,6 +161,29 @@ const decodeCaller = (fields: Record<string, unknown>): Caller => ({
   rpcClientId: RpcClientId.make(Number(fields.rpcClientId ?? 0)),
 });
 
+/**
+ * `ProjectService.workspaceScanDirectory`: a folder that is gone and was one of the server's
+ * worktrees reads its project's folder instead, found through a thread that recorded it on a
+ * branch (`threads.worktreeProjectRoot`, asked of Rust).
+ */
+const workspaceScanDirectory = Effect.fnUntraced(function* (cwd: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true))) return cwd;
+  const isManaged = yield* makeIsManagedWorktreePath;
+  if (!(yield* isManaged(cwd))) return cwd;
+  const ask = yield* ServerAsk;
+  const answer = yield* asks(ask.ask, "threads.worktreeProjectRoot", { worktreePath: cwd }).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  const root = (answer as { readonly workspaceRoot?: unknown } | null)?.workspaceRoot;
+  return typeof root === "string" ? root : cwd;
+});
+
+/** Asking Rust, for the handlers that need it. */
+export class ServerAsk extends Context.Service<ServerAsk, { readonly ask: AskServer }>()(
+  "tern/bridge/ServerAsk",
+) {}
+
 /** `server.refreshProviders` as `ws.ts` answers it, for the inputs tern-server serves. */
 const refreshProviders = Effect.fnUntraced(function* (input: any) {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -178,13 +205,12 @@ const refreshProviders = Effect.fnUntraced(function* (input: any) {
     );
     return { providers: [] };
   }
-  if (input.cwd !== undefined) {
-    // A folder's own catalog needs `ProjectService.workspaceScanDirectory`, which moves with
-    // the workspace (PR 11).
+  if (input.workspaceSnapshotsOnDemand === true) {
+    // The on-demand workspace snapshots shape the answer for upstream's web client.
     return yield* new ProviderSetupError({
       instanceId: input.instanceId ?? ProviderInstanceId.make("unknown"),
       operation: "refresh",
-      detail: "tern-server does not read a folder's provider catalog yet.",
+      detail: "tern-server does not answer with on-demand workspace snapshots.",
     });
   }
   if (input.refreshModels) {
@@ -201,7 +227,14 @@ const refreshProviders = Effect.fnUntraced(function* (input: any) {
     yield* usageLimitSources.refresh;
   }
   let providers =
-    input.reloadSecrets === true
+    input.cwd !== undefined && input.instanceId !== undefined
+      ? yield* providerRegistry.refreshWorkspaceSnapshot({
+          instanceId: input.instanceId,
+          cwd: input.cwd,
+          scanCwd: yield* workspaceScanDirectory(input.cwd),
+          fresh: input.fresh === true,
+        })
+      : input.reloadSecrets === true
       ? yield* providerRegistry.reloadSecretsAndRefresh(input.instanceId)
       : input.instanceId !== undefined
         ? yield* providerRegistry.refreshInstance(input.instanceId)
@@ -231,7 +264,9 @@ const refreshProviders = Effect.fnUntraced(function* (input: any) {
       providers = yield* providerRegistry.refreshInstance(instance.instanceId);
     }
   }
-  if (input.omitProviders === true) return { providers: [] };
+  if (input.omitProviders === true && (input.instanceId === undefined || input.cwd === undefined)) {
+    return { providers: [] };
+  }
   return { providers };
 });
 

@@ -62,6 +62,7 @@ import { checkpointMethods } from "./checkpoints.ts";
 import { textGenerationMethods } from "./textGeneration.ts";
 import * as Providers from "./providers.ts";
 import * as Terminals from "./terminals.ts";
+import { workspaceMethods } from "./workspace.ts";
 import { makeSourceControlRuntime, sourceControlMethods } from "./sourceControl.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
 
@@ -635,7 +636,10 @@ const main = async () => {
         }
         default: {
           const sourceControlMethod =
-            sourceControlMethods[method] ?? checkpointMethods[method] ?? textGenerationMethods[method];
+            sourceControlMethods[method] ??
+            checkpointMethods[method] ??
+            textGenerationMethods[method] ??
+            workspaceMethods[method];
           if (sourceControlMethod !== undefined) {
             if (sourceControl === undefined) throw new RpcError(ErrorCode.internal, "initialize first");
             const exit = await sourceControl
