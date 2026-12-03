@@ -326,6 +326,16 @@ pub fn answers_http(port: u16) -> bool {
 }
 
 pub fn start_upstream(checkout: &Path, node: &Path, scratch: &Path) -> Upstream {
+    start_upstream_with(checkout, node, scratch, &[])
+}
+
+/// [`start_upstream`] with `env` set on top, such as a `PATH` with fake source control CLIs.
+pub fn start_upstream_with(
+    checkout: &Path,
+    node: &Path,
+    scratch: &Path,
+    env: &[(&str, String)],
+) -> Upstream {
     let home = scratch.join("upstream-home");
     let base_dir = scratch.join("upstream");
     std::fs::create_dir_all(&home).unwrap();
@@ -347,6 +357,7 @@ pub fn start_upstream(checkout: &Path, node: &Path, scratch: &Path) -> Upstream 
             .env_remove("GH_ENTERPRISE_TOKEN")
             .env_remove("GITLAB_TOKEN")
             .env_remove("XDG_CONFIG_HOME")
+            .envs(env.iter().map(|(name, value)| (name, value)))
             .arg("apps/server/src/bin.ts")
             .args(args)
             .arg("--base-dir")
