@@ -102,7 +102,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | `orchestration.dispatchCommand` | unary | `orchestration:operate` † | tern (backend), web, MCP: orchestrator, thread, message | Writes events, projections and the outbox; per command type, also runs, worktrees, terminals and devices | Cutover | 7b, 9a, 9b, 10 (by command) |
 | `orchestration.getArchivedShellSnapshot` | unary | `orchestration:read` | tern (backend), web | Reads archived shell rows and every project, with project enrichment (no writes) | Rust | 4a (shadow, done), 7b (own mode, done) |
-| `orchestration.getTurnDiff` | unary | `orchestration:read` | tern (backend), web | Reads checkpoint refs in the thread's repository and its projections | Cutover | 10 |
+| `orchestration.getTurnDiff` | unary | `orchestration:read` | tern (backend), web | Reads checkpoint refs in the thread's repository and its projections | Cutover | 10 (10a done in own mode, through the bridge) |
 | `orchestration.getTurnItem` | unary | `orchestration:read` | tern (backend), web | Reads one turn item projection row; imports a pending V1 transcript first | Rust | 3 (shadow, done), 7b (own mode, done) |
 | `orchestration.launchThread` | unary | `orchestration:operate` † | tern (backend), web, MCP: project (`t3_thread_launch`), orchestrator | Writes a thread and its first message; may make a worktree and run setup scripts in a terminal | Cutover | 11 (9a-3 done in own mode for a project's own folder) |
 | `orchestration.searchThreads` | unary | `orchestration:read` | tern (backend), web | Reads the message search FTS5 table, and shell rows with `olderSettledBefore` | Rust | 5 (shadow, done), 7b (own mode, done) |
@@ -111,7 +111,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 | `orchestration.subscribeShell` | stream | `orchestration:read` | tern (backend, core), web | Reads the shell projection rows and project enrichment; follows commits | Rust | 4b (shadow, done), 7b (own mode, done) |
 | `orchestration.subscribeThread` | stream | `orchestration:read` | tern (backend), web | Reads thread projections and events; writes a V1 import and registers the viewer | Cutover | 7b (own mode, done) |
 | `orchestration.forceStopThread` | unary | `orchestration:operate` | web | Kills a thread's agent processes; writes run state | Not ported | — |
-| `orchestration.getFullThreadDiff` | unary | `orchestration:read` | web | Reads checkpoint refs and projections | Not ported | — |
+| `orchestration.getFullThreadDiff` | unary | `orchestration:read` | web | Reads checkpoint refs and projections | Cutover | 10 (10a done in own mode, through the bridge) |
 | `orchestration.getNativeChildWork` | unary | `orchestration:read` | web | Reads a provider's native subagent work | Not ported | — |
 | `orchestration.getOlderSettledThreads` | unary | `orchestration:read` | web | Reads older settled shell rows | Not ported | — |
 | `orchestration.getThreadFamily` | unary | `orchestration:read` | web | Reads shell rows of a thread's family | Not ported | — |
