@@ -340,6 +340,35 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             )
             .await;
         }
+        "orchestration.subscribeCommandOutput" => {
+            let input = payload
+                .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
+                .and_then(|input| {
+                    let id = |key: &str| {
+                        let id = input.get(key)?.as_str()?;
+                        let trimmed = crate::shadow::schema::js_trim(id);
+                        (!trimmed.is_empty() && trimmed.len() == id.len()).then(|| id.to_owned())
+                    };
+                    Some((id("threadId")?, id("itemId")?))
+                });
+            let Some((thread_id, item_id)) = input else {
+                let defect =
+                    "orchestration.subscribeCommandOutput payload does not match its schema";
+                socket.send(envelope::defect_exit(id, defect)).await;
+                return;
+            };
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    let acks = acks.expect("a stream has acks");
+                    stream_command_output(&socket, &id, &thread_id, &item_id, acks).await;
+                },
+            )
+            .await;
+        }
         "orchestration.subscribePromptSuggestion" => {
             let thread_id = payload
                 .and_then(|payload| serde_json::from_str::<Value>(payload.get()).ok())
@@ -524,6 +553,71 @@ async fn stream_suggestion(
         }
         if suggestions.changed().await.is_err() {
             return;
+        }
+    }
+}
+
+/// `orchestration.subscribeCommandOutput`: the command's stored output as a `replace` frame,
+/// again whenever it changes, at most every 100 ms, and last once the command settled.
+async fn stream_command_output(
+    socket: &Socket,
+    id: &RequestKey,
+    thread_id: &str,
+    item_id: &str,
+    mut acks: mpsc::UnboundedReceiver<()>,
+) {
+    use crate::own::command_output::{self, FRAME_INTERVAL, Follow};
+    let db = socket.own.db.clone();
+    // Watched before the first read, so a change after it is not missed.
+    let mut changes = db.changes();
+    changes.borrow_and_update();
+    let read = || {
+        let (db, thread, item) = (db.clone(), thread_id.to_owned(), item_id.to_owned());
+        async move {
+            tokio::task::spawn_blocking(move || command_output::read_item(&db, &thread, &item))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        }
+    };
+    let failed = |error: String| {
+        command_output::error(thread_id, "Failed to read command output.", Some(error))
+    };
+    let item = match read().await {
+        Ok(item) => item,
+        Err(error) => return socket.finish(id, Err(failed(error))).await,
+    };
+    // Non-command rows would hold output subscriptions open forever.
+    let kind = item.as_ref().and_then(|item| item.get("type")?.as_str());
+    if kind != Some("command_execution") {
+        let error = command_output::error(thread_id, "No such command.", None);
+        return socket.finish(id, Err(error)).await;
+    }
+    let mut follow = Follow::default();
+    follow.observe(item.as_ref());
+    let mut last_frame: Option<tokio::time::Instant> = None;
+    loop {
+        if let Some(at) = last_frame
+            && at.elapsed() < FRAME_INTERVAL
+        {
+            tokio::time::sleep(FRAME_INTERVAL - at.elapsed()).await;
+        }
+        last_frame = Some(tokio::time::Instant::now());
+        socket.send(envelope::chunk(id, &[follow.frame()])).await;
+        if follow.settled() {
+            return socket.finish(id, Ok(Value::Null)).await;
+        }
+        if acks.recv().await.is_none() {
+            return;
+        }
+        loop {
+            if changes.changed().await.is_err() {
+                return;
+            }
+            match read().await {
+                Ok(item) if follow.observe(item.as_ref()) => break,
+                Ok(_) => {}
+                Err(error) => return socket.finish(id, Err(failed(error))).await,
+            }
         }
     }
 }
