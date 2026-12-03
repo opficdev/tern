@@ -281,8 +281,18 @@ impl Turns {
 
     /// A session that was kept for a turn that did not start goes idle again.
     async fn idle_without_turn(self: &Arc<Self>, thread_id: &str) {
-        let session = self.sessions.lock().await.get(thread_id).cloned();
-        if let Some(session) = session {
+        let kept: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .filter(|session| {
+                session.thread_id == thread_id
+                    && session.busy.load(std::sync::atomic::Ordering::SeqCst)
+            })
+            .cloned()
+            .collect();
+        for session in kept {
             self.mark_idle(thread_id, &session);
         }
     }
@@ -719,7 +729,15 @@ impl Turns {
     ) -> Result<Arc<Session>, String> {
         let thread_id = thread_id.to_owned();
         let mut sessions = self.sessions.lock().await;
-        if let Some(session) = sessions.get(&thread_id)
+        // The provider thread's session, or with none named, the thread's on the instance.
+        let live = match provider_thread["providerSessionId"].as_str() {
+            Some(id) => sessions.get(id),
+            None => sessions
+                .values()
+                .find(|session| session.thread_id == thread_id),
+        };
+        if let Some(session) = live
+            && session.thread_id == thread_id
             && session.instance_id == instance_id
         {
             self.mcp.touch(&thread_id);
@@ -803,6 +821,7 @@ impl Turns {
             .to_owned();
         let session = Arc::new(Session {
             id: session_id.clone(),
+            thread_id: thread_id.clone(),
             instance_id: instance_id.to_owned(),
             driver: driver.clone(),
             provider_session: provider_session.clone(),
@@ -842,7 +861,7 @@ impl Turns {
                 batch.finish(transaction)
             })
             .map_err(|error: rusqlite::Error| error.to_string())?;
-        sessions.insert(thread_id, session.clone());
+        sessions.insert(session_id, session.clone());
         Ok(session)
     }
 

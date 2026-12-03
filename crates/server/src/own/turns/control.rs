@@ -212,8 +212,15 @@ impl Turns {
     /// Waits until the turn under way on the thread's live session has been read to its end:
     /// the run reading it holds the session's events until it has settled.
     pub async fn await_turn_end(&self, thread_id: &str) {
-        let session = self.sessions.lock().await.get(thread_id).cloned();
-        if let Some(session) = session {
+        let held: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .filter(|session| session.thread_id == thread_id)
+            .cloned()
+            .collect();
+        for session in held {
             drop(session.events.lock().await);
         }
     }

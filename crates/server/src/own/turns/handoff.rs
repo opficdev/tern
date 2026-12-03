@@ -52,14 +52,15 @@ pub(super) struct Recovery {
     pub item: Record,
 }
 
-/// What the recovery reads: the thread's runs and the kept history before `run_ordinal`
-/// (`getTurnStartHistory`, less rolled back runs). Own mode refuses threads with a fresh context
-/// and forked threads, so the history starts at the thread's first run.
+/// What the recovery reads: the thread's runs, its context boundary and the kept history from
+/// the boundary to `run_ordinal` (`getTurnStartHistory`, less rolled back runs). Own mode refuses
+/// forked threads, so nothing is inherited.
 fn history(
     transaction: &Transaction<'_>,
     thread_id: &str,
     run_ordinal: i64,
-) -> rusqlite::Result<(Vec<Record>, Vec<Record>)> {
+) -> rusqlite::Result<(Vec<Record>, i64, Vec<Record>)> {
+    let boundary = super::boundary::ordinal_of(transaction, thread_id)?;
     let runs = records(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ?1 \
@@ -76,15 +77,16 @@ fn history(
     )?
     .into_iter()
     .filter(|item| match text(item, "runId") {
-        None => true,
+        None => boundary == 0,
         Some(run_id) => runs.iter().any(|run| {
             text(run, "id") == Some(run_id)
+                && run["ordinal"].as_i64().unwrap_or(0) >= boundary
                 && run["ordinal"].as_i64().unwrap_or(0) < run_ordinal
                 && text(run, "status") != Some("rolled_back")
         }),
     })
     .collect();
-    Ok((runs, items))
+    Ok((runs, boundary, items))
 }
 
 impl Turns {
@@ -175,12 +177,13 @@ impl Turns {
         // `prepareRecoveryHandoff`.
         let db = self.db.clone();
         let read_thread = thread_id.clone();
-        let (runs, items) = tokio::task::spawn_blocking(move || {
+        let (runs, boundary, items) = tokio::task::spawn_blocking(move || {
             db.read(|transaction| history(transaction, &read_thread, run_ordinal))
         })
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error: rusqlite::Error| error.to_string())?;
+        let from = boundary.max(1);
         let created_at = iso(Timestamp::now().as_millisecond());
         let provider_thread_id = text(provider_thread, "id").unwrap_or_default().to_owned();
         let from_instance = provider_thread["providerInstanceId"].clone();
@@ -195,7 +198,7 @@ impl Turns {
                     "toProviderThreadId": provider_thread_id,
                     "fromProviderInstanceId": from_instance,
                     "toProviderInstanceId": run_instance,
-                    "coveredRunOrdinals": { "from": 1, "to": (run_ordinal - 1).max(1) },
+                    "coveredRunOrdinals": { "from": from, "to": (run_ordinal - 1).max(from) },
                     "strategy": "full_thread_summary",
                     "runs": runs,
                     "items": items,
