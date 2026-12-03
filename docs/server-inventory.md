@@ -88,7 +88,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
 - **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP (9a-2, done in own mode), and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream (9a-3; both done in own mode, `subscribeCommandOutput` without the live tails of output deltas, which the bridge's drivers do not send). 9a-1 also applies `thread.create`, which tern does not send but the harness and agents do.
-- **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential.
+- **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential. It splits in three (12a status and branches, 12b source control providers, 12c Git actions); review stays not ported, since only upstream's web client calls it.
 - **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
 - **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
 - **PR 15** also takes provider setup (sign-in, install, usage limit reset credits, MCP server sign-in) and the client activity leases that gate background work.
@@ -158,13 +158,13 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| `vcs.listRefs` | unary | `orchestration:read` | tern (backend), web | Runs `git` in the folder; shares nothing | Rust | 3 (server.md, done) |
+| `vcs.listRefs` | unary | `orchestration:read` | tern (backend), web | Runs `git` in the folder; shares nothing | Rust | 3 (server.md, done); own mode 12a |
 | `git.preparePullRequestThread` | unary | `source-control:write` † | tern (backend), web | Checks out a pull request locally or in a worktree; may write a thread | Cutover | 12 |
 | `git.resolvePullRequest` | unary | `orchestration:read` | tern (backend), web | Reads a pull request through the source control provider and the server's credential | Cutover | 12 |
 | `git.runStackedAction` | stream | `source-control:write` † | tern (backend), web | Commits, pushes and opens a pull request; may link a thread; refreshes Git status | Cutover | 12 |
-| `vcs.createRef` | unary | `source-control:write` | tern (backend), web | Runs `git`; checks the checkout is idle; refreshes Git status | Cutover | 12 |
-| `vcs.refreshStatus` | unary | `orchestration:read` | tern (backend), web, MCP: worktree | Refreshes `VcsStatusBroadcaster` | Cutover | 12 |
-| `vcs.switchRef` | unary | `source-control:write` | tern (backend), web | Runs `git checkout`; checks the checkout is idle; refreshes Git status | Cutover | 12 |
+| `vcs.createRef` | unary | `source-control:write` | tern (backend), web | Runs `git`; checks the checkout is idle; refreshes Git status | Cutover | 12 (own mode: 12a) |
+| `vcs.refreshStatus` | unary | `orchestration:read` | tern (backend), web, MCP: worktree | Refreshes `VcsStatusBroadcaster` | Cutover | 12 (own mode: 12a) |
+| `vcs.switchRef` | unary | `source-control:write` | tern (backend), web | Runs `git checkout`; checks the checkout is idle; refreshes Git status | Cutover | 12 (own mode: 12a) |
 | `review.getBranchCommits` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces (`KnownWorkspaces`) | Not ported | — |
 | `review.getDiffFileContents` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces | Not ported | — |
 | `review.getDiffPreview` | unary | `filesystem:read` | web | Runs `git`; admits only known workspaces | Not ported | — |
