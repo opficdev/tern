@@ -25,8 +25,8 @@ type Decided = Result<Plan, Refusal>;
 
 /// `RUN_STOPPED_BY_USER_REASON`.
 const STOPPED_BY_USER: &str = "Stopped by user";
-/// `RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE`.
-const DELIVERY_FAILED: &str = "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
+/// `RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE`, which names upstream's app; tern's names tern.
+const DELIVERY_FAILED: &str = "tern could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
 
 fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     payload.get(key).and_then(Value::as_str)

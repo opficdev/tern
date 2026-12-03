@@ -192,6 +192,7 @@ fn act_on_look<H: Host>(this: &mut H, window: &mut Window, cx: &mut Context<H>) 
     let situation = Situation {
         auto_connect: prefs.local_auto_connect,
         auto_start: prefs.local_auto_start,
+        own_server: prefs.own_server,
         following_any: this.following_any(),
         local: local_server(this, cx),
         elsewhere: this

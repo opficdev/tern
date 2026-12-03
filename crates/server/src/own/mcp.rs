@@ -347,7 +347,8 @@ fn unauthorized(presented: bool) -> Response<Body> {
         StatusCode::UNAUTHORIZED,
         &json!({
             "error": "invalid_mcp_credential",
-            "message": "A valid T3 Code MCP credential is required.",
+            // Upstream's names its app; tern's names tern.
+            "message": "A valid tern MCP credential is required.",
         }),
         &[
             ("cache-control", "no-store".to_owned()),

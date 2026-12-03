@@ -84,6 +84,9 @@ fn main() {
                 local_keep_running: false,
                 local_port: None,
                 via_tern_server: true,
+                // tern's own server keeps its data in tern's real folder.
+                own_server: false,
+                node_path: None,
                 dismissed_local: BTreeSet::new(),
                 save_t3_cli: |_, _| {},
                 save_local_auto_start: |_, _| {},

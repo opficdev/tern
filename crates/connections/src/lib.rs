@@ -7,6 +7,7 @@ pub mod cli;
 pub mod folders;
 pub mod front;
 pub mod local_server;
+pub mod node;
 pub mod pairing;
 pub mod project;
 pub mod saved;

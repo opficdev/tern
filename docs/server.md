@@ -38,7 +38,7 @@ Every method not in the table is forwarded. A method served in Rust has a row na
 
 ## How tern runs it
 
-tern starts `tern-server` in front of the server on this Mac and connects through it, so what moved to Rust reaches users. Remote servers are dialed directly.
+tern runs `tern-server` as this Mac's server in own mode, on a copy of the T3 home ([below](#terns-own-server)). With that turned off, it starts `tern-server` in front of the server on this Mac and connects through it, so what moved to Rust reaches users. Remote servers are dialed directly.
 
 - **Where it is.** `tern.app` carries `tern-server` beside `tern` in `Contents/MacOS` (`scripts/bundle-macos.sh`). In development it is beside `tern` in cargo's target folder once built (`cargo build -p tern-server`); without it tern connects directly and says so.
 - **Which server.** Only the server on this Mac's T3 home, the one tern pairs with on its own: a saved server whose origin is `ws://` on loopback at the port the T3 home's runtime file names, or, while none runs, the port tern's own server took last, else 3773. A server elsewhere, or on another port of this Mac, goes directly. `TERN_SERVER` and `TERN_TOKEN` still name the one server tern dials, and turn the proxy off.
@@ -49,6 +49,18 @@ tern starts `tern-server` in front of the server on this Mac and connects throug
 - **The setting.** Settings, Local server, "Connect through tern-server", on by default. Turning it off stops the proxies and moves each connection to its server's own address; turning it on starts them again.
 - **What it costs.** Measured on 2026-12-02 with release builds against a scratch upstream server holding 300 threads in 10 projects, seven launches each: launch to the first synchronized thread list took a median of 332 ms through `tern-server` and 330 ms directly, so starting it adds no visible time. `tern-server` held about 9.4 MB of RSS after the list.
 - **The code.** `tern_connections::front` decides and runs the process, GPUI-free and tested. `tern_connections_view::front` gives each followed server's backend its route and says when tern falls back. `tern_backend::Route` dials and moves the connection.
+
+### tern's own server
+
+Since PR 16 tern runs its own server by default, without T3 Code's. How own mode itself works, the copy and the bridge are in [`server-orchestration.md`](server-orchestration.md#the-cutover-in-own-mode).
+
+- **How it starts.** For the server on this Mac's T3 home, off the UI thread: `tern-server --listen 127.0.0.1:0 --own <tern's folder>/server --copy-from <T3 home> --exit-with-stdin --no-dev-session --app-session`, with `TERN_NODE` naming Node and, in `tern.app`, `TERN_BRIDGE` naming the packed bridge in `Contents/Resources/bridge`. The first start copies the T3 home; later ones find the copy and skip it. tern waits up to 300 s for it to listen, since the first copy of a large database takes a while.
+- **tern's session.** `--app-session` issues tern a session in its own database each start, revoking the one the last start issued, and prints it on standard output before the listening line. tern dials with it (`Route::Own`) and never logs it. T3 Code's token is not used, so own mode does not depend on T3 Code's server or its pairing.
+- **T3 Code's server.** tern does not start it while own mode serves this Mac. A T3 Code that is running keeps its own data; threads made in either app do not show in the other.
+- **Node.** Found like other tools ([`integrations.md`](integrations.md)): Settings, Local server, "Node path", else `PATH`, Homebrew, then the newest version mise, nvm or Volta holds. It must run the bridge (`^22.16 || ^23.11 || >=24.10`, upstream's `engines`); the setting shows the version it found.
+- **Falling back.** When Node is missing, the copy's database is from another upstream version (exit 3), or the server does not listen, a notice says why, and tern uses the proxy when "Connect through tern-server" is on, else the server's own address. It tries again at the next launch or when a setting changes.
+- **The setting.** Settings, Local server, "Use tern's own server", on by default, until PR 17 removes the proxy. Turning it off stops the server and goes back to T3 Code's server through the proxy. Notes under it say that threads do not cross between tern and the existing server, and that the storage cleanup rules in that server's settings do not run in own mode. Settings, Automations, when it lists any, says the copied automations came over turned off and that ones a webhook starts cannot be saved in tern. The app's text names neither upstream's app nor its server, only "the existing server".
+- **The code.** `tern_connections::node` finds and checks Node; `tern_connections::front` plans own mode (`Plan::Own`) and runs it (`Front::start_own`); `tern_connections::local_server` leaves T3 Code's server stopped.
 
 ## Order of the move
 

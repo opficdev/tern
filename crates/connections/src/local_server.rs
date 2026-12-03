@@ -391,6 +391,8 @@ pub struct Situation {
     pub elsewhere: bool,
     /// The `t3` CLI was found.
     pub cli: bool,
+    /// tern runs its own server in place of this Mac's, on a copy of its data.
+    pub own_server: bool,
 }
 
 /// What tern does on its own.
@@ -417,6 +419,8 @@ pub fn plan(situation: &Situation) -> Plan {
             dismissed: false,
         } => Plan::Pair,
         Local::Running { .. } => Plan::Stay,
+        // tern's own server takes the place of the one it would start.
+        Local::Stopped if situation.own_server && situation.following_any => Plan::Stay,
         Local::Stopped => match situation.auto_start {
             Some(true) => Plan::Start,
             Some(false) => Plan::Stay,
@@ -677,6 +681,7 @@ mod tests {
             local,
             elsewhere: false,
             cli: true,
+            own_server: false,
         }
     }
 
@@ -755,6 +760,30 @@ mod tests {
             ..on
         };
         assert_eq!(plan(&beside), Plan::Start);
+    }
+
+    #[test]
+    fn tern_s_own_server_takes_the_place_of_one_it_would_start() {
+        let owned = Situation {
+            following_any: true,
+            auto_start: Some(true),
+            own_server: true,
+            ..situation(Local::Stopped)
+        };
+        assert_eq!(plan(&owned), Plan::Stay);
+        // With no server to take the place of, tern still pairs with one first.
+        let first = Situation {
+            following_any: false,
+            ..owned
+        };
+        assert_eq!(plan(&first), Plan::Start);
+        assert_eq!(
+            plan(&Situation {
+                own_server: true,
+                ..situation(RUNNING)
+            }),
+            Plan::Pair
+        );
     }
 
     #[test]
