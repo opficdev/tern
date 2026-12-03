@@ -326,7 +326,7 @@ async fn differential() {
     // Upstream holds the owner lock own mode takes, so the two never serve
     // one folder at once.
     assert!(matches!(
-        Own::open(&upstream.base_dir, &scratch, String::new()),
+        Own::open(&upstream.base_dir, &scratch),
         Err(own::OpenError::Lock(own::lock::LockError::Owned(_)))
     ));
 

@@ -1,0 +1,1387 @@
+{
+  "signingKey": "9M8xWYnDKTwAfOXJpMfz/RV/bLNxgaGXtHC85o+O5wQ=",
+  "links": [
+    {
+      "id": "a37a9711-50db-4c78-9aeb-9ec8e937bf35",
+      "credential": "UM8CDHKZHZTD",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": "tern",
+      "created_at": "2026-12-03T00:21:35.094Z",
+      "expires_at": "2026-12-03T00:23:35.094Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "d91acb96-972c-4ea8-9b7d-060d316e194d",
+      "credential": "JD6Y89DUX957",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:35.924Z",
+      "expires_at": "2026-12-03T00:26:35.924Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "58539984-1768-4457-8e43-8ceee9c22259",
+      "credential": "66X6WNFCRVYK",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:37.099Z",
+      "expires_at": "2026-12-03T00:26:37.099Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "c8fdabf8-f7be-48f9-90c2-419a54b28e1b",
+      "credential": "923YRSNS8D6W",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"terminal:read\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:38.162Z",
+      "expires_at": "2026-12-03T00:26:38.162Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "35069cd4-f2f8-4d3d-8c56-2c0d6159c3ff",
+      "credential": "MSTT445KN9PN",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:39.023Z",
+      "expires_at": "2026-12-03T00:26:39.023Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "36bc861a-7855-419a-a21d-4f783ad6f7ee",
+      "credential": "RLZL2EXVWL44",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": "phone",
+      "created_at": "2026-12-03T00:21:39.878Z",
+      "expires_at": "2026-12-03T00:26:39.878Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "19d8a968-662c-4d2b-9f93-3107d523b3c8",
+      "credential": "KJWV23QVHZJE",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:40.788Z",
+      "expires_at": "2026-12-03T00:26:40.788Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "80a27ffe-0384-4cb7-ae00-f107bb9bd669",
+      "credential": "SBYCQGC6PZQT",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:41.670Z",
+      "expires_at": "2026-12-03T00:26:41.670Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "6c98cb8a-5af1-4fd8-92cf-6f23069af100",
+      "credential": "KWE7Q596BKY2",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:42.505Z",
+      "expires_at": "2026-12-03T00:21:43.505Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "00310a0f-f6c2-41f1-9fc9-f3121f07d05b",
+      "credential": "NLMR2CELWN35",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:43.330Z",
+      "expires_at": "2026-12-03T00:26:43.330Z",
+      "consumed_at": null,
+      "revoked_at": "2026-12-03T00:21:44.175Z",
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "b7892851-15f9-440c-bf3a-6df1967bf284",
+      "credential": "YEUZ5VWUP4W3",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:45.028Z",
+      "expires_at": "2026-12-03T00:26:45.028Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    }
+  ],
+  "linksAfter": [
+    {
+      "id": "a37a9711-50db-4c78-9aeb-9ec8e937bf35",
+      "credential": "UM8CDHKZHZTD",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": "tern",
+      "created_at": "2026-12-03T00:21:35.094Z",
+      "expires_at": "2026-12-03T00:23:35.094Z",
+      "consumed_at": "2026-12-03T00:21:46.585Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "d91acb96-972c-4ea8-9b7d-060d316e194d",
+      "credential": "JD6Y89DUX957",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:35.924Z",
+      "expires_at": "2026-12-03T00:26:35.924Z",
+      "consumed_at": "2026-12-03T00:21:46.601Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "58539984-1768-4457-8e43-8ceee9c22259",
+      "credential": "66X6WNFCRVYK",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:37.099Z",
+      "expires_at": "2026-12-03T00:26:37.099Z",
+      "consumed_at": "2026-12-03T00:21:46.612Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "c8fdabf8-f7be-48f9-90c2-419a54b28e1b",
+      "credential": "923YRSNS8D6W",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"terminal:read\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:38.162Z",
+      "expires_at": "2026-12-03T00:26:38.162Z",
+      "consumed_at": "2026-12-03T00:21:46.618Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "35069cd4-f2f8-4d3d-8c56-2c0d6159c3ff",
+      "credential": "MSTT445KN9PN",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:39.023Z",
+      "expires_at": "2026-12-03T00:26:39.023Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "36bc861a-7855-419a-a21d-4f783ad6f7ee",
+      "credential": "RLZL2EXVWL44",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": "phone",
+      "created_at": "2026-12-03T00:21:39.878Z",
+      "expires_at": "2026-12-03T00:26:39.878Z",
+      "consumed_at": "2026-12-03T00:21:46.625Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "19d8a968-662c-4d2b-9f93-3107d523b3c8",
+      "credential": "KJWV23QVHZJE",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:40.788Z",
+      "expires_at": "2026-12-03T00:26:40.788Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "80a27ffe-0384-4cb7-ae00-f107bb9bd669",
+      "credential": "SBYCQGC6PZQT",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:41.670Z",
+      "expires_at": "2026-12-03T00:26:41.670Z",
+      "consumed_at": "2026-12-03T00:21:46.629Z",
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "6c98cb8a-5af1-4fd8-92cf-6f23069af100",
+      "credential": "KWE7Q596BKY2",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:42.505Z",
+      "expires_at": "2026-12-03T00:21:43.505Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "00310a0f-f6c2-41f1-9fc9-f3121f07d05b",
+      "credential": "NLMR2CELWN35",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:43.330Z",
+      "expires_at": "2026-12-03T00:26:43.330Z",
+      "consumed_at": null,
+      "revoked_at": "2026-12-03T00:21:44.175Z",
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    },
+    {
+      "id": "b7892851-15f9-440c-bf3a-6df1967bf284",
+      "credential": "YEUZ5VWUP4W3",
+      "method": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "subject": "one-time-token",
+      "label": null,
+      "created_at": "2026-12-03T00:21:45.028Z",
+      "expires_at": "2026-12-03T00:26:45.028Z",
+      "consumed_at": null,
+      "revoked_at": null,
+      "proof_key_thumbprint": null,
+      "requires_connect_approval": 0,
+      "requested_client_json": null,
+      "connect_denied": 0
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "60ffd0cd-ede0-49f1-8322-dce82387d914",
+      "subject": "cli",
+      "scopes": "[\"access:write\"]",
+      "method": "bearer-access-token",
+      "client_label": "t3 cli",
+      "client_ip_address": null,
+      "client_user_agent": null,
+      "client_device_type": "bot",
+      "client_os": null,
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:44.155Z",
+      "expires_at": "2026-12-03T00:23:44.155Z",
+      "last_connected_at": null,
+      "revoked_at": "2026-12-03T00:21:44.180Z",
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    },
+    {
+      "session_id": "9834f89c-c563-4432-b982-21bbf8728946",
+      "subject": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "method": "bearer-access-token",
+      "client_label": "tern",
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "node",
+      "client_device_type": "desktop",
+      "client_os": "macOS",
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:46.586Z",
+      "expires_at": "2027-01-02T00:21:46.586Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    },
+    {
+      "session_id": "279ca1c6-6004-4fb5-9727-ad96505cac9d",
+      "subject": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "method": "bearer-access-token",
+      "client_label": null,
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "node",
+      "client_device_type": "desktop",
+      "client_os": null,
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:46.602Z",
+      "expires_at": "2027-01-02T00:21:46.602Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    },
+    {
+      "session_id": "787034f4-9513-4640-84ea-8b977512c2f0",
+      "subject": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"filesystem:read\"]",
+      "method": "bearer-access-token",
+      "client_label": null,
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "node",
+      "client_device_type": "desktop",
+      "client_os": null,
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:46.612Z",
+      "expires_at": "2027-01-02T00:21:46.612Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    },
+    {
+      "session_id": "61750064-399d-436c-b07f-928d4845d47c",
+      "subject": "one-time-token",
+      "scopes": "[\"terminal:read\"]",
+      "method": "bearer-access-token",
+      "client_label": null,
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "node",
+      "client_device_type": "desktop",
+      "client_os": null,
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:46.619Z",
+      "expires_at": "2027-01-02T00:21:46.619Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    },
+    {
+      "session_id": "22ad0b37-ec9d-4f11-83ef-108def288509",
+      "subject": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "method": "dpop-access-token",
+      "client_label": "phone",
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "node",
+      "client_device_type": "desktop",
+      "client_os": null,
+      "client_browser": null,
+      "issued_at": "2026-12-03T00:21:46.626Z",
+      "expires_at": "2027-01-02T00:21:46.626Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": "KFh5K977VSQqlyNPN5Mfy36WeoG45LvbEap06W-qm8o"
+    },
+    {
+      "session_id": "10a1e0cb-0156-4bb4-a3af-dba8853c8594",
+      "subject": "one-time-token",
+      "scopes": "[\"orchestration:read\",\"orchestration:operate\",\"settings:write\",\"providers:manage\",\"environment:maintain\",\"preview:operate\",\"diagnostics:read\",\"terminal:read\",\"terminal:operate\",\"source-control:write\",\"filesystem:read\",\"filesystem:write\",\"relay:read\",\"access:read\",\"access:write\",\"relay:write\"]",
+      "method": "bearer-access-token",
+      "client_label": null,
+      "client_ip_address": "127.0.0.1",
+      "client_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "client_device_type": "desktop",
+      "client_os": "macOS",
+      "client_browser": "Chrome",
+      "issued_at": "2026-12-03T00:21:46.629Z",
+      "expires_at": "2027-01-02T00:21:46.629Z",
+      "last_connected_at": null,
+      "revoked_at": null,
+      "client_surface": null,
+      "client_app_version": null,
+      "proof_key_thumbprint": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "exchange, as tern pairs",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=UM8CDHKZHZTD&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_label=tern&client_device_type=desktop&client_os=macOS",
+      "at": 1796257306555,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 2591999,
+          "scope": "orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate source-control:write filesystem:read filesystem:write relay:read access:read access:write relay:write"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "iat": 0,
+        "exp": 2592000000
+      }
+    },
+    {
+      "name": "exchange, the code again",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=UM8CDHKZHZTD&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306595,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "exchange, grouped lower-case code",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=jd6y-89du+x957&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306599,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 2592000,
+          "scope": "orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate source-control:write filesystem:read filesystem:write relay:read access:read access:write relay:write"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "iat": 0,
+        "exp": 2592000000
+      }
+    },
+    {
+      "name": "exchange, unknown code",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=ZZZZZZZZZZZZ&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306603,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "exchange, expired code",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=KWE7Q596BKY2&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306606,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "exchange, revoked code",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=NLMR2CELWN35&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306608,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "exchange, a scope",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=66X6WNFCRVYK&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread+filesystem%3Aread+relay%3Aconfigure",
+      "at": 1796257306611,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 2592000,
+          "scope": "orchestration:read filesystem:read"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "filesystem:read"
+        ],
+        "method": "bearer-access-token",
+        "iat": 0,
+        "exp": 2592000000
+      }
+    },
+    {
+      "name": "exchange, an unknown scope",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=YEUZ5VWUP4W3&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=nonsense",
+      "at": 1796257306613,
+      "upstream": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentRequestInvalidError",
+          "code": "invalid_request",
+          "reason": "invalid_scope"
+        }
+      }
+    },
+    {
+      "name": "exchange, a scope the link lacks",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=MSTT445KN9PN&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=terminal%3Aread",
+      "at": 1796257306614,
+      "upstream": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentRequestInvalidError",
+          "code": "invalid_request",
+          "reason": "scope_not_granted"
+        }
+      }
+    },
+    {
+      "name": "exchange, part of a narrow link",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=923YRSNS8D6W&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=terminal%3Aread",
+      "at": 1796257306617,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 2592000,
+          "scope": "terminal:read"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "terminal:read"
+        ],
+        "method": "bearer-access-token",
+        "iat": 0,
+        "exp": 2592000000
+      }
+    },
+    {
+      "name": "exchange, with a proof",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtMSIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.L9Dwb4byGwIipRwzecGVQApaENf_j7Khw6wLldnn91EWFK8mmbVxCSR1O_KdrvFCiKB-qPy7vHo27USRD2v7ww"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=RLZL2EXVWL44&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306620,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "DPoP",
+          "expires_in": 3600,
+          "scope": "orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate source-control:write filesystem:read filesystem:write relay:read access:read access:write relay:write"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "dpop-access-token",
+        "jkt": "KFh5K977VSQqlyNPN5Mfy36WeoG45LvbEap06W-qm8o",
+        "rnw": 1,
+        "iat": 0,
+        "exp": 3600000
+      }
+    },
+    {
+      "name": "exchange, a proof for another URL",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL290aGVyIiwianRpIjoicHJvb2YtMiIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.cc3RRS5jf52epH9hq8gE1uz2VYHHy7H5gaOvvRgpAyQZf-PCZfv6L5XGV52t7V_Kj9C14WLNI4Mp-adGep-ZQg"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=KJWV23QVHZJE&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306627,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "DPoP",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "dpopFailureReason": "request_mismatch"
+        }
+      }
+    },
+    {
+      "name": "exchange, a browser's metadata",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=SBYCQGC6PZQT&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306629,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "Bearer",
+          "expires_in": 2591999,
+          "scope": "orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate source-control:write filesystem:read filesystem:write relay:read access:read access:write relay:write"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "bearer-access-token",
+        "iat": 0,
+        "exp": 2592000000
+      }
+    },
+    {
+      "name": "exchange, no grant type",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "subject_token=YEUZ5VWUP4W3&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306630,
+      "upstream": {
+        "status": 400,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "exchange, a bad device type",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=YEUZ5VWUP4W3&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_device_type=toaster",
+      "at": 1796257306631,
+      "upstream": {
+        "status": 400,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "exchange, JSON",
+      "phase": "exchange",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"grant_type\":\"urn:ietf:params:oauth:grant-type:token-exchange\",\"subject_token\":\"YEUZ5VWUP4W3\",\"subject_token_type\":\"urn:t3:params:oauth:token-type:environment-bootstrap\",\"requested_token_type\":\"urn:ietf:params:oauth:token-type:access_token\"}",
+      "at": 1796257306632,
+      "upstream": {
+        "status": 415,
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": "Unsupported content-type: application/json"
+      }
+    },
+    {
+      "name": "renew",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtMyIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.xTFozX5uvR9kS529WRvUMDa1tv3uo3HQycevkhJ-9tsV6PuG6HCONTnIy1I_UBfJagR2TL3QOE34yGRvqNbCzw"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306634,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "access_token": "<token>",
+          "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+          "token_type": "DPoP",
+          "expires_in": 3599,
+          "scope": "orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate source-control:write filesystem:read filesystem:write relay:read access:read access:write relay:write"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "session",
+        "sid": "<sid>",
+        "sub": "one-time-token",
+        "scopes": [
+          "orchestration:read",
+          "orchestration:operate",
+          "settings:write",
+          "providers:manage",
+          "environment:maintain",
+          "preview:operate",
+          "diagnostics:read",
+          "terminal:read",
+          "terminal:operate",
+          "source-control:write",
+          "filesystem:read",
+          "filesystem:write",
+          "relay:read",
+          "access:read",
+          "access:write",
+          "relay:write"
+        ],
+        "method": "dpop-access-token",
+        "jkt": "KFh5K977VSQqlyNPN5Mfy36WeoG45LvbEap06W-qm8o",
+        "rnw": 1,
+        "iat": 0,
+        "exp": 3600000
+      }
+    },
+    {
+      "name": "renew, a replayed proof",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtMyIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.xTFozX5uvR9kS529WRvUMDa1tv3uo3HQycevkhJ-9tsV6PuG6HCONTnIy1I_UBfJagR2TL3QOE34yGRvqNbCzw"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306650,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "dpopFailureReason": "replay"
+        }
+      }
+    },
+    {
+      "name": "renew, no proof",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306667,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "www-authenticate": "DPoP",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "renew, another key",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6ImhzcFlENEpCbU9wYWR6WUoyT0NTUmVwLUpqUDJvTS1EY0tkdFh5OWRrelkiLCJ5Ijoiamt2VTlENjVMVXNLdUNJWlNaSThJOTZ0WUd2NExxdGI1T3BQcjRkZW1LdyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtMSIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.cGUchxTb4DF1wCd0tnYQGTo5tW1ktB6iK5Nj5daa8CJ2iNHlQOG-Y0McfVmp300C0kqcaUyCdGpZz2WMSpldqg"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306668,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "renew, a bearer token",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtNCIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9.EgGGArbAT289Ii-cx2uF--jcpoj332XozhP_G1KOYxR7K-aookGtZ4TRoH8lcTbWH9GwAF3fj9-UTsM_re7WFg"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk4MzRmODljLWM1NjMtNDQzMi1iOTgyLTIxYmJmODcyODk0NiIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYmVhcmVyLWFjY2Vzcy10b2tlbiIsImlhdCI6MTc5NjI1NzMwNjU4NiwiZXhwIjoxNzk4ODQ5MzA2NTg2fQ.amzNzCQtL09jP7NgPBGKw32oIF1cLpuzm9WnCUrABnM&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token",
+      "at": 1796257306673,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "renew, a scope",
+      "phase": "session",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL29hdXRoL3Rva2VuIiwianRpIjoicHJvb2YtNSIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiNDdERVFwajhIQlNhLV9USW1XLTVKQ2V1UWVSa201Tk1wSldaRzNoU3VGVSJ9._HGkMJuwNoAnyYQtNNSy8FZgJnYwUJnMe_t90MPGtgIRL3zq6lfrQJsBelG_qBHpUT1aWRPHxpJkkXKwEyOt4A"
+      },
+      "body": "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread",
+      "at": 1796257306679,
+      "upstream": {
+        "status": 400,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentRequestInvalidError",
+          "code": "invalid_request",
+          "reason": "invalid_scope"
+        }
+      }
+    },
+    {
+      "name": "ticket",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket",
+      "headers": {
+        "authorization": "Bearer eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk4MzRmODljLWM1NjMtNDQzMi1iOTgyLTIxYmJmODcyODk0NiIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYmVhcmVyLWFjY2Vzcy10b2tlbiIsImlhdCI6MTc5NjI1NzMwNjU4NiwiZXhwIjoxNzk4ODQ5MzA2NTg2fQ.amzNzCQtL09jP7NgPBGKw32oIF1cLpuzm9WnCUrABnM"
+      },
+      "at": 1796257306683,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "ticket": "<ticket>",
+          "expiresAt": "2026-12-03T00:26:46.684Z"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "websocket",
+        "sid": "<sid>",
+        "iat": 0,
+        "exp": 300000
+      }
+    },
+    {
+      "name": "ticket, for media",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket/media",
+      "headers": {
+        "authorization": "Bearer eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk4MzRmODljLWM1NjMtNDQzMi1iOTgyLTIxYmJmODcyODk0NiIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYmVhcmVyLWFjY2Vzcy10b2tlbiIsImlhdCI6MTc5NjI1NzMwNjU4NiwiZXhwIjoxNzk4ODQ5MzA2NTg2fQ.amzNzCQtL09jP7NgPBGKw32oIF1cLpuzm9WnCUrABnM"
+      },
+      "at": 1796257306685,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "ticket": "<ticket>",
+          "expiresAt": "2026-12-03T00:26:46.686Z"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "websocket",
+        "sid": "<sid>",
+        "aud": "media",
+        "iat": 0,
+        "exp": 300000
+      }
+    },
+    {
+      "name": "ticket, for rpc",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket/rpc",
+      "headers": {
+        "authorization": "Bearer eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk4MzRmODljLWM1NjMtNDQzMi1iOTgyLTIxYmJmODcyODk0NiIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYmVhcmVyLWFjY2Vzcy10b2tlbiIsImlhdCI6MTc5NjI1NzMwNjU4NiwiZXhwIjoxNzk4ODQ5MzA2NTg2fQ.amzNzCQtL09jP7NgPBGKw32oIF1cLpuzm9WnCUrABnM"
+      },
+      "at": 1796257306686,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "ticket": "<ticket>",
+          "expiresAt": "2026-12-03T00:26:46.687Z"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "websocket",
+        "sid": "<sid>",
+        "aud": "rpc",
+        "iat": 0,
+        "exp": 300000
+      }
+    },
+    {
+      "name": "ticket, unknown use",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket/other",
+      "headers": {
+        "authorization": "Bearer eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6Ijk4MzRmODljLWM1NjMtNDQzMi1iOTgyLTIxYmJmODcyODk0NiIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiYmVhcmVyLWFjY2Vzcy10b2tlbiIsImlhdCI6MTc5NjI1NzMwNjU4NiwiZXhwIjoxNzk4ODQ5MzA2NTg2fQ.amzNzCQtL09jP7NgPBGKw32oIF1cLpuzm9WnCUrABnM"
+      },
+      "at": 1796257306687,
+      "upstream": {
+        "status": 400,
+        "headers": {},
+        "body": ""
+      }
+    },
+    {
+      "name": "ticket, no credential",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket",
+      "headers": {},
+      "at": 1796257306688,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential"
+        }
+      }
+    },
+    {
+      "name": "ticket, a bad token",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket",
+      "headers": {
+        "authorization": "Bearer nope.nope"
+      },
+      "at": 1796257306688,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential"
+        }
+      }
+    },
+    {
+      "name": "ticket, DPoP for rpc",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket/rpc",
+      "headers": {
+        "authorization": "DPoP eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE",
+        "dpop": "eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwieCI6InRGX2FlemZsVW5wenFHekNYbTVlekQ0eHJqSHZscU1zanI5c0pkN3pHTWciLCJ5Ijoia3RzUVhtTjJDbXJINHl6eERPd2o5QUhXODJkbklXa2lJM2VDcmVUemtHcyIsImNydiI6IlAtMjU2In19.eyJodG0iOiJQT1NUIiwiaHR1IjoiaHR0cDovLzEyNy4wLjAuMTozOTQxL2FwaS9hdXRoL3dlYnNvY2tldC10aWNrZXQvcnBjIiwianRpIjoicHJvb2YtNiIsImlhdCI6MTc5NjI1NzMwNiwiYXRoIjoiRlZIUVhveTc1VVBRQWlYLVFhT2FVNmV3cTJrTUo5bHBrV3pJQWVqUjFFUSJ9.UIzydGzNRUmeAHoQLoxtjDVg5Nz7AJsEormejc9IWIhnok-TWZkaRez4xsuW-xH0Z8cGaVQYLLHRQEkV3QczpQ"
+      },
+      "at": 1796257306691,
+      "upstream": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-store",
+          "pragma": "no-cache",
+          "content-type": "application/json"
+        },
+        "body": {
+          "ticket": "<ticket>",
+          "expiresAt": "2026-12-03T00:26:46.704Z"
+        }
+      },
+      "claims": {
+        "v": 1,
+        "kind": "websocket",
+        "sid": "<sid>",
+        "aud": "rpc",
+        "jkt": "KFh5K977VSQqlyNPN5Mfy36WeoG45LvbEap06W-qm8o",
+        "iat": 0,
+        "exp": 300000
+      }
+    },
+    {
+      "name": "ticket, DPoP without a proof",
+      "phase": "session",
+      "method": "POST",
+      "path": "/api/auth/websocket-ticket/rpc",
+      "headers": {
+        "authorization": "DPoP eyJ2IjoxLCJraW5kIjoic2Vzc2lvbiIsInNpZCI6IjIyYWQwYjM3LWVjOWQtNGYxMS04M2VmLTEwOGRlZjI4ODUwOSIsInN1YiI6Im9uZS10aW1lLXRva2VuIiwic2NvcGVzIjpbIm9yY2hlc3RyYXRpb246cmVhZCIsIm9yY2hlc3RyYXRpb246b3BlcmF0ZSIsInNldHRpbmdzOndyaXRlIiwicHJvdmlkZXJzOm1hbmFnZSIsImVudmlyb25tZW50Om1haW50YWluIiwicHJldmlldzpvcGVyYXRlIiwiZGlhZ25vc3RpY3M6cmVhZCIsInRlcm1pbmFsOnJlYWQiLCJ0ZXJtaW5hbDpvcGVyYXRlIiwic291cmNlLWNvbnRyb2w6d3JpdGUiLCJmaWxlc3lzdGVtOnJlYWQiLCJmaWxlc3lzdGVtOndyaXRlIiwicmVsYXk6cmVhZCIsImFjY2VzczpyZWFkIiwiYWNjZXNzOndyaXRlIiwicmVsYXk6d3JpdGUiXSwibWV0aG9kIjoiZHBvcC1hY2Nlc3MtdG9rZW4iLCJqa3QiOiJLRmg1Szk3N1ZTUXFseU5QTjVNZnkzNldlb0c0NUx2YkVhcDA2Vy1xbThvIiwicm53IjoxLCJpYXQiOjE3OTYyNTczMDY2MjYsImV4cCI6MTc5NjI2MDkwNjYyNn0.SGJo7uoOtVOhgRn1z5LLnzuUEpsBx5yzvT31MH51hIE"
+      },
+      "at": 1796257306705,
+      "upstream": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": "DPoP",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "dpopFailureReason": "invalid_proof"
+        }
+      }
+    }
+  ]
+}

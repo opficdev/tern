@@ -118,8 +118,12 @@ pub fn scratch_tools(home: &Path) -> Tools {
 /// Own mode whose repository identities are looked up with `tools`, such as Git with the scratch
 /// upstream's home.
 pub async fn start_own_with(base_dir: &Path, tools: Tools) -> (Arc<Own>, String) {
-    let token = own::new_token().unwrap();
-    let own = Own::open_with(base_dir, base_dir, token.clone(), tools).unwrap();
+    let own = Own::open_with(base_dir, base_dir, tools).unwrap();
+    let token = own
+        .access
+        .issue_cli_session("harness", jiff::Timestamp::now().as_millisecond())
+        .unwrap()
+        .token;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/ws", listener.local_addr().unwrap());
     tokio::spawn(own::serve(listener, own.clone()));

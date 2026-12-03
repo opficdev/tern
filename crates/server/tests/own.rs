@@ -1,4 +1,4 @@
-//! Own mode over a real socket: the token, the settings stream and its acks,
+//! Own mode over a real socket: sessions, the settings stream and its acks,
 //! settings writes, interrupts, methods it does not have, and the settings
 //! the provider bridge gets.
 
@@ -14,17 +14,23 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const TOKEN: &str = "test-token";
-
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start() -> (tempfile::TempDir, Arc<Own>, String) {
     let dir = tempfile::tempdir().unwrap();
-    let own = Own::open(dir.path(), dir.path(), TOKEN.to_owned()).unwrap();
+    let own = Own::open(dir.path(), dir.path()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/ws", listener.local_addr().unwrap());
     tokio::spawn(own::serve(listener, own.clone()));
     (dir, own, address)
+}
+
+/// A session's token, as `t3 auth session issue` makes one.
+fn session(own: &Own) -> String {
+    own.access
+        .issue_cli_session("test", jiff::Timestamp::now().as_millisecond())
+        .unwrap()
+        .token
 }
 
 async fn connect(address: &str, token: Option<&str>) -> Result<Socket, u16> {
@@ -78,17 +84,17 @@ fn ack(id: u64) -> Value {
 }
 
 #[tokio::test]
-async fn only_sockets_that_present_the_token_connect() {
-    let (_dir, _own, address) = start().await;
+async fn only_sockets_with_a_live_session_connect() {
+    let (_dir, own, address) = start().await;
     assert_eq!(connect(&address, None).await.err(), Some(401));
     assert_eq!(connect(&address, Some("wrong")).await.err(), Some(401));
-    assert!(connect(&address, Some(TOKEN)).await.is_ok());
+    assert!(connect(&address, Some(&session(&own))).await.is_ok());
 }
 
 #[tokio::test]
 async fn the_config_stream_starts_with_a_snapshot_and_follows_settings() {
     let (_dir, own, address) = start().await;
-    let mut socket = connect(&address, Some(TOKEN)).await.unwrap();
+    let mut socket = connect(&address, Some(&session(&own))).await.unwrap();
 
     send(&mut socket, request(1, "subscribeServerConfig", json!({}))).await;
     let chunk = receive(&mut socket).await;
@@ -144,7 +150,7 @@ async fn the_config_stream_starts_with_a_snapshot_and_follows_settings() {
 #[tokio::test]
 async fn a_chunk_waits_for_the_ack_of_the_one_before() {
     let (_dir, own, address) = start().await;
-    let mut socket = connect(&address, Some(TOKEN)).await.unwrap();
+    let mut socket = connect(&address, Some(&session(&own))).await.unwrap();
     send(&mut socket, request(1, "subscribeServerConfig", json!({}))).await;
     assert_eq!(receive(&mut socket).await["values"][0]["type"], "snapshot");
 
@@ -170,7 +176,7 @@ async fn a_chunk_waits_for_the_ack_of_the_one_before() {
 #[tokio::test]
 async fn a_refused_change_fails_with_a_settings_error() {
     let (_dir, own, address) = start().await;
-    let mut socket = connect(&address, Some(TOKEN)).await.unwrap();
+    let mut socket = connect(&address, Some(&session(&own))).await.unwrap();
     send(
         &mut socket,
         request(
@@ -190,8 +196,8 @@ async fn a_refused_change_fails_with_a_settings_error() {
 
 #[tokio::test]
 async fn interrupts_unknown_methods_and_pings_read_as_upstreams() {
-    let (_dir, _own, address) = start().await;
-    let mut socket = connect(&address, Some(TOKEN)).await.unwrap();
+    let (_dir, own, address) = start().await;
+    let mut socket = connect(&address, Some(&session(&own))).await.unwrap();
 
     send(&mut socket, request(1, "subscribeServerConfig", json!({}))).await;
     receive(&mut socket).await;
@@ -272,11 +278,11 @@ async fn the_bridge_starts_with_the_current_settings_and_follows_changes() {
 #[test]
 fn one_server_owns_a_folder_at_a_time() {
     let dir = tempfile::tempdir().unwrap();
-    let own = Own::open(dir.path(), dir.path(), TOKEN.to_owned()).unwrap();
+    let own = Own::open(dir.path(), dir.path()).unwrap();
     assert!(matches!(
-        Own::open(dir.path(), dir.path(), TOKEN.to_owned()),
+        Own::open(dir.path(), dir.path()),
         Err(own::OpenError::Lock(own::lock::LockError::Owned(_)))
     ));
     drop(own);
-    assert!(Own::open(dir.path(), dir.path(), TOKEN.to_owned()).is_ok());
+    assert!(Own::open(dir.path(), dir.path()).is_ok());
 }
