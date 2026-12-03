@@ -1,8 +1,9 @@
 //! Own mode's turns against upstream's: `thread.create`, then users' messages that run turns of
 //! the dev Replay agent through the provider bridge, compared table by table, answer by answer
 //! and item by item of `orchestration.subscribeThread`. After the turns, commands that detach the
-//! threads' sessions (a runtime mode change, a settle, an archive, deletes) and a message that
-//! opens a detached thread's session again.
+//! threads' sessions (a runtime mode change, a settle, an archive, deletes), a message that
+//! opens a detached thread's session again, a model change and a turn with the new model, and
+//! `orchestration.subscribePromptSuggestion`.
 //!
 //! `differential` starts a scratch upstream server whose only provider is the Replay agent, with
 //! `responseStreamingMode: "turn"`, so what a turn stores does not depend on timing. It copies
@@ -186,6 +187,41 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
     let exit = call(&mut socket, id, DISPATCH, &message("t-todo", 1)).await;
     replies.push(json!({ "step": "message 1 to t-todo", "exit": exit }));
     quiet(db, "t-todo", 2).await;
+    // A model change on the thread's instance, then a turn with the new model, which marks the
+    // switch; the same model again changes nothing but the thread's time.
+    let model = json!({ "instanceId": "devReplay", "model": "multi-turn" });
+    for (step, selection) in [("d-model", &model), ("d-model-same", &model)] {
+        id += 1;
+        let payload = json!({ "type": "thread.model-selection.set", "commandId": step, "threadId": "t-todo", "modelSelection": selection });
+        let exit = call(&mut socket, id, DISPATCH, &payload).await;
+        replies.push(json!({ "step": step, "exit": exit }));
+        quiet(db, "t-todo", 0).await;
+    }
+    id += 1;
+    let exit = call(&mut socket, id, DISPATCH, &message("t-todo", 2)).await;
+    replies.push(json!({ "step": "message 2 to t-todo", "exit": exit }));
+    quiet(db, "t-todo", 3).await;
+    // The Replay agent predicts no next prompt, so the stream opens with `null`.
+    for thread in ["t-todo", "t-missing"] {
+        let mut socket = open(address).await;
+        start_stream(
+            &mut socket,
+            1,
+            "orchestration.subscribePromptSuggestion",
+            &json!({ "threadId": thread }),
+        )
+        .await;
+        let mut streamed = Streamed::default();
+        collect(
+            &mut socket,
+            1,
+            &mut streamed,
+            |items| !items.is_empty(),
+            Duration::from_secs(2),
+        )
+        .await;
+        replies.push(json!({ "step": format!("prompt suggestion of {thread}"), "items": streamed.items, "exit": streamed.exit }));
+    }
     (replies, streams)
 }
 
