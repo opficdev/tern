@@ -1,0 +1,597 @@
+//! Auth in own mode: the sessions, pairing links and WebSocket tickets own mode issues, and
+//! the checks every socket and authenticated route runs, as upstream's `SessionStore`,
+//! `PairingGrantStore` and `EnvironmentAuth` do (`apps/server/src/auth`).
+//!
+//! - **Sessions** are rows in `auth_sessions` with a token signed by
+//!   `secrets/server-signing-key.bin` (HMAC-SHA256 over the base64url claims). Checking one
+//!   reads its row every time ([`crate::auth::verify`]), since the `t3` CLI and `tern-server
+//!   auth` write rows from another process.
+//! - **Pairing links** (`pairing`) are one-time codes in `auth_pairing_links`, spent by the
+//!   token exchange (`http`).
+//! - **DPoP proofs** that authenticate a socket, a route or a renewal are recorded as replay
+//!   markers in the secrets folder (`dpop-proof-<hash>.bin`), so each works once.
+//! - **Revocation and expiry** close the session's sockets: [`Access::invalidated`] wakes
+//!   when a row changes through this process and when the row's expiry passes.
+//!
+//! What is not here yet: the access management routes (`/api/auth/session`, pairing link and
+//! client revocation, connect devices), the access stream, browser session cookies, startup
+//! pairing links and MCP OAuth. See `docs/server-orchestration.md` ("Auth in own mode").
+
+pub mod client;
+pub mod http;
+pub mod pairing;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use rusqlite::OptionalExtension;
+use rusqlite::types::Value as SqlValue;
+use serde_json::{Map, Value, json};
+use tokio::sync::broadcast;
+
+use super::db::Database;
+use super::secrets;
+use super::threads::thread::iso;
+use crate::auth::dpop::Proof;
+use crate::auth::encoding::{base64url_encode, sha256_base64url};
+use crate::auth::{
+    self, Cause, Failure, Refusal, SIGNING_KEY, SessionRow, Sessions, Undecided, Upgrade, Verified,
+};
+pub use client::Client;
+
+/// `AuthStandardClientScopes`: what a pairing link grants unless told otherwise.
+pub const STANDARD_SCOPES: &[&str] = &[
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "source-control:write",
+    "filesystem:read",
+    "filesystem:write",
+    "relay:read",
+    "access:read",
+    "access:write",
+    "relay:write",
+];
+
+/// `AuthGrantScope`: every scope but `review:write`, which no client may be granted.
+pub const GRANT_SCOPES: &[&str] = &[
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "filesystem:read",
+    "filesystem:write",
+    "source-control:write",
+    "access:read",
+    "access:write",
+    "relay:read",
+    "relay:write",
+    "relay:configure",
+];
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// `DEFAULT_SESSION_TTL`.
+pub const SESSION_TTL_MS: i64 = 30 * DAY_MS;
+/// A DPoP session's token lasts an hour (`RENEWABLE_ACCESS_TOKEN_TTL`) ...
+pub const RENEWABLE_TOKEN_TTL_MS: i64 = 60 * 60 * 1000;
+/// ... and renews while its row's 30 days last (`RENEWABLE_SESSION_WINDOW`).
+pub const RENEWAL_WINDOW_MS: i64 = 30 * DAY_MS;
+/// `DEFAULT_WEBSOCKET_TOKEN_TTL`.
+pub const TICKET_TTL_MS: i64 = 5 * 60 * 1000;
+/// `DPOP_REPLAY_MARKER_PREFIX`.
+const REPLAY_MARKER_PREFIX: &str = "dpop-proof-";
+/// `REPLAY_MARKER_MAX_AGE`: a proof older than this fails its time check anyway.
+const REPLAY_MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often old markers are pruned.
+pub const REPLAY_MARKER_PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The subject `t3 auth session issue` gives a session (`DEFAULT_SESSION_SUBJECT`).
+pub const CLI_SUBJECT: &str = "cli-issued-session";
+
+/// What a session is issued with (`SessionStore.issue`).
+pub struct Issue<'a> {
+    pub subject: &'a str,
+    pub scopes: &'a [String],
+    /// `bearer-access-token` or `dpop-access-token`.
+    pub method: &'a str,
+    pub ttl_ms: i64,
+    /// A renewable session's row lasts this long, and its token [`Issue::ttl_ms`].
+    pub renewal_window_ms: Option<i64>,
+    pub proof_key: Option<&'a str>,
+    pub client: &'a Client,
+}
+
+/// A session just issued.
+#[derive(Debug, Clone)]
+pub struct Issued {
+    pub session_id: String,
+    pub token: String,
+    /// When the token expires.
+    pub expires_at_ms: i64,
+    pub scopes: Vec<String>,
+    pub proof_key: Option<String>,
+}
+
+/// Why an operation failed.
+#[derive(Debug)]
+pub enum Error {
+    /// The credential is refused, as upstream refuses it.
+    Refused(Refusal),
+    /// Reading or writing the store failed.
+    Store(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Store(error.to_string())
+    }
+}
+
+fn refused(cause: Cause) -> Error {
+    Error::Refused(Refusal::new(cause))
+}
+
+pub struct Access {
+    db: Arc<Database>,
+    secrets_dir: PathBuf,
+    key: Mutex<Option<Arc<[u8]>>>,
+    /// Session ids whose rows changed through this process: revoked, renewed or replaced.
+    changes: broadcast::Sender<String>,
+    /// Sockets open per session, for `last_connected_at`.
+    connected: Mutex<HashMap<String, usize>>,
+}
+
+impl Access {
+    pub fn new(db: Arc<Database>, state_dir: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            db,
+            secrets_dir: secrets::dir(state_dir),
+            key: Mutex::new(None),
+            changes: broadcast::channel(256).0,
+            connected: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The key that signs session tokens and tickets, made on first use.
+    fn key(&self) -> io::Result<Arc<[u8]>> {
+        let mut key = self.key.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(key) = key.as_ref() {
+            return Ok(key.clone());
+        }
+        let loaded: Arc<[u8]> = secrets::get_or_create(&self.secrets_dir, SIGNING_KEY, 32)?.into();
+        *key = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    /// `<base64url claims>.<base64url HMAC>`, as `PayloadSigner` signs.
+    fn sign(&self, claims: &Map<String, Value>) -> io::Result<String> {
+        let payload = base64url_encode(Value::Object(claims.clone()).to_string().as_bytes());
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &self.key()?);
+        let tag = ring::hmac::sign(&key, payload.as_bytes());
+        Ok(format!("{payload}.{}", base64url_encode(tag.as_ref())))
+    }
+
+    /// `SessionStore.issue`: writes the row and signs its token.
+    pub fn issue(&self, input: &Issue<'_>, now_ms: i64) -> Result<Issued, Error> {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let expires_at_ms = now_ms + input.ttl_ms;
+        let row_expires_at_ms = input
+            .renewal_window_ms
+            .map_or(expires_at_ms, |window| now_ms + window);
+        // The claims in `SessionClaims`'s order, as its encoder writes them.
+        let mut claims = Map::new();
+        claims.insert("v".into(), json!(1));
+        claims.insert("kind".into(), json!("session"));
+        claims.insert("sid".into(), json!(session_id));
+        claims.insert("sub".into(), json!(input.subject));
+        claims.insert("scopes".into(), json!(input.scopes));
+        claims.insert("method".into(), json!(input.method));
+        if let Some(key) = input.proof_key {
+            claims.insert("jkt".into(), json!(key));
+        }
+        if input.renewal_window_ms.is_some() {
+            claims.insert("rnw".into(), json!(1));
+        }
+        claims.insert("iat".into(), json!(now_ms));
+        claims.insert("exp".into(), json!(expires_at_ms));
+        let token = self.sign(&claims)?;
+        let client = input.client;
+        self.db.write(|transaction| {
+            transaction.execute(
+                "INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label, \
+                 client_ip_address, client_user_agent, client_device_type, client_os, \
+                 client_browser, issued_at, expires_at, revoked_at, proof_key_thumbprint) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, ?13)",
+                rusqlite::params![
+                    session_id,
+                    input.subject,
+                    json!(input.scopes).to_string(),
+                    input.method,
+                    client.label,
+                    client.ip_address,
+                    client.user_agent,
+                    client.device_type,
+                    client.os,
+                    client.browser,
+                    iso(now_ms),
+                    iso(row_expires_at_ms),
+                    input.proof_key,
+                ],
+            )
+        })?;
+        Ok(Issued {
+            session_id,
+            token,
+            expires_at_ms,
+            scopes: input.scopes.to_vec(),
+            proof_key: input.proof_key.map(str::to_owned),
+        })
+    }
+
+    /// A session as `t3 auth session issue` makes one: the standard scopes for 30 days, for
+    /// development and tests.
+    pub fn issue_cli_session(&self, label: &str, now_ms: i64) -> Result<Issued, Error> {
+        let scopes: Vec<String> = STANDARD_SCOPES.iter().map(|&scope| scope.into()).collect();
+        let client = Client {
+            label: Some(label.to_owned()),
+            device_type: "bot".into(),
+            ..Client::default()
+        };
+        self.issue(
+            &Issue {
+                subject: CLI_SUBJECT,
+                scopes: &scopes,
+                method: "bearer-access-token",
+                ttl_ms: SESSION_TTL_MS,
+                renewal_window_ms: None,
+                proof_key: None,
+                client: &client,
+            },
+            now_ms,
+        )
+    }
+
+    /// `SessionStore.renew`: a renewable DPoP session's next token, bound to the key that
+    /// signed `proof`, which it records. The row's expiry moves to a new window.
+    pub fn renew(&self, token: &str, proof: &Proof, now_ms: i64) -> Result<Issued, Error> {
+        let claims = auth::session_claims(token, self).map_err(failure)?;
+        // The token's own expiry is ignored: the row's is the renewal window.
+        if !claims.renewable || claims.jkt.as_deref() != Some(proof.thumbprint.as_str()) {
+            return Err(refused(Cause::NotRenewable));
+        }
+        let row = self
+            .row(&claims.session_id)
+            .map_err(|_| Error::Store("the session row did not read".into()))?
+            .ok_or_else(|| refused(Cause::UnknownSession))?;
+        if row.revoked {
+            return Err(refused(Cause::Revoked));
+        }
+        if row.expires_at_ms <= now_ms {
+            return Err(refused(Cause::SessionExpired));
+        }
+        self.consume(proof, now_ms)?;
+        let expires_at_ms = now_ms + RENEWABLE_TOKEN_TTL_MS;
+        let extended = self.db.write(|transaction| {
+            transaction.execute(
+                "UPDATE auth_sessions SET expires_at = ?1 WHERE session_id = ?2 \
+                 AND revoked_at IS NULL AND expires_at > ?3",
+                rusqlite::params![
+                    iso(now_ms + RENEWAL_WINDOW_MS),
+                    claims.session_id,
+                    iso(now_ms)
+                ],
+            )
+        })?;
+        // A revoke can land between the read above and the update.
+        if extended == 0 {
+            return Err(refused(Cause::NotRenewable));
+        }
+        // Decoding keeps only the schema's claims, in its order; the encoder writes them so.
+        let mut renewed = Map::new();
+        for key in [
+            "v", "kind", "sid", "sub", "scopes", "method", "jkt", "rtc", "plk", "rnw",
+        ] {
+            if let Some(value) = claims.claims.get(key) {
+                renewed.insert(key.into(), value.clone());
+            }
+        }
+        renewed.insert("iat".into(), json!(now_ms));
+        renewed.insert("exp".into(), json!(expires_at_ms));
+        let token = self.sign(&renewed)?;
+        let _ = self.changes.send(claims.session_id.clone());
+        Ok(Issued {
+            session_id: claims.session_id,
+            token,
+            expires_at_ms,
+            scopes: row.scopes,
+            proof_key: Some(proof.thumbprint.clone()),
+        })
+    }
+
+    /// `SessionStore.issueWebSocketToken`: a five-minute ticket for `session_id`, for the route
+    /// `audience` names, bound to `proof_key` when given.
+    pub fn issue_ticket(
+        &self,
+        session_id: &str,
+        audience: Option<&str>,
+        proof_key: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(String, i64), Error> {
+        let expires_at_ms = now_ms + TICKET_TTL_MS;
+        let mut claims = Map::new();
+        claims.insert("v".into(), json!(1));
+        claims.insert("kind".into(), json!("websocket"));
+        claims.insert("sid".into(), json!(session_id));
+        if let Some(audience) = audience {
+            claims.insert("aud".into(), json!(audience));
+        }
+        if let Some(key) = proof_key {
+            claims.insert("jkt".into(), json!(key));
+        }
+        claims.insert("iat".into(), json!(now_ms));
+        claims.insert("exp".into(), json!(expires_at_ms));
+        Ok((self.sign(&claims)?, expires_at_ms))
+    }
+
+    /// Records a proof so it cannot be used again, as `checkRequestDpopProof`'s `consume`
+    /// does: a marker named for its key and `jti`, made only if none exists.
+    pub fn consume(&self, proof: &Proof, now_ms: i64) -> Result<(), Error> {
+        let key = sha256_base64url(format!("{}:{}", proof.thumbprint, proof.jti).as_bytes());
+        let marker = format!(
+            "thumbprint={}\njti={}\niat={}\nconsumedAt={}",
+            proof.thumbprint,
+            proof.jti,
+            proof.iat,
+            iso(now_ms)
+        );
+        match secrets::create(
+            &self.secrets_dir,
+            &format!("{REPLAY_MARKER_PREFIX}{key}"),
+            marker.as_bytes(),
+        ) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(refused(Cause::Replay))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `pruneExpiredReplayMarkers`: removes replay markers older than a day. Returns how many.
+    pub fn prune_replay_markers(&self) -> usize {
+        let Ok(entries) = std::fs::read_dir(&self.secrets_dir) else {
+            return 0;
+        };
+        let cutoff = std::time::SystemTime::now() - REPLAY_MARKER_MAX_AGE;
+        entries
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(REPLAY_MARKER_PREFIX)
+                    && name.ends_with(".bin")
+                    && entry
+                        .metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .is_ok_and(|modified| modified < cutoff)
+                    && std::fs::remove_file(entry.path()).is_ok()
+            })
+            .count()
+    }
+
+    /// Authenticates a socket upgrade (`authenticateWebSocketUpgrade`) and records the proof it
+    /// carried. Own mode has no upstream to ask, so what the proxy would leave undecided, such
+    /// as a cookie, is refused.
+    pub fn authenticate_upgrade(&self, upgrade: &Upgrade, now_ms: i64) -> Result<Verified, Error> {
+        let (verified, proof) = auth::verify_proven(upgrade, self, now_ms).map_err(failure)?;
+        if let Some(proof) = proof {
+            self.consume(&proof, now_ms)?;
+        }
+        Ok(verified)
+    }
+
+    /// Authenticates an HTTP request to `method` (`authenticateRequest`), recording its proof.
+    /// Returns the session's proof key too, which a ticket for `/ws` binds.
+    pub fn authenticate_request(
+        &self,
+        upgrade: &Upgrade,
+        method: &str,
+        now_ms: i64,
+    ) -> Result<(Verified, Option<String>), Error> {
+        let (verified, proof) =
+            auth::verify_request(upgrade, self, now_ms, method).map_err(failure)?;
+        let key = match proof {
+            Some(proof) => {
+                self.consume(&proof, now_ms)?;
+                Some(proof.thumbprint)
+            }
+            None => None,
+        };
+        Ok((verified, key))
+    }
+
+    /// `SessionStore.revoke`: marks the session revoked and closes its sockets. False when it
+    /// was revoked already or is unknown.
+    pub fn revoke(&self, session_id: &str, now_ms: i64) -> Result<bool, Error> {
+        let revoked = self.db.write(|transaction| {
+            transaction.execute(
+                "UPDATE auth_sessions SET revoked_at = ?1 WHERE session_id = ?2 \
+                 AND revoked_at IS NULL",
+                rusqlite::params![iso(now_ms), session_id],
+            )
+        })?;
+        if revoked > 0 {
+            let _ = self.changes.send(session_id.to_owned());
+        }
+        Ok(revoked > 0)
+    }
+
+    /// `markConnected`: the first socket of a session records when it connected.
+    pub fn mark_connected(&self, session_id: &str, now_ms: i64) {
+        let first = {
+            let mut connected = self
+                .connected
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let count = connected.entry(session_id.to_owned()).or_default();
+            *count += 1;
+            *count == 1
+        };
+        if first {
+            let written = self.db.write(|transaction| {
+                transaction.execute(
+                    "UPDATE auth_sessions SET last_connected_at = ?1 WHERE session_id = ?2 \
+                     AND revoked_at IS NULL",
+                    rusqlite::params![iso(now_ms), session_id],
+                )
+            });
+            if let Err(error) = written {
+                tracing::warn!(%error, "could not record a session's connection");
+            }
+        }
+    }
+
+    pub fn mark_disconnected(&self, session_id: &str) {
+        let mut connected = self
+            .connected
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = connected.get_mut(session_id) {
+            *count -= 1;
+            if *count == 0 {
+                connected.remove(session_id);
+            }
+        }
+    }
+
+    /// Resolves once the session can no longer hold a socket (`awaitInvalidation`): its row is
+    /// gone or revoked, or its expiry passed. Revocations through this process wake it at once;
+    /// one written by another process is seen when the row's expiry comes or the next change
+    /// through this process wakes it.
+    pub async fn invalidated(self: Arc<Self>, session_id: String) {
+        // Subscribe before reading: a revocation can race with the upgrade.
+        let mut changes = self.changes.subscribe();
+        loop {
+            let access = self.clone();
+            let id = session_id.clone();
+            let row = tokio::task::spawn_blocking(move || access.row(&id)).await;
+            let Ok(Ok(Some(row))) = row else { return };
+            if row.revoked {
+                return;
+            }
+            let now_ms = jiff::Timestamp::now().as_millisecond();
+            let remaining = row.expires_at_ms - now_ms;
+            if remaining <= 0 {
+                return;
+            }
+            let sleep = tokio::time::sleep(Duration::from_millis(remaining as u64));
+            tokio::pin!(sleep);
+            loop {
+                tokio::select! {
+                    () = &mut sleep => break,
+                    change = changes.recv() => match change {
+                        Ok(id) if id == session_id => break,
+                        Ok(_) => {}
+                        Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// A verification failure as own mode answers it: what the proxy would ask upstream about is
+/// refused, since no upstream is there.
+fn failure(failure: Failure) -> Error {
+    match failure {
+        Failure::Refused(refusal) => Error::Refused(refusal),
+        Failure::Undecided(Undecided::Store | Undecided::Row) => {
+            Error::Store("the session store did not read".into())
+        }
+        Failure::Undecided(_) => refused(Cause::BadSignature),
+    }
+}
+
+impl Sessions for Access {
+    fn signing_key(&self) -> Result<Arc<[u8]>, Undecided> {
+        self.key().map_err(|_| Undecided::Store)
+    }
+
+    fn row(&self, session_id: &str) -> Result<Option<SessionRow>, Undecided> {
+        let columns = self
+            .db
+            .snapshot(|transaction| {
+                transaction
+                    .query_row(
+                        "SELECT session_id, subject, scopes, method, client_label, \
+                         client_ip_address, client_user_agent, client_device_type, client_os, \
+                         client_browser, issued_at, expires_at, last_connected_at, revoked_at \
+                         FROM auth_sessions WHERE session_id = ?1",
+                        [session_id],
+                        |row| (0..14).map(|i| row.get::<_, SqlValue>(i)).collect(),
+                    )
+                    .optional()
+            })
+            .map_err(|_: rusqlite::Error| Undecided::Store)?;
+        columns
+            .map(|columns: Vec<SqlValue>| auth::decode_row(&columns).ok_or(Undecided::Row))
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proof_is_accepted_once_and_old_markers_are_pruned() {
+        let state = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(state.path()).unwrap());
+        let access = Access::new(db, state.path());
+        let proof = Proof {
+            thumbprint: "key".into(),
+            jti: "proof-1".into(),
+            iat: 0,
+        };
+        access.consume(&proof, 0).unwrap();
+        assert!(matches!(
+            access.consume(&proof, 0),
+            Err(Error::Refused(refusal)) if refusal.cause == Cause::Replay
+        ));
+        assert_eq!(access.prune_replay_markers(), 0);
+        for entry in std::fs::read_dir(secrets::dir(state.path()))
+            .unwrap()
+            .flatten()
+        {
+            let old = std::time::SystemTime::now() - REPLAY_MARKER_MAX_AGE * 2;
+            std::fs::File::options()
+                .write(true)
+                .open(entry.path())
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        assert_eq!(access.prune_replay_markers(), 1);
+        access.consume(&proof, 0).unwrap();
+    }
+}

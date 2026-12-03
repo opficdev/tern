@@ -40,7 +40,7 @@ const SWEEP_INTERVAL_MS: f64 = 15.0 * 60_000.0;
 /// `PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES`.
 const SUPPORTED_IMAGE_TYPES: &[&str] = &["image/gif", "image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
-const MAX_FILE_BYTES: i64 = 50 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: i64 = 50 * 1024 * 1024;
 /// The documents `DocumentText` extracts text from.
 const DOCUMENT_EXTENSIONS: &[&str] = &[
     "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb",

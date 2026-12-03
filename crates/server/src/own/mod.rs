@@ -16,21 +16,27 @@
 //! `orchestration.getTurnItem`, `orchestration.getArchivedShellSnapshot`,
 //! `orchestration.searchThreads` and `orchestration.subscribeShell` with project enrichment
 //! (`shell`), and attachment uploads and asset URLs with their routes (`assets`). Every other
-//! method
-//! is answered as upstream answers a method it does not have. Sessions are
-//! not issued yet (PR 14): own mode prints a token at start and accepts only
-//! sockets that present it.
+//! method is answered as upstream answers a method it does not have.
+//!
+//! Sockets and routes authenticate with the sessions own mode issues (`access`): pairing codes
+//! traded at `/oauth/token`, renewals, WebSocket tickets and DPoP proofs. Own mode describes
+//! itself at `/.well-known/t3/environment` (`environment`) and says where it listens in the
+//! runtime file (`runtime`).
 
+pub mod access;
 pub mod assets;
 mod config;
 pub mod copy;
 pub mod db;
+pub mod environment;
 pub mod folders;
 mod http;
 pub mod legacy;
 pub mod lock;
 pub mod projects;
 pub mod reads;
+pub mod runtime;
+mod secrets;
 pub mod settings;
 pub mod shell;
 mod socket;
@@ -39,7 +45,7 @@ pub mod turns;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
@@ -60,13 +66,16 @@ use crate::proxy::Body;
 use crate::shadow::enrich::{self, Enrichment};
 use crate::shadow::identity;
 pub use settings::Settings;
+pub use threads::thread::iso;
 
 /// What own mode serves from one base folder.
 pub struct Own {
     base_dir: PathBuf,
     /// Where the server started, as upstream's `cwd`.
     cwd: PathBuf,
-    token: String,
+    pub access: Arc<access::Access>,
+    /// What own mode says about itself, once it listens.
+    environment: OnceLock<environment::Environment>,
     pub settings: Arc<Settings>,
     pub db: Arc<db::Database>,
     pub projects: Arc<projects::Projects>,
@@ -100,14 +109,12 @@ impl std::error::Error for OpenError {}
 impl Own {
     /// Own mode on `base_dir`, which it lays out as upstream does
     /// (`userdata/settings.json`, `userdata/statev2.sqlite`, and so on). It
-    /// holds the folder's owner lock until dropped. `token` is what sockets
-    /// must present.
+    /// holds the folder's owner lock until dropped.
     pub fn open(
         base_dir: impl Into<PathBuf>,
         cwd: impl Into<PathBuf>,
-        token: String,
     ) -> Result<Arc<Self>, OpenError> {
-        Self::open_with(base_dir, cwd, token, identity::Tools::system())
+        Self::open_with(base_dir, cwd, identity::Tools::system())
     }
 
     /// [`open`](Self::open), with the Git and ssh that look up repository identities, so tests
@@ -115,7 +122,6 @@ impl Own {
     pub fn open_with(
         base_dir: impl Into<PathBuf>,
         cwd: impl Into<PathBuf>,
-        token: String,
         tools: identity::Tools,
     ) -> Result<Arc<Self>, OpenError> {
         let base_dir = base_dir.into();
@@ -123,6 +129,7 @@ impl Own {
         let lock = lock::acquire(&state).map_err(OpenError::Lock)?;
         let db = Arc::new(db::Database::open(&state).map_err(OpenError::Database)?);
         let settings = Settings::open(state.join("settings.json"));
+        let access = access::Access::new(db.clone(), &state);
         let legacy = legacy::Legacy::new(db.clone());
         let reads = reads::Reads::new(db.clone(), legacy.clone());
         let turns = turns::Turns::new(db.clone(), settings.clone(), reads.viewers.clone());
@@ -145,7 +152,8 @@ impl Own {
         Ok(Arc::new(Self {
             base_dir,
             cwd: cwd.into(),
-            token,
+            access,
+            environment: OnceLock::new(),
             settings,
             db,
             projects,
@@ -248,16 +256,51 @@ fn state_dir(base_dir: &Path) -> PathBuf {
     base_dir.join("userdata")
 }
 
-/// A random token for sockets to present, as hex.
-pub fn new_token() -> std::io::Result<String> {
-    use std::io::Read;
-    let mut bytes = [0_u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+/// The current time, in epoch milliseconds.
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+impl Own {
+    /// The environment descriptor (`/.well-known/t3/environment`), once own mode listens.
+    pub fn environment(&self) -> Option<&environment::Environment> {
+        self.environment.get()
+    }
+
+    /// Learns what own mode says about itself once it listens on `port`: the environment id,
+    /// the machine's name and kind.
+    pub async fn describe(self: &Arc<Self>, port: u16) {
+        let own = self.clone();
+        let loaded = tokio::task::spawn_blocking(move || {
+            environment::Environment::load(&own.state_dir(), &own.cwd, port)
+        })
+        .await;
+        match loaded {
+            Ok(Ok(environment)) => {
+                let _ = self.environment.set(environment);
+            }
+            Ok(Err(error)) => tracing::warn!(%error, "could not read the environment id"),
+            Err(_) => {}
+        }
+    }
 }
 
 /// Accepts connections until the listener fails.
 pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> {
+    if own.environment().is_none() {
+        own.describe(listener.local_addr()?.port()).await;
+    }
+    let access = Arc::downgrade(&own.access);
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(access::REPLAY_MARKER_PRUNE_EVERY);
+        loop {
+            every.tick().await;
+            let Some(access) = access.upgrade() else {
+                return;
+            };
+            let _ = tokio::task::spawn_blocking(move || access.prune_replay_markers()).await;
+        }
+    });
     loop {
         let (stream, peer) = listener.accept().await?;
         let own = own.clone();
@@ -265,14 +308,23 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
             let service = service_fn(move |request: Request<Incoming>| {
                 let own = own.clone();
                 async move {
-                    if let Some(thread_id) = http::history_thread(request.uri().path()) {
+                    let path = request.uri().path();
+                    if let Some(thread_id) = http::history_thread(path) {
                         return Ok::<_, Infallible>(http::history(request, own, thread_id).await);
                     }
-                    if assets::http::handles(request.uri().path()) {
+                    if assets::http::handles(path) {
                         let assets = own.assets.clone();
                         return Ok::<_, Infallible>(assets::http::answer(request, assets).await);
                     }
-                    Ok::<_, Infallible>(answer(request, own))
+                    if access::http::handles(path) {
+                        return Ok::<_, Infallible>(
+                            http::auth_route(request, own, peer.ip()).await,
+                        );
+                    }
+                    if path == http::DESCRIPTOR_ROUTE {
+                        return Ok::<_, Infallible>(http::descriptor(&request, &own));
+                    }
+                    Ok::<_, Infallible>(answer(request, own).await)
                 }
             });
             if let Err(error) = http1::Builder::new()
@@ -287,13 +339,30 @@ pub async fn serve(listener: TcpListener, own: Arc<Own>) -> std::io::Result<()> 
     }
 }
 
-fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body> {
+async fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body> {
     if request.uri().path() != "/ws" {
         return plain(StatusCode::NOT_FOUND, "Not found");
     }
-    if !presents(&request, &own.token) {
-        return plain(StatusCode::UNAUTHORIZED, "Unauthorized");
-    }
+    let path_and_query = request
+        .uri()
+        .path_and_query()
+        .map_or("/ws", |path| path.as_str())
+        .to_owned();
+    let upgrade = crate::auth::Upgrade::read(request.headers(), &path_and_query);
+    let access = own.access.clone();
+    let verdict =
+        tokio::task::spawn_blocking(move || access.authenticate_upgrade(&upgrade, now_ms())).await;
+    let session = match verdict {
+        Ok(Ok(verified)) => verified.session_id,
+        Ok(Err(access::Error::Refused(refusal))) => {
+            return http::respond(access::http::auth_invalid(&refusal));
+        }
+        Ok(Err(access::Error::Store(error))) => {
+            tracing::warn!(%error, "could not check a socket's session");
+            return http::respond(access::http::internal("internal_error"));
+        }
+        Err(_) => return http::respond(access::http::internal("internal_error")),
+    };
     let Some(key) = request
         .headers()
         .get(header::SEC_WEBSOCKET_KEY)
@@ -311,7 +380,7 @@ fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body> {
         let socket =
             WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config))
                 .await;
-        socket::serve(socket, own).await;
+        socket::serve(socket, own, session).await;
     });
     Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
@@ -320,23 +389,6 @@ fn answer(mut request: Request<Incoming>, own: Arc<Own>) -> Response<Body> {
         .header(header::SEC_WEBSOCKET_ACCEPT, key)
         .body(Empty::new().map_err(|never| match never {}).boxed())
         .expect("an upgrade response builds")
-}
-
-/// Whether the request carries the token as a bearer credential.
-fn presents(request: &Request<Incoming>, token: &str) -> bool {
-    let expected = format!("Bearer {token}");
-    request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value.len() == expected.len()
-                && value
-                    .bytes()
-                    .zip(expected.bytes())
-                    .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
-                    == 0
-        })
 }
 
 fn is_websocket_upgrade(request: &Request<Incoming>) -> bool {

@@ -1,10 +1,14 @@
-//! The HTTP routes own mode serves besides `/ws`: the thread history page tern reads older
-//! rows from (`GET /api/orchestration/threads/:threadId/history`, `orchestration-v2/http.ts`).
+//! The HTTP routes own mode serves besides `/ws` and the asset routes: the thread history page
+//! tern reads older rows from (`GET /api/orchestration/threads/:threadId/history`,
+//! `orchestration-v2/http.ts`), the environment descriptor, and the auth routes
+//! (`access::http`).
 //!
-//! The request is checked as upstream's `HttpApi` endpoint checks it: the bearer token, the
-//! orchestration protocol header and a trimmed, non-empty `cursor`. Errors carry upstream's
-//! tagged bodies; their `traceId` is a random one, as upstream's names its span.
+//! The history request is checked as upstream's `HttpApi` endpoint checks it: a session with
+//! `orchestration:read`, the orchestration protocol header and a trimmed, non-empty `cursor`.
+//! Errors carry upstream's tagged bodies; their `traceId` is a random one, as upstream's names
+//! its span.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -14,8 +18,9 @@ use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{Map, Value};
 
-use super::Own;
 use super::reads::PageError;
+use super::{Own, access, now_ms};
+use crate::auth::Upgrade;
 use crate::proxy::Body;
 use crate::shadow::schema::js_trim;
 
@@ -70,9 +75,95 @@ fn json(status: StatusCode, value: &Value) -> Response<Body> {
 }
 
 fn trace_id() -> String {
-    super::new_token()
-        .map(|token| token[..32].to_owned())
+    super::secrets::random(16)
+        .map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
         .unwrap_or_else(|_| "0".repeat(32))
+}
+
+/// Where own mode describes itself without a session.
+pub const DESCRIPTOR_ROUTE: &str = "/.well-known/t3/environment";
+
+/// `GET /.well-known/t3/environment`.
+pub fn descriptor(request: &Request<Incoming>, own: &Own) -> Response<Body> {
+    match own.environment() {
+        Some(environment) if request.method() == Method::GET => {
+            json(StatusCode::OK, &environment.descriptor())
+        }
+        _ => not_found(),
+    }
+}
+
+fn not_found() -> Response<Body> {
+    error(
+        StatusCode::NOT_FOUND,
+        "EnvironmentResourceNotFoundError",
+        "not_found",
+        "route_not_found",
+        None,
+    )
+}
+
+/// What an auth route answers, as a response.
+pub fn respond(answer: access::http::Answer) -> Response<Body> {
+    let (body, content_type) = match answer.body {
+        access::http::Body::Json(value) => {
+            (Bytes::from(value.to_string()), Some("application/json"))
+        }
+        access::http::Body::Text(text) => (Bytes::from(text), None),
+        access::http::Body::Empty => (Bytes::new(), None),
+    };
+    let mut response = Response::new(Full::new(body).map_err(|never| match never {}).boxed());
+    *response.status_mut() =
+        StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    if let Some(content_type) = content_type {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    }
+    for (name, value) in answer.headers {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
+/// The largest body an auth route reads.
+const AUTH_BODY_LIMIT: usize = 64 * 1024;
+
+/// `POST /oauth/token` and the WebSocket ticket routes.
+pub async fn auth_route(request: Request<Incoming>, own: Arc<Own>, peer: IpAddr) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = match http_body_util::Limited::new(body, AUTH_BODY_LIMIT)
+        .collect()
+        .await
+    {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return schema_error(),
+    };
+    let access = own.access.clone();
+    let answer = tokio::task::spawn_blocking(move || {
+        let path_and_query = parts
+            .uri
+            .path_and_query()
+            .map_or(parts.uri.path(), |path| path.as_str());
+        access::http::answer(
+            &access,
+            &access::http::Request {
+                method: parts.method.as_str(),
+                path_and_query,
+                headers: &parts.headers,
+                body: &body,
+                peer: Some(peer),
+            },
+            now_ms(),
+        )
+    })
+    .await;
+    match answer {
+        Ok(answer) => respond(answer),
+        Err(_) => respond(access::http::internal("internal_error")),
+    }
 }
 
 /// An `Environment…Error` body.
@@ -105,32 +196,18 @@ fn schema_error() -> Response<Body> {
     response
 }
 
-/// Why a request's credential is refused (`serverAuthCredentialReason`), or `None` when it is
-/// the session's bearer token. `parseBearerToken` reads a token after `Bearer `, in any case.
-fn refused_credential(request: &Request<Incoming>, token: &str) -> Option<&'static str> {
-    let presented = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| {
-            value
-                .get(..7)
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
-        })
-        .map(|value| js_trim(&value[7..]))
-        .filter(|token| !token.is_empty());
-    match presented {
-        None => Some("missing_credential"),
-        Some(presented) => {
-            let same = presented.len() == token.len()
-                && presented
-                    .bytes()
-                    .zip(token.bytes())
-                    .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
-                    == 0;
-            (!same).then_some("invalid_credential")
-        }
-    }
+/// The scope the history route requires.
+const READ_SCOPE: &str = "orchestration:read";
+
+/// `EnvironmentScopeRequiredError`: a session without the scope a route requires.
+fn scope_required(scope: &str) -> Response<Body> {
+    let body = serde_json::json!({
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": scope,
+        "traceId": trace_id(),
+    });
+    json(StatusCode::FORBIDDEN, &body)
 }
 
 pub async fn history(
@@ -147,14 +224,38 @@ pub async fn history(
             None,
         );
     }
-    if let Some(reason) = refused_credential(&request, &own.token) {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "EnvironmentAuthInvalidError",
-            "auth_invalid",
-            reason,
-            None,
-        );
+    let path_and_query = request
+        .uri()
+        .path_and_query()
+        .map_or(request.uri().path(), |path| path.as_str())
+        .to_owned();
+    let upgrade = Upgrade::read(request.headers(), &path_and_query);
+    let access = own.access.clone();
+    let verdict =
+        tokio::task::spawn_blocking(move || access.authenticate_request(&upgrade, "GET", now_ms()))
+            .await;
+    match verdict {
+        Ok(Ok((verified, _))) if verified.scopes.iter().any(|scope| scope == READ_SCOPE) => {}
+        Ok(Ok(_)) => return scope_required(READ_SCOPE),
+        Ok(Err(access::Error::Refused(refusal))) => {
+            let dpop = request
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.get(..5))
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("dpop "));
+            let answer = access::http::auth_invalid(&refusal);
+            let mut response = respond(answer);
+            if dpop {
+                response
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("DPoP"));
+            }
+            return response;
+        }
+        Ok(Err(access::Error::Store(_))) | Err(_) => {
+            return respond(access::http::internal("internal_error"));
+        }
     }
     let protocol = request
         .headers()

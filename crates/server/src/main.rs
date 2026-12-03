@@ -1,9 +1,11 @@
 //! `tern-server --listen 127.0.0.1:3780 --upstream http://127.0.0.1:3773`, or
-//! `tern-server --own <scratch dir>` with no upstream behind it.
+//! `tern-server --own <scratch dir>` with no upstream behind it, or
+//! `tern-server auth pairing create --base-dir <dir>` to mint a pairing code for it.
 
 use std::io::{ErrorKind, IsTerminal, Read as _, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use nix::sys::signal::SigSet;
@@ -16,14 +18,21 @@ use tracing_subscriber::EnvFilter;
 const USAGE: &str =
     "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
                    [--exit-with-stdin]
-       tern-server [--listen <address:port>] --own <dir> [--exit-with-stdin]
+       tern-server [--listen <address:port>] --own <dir> [--exit-with-stdin] [--no-dev-session]
+       tern-server auth pairing create --base-dir <dir> [--json] [--label <label>] [--ttl <ttl>]
+                   [--scope <scope>]... [--base-url <url>]
 
   --listen           where to accept clients (default 127.0.0.1:3780; port 0 picks a free one)
   --upstream         the upstream server to forward to
   --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
   --exit-with-stdin  stop when standard input closes or the app that started it exits
   --own              serve this base folder without an upstream server, for development on
-                     scratch folders only; prints the token clients must present to stderr
+                     scratch folders only; prints a session token for development to stderr
+  --no-dev-session   in own mode, issue no session at start; clients pair with a code
+
+`auth pairing create` mints a one-time pairing code in the base folder, as `t3 auth pairing
+create` does, whether or not own mode serves it. The code is valid for 5 minutes unless --ttl
+says otherwise (such as 2m, 1h or 30d).
 
 Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
@@ -43,18 +52,129 @@ enum Mode {
         upstream: String,
         base_dir: Option<PathBuf>,
     },
-    Own(PathBuf),
+    Own {
+        dir: PathBuf,
+        dev_session: bool,
+    },
+    Pairing(Pairing),
+}
+
+/// `auth pairing create`.
+struct Pairing {
+    base_dir: PathBuf,
+    json: bool,
+    label: Option<String>,
+    ttl_ms: i64,
+    scopes: Vec<String>,
+    base_url: Option<url::Url>,
+}
+
+/// Reads a duration such as `5m`, `1h`, `30d` or `15 minutes`, in milliseconds.
+fn parse_ttl(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let number: f64 = number.parse().ok()?;
+    let unit_ms = match unit.trim().to_ascii_lowercase().as_str() {
+        "ms" | "millis" | "millisecond" | "milliseconds" => 1.0,
+        "s" | "sec" | "secs" | "second" | "seconds" => 1e3,
+        "m" | "min" | "mins" | "minute" | "minutes" => 6e4,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3.6e6,
+        "d" | "day" | "days" => 8.64e7,
+        "w" | "week" | "weeks" => 6.048e8,
+        _ => return None,
+    };
+    let ms = (number * unit_ms).round();
+    (ms > 0.0 && ms < 8.64e15).then_some(ms as i64)
+}
+
+fn parse_pairing(mut args: impl Iterator<Item = String>) -> Result<Pairing, String> {
+    let mut base_dir = None;
+    let mut json = false;
+    let mut label = None;
+    let mut ttl_ms = own::access::pairing::DEFAULT_TTL_MS;
+    let mut scopes: Vec<String> = Vec::new();
+    let mut base_url = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--base-dir" => {
+                base_dir = Some(PathBuf::from(
+                    args.next().ok_or("--base-dir needs a value")?,
+                ));
+            }
+            "--json" => json = true,
+            "--label" => label = Some(args.next().ok_or("--label needs a value")?),
+            "--ttl" => {
+                let text = args.next().ok_or("--ttl needs a value")?;
+                ttl_ms = parse_ttl(&text).ok_or(format!("--ttl cannot read {text}"))?;
+            }
+            "--scope" => {
+                let scope = args.next().ok_or("--scope needs a value")?;
+                if !own::access::GRANT_SCOPES.contains(&scope.as_str()) {
+                    return Err(format!("unknown scope {scope}"));
+                }
+                if !scopes.contains(&scope) {
+                    scopes.push(scope);
+                }
+            }
+            "--base-url" => {
+                let text = args.next().ok_or("--base-url needs a value")?;
+                let url = url::Url::parse(&text)
+                    .ok()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
+                    .ok_or(format!(
+                        "--base-url needs an http:// or https:// URL, not {text}"
+                    ))?;
+                base_url = Some(url);
+            }
+            "-h" | "--help" => return Err(String::new()),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    if scopes.is_empty() {
+        scopes = own::access::STANDARD_SCOPES
+            .iter()
+            .map(|&scope| scope.to_owned())
+            .collect();
+    }
+    Ok(Pairing {
+        base_dir: base_dir
+            .or_else(default_base_dir)
+            .ok_or("--base-dir is required")?,
+        json,
+        label: label
+            .map(|label| label.trim().to_owned())
+            .filter(|label| !label.is_empty()),
+        ttl_ms,
+        scopes,
+        base_url,
+    })
 }
 
 /// The line printed once the listener is bound, which tern waits for.
 const LISTENING: &str = "tern-server listening on http://";
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut args = args.peekable();
+    if args.peek().map(String::as_str) == Some("auth") {
+        args.next();
+        if args.next().as_deref() != Some("pairing") || args.next().as_deref() != Some("create") {
+            return Err("the auth command is `auth pairing create`".into());
+        }
+        return Ok(Args {
+            listen: String::new(),
+            mode: Mode::Pairing(parse_pairing(args)?),
+            exit_with_stdin: false,
+        });
+    }
     let mut listen = "127.0.0.1:3780".to_owned();
     let mut upstream = None;
     let mut base_dir = None;
     let mut exit_with_stdin = false;
     let mut own = None;
+    let mut dev_session = true;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
@@ -66,6 +186,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--exit-with-stdin" => exit_with_stdin = true,
             "--own" => own = Some(PathBuf::from(args.next().ok_or("--own needs a value")?)),
+            "--no-dev-session" => dev_session = false,
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -75,7 +196,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         (Some(_), None) if base_dir.is_some() => {
             return Err("--own names the base folder; leave out --base-dir".into());
         }
-        (Some(dir), None) => Mode::Own(dir),
+        (Some(dir), None) => Mode::Own { dir, dev_session },
         (None, upstream) => Mode::Proxy {
             upstream: upstream.ok_or("--upstream is required")?,
             base_dir: base_dir.or_else(default_base_dir),
@@ -127,7 +248,7 @@ fn exit_with_parent() {
             }
         }
         tracing::info!("standard input closed; stopping");
-        std::process::exit(0);
+        stop();
     });
     let parent = std::os::unix::process::parent_id();
     std::thread::spawn(move || {
@@ -135,8 +256,23 @@ fn exit_with_parent() {
             std::thread::sleep(PARENT_CHECK);
         }
         tracing::info!("the app that started it exited; stopping");
-        std::process::exit(0);
+        stop();
     });
+}
+
+/// The runtime file own mode wrote, which it removes when it stops.
+static RUNTIME_FILE: OnceLock<PathBuf> = OnceLock::new();
+
+fn clear_runtime_file() {
+    if let Some(state_dir) = RUNTIME_FILE.get() {
+        own::runtime::clear(state_dir, std::process::id());
+    }
+}
+
+/// Stops the process now, removing the runtime file first.
+fn stop() -> ! {
+    clear_runtime_file();
+    std::process::exit(0);
 }
 
 fn main() -> ExitCode {
@@ -176,14 +312,25 @@ fn main() -> ExitCode {
             base_dir,
             args.exit_with_stdin,
         )),
-        Mode::Own(dir) => runtime.block_on(run_own(&args.listen, dir, args.exit_with_stdin)),
+        Mode::Own { dir, dev_session } => runtime.block_on(run_own(
+            &args.listen,
+            dir,
+            args.exit_with_stdin,
+            dev_session,
+        )),
+        Mode::Pairing(pairing) => create_pairing(&pairing),
     };
     runtime.shutdown_timeout(SHUTDOWN_GRACE);
     code
 }
 
-/// Binds `listen`, then prints where it listens for the app that started it.
-async fn bind(listen: &str, exit_with_stdin: bool) -> Option<(TcpListener, String)> {
+/// Binds `listen`, then prints where it listens for the app that started it, once `ready`
+/// has run.
+async fn bind<F: Future<Output = ()>>(
+    listen: &str,
+    exit_with_stdin: bool,
+    ready: impl FnOnce(&TcpListener) -> F,
+) -> Option<(TcpListener, String)> {
     let listener = match TcpListener::bind(listen).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -194,6 +341,7 @@ async fn bind(listen: &str, exit_with_stdin: bool) -> Option<(TcpListener, Strin
     let address = listener
         .local_addr()
         .map_or_else(|_| listen.to_owned(), |address| address.to_string());
+    ready(&listener).await;
     let mut stdout = std::io::stdout();
     let _ = writeln!(stdout, "{LISTENING}{address}");
     let _ = stdout.flush();
@@ -216,7 +364,7 @@ async fn run_proxy(
             return ExitCode::from(2);
         }
     };
-    let Some((listener, listen)) = bind(listen, exit_with_stdin).await else {
+    let Some((listener, listen)) = bind(listen, exit_with_stdin, |_| async {}).await else {
         return ExitCode::FAILURE;
     };
     tracing::info!(%listen, upstream = upstream_origin, "forwarding");
@@ -233,16 +381,81 @@ async fn run_proxy(
     }
 }
 
-async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode {
-    let token = match own::new_token() {
-        Ok(token) => token,
+/// `auth pairing create`: writes a pairing link to the base folder's database and prints its
+/// code, as `t3 auth pairing create` does.
+fn create_pairing(pairing: &Pairing) -> ExitCode {
+    let state_dir = pairing.base_dir.join("userdata");
+    let db = match own::db::Database::open(&state_dir) {
+        Ok(db) => Arc::new(db),
         Err(error) => {
-            eprintln!("cannot make a token: {error}");
+            eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
+    let access = own::access::Access::new(db, &state_dir);
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let link = match access.create_link(
+        &pairing.scopes,
+        pairing.label.as_deref(),
+        pairing.ttl_ms,
+        now_ms,
+    ) {
+        Ok(link) => link,
+        Err(error) => {
+            eprintln!("cannot create a pairing link: {error:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let pair_url = pairing.base_url.as_ref().and_then(|base| {
+        let mut url = base.join("/pair").ok()?;
+        url.set_fragment(Some(&format!("token={}", link.credential)));
+        Some(url.to_string())
+    });
+    let expires_at = own::iso(link.expires_at_ms);
+    if pairing.json {
+        let mut output = serde_json::Map::new();
+        output.insert("id".into(), link.id.into());
+        output.insert("credential".into(), link.credential.into());
+        if let Some(label) = link.label {
+            output.insert("label".into(), label.into());
+        }
+        output.insert("scopes".into(), link.scopes.into());
+        output.insert("expiresAt".into(), expires_at.into());
+        if let Some(pair_url) = pair_url {
+            output.insert("pairUrl".into(), pair_url.into());
+        }
+        let text = serde_json::to_string_pretty(&serde_json::Value::Object(output))
+            .expect("the output serializes");
+        println!("{text}");
+    } else {
+        println!("Issued client pairing token {}.", link.id);
+        println!("Token: {}", link.credential);
+        if let Some(pair_url) = pair_url {
+            println!("Pair URL: {pair_url}");
+        }
+        println!("Expires at: {expires_at}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Waits for Ctrl-C or SIGTERM.
+async fn shutdown_signal() {
+    let mut terminate =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = async {
+            match terminate.as_mut() {
+                Some(terminate) => { terminate.recv().await; }
+                None => std::future::pending().await,
+            }
+        } => {}
+    }
+}
+
+async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session: bool) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
-    let own = match own::Own::open(&dir, cwd, token.clone()) {
+    let own = match own::Own::open(&dir, cwd) {
         Ok(own) => own,
         Err(error) => {
             eprintln!("{error}");
@@ -256,7 +469,19 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode 
             return ExitCode::FAILURE;
         }
     };
-    let Some((listener, listen)) = bind(listen, exit_with_stdin).await else {
+    // The runtime file is in place before the listening line, so whoever waits for the line
+    // finds the file too.
+    let ready = |listener: &TcpListener| {
+        let address = listener.local_addr().ok();
+        let (own, state_dir) = (own.clone(), dir.join("userdata"));
+        async move {
+            if let Some(address) = address {
+                own.describe(address.port()).await;
+                write_runtime_file(&state_dir, address);
+            }
+        }
+    };
+    let Some((listener, listen)) = bind(listen, exit_with_stdin, ready).await else {
         return ExitCode::FAILURE;
     };
     tracing::info!(%listen, base_dir = %dir.display(), "serving the base folder itself");
@@ -268,16 +493,37 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool) -> ExitCode 
         own.attach_bridge(own::source_bridge(node.as_ref(), upstream.as_ref()));
     }
     own.import_legacy_transcripts_later();
-    // Printed to the terminal only, never logged or written to disk.
-    eprintln!("TERN_SERVER=ws://{listen} TERN_TOKEN={token}");
-    tokio::select! {
+    if dev_session {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        match own.access.issue_cli_session("tern-server --own", now_ms) {
+            // Printed to the terminal only, never logged or written to disk.
+            Ok(issued) => eprintln!("TERN_SERVER=ws://{listen} TERN_TOKEN={}", issued.token),
+            Err(error) => eprintln!("cannot issue a development session: {error:?}"),
+        }
+    }
+    let code = tokio::select! {
         result = own::serve(listener, own) => {
             if let Err(error) = result {
                 eprintln!("stopped accepting connections: {error}");
-                return ExitCode::FAILURE;
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
             }
-            ExitCode::SUCCESS
         }
-        _ = tokio::signal::ctrl_c() => ExitCode::SUCCESS,
+        () = shutdown_signal() => ExitCode::SUCCESS,
+    };
+    clear_runtime_file();
+    code
+}
+
+/// Says where own mode listens, for the `t3` CLI and tern.
+fn write_runtime_file(state_dir: &Path, address: std::net::SocketAddr) {
+    let started_at = own::iso(jiff::Timestamp::now().as_millisecond());
+    let state = own::runtime::state(address, std::process::id(), &started_at);
+    match own::runtime::write(state_dir, &state) {
+        Ok(()) => {
+            let _ = RUNTIME_FILE.set(state_dir.to_owned());
+        }
+        Err(error) => tracing::warn!(%error, "could not write the runtime file"),
     }
 }

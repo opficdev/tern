@@ -5,6 +5,9 @@
 //! the client's `Ack` before the next, sending what queued meanwhile as one
 //! chunk; an `Interrupt` ends a call with an interrupt exit; and a method it
 //! does not have ends with the defect `Unknown request tag: <tag>`.
+//!
+//! The socket belongs to the session that opened it, and closes when that session is revoked
+//! or expires, as upstream's `awaitInvalidation` closes it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,10 +73,20 @@ impl Socket {
     }
 }
 
-pub async fn serve<S>(socket: WebSocketStream<S>, own: Arc<Own>)
+pub async fn serve<S>(socket: WebSocketStream<S>, own: Arc<Own>, session: String)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let access = own.access.clone();
+    {
+        let (access, session) = (access.clone(), session.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            access.mark_connected(&session, jiff::Timestamp::now().as_millisecond());
+        })
+        .await;
+    }
+    let invalidated = access.clone().invalidated(session.clone());
+    tokio::pin!(invalidated);
     let (mut sink, mut stream) = socket.split();
     let (out, mut queue) = mpsc::channel::<Message>(QUEUE);
     let mut writer = tokio::spawn(async move {
@@ -89,7 +102,15 @@ where
         out,
         calls: Mutex::default(),
     });
-    while let Some(Ok(message)) = stream.next().await {
+    loop {
+        let message = tokio::select! {
+            message = stream.next() => message,
+            () = &mut invalidated => {
+                tracing::debug!(%session, "the session ended; closing its socket");
+                break;
+            }
+        };
+        let Some(Ok(message)) = message else { break };
         match message {
             Message::Text(text) => {
                 for message in envelope::read_frame(&text).unwrap_or_default() {
@@ -100,6 +121,7 @@ where
             _ => {}
         }
     }
+    access.mark_disconnected(&session);
     for (_, call) in socket.calls.lock().await.drain() {
         call.task.abort();
     }

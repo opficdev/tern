@@ -5,7 +5,8 @@
 //! what own mode knows. Providers stay empty until their statuses come
 //! through the bridge (PR 15); the keybindings are upstream's defaults, since
 //! own mode does not read `keybindings.json` yet; and no capability flag is
-//! advertised for a feature own mode does not serve.
+//! advertised for a feature own mode does not serve. The environment and auth
+//! descriptors are own mode's (`environment`), once it listens.
 
 use serde_json::{Value, json};
 
@@ -33,6 +34,10 @@ pub fn snapshot(own: &Own) -> Value {
         },
         "settings": own.settings.current(),
     });
+    if let Some(environment) = own.environment() {
+        config["environment"] = environment.descriptor();
+        config["auth"] = environment.auth_descriptor();
+    }
     if let Ok(hostname) = sysinfo::System::host_name() {
         config["hostname"] = json!(hostname);
     }

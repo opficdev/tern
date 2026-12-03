@@ -15,6 +15,11 @@ const LEDGER: &str = include_str!("ledger.txt");
 /// `orchestration-v2/ProjectionStore.ts`.
 pub const PROJECTION_SCHEMA_VERSION: i64 = 2;
 
+/// The version of upstream's server package (`apps/server/package.json`) at the baseline,
+/// which own mode reports as its own since it speaks that server's protocol. The baseline
+/// bump PR updates it.
+pub const SERVER_VERSION: &str = "0.1.13";
+
 /// The migrations at the baseline, by id, as `effect_sql_migrations` records
 /// them.
 pub fn ledger() -> impl Iterator<Item = (i64, &'static str)> {
