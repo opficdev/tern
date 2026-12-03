@@ -464,6 +464,7 @@ pub fn run(
             db.write(|transaction| fail(transaction, &claimed.id, &error))?;
             continue;
         }
+        let mut plan_queued = false;
         db.write(|transaction| {
             match claimed.kind.as_str() {
                 "scheduled-tasks.cleanup" => delete_scheduled_tasks(transaction, thread_id)?,
@@ -477,18 +478,24 @@ pub fn run(
                             run_id,
                         )?;
                     }
-                    // A completed run's queue starts once its checkpoint is recorded.
-                    return crate::own::turns::queue::start_next(
+                    // A completed run's queue starts once its checkpoint is recorded; a start
+                    // that changes the model is planned after this write.
+                    let started = crate::own::turns::queue::start_next(
                         transaction,
                         thread_id,
                         &crate::own::turns::queue::Options::default(),
-                    )
-                    .map(|_| ());
+                    )?;
+                    plan_queued =
+                        matches!(started, crate::own::turns::queue::Started::Prepare { .. });
+                    return Ok(());
                 }
                 _ => {}
             }
             succeed(transaction, &claimed.id)
         })?;
+        if plan_queued {
+            turns.start_queued(thread_id, &crate::own::turns::queue::Options::default());
+        }
     }
 }
 
