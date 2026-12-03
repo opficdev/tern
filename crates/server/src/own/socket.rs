@@ -23,12 +23,15 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Outcome, Own, config, reads, scopes, shell, threads};
+use super::{Outcome, Own, config, providers, reads, scopes, shell, threads};
 use crate::auth::Verified;
 use crate::envelope::{self, RequestKey};
 use crate::shadow::shell::stream;
 
 const QUEUE: usize = 64;
+
+/// Numbers each socket, as upstream's RPC server numbers its clients (`RpcClientId`).
+static NEXT_CLIENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const DRAIN: Duration = Duration::from_secs(5);
 
 /// A call still running.
@@ -43,6 +46,9 @@ struct Socket {
     /// The scopes of the session that opened the socket, as upstream captures them at the
     /// upgrade.
     scopes: Vec<String>,
+    /// The session and the socket, which provider sign-in flows and client activity leases are
+    /// keyed by.
+    caller: providers::Caller,
     out: mpsc::Sender<Message>,
     /// A call leaves this map in the same critical section that sends its
     /// exit, so an `Interrupt` finds it here or finds it already ended.
@@ -65,6 +71,14 @@ impl Socket {
             Err(error) => envelope::failure_exit(id, error),
         };
         self.send(exit).await;
+    }
+
+    /// Ends call `id` as `answer` says.
+    async fn finish_answer(&self, id: &RequestKey, answer: threads::Answer) {
+        match answer {
+            threads::Answer::Exit(outcome) => self.finish(id, outcome).await,
+            threads::Answer::Defect(defect) => self.finish_defect(id, &defect).await,
+        }
     }
 
     /// Ends call `id` with a defect, unless it was interrupted first.
@@ -105,9 +119,14 @@ where
         }
         let _ = sink.close().await;
     });
+    let caller = providers::Caller {
+        auth_session_id: session.clone(),
+        rpc_client_id: NEXT_CLIENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    };
     let socket = Arc::new(Socket {
         own,
         scopes,
+        caller,
         out,
         calls: Mutex::default(),
     });
@@ -131,6 +150,7 @@ where
         }
     }
     access.mark_disconnected(&session);
+    socket.own.providers.client_gone(&socket.caller);
     for (_, call) in socket.calls.lock().await.drain() {
         call.task.abort();
     }
@@ -454,6 +474,57 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             )
             .await;
         }
+        "server.refreshProviders"
+        | "server.reportClientActivity"
+        | "provider.consumeResetCredit"
+        | "provider.auth.start"
+        | "provider.auth.respond"
+        | "provider.auth.cancel"
+        | "provider.auth.removeMethod"
+        | "provider.auth.logout"
+        | "provider.install.start"
+        | "provider.install.cancel"
+        | "provider.install.remove" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let answer = socket
+                    .own
+                    .providers
+                    .call(&method, input, &socket.caller)
+                    .await;
+                socket.finish_answer(&id, answer).await;
+            })
+            .await;
+        }
+        "provider.mcpSignIn.start" | "provider.mcpSignIn.complete" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let begin = tag == "provider.mcpSignIn.start";
+            start(socket, id, None, |socket, id, _| async move {
+                let own = &socket.own;
+                let answer = providers::mcp_sign_in(&own.providers, &own.turns, input, begin).await;
+                socket.finish_answer(&id, answer).await;
+            })
+            .await;
+        }
+        "provider.auth.subscribe" | "provider.install.subscribe" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    let acks = acks.expect("a stream has acks");
+                    stream_provider(&socket, &id, &method, input, acks).await;
+                },
+            )
+            .await;
+        }
         "subscribeServerConfig" => {
             let (acks, received) = mpsc::unbounded_channel();
             start(
@@ -524,34 +595,106 @@ where
     );
 }
 
-/// The config snapshot, then each settings change, until interrupted.
+/// A provider stream the bridge runs (`provider.auth.subscribe`, `provider.install.subscribe`):
+/// its elements, one chunk per ack with what queued meanwhile, then its end.
+async fn stream_provider(
+    socket: &Arc<Socket>,
+    id: &RequestKey,
+    method: &str,
+    input: Option<Value>,
+    mut acks: mpsc::UnboundedReceiver<()>,
+) {
+    let mut subscription = match socket
+        .own
+        .providers
+        .subscribe(method, input, &socket.caller)
+        .await
+    {
+        Ok(subscription) => subscription,
+        Err(answer) => return socket.finish_answer(id, answer).await,
+    };
+    loop {
+        let Some(first) = subscription.events.recv().await else {
+            return socket
+                .finish_defect(id, "the provider bridge stopped the stream")
+                .await;
+        };
+        let mut items = Vec::new();
+        let mut end = None;
+        let mut next = Some(first);
+        while let Some(event) = next.take() {
+            match event {
+                providers::StreamEvent::Item(item) => items.push(item),
+                providers::StreamEvent::End(answer) => {
+                    end = Some(answer);
+                    break;
+                }
+            }
+            next = subscription.events.try_recv().ok();
+        }
+        if !items.is_empty() {
+            socket.send(envelope::chunk(id, &items)).await;
+            if acks.recv().await.is_none() {
+                return;
+            }
+        }
+        if let Some(answer) = end {
+            return socket.finish_answer(id, answer).await;
+        }
+    }
+}
+
+/// `upstream`'s `PROVIDER_STATUS_DEBOUNCE_MS`: provider changes within it send one update.
+const PROVIDER_STATUS_DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// The config snapshot, then each settings change and each change of the providers, one chunk
+/// per ack, until interrupted. A provider list equal to the last one sent sends nothing.
 async fn stream_config(socket: &Socket, id: &RequestKey, mut acks: mpsc::UnboundedReceiver<()>) {
     // Subscribed before the snapshot is read, so no change falls between.
     let mut changes = socket.own.settings.subscribe();
-    socket
-        .send(envelope::chunk(id, &[config::snapshot(&socket.own)]))
-        .await;
+    let mut provider_changes = socket.own.providers.changes();
+    provider_changes.borrow_and_update();
+    let snapshot = config::snapshot(&socket.own);
+    let mut last_providers = snapshot["config"]["providers"].clone();
+    socket.send(envelope::chunk(id, &[snapshot])).await;
+    let mut in_flight = true;
+    let mut pending: Vec<Value> = Vec::new();
+    let mut providers_due: Option<tokio::time::Instant> = None;
     loop {
-        if acks.recv().await.is_none() {
-            return;
+        if !in_flight && !pending.is_empty() {
+            socket.send(envelope::chunk(id, &pending)).await;
+            pending.clear();
+            in_flight = true;
         }
-        let Some(first) = next_change(&socket.own, &mut changes).await else {
-            return;
-        };
-        let settings = &socket.own.settings;
-        let mut values = vec![config::settings_updated(settings.for_client(&first))];
-        loop {
-            match changes.try_recv() {
-                Ok(changed) => values.push(config::settings_updated(settings.for_client(&changed))),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    values.push(config::settings_updated(
-                        settings.for_client(&settings.current()),
-                    ));
+        tokio::select! {
+            ack = acks.recv(), if in_flight => {
+                if ack.is_none() {
+                    return;
                 }
-                Err(_) => break,
+                in_flight = false;
+            }
+            settings = next_change(&socket.own, &mut changes) => {
+                let Some(settings) = settings else { return };
+                let shown = socket.own.settings.for_client(&settings);
+                pending.push(config::settings_updated(shown));
+            }
+            changed = provider_changes.changed(), if providers_due.is_none() => {
+                if changed.is_ok() {
+                    providers_due = Some(tokio::time::Instant::now() + PROVIDER_STATUS_DEBOUNCE);
+                }
+            }
+            () = tokio::time::sleep_until(providers_due.unwrap_or_else(tokio::time::Instant::now)),
+                if providers_due.is_some() =>
+            {
+                providers_due = None;
+                provider_changes.borrow_and_update();
+                let providers = socket.own.providers.current();
+                if providers != last_providers {
+                    last_providers = providers.clone();
+                    pending.push(config::provider_statuses(providers));
+                }
             }
         }
-        socket.send(envelope::chunk(id, &values)).await;
     }
 }
 

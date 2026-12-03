@@ -3,9 +3,15 @@
 // database. The layer graph follows `provider/ProviderInstanceRegistryHydration.ts`
 // and `server.ts` in upstream's server.
 
+import { createHash } from "node:crypto";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ServerSettings as ServerSettingsType, ServerSettings } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ServerSettings as ServerSettingsType,
+  ServerSettings,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -18,7 +24,6 @@ import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/Cu
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
-import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,12 +34,19 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
+import * as ServerSecretStore from "#upstream/apps/server/src/auth/ServerSecretStore.ts";
+import * as BackgroundPolicy from "#upstream/apps/server/src/background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "#upstream/apps/server/src/background/HostPowerMonitor.ts";
+import * as ServerEnvironment from "#upstream/apps/server/src/environment/ServerEnvironment.ts";
 import * as ClaudeAdapterV2 from "#upstream/apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "#upstream/apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { resolveAttachmentPath } from "#upstream/apps/server/src/attachmentStore.ts";
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
 import * as PortScanner from "#upstream/apps/server/src/preview/PortScanner.ts";
 import * as AgentScope from "#upstream/apps/server/src/process/agentScope.ts";
+import * as AntigravityInstallation from "#upstream/apps/server/src/provider/AntigravityInstallation.ts";
+import * as CodexInstallation from "#upstream/apps/server/src/provider/CodexInstallation.ts";
+import * as CodexManagedTokenBroker from "#upstream/apps/server/src/provider/CodexManagedTokenBroker.ts";
 import * as DocumentText from "#upstream/apps/server/src/provider/DocumentText.ts";
 import * as ProviderInstallationGate from "#upstream/apps/server/src/provider/ProviderInstallationGate.ts";
 import * as ModelManifest from "#upstream/apps/server/src/provider/ModelManifest.ts";
@@ -43,6 +55,8 @@ import * as ProviderInstanceRegistry from "#upstream/apps/server/src/provider/Pr
 import * as ProviderInstanceRegistryMutator from "#upstream/apps/server/src/provider/ProviderInstanceRegistryMutator.ts";
 import { deriveProviderInstanceConfigMap } from "#upstream/apps/server/src/provider/ProviderInstanceRegistryHydration.ts";
 import * as ResetCreditCoordinator from "#upstream/apps/server/src/provider/resetCreditCoordinator.ts";
+import * as SecretResolver from "#upstream/apps/server/src/secrets/SecretResolver.ts";
+import * as SettingsService from "#upstream/apps/server/src/serverSettings.ts";
 
 /** What `initialize` carries besides the protocol version and baseline. */
 export interface HostInput {
@@ -50,7 +64,11 @@ export interface HostInput {
     readonly cwd: string;
     readonly baseDir: string;
   };
-  /** The effective settings, encoded as `server.getSettings` answers them. */
+  /**
+   * The effective settings, encoded as `server.getSettings` encodes them, with the secrets
+   * Rust keeps in the secret store filled in, as upstream's settings service hands them to its
+   * own services.
+   */
   readonly settings: unknown;
   /**
    * Subagent threads made before short ids, which keep their stored id when
@@ -91,7 +109,80 @@ export const makeSettingsFeed = (encoded: unknown) =>
     return feed;
   });
 
-const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+/** `ServerSettingsService` reading Rust's settings. Rust alone writes them. */
+export const settingsLayer = (feed: SettingsFeed) =>
+  Layer.succeed(SettingsService.ServerSettingsService, {
+    start: Effect.void,
+    ready: Effect.void,
+    getSettings: Ref.get(feed.current),
+    updateSettings: () => Effect.die("tern's bridge does not write settings"),
+    updateProviderInstance: () => Effect.die("tern's bridge does not write settings"),
+    updateProjectMcpServer: () => Effect.die("tern's bridge does not write settings"),
+    withSettingsSnapshot: (use) => Ref.get(feed.current).pipe(Effect.flatMap(use)),
+    streamChanges: Stream.fromPubSub(feed.changes),
+    subscribeChanges: PubSub.subscribe(feed.changes).pipe(Effect.map(Stream.fromSubscription)),
+  } as SettingsService.ServerSettingsService["Service"]);
+
+// Secret bytes cross the pipe as unpadded base64url.
+const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+const fromBase64 = (value: string) => new Uint8Array(Buffer.from(value, "base64url"));
+
+/** A call to Rust as an Effect, failing with what `fail` makes of the cause. */
+const askEffect = <E>(ask: AskServer, method: string, params: unknown, fail: (cause: unknown) => E) =>
+  Effect.tryPromise({ try: () => ask(method, params), catch: fail });
+
+/**
+ * Upstream's `ServerSecretStore`, kept by Rust in `userdata/secrets` (`secrets.*`), so the
+ * services that read it here (Codex's managed token broker, the provider credentials) and Rust
+ * share one store.
+ */
+const secretStoreLayer = (ask: AskServer) => {
+  const failure = (name: string) => (cause: unknown) =>
+    new ServerSecretStore.SecretStoreReadError({ resource: `secret ${name}`, cause });
+  const persist = (name: string) => (cause: unknown) =>
+    new ServerSecretStore.SecretStorePersistError({ resource: `secret ${name}`, cause });
+  const value = (answer: unknown) => (answer as { readonly value?: string | null } | null)?.value;
+  return Layer.succeed(ServerSecretStore.ServerSecretStore, {
+    get: (name) =>
+      askEffect(ask, "secrets.get", { name }, failure(name)).pipe(
+        Effect.map((answer) => {
+          const found = value(answer);
+          return typeof found === "string" ? Option.some(fromBase64(found)) : Option.none();
+        }),
+      ),
+    set: (name, bytes) =>
+      askEffect(ask, "secrets.set", { name, value: base64(bytes) }, persist(name)).pipe(
+        Effect.asVoid,
+      ),
+    create: (name, bytes) =>
+      askEffect(ask, "secrets.create", { name, value: base64(bytes) }, persist(name)).pipe(
+        Effect.asVoid,
+      ),
+    getOrCreateRandom: (name, bytes) =>
+      askEffect(ask, "secrets.getOrCreateRandom", { name, bytes }, persist(name)).pipe(
+        Effect.map((answer) => fromBase64(String(value(answer) ?? ""))),
+      ),
+    remove: (name) =>
+      askEffect(
+        ask,
+        "secrets.remove",
+        { name },
+        (cause) => new ServerSecretStore.SecretStoreRemoveError({ resource: `secret ${name}`, cause }),
+      ).pipe(Effect.asVoid),
+  });
+};
+
+/** The environment id Rust keeps (`environment.id`), which Codex's token broker names itself by. */
+const environmentIdentityLayer = (ask: AskServer) =>
+  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.promise(() => ask("environment.id", {})).pipe(
+      Effect.map((answer) => (answer as { readonly id: string }).id as EnvironmentId),
+    ),
+  });
+
+/** `ProviderCredentialStore.make`'s secret name for a binding, which Rust computes the same way. */
+export const credentialKey = (namespace: string, bindingId: string) =>
+  `provider-auth-${createHash("sha256").update(`${namespace.length}:${namespace}${bindingId}`).digest("hex")}`;
 
 /** `ProviderHost` from Rust's data. Credentials are kept by Rust. */
 const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer) =>
@@ -99,21 +190,21 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
     ProviderHost.ProviderHost,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+      const background = yield* BackgroundPolicy.BackgroundPolicy;
+      const manifest = yield* ModelManifest.ModelManifest;
       const credentialCall = (
         operation: "get" | "set" | "remove",
         params: Record<string, unknown>,
       ) =>
-        Effect.tryPromise({
-          try: () => ask(`credentials.${operation}`, params),
-          catch: (cause) => new ProviderCredentialError({ operation, cause }),
-        });
+        askEffect(
+          ask,
+          `credentials.${operation}`,
+          params,
+          (cause) => new ProviderCredentialError({ operation, cause }),
+        );
       return ProviderHost.ProviderHost.of({
         compatibility: Effect.fn("ProviderHost.compatibility")(function* (driver, version) {
-          return ModelManifest.providerCompatibility(
-            ModelManifest.BUNDLED_MODEL_MANIFEST,
-            driver,
-            version,
-          );
+          return ModelManifest.providerCompatibility(yield* manifest.current, driver, version);
         }),
         paths: {
           cwd: input.paths.cwd,
@@ -128,8 +219,8 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
           changes: Stream.fromPubSub(feed.changes),
           subscribe: PubSub.subscribe(feed.changes).pipe(Effect.map(Stream.fromSubscription)),
         },
-        // Client activity leases move with PR 15; until then background work runs.
-        shouldRunBackgroundWork: () => Effect.succeed(true),
+        // The client activity leases Rust passes on (`server.reportClientActivity`).
+        shouldRunBackgroundWork: background.shouldRunScopeWork,
         resolveAttachmentPath: (attachment) =>
           resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),
         // The text Rust had extracted beside an attachment (`document.ensureText`).
@@ -137,13 +228,11 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
           DocumentText.resolveExtractedTextPath(path).pipe(Effect.provide(NodeServices.layer)),
         credentials: (namespace, bindingId) =>
           Effect.succeed({
-            binding: { owner: "t3" as const, key: `${namespace}:${bindingId}` },
+            binding: { owner: "t3" as const, key: credentialKey(namespace, bindingId) },
             get: credentialCall("get", { namespace, bindingId }).pipe(
               Effect.map((answer) => {
                 const value = (answer as { readonly value?: string | null } | null)?.value;
-                return typeof value === "string"
-                  ? Option.some(new Uint8Array(Buffer.from(value, "base64")))
-                  : Option.none();
+                return typeof value === "string" ? Option.some(fromBase64(value)) : Option.none();
               }),
             ),
             set: (credentials: Uint8Array) =>
@@ -156,17 +245,8 @@ const providerHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServer)
     }),
   );
 
-/**
- * The drivers the bridge hosts: upstream's built-in ones except those that
- * need upstream's own secret store or settings service. Codex's managed
- * token broker reads the secret store, and Antigravity's installation writes
- * settings; both wait for the secret store and settings writes in Rust (PR
- * 15), and Codex moves to Rust on its own in step 7. Their instances show as
- * unavailable meanwhile.
- */
-export const HOSTED_DRIVERS = BUILT_IN_DRIVERS.filter(
-  (driver) => driver.driverKind !== "codex" && driver.driverKind !== "antigravity",
-);
+/** Upstream's built-in drivers, every one of them. */
+export const HOSTED_DRIVERS = BUILT_IN_DRIVERS;
 
 /** Cursor's SDK runs in a worker process started from upstream's server entry. */
 const cursorWorkerLayer = (upstreamDir: string | undefined) =>
@@ -197,27 +277,22 @@ export const makeHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServ
   }).pipe(
     Layer.provide(infrastructure),
     Layer.provide(AcpRegistrySupport.layerFromHost),
-    // Secret providers and secret references move with the secret store
-    // (PR 15). Until then Rust sends settings without references.
-    Layer.provide(
-      SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
-    ),
   );
   const services = Layer.mergeAll(
     Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, ProviderEventLoggers.NoOpProviderEventLoggers),
-    // The bundled model manifest; refreshing it from the network moves with PR 15.
-    ModelManifest.layerTest,
     ResetCreditCoordinator.layer,
     ProviderLatestVersions.layer,
     McpProviderSessions.layer,
     ProviderContinuationRequests.layer,
-    Layer.succeed(HostProcess.Environment, hostEnvironment),
     // Port discovery for previews moves to Rust with the terminals (PR 11);
     // the bridge tracks no agents for it.
     PortScanner.layerTest,
     ProviderInstallationGate.layer,
     // Text extraction from office documents, which Rust asks for when one is uploaded or sent.
     DocumentText.layer,
+    AntigravityInstallation.AntigravityInstallation.layer,
+    CodexInstallation.CodexInstallation.layer,
+    CodexManagedTokenBroker.layer,
   );
   const openCode = OpenCodeRuntime.layer.pipe(
     Layer.provide(
@@ -229,9 +304,29 @@ export const makeHostLayer = (input: HostInput, feed: SettingsFeed, ask: AskServ
       ),
     ),
   );
+  // Upstream's desktop app reports the Mac's power state; tern-server has no such feed, so
+  // the policy reads it as unknown, as upstream's server does without the desktop app.
+  const background = BackgroundPolicy.layer.pipe(
+    Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+  );
   return registry.pipe(
     Layer.provideMerge(providerHostLayer(input, feed, ask)),
     Layer.provideMerge(Layer.mergeAll(services, openCode, AgentScope.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        background,
+        SecretResolver.layer,
+        ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        settingsLayer(feed),
+        secretStoreLayer(ask),
+        environmentIdentityLayer(ask),
+        Layer.succeed(HostProcess.Environment, hostEnvironment),
+      ),
+    ),
     // Upstream's test layer derives every path from the base folder and makes
     // its folders, as the server does at startup, with logging off.
     Layer.provideMerge(ServerConfig.layerTest(input.paths.cwd, input.paths.baseDir)),

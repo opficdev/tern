@@ -7,10 +7,10 @@
 // so a bridge that only runs turns never loads it.
 //
 // What it does not get from upstream's server: settings come from Rust (the
-// feed), secret references resolve to nothing until the secret store moves
-// (PR 15), project shells are asked of Rust, and the services `GitManager`
-// holds for Git actions it is not asked to run here (text generation, the
-// provider registry, setup scripts, the thread and project stores) are absent.
+// feed), with secret references resolved by upstream's secret providers,
+// project shells are asked of Rust, and the services `GitManager` holds for
+// Git actions it is not asked to run here (text generation, the provider
+// registry, setup scripts, the thread and project stores) are absent.
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,10 +31,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
@@ -51,6 +48,7 @@ import * as ProviderRegistry from "#upstream/apps/server/src/provider/ProviderRe
 import * as PullRequestProviderRegistry from "#upstream/apps/server/src/pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "#upstream/apps/server/src/pullRequest/PullRequestReadCache.ts";
 import * as PullRequestService from "#upstream/apps/server/src/pullRequest/PullRequestService.ts";
+import * as SecretResolver from "#upstream/apps/server/src/secrets/SecretResolver.ts";
 import * as ServerSettings from "#upstream/apps/server/src/serverSettings.ts";
 import * as BuiltInDrivers from "#upstream/apps/server/src/sourceControl/builtInDrivers.ts";
 import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "#upstream/apps/server/src/sourceControl/sourceControlDefinitions.ts";
@@ -63,24 +61,10 @@ import * as VcsProcess from "#upstream/apps/server/src/vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "#upstream/apps/server/src/vcs/VcsProjectConfig.ts";
 
 import { checkpointsLayer } from "./checkpoints.ts";
-import type { AskServer, HostInput, SettingsFeed } from "./host.ts";
+import { type AskServer, type HostInput, type SettingsFeed, settingsLayer } from "./host.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
 
-/** `ServerSettingsService` reading Rust's settings. Rust alone writes them. */
-const settingsLayer = (feed: SettingsFeed) =>
-  Layer.succeed(ServerSettings.ServerSettingsService, {
-    start: Effect.void,
-    ready: Effect.void,
-    getSettings: Ref.get(feed.current),
-    updateSettings: () => Effect.die("tern's bridge does not write settings"),
-    updateProviderInstance: () => Effect.die("tern's bridge does not write settings"),
-    updateProjectMcpServer: () => Effect.die("tern's bridge does not write settings"),
-    withSettingsSnapshot: (use) => Ref.get(feed.current).pipe(Effect.flatMap(use)),
-    streamChanges: Stream.fromPubSub(feed.changes),
-    subscribeChanges: PubSub.subscribe(feed.changes).pipe(Effect.map(Stream.fromSubscription)),
-  } as ServerSettings.ServerSettingsService["Service"]);
-
-/** `ServerSourceControlHost.layer`, with secret references resolving to nothing (PR 15). */
+/** `ServerSourceControlHost.layer`, with secret references resolved by upstream's secret providers. */
 const sourceControlHostLayer = Layer.effect(
   SourceControlHost.SourceControlHost,
   Effect.gen(function* () {
@@ -126,7 +110,7 @@ const sourceControlHostLayer = Layer.effect(
     });
   }),
 ).pipe(
-  Layer.provide(SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
+  Layer.provide(SecretResolver.layer),
 );
 
 /** `builtInDrivers.ts`'s `SourceControlDrivers`, on the host above. */

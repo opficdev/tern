@@ -37,6 +37,7 @@ mod http;
 pub mod legacy;
 pub mod lock;
 pub mod projects;
+pub mod providers;
 pub mod reads;
 pub mod runtime;
 mod scopes;
@@ -94,6 +95,7 @@ pub struct Own {
     pub assets: Arc<assets::Assets>,
     pub vcs: Arc<vcs::Vcs>,
     pub source_control: Arc<source_control::SourceControl>,
+    pub providers: Arc<providers::Providers>,
     _lock: lock::OwnerLock,
 }
 
@@ -180,6 +182,7 @@ impl Own {
             assets,
             vcs,
             source_control,
+            providers: providers::Providers::new(),
             _lock: lock,
         }))
     }
@@ -227,8 +230,28 @@ impl Own {
                 own: Arc::downgrade(self),
             }),
         );
-        let (bridge, events) = bridge::Bridge::new(options);
-        self.turns.attach(bridge.clone(), events);
+        let (bridge, mut events) = bridge::Bridge::new(options);
+        // Provider notifications go to `providers`, the rest to the turns.
+        let (forward, turn_events) = tokio::sync::mpsc::channel(256);
+        let providers = self.providers.clone();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                match &event {
+                    bridge::Event::Notification { method, params, .. }
+                        if providers.route(method, params) =>
+                    {
+                        continue;
+                    }
+                    bridge::Event::Exited { .. } => providers.exited(),
+                    bridge::Event::Notification { .. } => {}
+                }
+                if forward.send(event).await.is_err() {
+                    return;
+                }
+            }
+        });
+        self.turns.attach(bridge.clone(), turn_events);
+        self.providers.attach(bridge.clone());
         self.assets.attach(bridge.clone());
         self.source_control.attach(bridge.clone());
         self.follow_settings(bridge.clone());
@@ -274,24 +297,119 @@ impl bridge::Handler for Requests {
         method: String,
         params: Value,
     ) -> futures_util::future::BoxFuture<'static, Result<Value, bridge::RpcError>> {
-        if method != "projects.shells" {
-            return turns::Questions.request(method, params);
-        }
         let own = self.own.clone();
         Box::pin(async move {
             let own = own.upgrade().ok_or_else(|| {
                 bridge::RpcError::new(bridge::RpcError::INTERNAL, "own mode stopped")
             })?;
-            let ids: Option<Vec<String>> = params
-                .get("projectIds")
-                .and_then(|ids| serde_json::from_value(ids.clone()).ok());
-            tokio::task::spawn_blocking(move || own.shell.project_shells(ids.as_deref()))
-                .await
-                .map_err(|error| {
-                    bridge::RpcError::new(bridge::RpcError::INTERNAL, error.to_string())
-                })?
-                .map_err(|error| bridge::RpcError::new(bridge::RpcError::FAILED, error))
+            let failed = |error: String| bridge::RpcError::new(bridge::RpcError::FAILED, error);
+            let joined = |error: tokio::task::JoinError| {
+                bridge::RpcError::new(bridge::RpcError::INTERNAL, error.to_string())
+            };
+            match method.as_str() {
+                "projects.shells" => {
+                    let ids: Option<Vec<String>> = params
+                        .get("projectIds")
+                        .and_then(|ids| serde_json::from_value(ids.clone()).ok());
+                    tokio::task::spawn_blocking(move || own.shell.project_shells(ids.as_deref()))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
+                method if method.starts_with("credentials.") || method.starts_with("secrets.") => {
+                    let method = method.to_owned();
+                    let secrets_dir = secrets::dir(&own.state_dir());
+                    tokio::task::spawn_blocking(move || {
+                        secret_request(&secrets_dir, &method, &params)
+                    })
+                    .await
+                    .map_err(joined)?
+                }
+                "environment.id" => {
+                    let state = own.state_dir();
+                    let id =
+                        tokio::task::spawn_blocking(move || environment::environment_id(&state))
+                            .await
+                            .map_err(joined)?
+                            .map_err(|error| failed(error.to_string()))?;
+                    Ok(json!({ "id": id }))
+                }
+                "providerSessions.threads" => Ok(json!(own.turns.threads_with_sessions().await)),
+                "providerSessions.ofThread" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let turns = own.turns.clone();
+                    tokio::task::spawn_blocking(move || turns.thread_sessions(&thread_id))
+                        .await
+                        .map_err(joined)?
+                        .map(Value::from)
+                        .map_err(|error| failed(error.to_string()))
+                }
+                "providerSessions.release" => {
+                    if let Some(id) = params["providerSessionId"].as_str() {
+                        own.turns.release_session(id).await;
+                    }
+                    Ok(Value::Null)
+                }
+                _ => turns::Questions.request(method, params).await,
+            }
         })
+    }
+}
+
+/// The bridge's `credentials.*` and `secrets.*`, on own mode's secret store. Values cross as
+/// unpadded base64url; a missing secret reads as `null`.
+fn secret_request(
+    secrets_dir: &Path,
+    method: &str,
+    params: &Value,
+) -> Result<Value, bridge::RpcError> {
+    let failed =
+        |error: std::io::Error| bridge::RpcError::new(bridge::RpcError::FAILED, error.to_string());
+    let invalid = || {
+        bridge::RpcError::new(
+            bridge::RpcError::INVALID_PARAMS,
+            format!("{method}: bad params"),
+        )
+    };
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let name = match method.split_once('.') {
+        Some(("credentials", _)) => secrets::credential_name(
+            text("namespace").ok_or_else(invalid)?,
+            text("bindingId").ok_or_else(invalid)?,
+        ),
+        _ => text("name").ok_or_else(invalid)?.to_owned(),
+    };
+    let value = || {
+        text("value")
+            .and_then(crate::auth::encoding::base64url)
+            .ok_or_else(invalid)
+    };
+    let encoded =
+        |bytes: Vec<u8>| json!({ "value": crate::auth::encoding::base64url_encode(&bytes) });
+    match method
+        .split_once('.')
+        .map_or("", |(_, operation)| operation)
+    {
+        "get" => Ok(match secrets::get(secrets_dir, &name).map_err(failed)? {
+            Some(bytes) => encoded(bytes),
+            None => json!({ "value": null }),
+        }),
+        "set" => secrets::set(secrets_dir, &name, &value()?)
+            .map(|()| Value::Null)
+            .map_err(failed),
+        "create" => secrets::create(secrets_dir, &name, &value()?)
+            .map(|()| Value::Null)
+            .map_err(failed),
+        "remove" => secrets::remove(secrets_dir, &name)
+            .map(|()| Value::Null)
+            .map_err(failed),
+        "getOrCreateRandom" => {
+            let bytes = params["bytes"].as_u64().ok_or_else(invalid)? as usize;
+            secrets::get_or_create(secrets_dir, &name, bytes)
+                .map(encoded)
+                .map_err(failed)
+        }
+        _ => Err(bridge::RpcError::method_not_found(method)),
     }
 }
 

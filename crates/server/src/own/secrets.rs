@@ -123,3 +123,16 @@ pub fn remove(secrets_dir: &Path, name: &str) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// `ProviderCredentialStore.make`'s secret for a provider credential binding: the hash keeps any
+/// binding inside one file name.
+pub fn credential_name(namespace: &str, binding_id: &str) -> String {
+    let tuple = format!(
+        "{}:{namespace}{binding_id}",
+        namespace.encode_utf16().count()
+    );
+    format!(
+        "provider-auth-{}",
+        crate::auth::encoding::sha256_hex(tuple.as_bytes())
+    )
+}

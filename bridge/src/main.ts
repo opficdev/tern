@@ -59,10 +59,17 @@ import {
   watchSettings,
 } from "./host.ts";
 import { checkpointMethods } from "./checkpoints.ts";
+import * as Providers from "./providers.ts";
 import { makeSourceControlRuntime, sourceControlMethods } from "./sourceControl.ts";
 import { ErrorCode, Peer, PROTOCOL_VERSION, RpcError } from "./protocol.ts";
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
+
+// stdout carries JSON-RPC, so what upstream prints through console, Effect's
+// default logger among it, goes to stderr instead.
+console.log = console.error;
+console.info = console.error;
+console.debug = console.error;
 
 /** The upstream commit this bridge runs: stamped into a bundle, else read from the checkout. */
 const baseline = (): string => {
@@ -332,6 +339,8 @@ const main = async () => {
   let feed: SettingsFeed | undefined;
   let sourceControl: ReturnType<typeof makeSourceControlRuntime> | undefined;
   const sessions = new Map<string, OpenSession>();
+  /** Streams Rust subscribed to (`rpc.subscribe`), by its id. */
+  const subscriptions = new Map<string, AbortController>();
   /** Continuation offers waiting for Rust, by id. */
   const offers = new Map<string, ProviderContinuationRequests.ProviderContinuationRequest>();
   let nextOffer = 1;
@@ -383,6 +392,15 @@ const main = async () => {
             );
           }
           return;
+        case "rpc.unsubscribe": {
+          const id = String(fields.streamId);
+          subscriptions.get(id)?.abort();
+          subscriptions.delete(id);
+          return;
+        }
+        case "rpc.clientGone":
+          void run(Providers.clientGone(fields)).catch(() => undefined);
+          return;
         case "continuation.clear":
         case "continuation.endedWithoutStart": {
           const id = String(fields.offerId);
@@ -410,11 +428,9 @@ const main = async () => {
           );
           feed = settingsFeed;
           const current = Effect.runSync(Ref.get(settingsFeed.current));
-          const layer = makeHostLayer(
-            input,
-            settingsFeed,
-            (askMethod, askParams) => peer.request(askMethod, askParams),
-            current,
+          const ask = (askMethod: string, askParams: unknown) => peer.request(askMethod, askParams);
+          const layer = Providers.makeProvidersLayer(ask).pipe(
+            Layer.provideMerge(makeHostLayer(input, settingsFeed, ask, current)),
           );
           runtime = ManagedRuntime.make(layer as Layer.Layer<any, never, never>);
           sourceControl = makeSourceControlRuntime(
@@ -429,6 +445,9 @@ const main = async () => {
             }
           });
           void run(drainContinuations()).catch(() => undefined);
+          void run(
+            Providers.followProviders((providers) => peer.notify("providers.changed", { providers })),
+          ).catch(() => undefined);
           return { protocolVersion: PROTOCOL_VERSION, baseline: baseline(), pid: process.pid };
         }
         case "shutdown": {
@@ -450,6 +469,29 @@ const main = async () => {
             }),
             signal,
           );
+        case "providers.current":
+          return run(Providers.currentProviders, signal);
+        case "rpc.call":
+          return run(Providers.call(fields), signal);
+        case "rpc.subscribe": {
+          const streamId = String(fields.streamId);
+          const controller = new AbortController();
+          // The payload is checked before the answer; the stream then runs on its own.
+          const stream = await run(
+            Providers.subscribe(
+              fields,
+              (item) => peer.notify("rpc.item", { streamId, item }),
+              (exit) => {
+                subscriptions.delete(streamId);
+                peer.notify("rpc.end", { streamId, ...(exit as object) });
+              },
+            ),
+            signal,
+          );
+          subscriptions.set(streamId, controller);
+          void run(stream, controller.signal).catch(() => undefined);
+          return null;
+        }
         case "provider.list":
           return run(
             Effect.gen(function* () {
@@ -527,13 +569,51 @@ const main = async () => {
                 ),
                 canResumeAfterRestart: opened.canResumeAfterRestart ?? true,
                 backgroundTasksEndWithProcess: opened.backgroundTasksEndWithProcess === true,
-                operations: Object.entries(operations)
-                  .filter(([, operation]) => typeof opened[operation.name] === "function")
-                  .map(([name]) => name),
+                operations: [
+                  ...Object.entries(operations)
+                    .filter(([, operation]) => typeof opened[operation.name] === "function")
+                    .map(([name]) => name),
+                  ...(opened.mcpSignIn === undefined ? [] : ["session.mcpSignIn"]),
+                ],
               };
             }),
             signal,
           );
+        case "session.mcpSignIn": {
+          // `McpSignIn` in upstream's server: Rust found the session; this runs its sign-in.
+          const signIn = session(fields.sessionId).runtime.mcpSignIn;
+          if (signIn === undefined) {
+            throw new RpcError(ErrorCode.unsupported, "the session has no MCP sign-in");
+          }
+          return run(
+            Effect.gen(function* () {
+              const providerThread = yield* decode(method, ProviderThread, fields.providerThread);
+              const server = String(fields.server);
+              if (fields.operation === "start") {
+                const { authorizationUrl } = yield* signIn.start({ providerThread, server });
+                return { authorizationUrl };
+              }
+              yield* signIn.complete({
+                providerThread,
+                server,
+                callbackUrl: String(fields.callbackUrl),
+              });
+              return null;
+            }).pipe(
+              // The sign-in's own error keeps its fields, which the adapter error codec drops.
+              Effect.mapError((error: any) =>
+                error?._tag === "ProviderMcpSignInError"
+                  ? new RpcError(ErrorCode.failed, String(error.message), {
+                      _tag: error._tag,
+                      server: error.server,
+                      detail: error.detail,
+                    })
+                  : error,
+              ),
+            ),
+            signal,
+          );
+        }
         case "session.close": {
           const open = session(fields.sessionId);
           sessions.delete(String(fields.sessionId));

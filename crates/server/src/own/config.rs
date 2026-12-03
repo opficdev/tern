@@ -2,8 +2,9 @@
 //! `settingsUpdated` item for each settings change.
 //!
 //! The snapshot holds the fields upstream's `ServerConfig` requires, with
-//! what own mode knows. Providers stay empty until their statuses come
-//! through the bridge (PR 15); the keybindings are upstream's defaults, since
+//! what own mode knows. Providers are the ones the bridge's registry reported
+//! last (`providers`), and a `providerStatuses` item follows each change of
+//! them, as upstream's does; the keybindings are upstream's defaults, since
 //! own mode does not read `keybindings.json` yet; and no capability flag is
 //! advertised for a feature own mode does not serve. The environment and auth
 //! descriptors are own mode's (`environment`), once it listens.
@@ -23,7 +24,7 @@ pub fn snapshot(own: &Own) -> Value {
         "keybindingsConfigPath": state.join("keybindings.json"),
         "keybindings": keybindings["keybindings"],
         "issues": keybindings["issues"],
-        "providers": [],
+        "providers": own.providers.current(),
         "availableEditors": [],
         "observability": {
             "logsDirectoryPath": state.join("logs"),
@@ -42,6 +43,10 @@ pub fn snapshot(own: &Own) -> Value {
         config["hostname"] = json!(hostname);
     }
     json!({ "version": 1, "type": "snapshot", "config": config })
+}
+
+pub fn provider_statuses(providers: Value) -> Value {
+    json!({ "version": 1, "type": "providerStatuses", "payload": { "providers": providers } })
 }
 
 pub fn settings_updated(settings: Value) -> Value {

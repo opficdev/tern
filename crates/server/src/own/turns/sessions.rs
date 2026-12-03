@@ -140,6 +140,12 @@ impl Turns {
             }
             sessions.remove(thread_id);
         }
+        self.release(thread_id, session).await;
+    }
+
+    /// `releaseEntry` for a session already taken off the live map: records it `stopped` for
+    /// its thread, then closes it.
+    async fn release(&self, thread_id: &str, session: &Arc<Session>) {
         let now = iso(Timestamp::now().as_millisecond());
         let payload = released(session, &now);
         let (db, thread_id_owned, session_for_write) =
@@ -223,6 +229,90 @@ impl Turns {
                 );
             }
             self.close(&session).await;
+        }
+    }
+
+    /// The threads that hold a live session, which a changed provider sign-in may stop
+    /// (`getRecoveryThreadIds("runtime")` as `ProviderAuthService` reads it).
+    pub async fn threads_with_sessions(&self) -> Vec<String> {
+        self.sessions.lock().await.keys().cloned().collect()
+    }
+
+    /// A thread's provider sessions as their projection rows record them: each one's id,
+    /// provider instance and status.
+    pub fn thread_sessions(&self, thread_id: &str) -> rusqlite::Result<Vec<Value>> {
+        self.db.read(|transaction| {
+            let mut statement = transaction.prepare_cached(
+                "SELECT provider_session_id, provider_instance_id, provider, status \
+                 FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ?1 \
+                 ORDER BY updated_at, provider_session_id",
+            )?;
+            let rows = statement.query_map([thread_id], |row| {
+                let instance: Option<String> = row.get(1)?;
+                let provider: String = row.get(2)?;
+                Ok(json!({
+                    "id": row.get::<_, String>(0)?,
+                    "providerInstanceId": instance.unwrap_or(provider),
+                    "status": row.get::<_, String>(3)?,
+                }))
+            })?;
+            rows.collect()
+        })
+    }
+
+    /// `ProviderSessionManager.release`: stops a live session, as a changed provider sign-in
+    /// does. A session that is not live has nothing to release.
+    pub async fn release_session(&self, provider_session_id: &str) {
+        let released = {
+            let mut sessions = self.sessions.lock().await;
+            let thread = sessions
+                .iter()
+                .find(|(_, session)| session.id == provider_session_id)
+                .map(|(thread, _)| thread.clone());
+            thread.and_then(|thread| sessions.remove(&thread).map(|session| (thread, session)))
+        };
+        if let Some((thread_id, session)) = released {
+            self.release(&thread_id, &session).await;
+        }
+    }
+
+    /// What `McpSignIn.resolve` finds: the thread's provider thread `provider_thread_id` and the
+    /// live session holding it. `Err` says why there is none: the session ended, or (`true`)
+    /// its runtime has no MCP sign-in.
+    pub async fn mcp_sign_in_target(
+        &self,
+        thread_id: &str,
+        provider_thread_id: &str,
+    ) -> Result<Result<(Map<String, Value>, String), bool>, String> {
+        let db = self.db.clone();
+        let (thread, id) = (thread_id.to_owned(), provider_thread_id.to_owned());
+        let provider_thread = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| provider_thread(transaction, &thread, &id))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        let Some(provider_thread) = provider_thread else {
+            return Ok(Err(false));
+        };
+        let Some(session_id) = provider_thread
+            .get("providerSessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(Err(false));
+        };
+        let session = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .find(|session| session.id == session_id)
+            .cloned();
+        match session {
+            None => Ok(Err(false)),
+            Some(session) if !session.has_operation("session.mcpSignIn") => Ok(Err(true)),
+            Some(_) => Ok(Ok((provider_thread, session_id))),
         }
     }
 
@@ -369,6 +459,24 @@ fn expire_requests(
         events.len()
     ];
     write_events(transaction, batch, &mut events, &writers)
+}
+
+/// One of a thread's provider threads, decoded with its defaults.
+fn provider_thread(
+    transaction: &rusqlite::Transaction<'_>,
+    thread_id: &str,
+    provider_thread_id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    let stored: Option<String> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+             WHERE provider_thread_id = ?1 AND thread_id = ?2",
+        )?
+        .query_row([provider_thread_id, thread_id], |row| row.get(0))
+        .optional()?;
+    Ok(stored
+        .and_then(|stored| serde_json::from_str::<Map<String, Value>>(&stored).ok())
+        .map(|stored| schemas::provider_thread(&stored).unwrap_or(stored)))
 }
 
 /// The thread's active provider thread, decoded with its defaults.
