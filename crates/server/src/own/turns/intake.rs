@@ -78,7 +78,7 @@ const INTERACTION_MODES: &[&str] = &["default", "plan"];
 /// A steer own mode does not take yet: an explicit `steer_active` or `restart_active` dispatch
 /// mode, one for a turn that has not started (upstream parks it until the turn runs), and one
 /// for a run that Stop reached.
-const STEERS: &str = "a steer for a turn that is not running (PR 10e)";
+const STEERS: &str = "a steer for a turn that is not running (PR 10g)";
 
 /// A steer a provider with active steering (Claude, Codex) takes into its running turn, which
 /// own mode runs once the cutover brings those providers.
@@ -508,13 +508,11 @@ pub fn message(
     };
     let ordinal_of =
         |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
-    if runs.iter().any(|run| {
-        run.get("freshContext") == Some(&json!(true))
-            || run_text(run, "status").as_deref() == Some("rolled_back")
-    }) {
-        return Ok(Err(not_applied(
-            "a thread with a fresh context or a rolled back run (PR 10)",
-        )));
+    if runs
+        .iter()
+        .any(|run| run.get("freshContext") == Some(&json!(true)))
+    {
+        return Ok(Err(not_applied("a thread with a fresh context (PR 10)")));
     }
     // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it.
     let active_run = runs.iter().find(|run| control::is_active(run));
@@ -676,6 +674,22 @@ pub fn message(
         }
     };
 
+    // A rollback left a provider that cannot truncate in a fresh session without the kept
+    // conversation, which upstream's next turn hands over.
+    if steer_target.is_none()
+        && let Some(active) = &active
+        && super::rollback::native_session_misses_kept_turns(
+            transaction,
+            &thread,
+            active,
+            runs.iter().map(ordinal_of).max().unwrap_or(0) + 1,
+        )?
+    {
+        return Ok(Err(not_applied(
+            "a turn after a rewind the provider cannot truncate, which hands the kept conversation over (PR 10f)",
+        )));
+    }
+
     let mut events = Vec::new();
     let instance_value = Some(instance.clone());
     if !thread.has("lastVisitedAt") {
@@ -698,7 +712,7 @@ pub fn message(
     if let Some(target) = steer_target {
         if model_switch_changes(target, &model_selection) {
             return Ok(Err(not_applied(
-                "a steer that changes the running turn's model (PR 10e)",
+                "a steer that changes the running turn's model (PR 10g)",
             )));
         }
         return super::steer::restart(

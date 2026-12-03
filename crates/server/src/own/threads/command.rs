@@ -101,6 +101,16 @@ pub enum Kind {
         text: String,
     },
     /// `thread.background-work.settle`, which only the `provider-turn.interrupt` effect sends.
+    CheckpointRollback {
+        restore_files: Option<bool>,
+        scope_id: String,
+        checkpoint_id: String,
+    },
+    /// `checkpoint.rollback.fail`, which only the server sends.
+    RollbackFail {
+        request_id: String,
+        message: String,
+    },
     BackgroundWorkSettle {
         provider_thread_id: String,
         provider_turn_id: String,
@@ -147,6 +157,8 @@ impl Command {
             Kind::QueuedRunCancel { .. } => "queued-run.cancel",
             Kind::PromoteToSteer { .. } => "queued-message.promote-to-steer",
             Kind::QueuedRunEdit { .. } => "queued-run.edit",
+            Kind::CheckpointRollback { .. } => "checkpoint.rollback",
+            Kind::RollbackFail { .. } => "checkpoint.rollback.fail",
             Kind::BackgroundWorkSettle { .. } => "thread.background-work.settle",
             Kind::DeliveryFail { .. } => "runtime-request.delivery.fail",
             Kind::AutoSettle { .. } => "thread.auto-settle",
@@ -253,6 +265,7 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             | "queued-run.cancel"
             | "queued-run.edit"
             | "queued-message.promote-to-steer"
+            | "checkpoint.rollback"
             | "thread.project.adopt-folder" => invalid(),
             _ => not_applied(format!("`{command_type}`")),
         });
@@ -449,6 +462,15 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
         "queued-message.promote-to-steer" => Kind::PromoteToSteer {
             queued_run_id: trimmed(object, "queuedRunId").ok_or_else(invalid)?,
             target_run_id: trimmed(object, "targetRunId").ok_or_else(invalid)?,
+        },
+        "checkpoint.rollback" => Kind::CheckpointRollback {
+            restore_files: match object.get("restoreFiles") {
+                None => None,
+                Some(Value::Bool(value)) => Some(*value),
+                Some(_) => return Err(invalid()),
+            },
+            scope_id: trimmed(object, "scopeId").ok_or_else(invalid)?,
+            checkpoint_id: trimmed(object, "checkpointId").ok_or_else(invalid)?,
         },
         other => return Err(not_applied(format!("`{other}`"))),
     };

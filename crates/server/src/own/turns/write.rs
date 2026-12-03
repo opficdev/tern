@@ -654,6 +654,8 @@ pub fn apply(
                     json,
                 ])?;
         }
+        // Upstream projects nothing of it but the thread's `updatedAt`.
+        "checkpoint.rollback-requested" => {}
         "checkpoint.captured" => {
             transaction
                 .prepare_cached(

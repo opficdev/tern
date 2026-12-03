@@ -329,7 +329,8 @@ impl Turns {
         let session = self
             .session(
                 &bridge,
-                &context,
+                &thread_id,
+                &context.provider_thread,
                 &instance_id,
                 &model_selection,
                 &runtime_policy,
@@ -609,27 +610,26 @@ impl Turns {
     }
 
     /// The thread's live session, or a new one: `session.open`, then `provider-session.attached`.
-    async fn session(
+    pub(super) async fn session(
         &self,
         bridge: &Arc<crate::bridge::Bridge>,
-        context: &Context,
+        thread_id: &str,
+        provider_thread: &Map<String, Value>,
         instance_id: &str,
         model_selection: &Value,
         runtime_policy: &Value,
     ) -> Result<Arc<Session>, String> {
-        let thread_id = text(&context.thread, "id").to_owned();
+        let thread_id = thread_id.to_owned();
         let mut sessions = self.sessions.lock().await;
         if let Some(session) = sessions.get(&thread_id)
             && session.instance_id == instance_id
         {
             return Ok(session.clone());
         }
-        let session_id = context.provider_thread["providerSessionId"]
-            .as_str()
-            .map_or_else(
-                || ids::provider_session(instance_id, &thread_id),
-                str::to_owned,
-            );
+        let session_id = provider_thread["providerSessionId"].as_str().map_or_else(
+            || ids::provider_session(instance_id, &thread_id),
+            str::to_owned,
+        );
         let (route, events) = mpsc::unbounded_channel();
         self.routes
             .lock()
@@ -644,7 +644,6 @@ impl Turns {
         // A session opened again for a thread it served before, once a detach or the idle
         // release closed it, loads the native thread as it opens. The ACP drivers read no
         // `resumeFromSession`, so it is not sent.
-        let provider_thread = &context.provider_thread;
         if provider_thread["status"] != "error"
             && let Some(native) = provider_thread["nativeThreadRef"]["nativeId"].as_str()
         {

@@ -394,7 +394,7 @@ pub fn promote(
         || (status == "running" && !turn_running && !stopped)
     {
         return Ok(Err(Refusal::NotApplied(
-            "a queued message promoted to steer a turn that has not started (PR 10e)".to_owned(),
+            "a queued message promoted to steer a turn that has not started (PR 10g)".to_owned(),
         )));
     }
     if queued.contains_key("freshContext") || queued.contains_key("outputSchema") {
@@ -422,7 +422,7 @@ pub fn promote(
         &model_selection,
     ) {
         return Ok(Err(Refusal::NotApplied(
-            "a steer that changes the running turn's model (PR 10e)".to_owned(),
+            "a steer that changes the running turn's model (PR 10g)".to_owned(),
         )));
     }
     let turns = super::intake::session_turn_capabilities(transaction, target)?;

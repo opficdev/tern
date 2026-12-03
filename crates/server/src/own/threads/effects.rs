@@ -26,6 +26,10 @@
 //!   `thread.background-work.settle`.
 //! - `provider-turn.restart`: a steer's restart: stops the running turn, waits for it to
 //!   settle and starts the run's new attempt (`turns`).
+//! - `provider-thread.rollback`: rolls the provider's conversation back to a checkpoint and
+//!   marks the runs after it rolled back (`turns::rollback`). A rollback that fails sends
+//!   `checkpoint.rollback.fail`, which shows the failure on the thread. Upstream retries it
+//!   first, as it retries every effect; own mode tries once, as it does every effect.
 //! - `provider-runtime.continue`: sends the message that continues a turn a restart cut short
 //!   (`turns::continuation`).
 //! - `thread-title.generate`: generates the title through the bridge in the background and
@@ -201,6 +205,7 @@ const RUNS: &[&str] = &[
     "provider-turn.interrupt",
     "provider-runtime.continue",
     "provider-turn.restart",
+    "provider-thread.rollback",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
@@ -318,6 +323,21 @@ pub fn run(
                     });
                 }
                 Ok(())
+            }
+            "provider-thread.rollback" => {
+                let rolled = tokio::runtime::Handle::current()
+                    .block_on(turns.rollback(thread_id, &claimed.request));
+                if let Err(failed) = &rolled {
+                    dispatch(&Command {
+                        command_id: format!("{}:rollback-failed", claimed.command_id),
+                        thread_id: thread_id.to_owned(),
+                        kind: Kind::RollbackFail {
+                            request_id: claimed.command_id.clone(),
+                            message: failed.message.clone(),
+                        },
+                    });
+                }
+                rolled.map_err(|failed| failed.cause)
             }
             "provider-session.detach" => {
                 tokio::runtime::Handle::current()

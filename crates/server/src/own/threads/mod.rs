@@ -59,6 +59,12 @@ fn internal(
         Kind::DeliveryFail { request_id } => {
             control::delivery_fail(transaction, command, request_id, now)
         }
+        Kind::RollbackFail {
+            request_id,
+            message,
+        } => {
+            super::turns::rollback::fail(transaction, &command.thread_id, request_id, message, now)
+        }
         _ => unreachable!("a client's command"),
     }
 }
@@ -756,9 +762,22 @@ impl Threads {
                 Kind::QueuedRunEdit { run_id, text } => {
                     control::queued_edit(transaction, command, run_id, text, now)?
                 }
-                Kind::BackgroundWorkSettle { .. } | Kind::DeliveryFail { .. } => {
-                    internal(transaction, command, now)?
-                }
+                Kind::CheckpointRollback {
+                    restore_files,
+                    scope_id,
+                    checkpoint_id,
+                } => super::turns::rollback::dispatch(
+                    transaction,
+                    &command.command_id,
+                    &command.thread_id,
+                    *restore_files,
+                    scope_id,
+                    checkpoint_id,
+                    now,
+                )?,
+                Kind::BackgroundWorkSettle { .. }
+                | Kind::DeliveryFail { .. }
+                | Kind::RollbackFail { .. } => internal(transaction, command, now)?,
                 Kind::AutoSettle {
                     snapshot_at,
                     settled_at,

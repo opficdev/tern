@@ -91,7 +91,7 @@ pub enum Refusal {
 
 pub(super) type Decided = Result<Plan, Refusal>;
 
-pub(super) fn not_applied(what: &str, pr: &str) -> Refusal {
+pub(crate) fn not_applied(what: &str, pr: &str) -> Refusal {
     Refusal::NotApplied(format!("{what} ({pr})"))
 }
 
@@ -100,7 +100,7 @@ pub(super) fn unreadable(_: Unreadable) -> Refusal {
 }
 
 /// Reads the thread a command names.
-pub(super) fn load(
+pub(crate) fn load(
     transaction: &Transaction<'_>,
     thread_id: &str,
 ) -> rusqlite::Result<Result<Thread, Refusal>> {
@@ -111,7 +111,7 @@ pub(super) fn load(
 }
 
 /// The event a thread change commits, with the thread as its payload.
-pub(super) fn thread_event(
+pub(crate) fn thread_event(
     kind: &'static str,
     updated: &Thread,
     now: &str,
@@ -740,6 +740,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         | Kind::QueueResume { .. }
         | Kind::QueuedRunCancel { .. }
         | Kind::PromoteToSteer { .. }
+        | Kind::CheckpointRollback { .. }
+        | Kind::RollbackFail { .. }
         | Kind::QueuedRunEdit { .. }
         | Kind::BackgroundWorkSettle { .. }
         | Kind::DeliveryFail { .. }
