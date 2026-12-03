@@ -45,7 +45,15 @@ const NO_NATIVE_RESUME_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 impl Session {
     /// `capabilities.turns.supportsNativeResume`.
     fn native_resume(&self) -> bool {
-        self.provider_session["capabilities"]["turns"]["supportsNativeResume"] == true
+        self.reported()["capabilities"]["turns"]["supportsNativeResume"] == true
+    }
+
+    /// The adapter's latest report of the session.
+    pub(super) fn reported(&self) -> Map<String, Value> {
+        self.provider_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether the bridge's runtime for this session has the operation (`session.open`'s
@@ -68,7 +76,7 @@ impl Session {
 
 /// `writeReleasedSessionEvents`' payload: the session as it opened, stopped.
 fn released(session: &Session, now: &str) -> Map<String, Value> {
-    let mut payload = session.provider_session.clone();
+    let mut payload = session.reported();
     payload.shift_remove("startupPhase");
     payload.shift_remove("startupPhaseThreadId");
     payload.insert("status".into(), json!("stopped"));
@@ -220,10 +228,7 @@ impl Turns {
         if let Some((thread_id, credential)) = credential {
             self.mcp.release(&thread_id, &credential).await;
         }
-        self.routes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&session.id);
+        self.unroute(&session.id);
         if let Some(bridge) = self.bridge()
             && let Err(error) = bridge
                 .request("session.close", json!({ "sessionId": session.id }))
@@ -631,13 +636,15 @@ mod tests {
             thread_id: "t".into(),
             instance_id: "replay".into(),
             driver: "acpRegistry".into(),
-            provider_session: opened.as_object().unwrap().clone(),
+            provider_session: std::sync::Mutex::new(opened.as_object().unwrap().clone()),
             operations: Vec::new(),
             loaded: Default::default(),
-            events: tokio::sync::Mutex::new(tokio::sync::mpsc::unbounded_channel().1),
+            hub: Default::default(),
+            consumers: Default::default(),
             busy: Default::default(),
             idle_release: Default::default(),
             gone: Default::default(),
+            lost: Default::default(),
             mcp_credential: Default::default(),
         };
         let payload = released(&session, "2026-12-03T00:00:00.000Z");

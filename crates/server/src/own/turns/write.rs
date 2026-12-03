@@ -5,7 +5,7 @@
 //! batch, once at its end.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
 
@@ -238,20 +238,58 @@ pub fn store(
     Ok(sequence)
 }
 
-/// `appendAgentEvents` for one event. Returns its sequence.
+/// `promptHints`: the sequence of the last event that stored each subagent's prompt in full, by
+/// event type and subagent, most recently used last. Upstream keeps it in process memory.
+static PROMPT_HINTS: LazyLock<Mutex<Map<String, Value>>> = LazyLock::new(Mutex::default);
+const MAX_PROMPT_HINTS: usize = 4096;
+
+/// The key an event's subagent prompt is kept under, for a subagent or its turn item.
+fn prompt_key(event: &Domain) -> Option<(String, &str)> {
+    let subagent = event.kind == "subagent.updated"
+        || (event.kind == "turn-item.updated" && text(&event.payload, "type") == Some("subagent"));
+    if !subagent {
+        return None;
+    }
+    Some((
+        format!(
+            "{}:{}",
+            event.kind,
+            text(&event.payload, "id").unwrap_or_default()
+        ),
+        text(&event.payload, "prompt").unwrap_or_default(),
+    ))
+}
+
+/// `appendAgentEvents` for one event. Returns its sequence. A subagent's prompt repeated since
+/// the last event that stored it in full is stored as a reference to that event
+/// (`promptSequence`), which reads put back.
 pub fn append(
     transaction: &Transaction<'_>,
     event: &Domain,
     writer: Writer<'_>,
 ) -> rusqlite::Result<i64> {
-    transaction
+    let prompt = prompt_key(event);
+    let hint = prompt.as_ref().and_then(|(key, _)| {
+        PROMPT_HINTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .and_then(Value::as_i64)
+    });
+    let (sequence, full): (i64, bool) = transaction
         .prepare_cached(
             "INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version, \
              event_type, occurred_at, command_id, causation_event_id, correlation_id, actor_kind, \
              payload_json, metadata_json, application_event_version) \
              VALUES (?1, 'thread', ?2, COALESCE((SELECT MAX(stream_version) + 1 \
              FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = ?2), 0), \
-             ?3, ?4, ?5, NULL, ?5, 'server', ?6, ?7, 2) RETURNING sequence",
+             ?3, ?4, ?5, NULL, ?5, 'server', \
+             CASE WHEN ?8 IS NOT NULL AND EXISTS (SELECT 1 FROM orchestration_events \
+               WHERE sequence = ?8 AND json_type(payload_json, '$.promptSequence') IS NULL \
+                 AND json_extract(payload_json, '$.prompt') = ?9) \
+             THEN json_set(?6, '$.prompt', '', '$.promptSequence', CAST(?8 AS INTEGER)) \
+             ELSE ?6 END, ?7, 2) \
+             RETURNING sequence, json_type(payload_json, '$.promptSequence') IS NULL",
         )?
         .query_row(
             params![
@@ -262,9 +300,28 @@ pub fn append(
                 writer.command_id,
                 Value::Object(event.payload.clone()).to_string(),
                 metadata(event),
+                hint,
+                prompt.as_ref().map(|(_, prompt)| *prompt),
             ],
-            |row| row.get(0),
-        )
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+    if let Some((key, _)) = prompt {
+        let mut hints = PROMPT_HINTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        hints.shift_remove(&key);
+        let anchor = match hint {
+            Some(hint) if !full => hint,
+            _ => sequence,
+        };
+        hints.insert(key, json!(anchor));
+        if hints.len() > MAX_PROMPT_HINTS
+            && let Some(oldest) = hints.keys().next().cloned()
+        {
+            hints.shift_remove(&oldest);
+        }
+    }
+    Ok(sequence)
 }
 
 /// `writeThreadTouches`.
@@ -683,6 +740,54 @@ pub fn apply(
                     int(payload, "ordinalWithinParent"),
                     payload.get("advancesAppRunCount").and_then(Value::as_bool).unwrap_or(false),
                     text(payload, "createdAt"),
+                    json,
+                ])?;
+        }
+        // A delivery state the update leaves out keeps the stored one.
+        "subagent.updated" => {
+            transaction
+                .prepare_cached(
+                    "INSERT INTO orchestration_v2_projection_subagents (subagent_id, thread_id, \
+                     run_id, parent_node_id, provider, driver, provider_instance_id, \
+                     provider_thread_id, child_thread_id, origin, status, started_at, \
+                     completed_at, updated_at, completion_delivery_state, payload_json) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+                     ON CONFLICT(subagent_id) DO UPDATE SET thread_id = excluded.thread_id, \
+                     run_id = excluded.run_id, parent_node_id = excluded.parent_node_id, \
+                     provider = excluded.provider, driver = excluded.driver, \
+                     provider_instance_id = excluded.provider_instance_id, \
+                     provider_thread_id = excluded.provider_thread_id, \
+                     child_thread_id = excluded.child_thread_id, origin = excluded.origin, \
+                     status = excluded.status, started_at = excluded.started_at, \
+                     completed_at = excluded.completed_at, updated_at = excluded.updated_at, \
+                     completion_delivery_state = COALESCE(excluded.completion_delivery_state, \
+                       orchestration_v2_projection_subagents.completion_delivery_state), \
+                     payload_json = CASE \
+                       WHEN json_type(excluded.payload_json, '$.completionDelivery') IS NULL \
+                         AND json_type(orchestration_v2_projection_subagents.payload_json, \
+                           '$.completionDelivery') IS NOT NULL \
+                       THEN json_set(excluded.payload_json, '$.completionDelivery', \
+                         json_extract(orchestration_v2_projection_subagents.payload_json, \
+                           '$.completionDelivery')) \
+                       ELSE excluded.payload_json END",
+                )?
+                .execute(params![
+                    text(payload, "id"),
+                    text(payload, "threadId"),
+                    text(payload, "runId"),
+                    text(payload, "parentNodeId"),
+                    text(payload, "providerInstanceId"),
+                    text(payload, "driver"),
+                    text(payload, "providerThreadId"),
+                    text(payload, "childThreadId"),
+                    text(payload, "origin"),
+                    text(payload, "status"),
+                    text(payload, "startedAt"),
+                    text(payload, "completedAt"),
+                    text(payload, "updatedAt"),
+                    payload
+                        .get("completionDelivery")
+                        .and_then(|delivery| delivery["state"].as_str()),
                     json,
                 ])?;
         }

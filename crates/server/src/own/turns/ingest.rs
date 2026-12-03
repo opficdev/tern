@@ -9,10 +9,12 @@
 //! Runtime requests are stored as they change, and a turn that ends cancels the questions it
 //! asked that nobody answered (`dismissNativeUserInputs`).
 //!
-//! What own mode does not ingest yet, which the Replay provider's turns do not send: native
-//! subagents (`subagent.updated`, `app_thread.created`, `thread_model_selection.updated`),
-//! rewinds (`retainedNativeTurnIds`) and the
-//! image bytes upstream strips from dynamic tool output. Each is logged and dropped.
+//! A provider-native subagent arrives as its child thread (`app_thread.created`), its record
+//! (`subagent.updated`) and the model its thread runs on (`thread_model_selection.updated`), with
+//! the follow-ups upstream writes after them (`follow_up`).
+//!
+//! What own mode does not ingest yet: rewinds (`retainedNativeTurnIds`) and the image bytes
+//! upstream strips from dynamic tool output. Each is logged and dropped.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
@@ -21,14 +23,16 @@ use serde_json::{Map, Value, json};
 use super::batch::Batch;
 use super::ids;
 use super::schemas;
+use super::selection::selections_equal;
 use super::write::Domain;
-use crate::own::threads::thread::iso;
+use crate::own::threads::thread::{self, iso};
 
 /// The run an adapter event is ingested for (`ProviderEventIngestInput`).
 pub struct Input<'a> {
     pub thread_id: &'a str,
-    pub run_id: &'a str,
-    pub node_id: &'a str,
+    /// The run and its root node; `None` for what a session reports outside any turn.
+    pub run_id: Option<&'a str>,
+    pub node_id: Option<&'a str>,
     pub provider_instance_id: &'a str,
 }
 
@@ -39,6 +43,11 @@ fn object(value: &Value) -> Map<String, Value> {
 /// `a ?? b` for an id: a missing or `null` value falls back.
 fn or(value: &Value, fallback: &str) -> String {
     value.as_str().unwrap_or(fallback).to_owned()
+}
+
+/// `a ?? b` for an id the event may leave out.
+fn or_none(value: &Value, fallback: Option<&str>) -> Option<String> {
+    value.as_str().or(fallback).map(str::to_owned)
 }
 
 /// The ids a domain event takes from its entity: its thread, run and node.
@@ -56,8 +65,8 @@ fn domain(
     Domain {
         kind,
         thread_id: or(thread_id, input.thread_id),
-        run_id: Some(or(run_id, input.run_id)),
-        node_id: Some(or(node_id, input.node_id)),
+        run_id: or_none(run_id, input.run_id),
+        node_id: or_none(node_id, input.node_id),
         driver: event["driver"].as_str().map(str::to_owned),
         provider_instance_id: Some(input.provider_instance_id.to_owned()),
         occurred_at: occurred_at.to_owned(),
@@ -98,6 +107,111 @@ pub fn normalize(
     let null = Value::Null;
     let kind = event["type"].as_str().unwrap_or_default();
     let events = match kind {
+        // A provider's own child thread (a native subagent's), or a change to its title or model.
+        "app_thread.created" => {
+            let mut offered = object(&event["appThread"]);
+            // `makeSubagentChildThread` sets `historyOrigin: undefined`, which the bridge's JSON
+            // codec sends as `null` and upstream's own store leaves out.
+            if offered.get("historyOrigin") == Some(&Value::Null) {
+                offered.remove("historyOrigin");
+            }
+            let id = offered
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let existing = thread::read(transaction, &id)?;
+            let (kind, payload) = match existing {
+                None => (
+                    "thread.created",
+                    thread::Thread(offered.clone())
+                        .encode()
+                        .unwrap_or_else(|_| offered.clone()),
+                ),
+                Some(Ok(mut existing)) => {
+                    if event["createOnly"] == true
+                        || (existing.get("title") == offered.get("title")
+                            && selections_equal(
+                                existing.get("modelSelection").unwrap_or(&null),
+                                offered.get("modelSelection").unwrap_or(&null),
+                            ))
+                    {
+                        return Ok(Vec::new());
+                    }
+                    for key in ["title", "modelSelection"] {
+                        existing.set(key, offered.get(key).cloned().unwrap_or(Value::Null));
+                    }
+                    existing.set("updatedAt", json!(now));
+                    let Ok(encoded) = existing.encode() else {
+                        return Ok(Vec::new());
+                    };
+                    ("thread.metadata-updated", encoded)
+                }
+                Some(Err(_)) => {
+                    tracing::warn!(thread = %id, "a child thread whose row Rust cannot rewrite");
+                    return Ok(Vec::new());
+                }
+            };
+            vec![domain(
+                input,
+                event,
+                kind,
+                payload,
+                (&json!(id), &null, &null),
+                &now,
+            )]
+        }
+        // A provider changed an option of the thread's model, such as its reasoning effort.
+        "thread_model_selection.updated" => {
+            let thread_id = event["threadId"].as_str().unwrap_or_default();
+            let Some(Ok(mut thread)) = thread::read(transaction, thread_id)? else {
+                return Ok(Vec::new());
+            };
+            let mut current = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
+            if current["instanceId"] != event["instanceId"] {
+                return Ok(Vec::new());
+            }
+            let Some(options) = current.get_mut("options").and_then(Value::as_array_mut) else {
+                return Ok(Vec::new());
+            };
+            let changes = event["changes"].as_array().cloned().unwrap_or_default();
+            let mut changed = false;
+            for option in options.iter_mut() {
+                if let Some(change) = changes.iter().find(|change| {
+                    change["id"] == option["id"] && change["from"] == option["value"]
+                }) {
+                    changed = true;
+                    option["value"] = change["to"].clone();
+                }
+            }
+            if !changed {
+                return Ok(Vec::new());
+            }
+            thread.set("modelSelection", current);
+            thread.set("updatedAt", json!(now));
+            let Ok(payload) = thread.encode() else {
+                return Ok(Vec::new());
+            };
+            vec![domain(
+                input,
+                event,
+                "thread.model-selection-updated",
+                payload,
+                (&json!(thread_id), &null, &null),
+                &now,
+            )]
+        }
+        "subagent.updated" => {
+            let subagent = &event["subagent"];
+            vec![domain(
+                input,
+                event,
+                "subagent.updated",
+                object(subagent),
+                (&subagent["threadId"], &subagent["runId"], &subagent["id"]),
+                &now,
+            )]
+        }
         "provider_session.updated" => vec![domain(
             input,
             event,
@@ -240,7 +354,13 @@ pub fn normalize(
             if event["status"] != "failed" || event["failureItemPersisted"] == false {
                 return Ok(events);
             }
-            let item = failure_item(input.thread_id, input.run_id, input.node_id, event, &now);
+            let item = failure_item(
+                input.thread_id,
+                input.run_id.unwrap_or_default(),
+                input.node_id.unwrap_or_default(),
+                event,
+                &now,
+            );
             events.push(domain(
                 input,
                 event,
@@ -311,6 +431,113 @@ pub fn normalize(
         }
     };
     Ok(events)
+}
+
+/// What `ingestNormalized` writes after an event's own domain events were stored, in a write of
+/// its own: a new child thread's branch read again from its worktree, and the model a native
+/// subagent turned out to run on, on its thread (`syncSubagentThreadModel`).
+pub fn follow_up(
+    transaction: &Transaction<'_>,
+    input: &Input<'_>,
+    event: &Value,
+    stored: &[Domain],
+) -> rusqlite::Result<Vec<Domain>> {
+    let now = iso(Timestamp::now().as_millisecond());
+    let null = Value::Null;
+    match event["type"].as_str() {
+        Some("app_thread.created") => {
+            let Some(created) = stored.iter().find(|stored| stored.kind == "thread.created") else {
+                return Ok(Vec::new());
+            };
+            let child = &created.payload;
+            let (Some(worktree), Some(branch)) = (
+                child.get("worktreePath").and_then(Value::as_str),
+                child.get("branch").and_then(Value::as_str),
+            ) else {
+                return Ok(Vec::new());
+            };
+            // Git renames before scanning committed threads; if that scan missed this creation,
+            // HEAD already has the new name.
+            let Some(head) = head_branch(worktree) else {
+                return Ok(Vec::new());
+            };
+            if head == branch {
+                return Ok(Vec::new());
+            }
+            let mut payload = child.clone();
+            payload.insert("branch".into(), json!(head));
+            payload.insert("updatedAt".into(), json!(now));
+            Ok(vec![domain(
+                input,
+                event,
+                "thread.metadata-updated",
+                payload,
+                (&json!(created.thread_id), &null, &null),
+                &now,
+            )])
+        }
+        Some("subagent.updated") => {
+            let subagent = &event["subagent"];
+            let model = &subagent["model"];
+            let reported = subagent.get("modelSelection");
+            let Some(child_id) = subagent["childThreadId"].as_str() else {
+                return Ok(Vec::new());
+            };
+            if subagent["origin"] != "provider_native" || (model.is_null() && reported.is_none()) {
+                return Ok(Vec::new());
+            }
+            let Some(Ok(mut thread)) = thread::read(transaction, child_id)? else {
+                return Ok(Vec::new());
+            };
+            let current = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
+            let selection = match reported {
+                Some(reported) => reported.clone(),
+                None if model.is_null() || *model == current["model"] => current.clone(),
+                None => json!({ "instanceId": current["instanceId"], "model": model }),
+            };
+            if selections_equal(&current, &selection) {
+                return Ok(Vec::new());
+            }
+            thread.set("modelSelection", selection);
+            thread.set("updatedAt", json!(now));
+            let Ok(payload) = thread.encode() else {
+                return Ok(Vec::new());
+            };
+            Ok(vec![domain(
+                input,
+                event,
+                "thread.model-selection-updated",
+                payload,
+                (&json!(child_id), &null, &null),
+                &now,
+            )])
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// `GitVcsDriver.resolveBranchName(worktree, "HEAD")`: the branch HEAD is on, if any.
+fn head_branch(worktree: &str) -> Option<String> {
+    let out = crate::own::vcs::git::Call::new(
+        "GitVcsDriver.resolveBranchName.resolveRef",
+        worktree,
+        &[
+            "rev-parse",
+            "--symbolic-full-name",
+            "--verify",
+            "--end-of-options",
+            "HEAD",
+        ],
+    )
+    .run()
+    .ok()?;
+    if out.exit_code != 0 {
+        return None;
+    }
+    out.stdout
+        .trim()
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned)
 }
 
 /// `dismissNativeUserInputs`: when a turn ends, the questions it asked that nobody can answer any

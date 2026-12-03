@@ -4,10 +4,11 @@
 //! `queued-run.cancel`, `queued-run.edit`, `queue.resume` and `queued-run.start`, and the two
 //! commands effects send: `thread.background-work.settle` and `runtime-request.delivery.fail`.
 //!
-//! Each decision reads the projection in the command's transaction, as `decide` does. What own
-//! mode does not hold yet (subagents and delegated tasks, background work, usage-limit holds,
-//! pull request watches, steering, answers the provider takes as a message) is refused before
-//! anything is written, with the PR that brings it.
+//! Each decision reads the projection in the command's transaction, as `decide` does. Stop ends a
+//! provider's native subagents with the run (`endNativeSubagentTrees`). What own mode does not
+//! hold yet (delegated tasks, usage-limit holds, pull request watches, steering, answers the
+//! provider takes as a message) is refused before anything is written, with the PR that brings
+//! it.
 
 use std::collections::HashSet;
 
@@ -624,14 +625,19 @@ pub fn stop(
     }
     let thread_id = command.thread_id.as_str();
     let work = super::records::read(transaction, thread_id)?;
-    let subagents: bool = transaction
+    // Delegated tasks are stopped through the delegation tools (`delegated-tasks.stop`); a
+    // provider's own subagents stop with the turn that runs them.
+    let delegated: bool = transaction
         .prepare_cached(
-            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents \
+               WHERE thread_id = ?1 AND origin = 'app_owned' \
+                 AND (child_thread_id IS NOT NULL \
+                   OR json_type(payload_json, '$.remoteChild') IS NOT NULL))",
         )?
         .query_row([thread_id], |row| row.get(0))?;
-    if subagents || work.cohorts() {
+    if delegated || work.cohorts() {
         return Ok(Err(not_applied(
-            "stopping a thread with subagents or delegated tasks",
+            "stopping a thread with delegated tasks",
             "the delegation tools are not ported",
         )));
     }
@@ -669,7 +675,7 @@ pub fn stop(
     let now_iso = iso(now);
     let reason = reason.unwrap_or(STOPPED_BY_USER);
     let mut events = Vec::new();
-    let target = runs.iter().rev().find(|run| {
+    let running = runs.iter().rev().find(|run| {
         matches!(
             text(run, "status"),
             Some("preparing" | "starting" | "running")
@@ -688,14 +694,21 @@ pub fn stop(
                  AND json_array_length(payload_json, '$.pendingBackgroundTasks') > 0)",
         )?
         .query_row(
-            rusqlite::params![thread_id, target.and_then(|run| text(run, "id"))],
+            rusqlite::params![thread_id, running.and_then(|run| text(run, "id"))],
             |row| row.get(0),
         )?;
-    // A run under way is interrupted and its background work settled after it; work left with
-    // nothing running is not stopped yet.
-    if background && target.is_none() {
-        return Ok(Err(not_applied_yet("stopping background work")));
-    }
+    // A run under way is interrupted and its background work settled after it. With nothing
+    // running, Stop reaches the work through the latest run that ran, as a background subagent
+    // that outlived its turn.
+    let target = running.or_else(|| {
+        background
+            .then(|| {
+                runs.iter()
+                    .rev()
+                    .find(|run| text(run, "status") != Some("queued"))
+            })
+            .flatten()
+    });
     let Some(run) = target else {
         // Stop reached the thread's last run even though nothing runs.
         if let Some(executed) = latest_executed(&runs)
@@ -727,6 +740,27 @@ pub fn stop(
                 ),
             ));
         }
+        // Native subagents left running with no item to end them: their records, nodes and
+        // child threads end here.
+        let stale = payloads(
+            transaction,
+            "SELECT payload_json FROM orchestration_v2_projection_subagents \
+             WHERE thread_id = ?1 AND origin = 'provider_native' AND run_id IS NOT NULL \
+               AND status IN ('pending', 'running', 'waiting') \
+             ORDER BY COALESCE(started_at, ''), subagent_id",
+            [thread_id],
+        )?;
+        let dying = stale
+            .iter()
+            .map(crate::own::turns::subagents::Dying::of_record)
+            .collect();
+        crate::own::turns::subagents::end_trees(
+            transaction,
+            dying,
+            &mut HashSet::new(),
+            &now_iso,
+            &mut events,
+        )?;
         hold_queue(thread_id, &runs, &now_iso, &mut events);
         return Ok(Ok(Plan {
             events,
@@ -754,8 +788,17 @@ pub fn stop(
             "not ported",
         )));
     };
-    let running = text(run, "status") == Some("running");
-    let provider_turn = payloads(
+    let run_running = text(run, "status") == Some("running");
+    // `hasBackgroundWork`: the run is the latest that is not queued, and work is left.
+    let has_background = background
+        && runs
+            .iter()
+            .rev()
+            .find(|candidate| text(candidate, "status") != Some("queued"))
+            .is_some_and(|latest| text(latest, "id") == text(run, "id"));
+    // A failed start has no provider turn; background work still belongs to the provider
+    // thread, so Stop reaches its latest turn.
+    let provider_turn = match payloads(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_provider_turns \
          WHERE thread_id = ?1 AND run_attempt_id = ?2 ORDER BY ordinal ASC",
@@ -763,7 +806,18 @@ pub fn stop(
     )?
     .into_iter()
     .rev()
-    .find(|turn| running || text(turn, "status") == Some("running"));
+    .find(|turn| run_running || text(turn, "status") == Some("running") || has_background)
+    {
+        Some(turn) => Some(turn),
+        None if has_background => payloads(
+            transaction,
+            "SELECT payload_json FROM orchestration_v2_projection_provider_turns \
+             WHERE thread_id = ?1 AND provider_thread_id = ?2 ORDER BY ordinal ASC",
+            [thread_id, text(run, "providerThreadId").unwrap_or_default()],
+        )?
+        .pop(),
+        None => None,
+    };
     let root_id = text(&root, "id");
     let request = interrupt_request(
         thread_id,
@@ -788,6 +842,14 @@ pub fn stop(
         )
     };
     let Some(provider_turn) = provider_turn else {
+        if !matches!(
+            text(run, "status"),
+            Some("preparing" | "starting" | "running")
+        ) {
+            return Ok(Err(Refusal::Dispatch(format!(
+                "Run {run_id} is not interruptible."
+            ))));
+        }
         // Interrupted before its provider turn started.
         let Some(attempt) = attempt(
             transaction,
@@ -1365,7 +1427,7 @@ struct Settling<'a> {
 /// `settleInterruptedRun`: a Stop with no terminal to ingest, as when the provider session is
 /// gone, settles the run itself. Its turn, attempt and open nodes are interrupted, its
 /// streaming messages stop, its open answers and runtime requests are closed, and its
-/// checkpoint is captured. Own mode has no run-owned subagents to end.
+/// checkpoint is captured, and its provider-native subagents end with it.
 fn settle_interrupted(
     transaction: &Transaction<'_>,
     settling: Settling<'_>,
@@ -1437,19 +1499,74 @@ fn settle_interrupted(
             .or(root_id.map(str::to_owned));
         events.push(event("message.updated", node.as_deref(), message));
     }
-    // `cascadeTerminalizeRunOwnedSubagents`: the run's open nodes, its streaming answers and
-    // the requests it waits on.
-    for node in payloads(
+    // `cascadeTerminalizeRunOwnedSubagents`: the run's provider-native subagents with their
+    // nodes, its other open nodes, its streaming answers and the requests it waits on. A
+    // delegated task's node stays: its child thread settles it.
+    let subagents = payloads(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_subagents \
+         WHERE thread_id = ?1 AND run_id = ?2 AND origin <> 'app_owned' \
+         ORDER BY COALESCE(started_at, ''), subagent_id",
+        [thread_id, run_id],
+    )?;
+    let delegated: HashSet<String> = payloads(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_subagents \
+         WHERE thread_id = ?1 AND run_id = ?2 AND origin = 'app_owned'",
+        [thread_id, run_id],
+    )?
+    .iter()
+    .filter_map(|task| text(task, "id").map(str::to_owned))
+    .collect();
+    let nodes: Vec<Map<String, Value>> = payloads(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_nodes \
          WHERE thread_id = ?1 AND run_id = ?2 AND status IN ('pending', 'running', 'waiting')",
         [thread_id, run_id],
-    )? {
-        let id = text(&node, "id").map(str::to_owned);
+    )?
+    .into_iter()
+    .filter(|node| text(node, "id").is_none_or(|id| !delegated.contains(id)))
+    .collect();
+    let node_of = |id: &str| nodes.iter().find(|node| text(node, "id") == Some(id));
+    let mut ended_nodes = HashSet::new();
+    for subagent in &subagents {
+        let id = text(subagent, "id").unwrap_or_default();
+        if matches!(
+            text(subagent, "status"),
+            Some("pending" | "running" | "waiting")
+        ) {
+            let mut payload = settled(subagent, "interrupted", now);
+            payload.insert("updatedAt".into(), json!(now));
+            let mut ended = scoped(
+                "subagent.updated",
+                text(subagent, "threadId").unwrap_or(thread_id),
+                Some(run_id),
+                Some(id),
+                text(subagent, "providerInstanceId"),
+                now,
+                payload,
+            );
+            ended.driver = text(subagent, "driver").map(str::to_owned);
+            events.push(ended);
+        }
+        if let Some(node) = node_of(id) {
+            ended_nodes.insert(id.to_owned());
+            events.push(event(
+                "node.updated",
+                Some(id),
+                settled(node, "interrupted", now),
+            ));
+        }
+    }
+    for node in &nodes {
+        let id = text(node, "id").map(str::to_owned);
+        if id.as_ref().is_some_and(|id| ended_nodes.contains(id)) {
+            continue;
+        }
         events.push(event(
             "node.updated",
             id.as_deref(),
-            settled(&node, "interrupted", now),
+            settled(node, "interrupted", now),
         ));
     }
     for mut item in payloads(
@@ -1562,6 +1679,7 @@ fn settle_background_work(
             .is_some_and(|session| live_sessions.contains(session))
     };
     let run_of = |id: Option<&str>| runs.iter().find(|run| text(run, "id") == id);
+    let mut child_threads = HashSet::new();
     for mut item in payloads(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_turn_items \
@@ -1590,6 +1708,8 @@ fn settle_background_work(
             text(&item, "runId").map(str::to_owned),
             text(&item, "nodeId").map(str::to_owned),
         );
+        let dying = (text(&item, "type") == Some("subagent"))
+            .then(|| crate::own::turns::subagents::Dying::of_item(&item));
         events.push(scoped(
             "turn-item.updated",
             thread_id,
@@ -1599,6 +1719,16 @@ fn settle_background_work(
             now,
             item,
         ));
+        // A native subagent died with the process too.
+        if let Some(dying) = dying {
+            crate::own::turns::subagents::end_trees(
+                transaction,
+                vec![dying],
+                &mut child_threads,
+                now,
+                events,
+            )?;
+        }
     }
     for provider_thread in &provider_threads {
         let tasks = provider_thread
@@ -1638,8 +1768,8 @@ fn settle_background_work(
 
 /// `thread.background-work.settle` after an interrupt (`dispatchBackgroundWorkSettle`): a run
 /// the interrupt did not settle through its stream settles here, then the background work of
-/// the runs up to it is interrupted, unless a newer run started since. Own mode tracks no native
-/// subagents, so a subagent's settle is not sent. A stopped provider thread's task list is
+/// the runs up to it is interrupted, unless a newer run started since. A single subagent's Stop
+/// (`subagent.stop`), whose settle names it, is not sent by tern. A stopped provider thread's task list is
 /// cleared without asking its session whether work is left, since Stop asked it to restart its
 /// runtime.
 pub fn background_settle(

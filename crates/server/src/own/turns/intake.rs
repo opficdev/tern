@@ -494,6 +494,17 @@ pub trait Providers {
     fn driver(&self, instance_id: &str) -> Result<String, String>;
 }
 
+/// `OrchestratorSubagentThreadReadOnlyError`'s message.
+const SUBAGENT_READ_ONLY: &str = "This subagent is run by its provider and cannot take messages. Message the parent thread instead.";
+
+/// `isProviderNativeSubagentThread`.
+pub(crate) fn is_native_subagent(thread: &Thread) -> bool {
+    thread
+        .get("lineage")
+        .is_some_and(|lineage| lineage["relationshipToParent"] == "subagent")
+        && thread.text("creationSource") == Some("provider")
+}
+
 fn not_applied(what: impl Into<String>) -> Refusal {
     Refusal::NotApplied(what.into())
 }
@@ -703,6 +714,13 @@ pub fn message(
         }
         Some(Ok(thread)) => thread,
     };
+    // `refuseNativeSubagentMessage`: a provider runs its own subagents.
+    if is_native_subagent(&thread) {
+        return Ok(Err(Refusal::Failed {
+            name: "OrchestratorSubagentThreadReadOnlyError",
+            message: SUBAGENT_READ_ONLY.to_owned(),
+        }));
+    }
     if thread.deleted() || thread.archived() {
         return Ok(Err(not_applied(
             "a message to a deleted or archived thread",
@@ -769,19 +787,32 @@ pub fn message(
     } else {
         active_run
     };
-    // Own mode hands context over only between a thread's own provider threads.
-    let blocked = transaction
+    // Own mode hands context over only between a thread's own provider threads. A merge from a
+    // fork that was applied or superseded no longer counts, as upstream reads only pending ones.
+    let pending_merge = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
+               WHERE target_thread_id = ?1 AND type = 'merge_back' AND status = 'pending')",
+        )?
+        .query_row([thread_id], |row| row.get::<_, bool>(0))?;
+    if pending_merge {
+        return Ok(Err(not_applied(
+            "a message that applies a merge from a fork (merging is a delegation tool, which is \
+             not ported)",
+        )));
+    }
+    let delegated = transaction
         .prepare_cached(
             "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_context_transfers \
                WHERE (target_thread_id = ?1 OR source_thread_id = ?1) \
-                 AND type <> 'fork' \
-                 AND (type <> 'provider_handoff' OR target_thread_id <> source_thread_id)) \
-             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id = ?1)",
+                 AND type NOT IN ('fork', 'merge_back') \
+                 AND (type <> 'provider_handoff' OR target_thread_id <> source_thread_id))",
         )?
         .query_row([thread_id], |row| row.get::<_, bool>(0))?;
-    if blocked {
+    if delegated {
         return Ok(Err(not_applied(
-            "a thread with merges or subagents (the delegation tools are not ported)",
+            "a thread that handed context to another thread (the delegation tools are not \
+             ported)",
         )));
     }
     // `pendingForkTransferForThread`: a fork's first message carries its source's history.

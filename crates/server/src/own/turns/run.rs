@@ -13,8 +13,12 @@
 //! a completed run the provider stopped its reason. A run that ended lets the next queued run
 //! start (`queue`): at once, or once its checkpoint is recorded when it completed.
 //!
-//! Not ported, as the Replay provider's turns need none of it: child and background work
-//! tracking, routing between threads and workspace handoffs.
+//! Each run takes from its session's events only its own (`children::Routing`): its turn's, and
+//! those of the provider-native subagents it launched, whose child work it tracks
+//! (`children::Children`). A run whose turn completed keeps ingesting until its subagents settle;
+//! one that is interrupted, fails or is cancelled ends them with it.
+//!
+//! Not ported: inherited background items of earlier runs and workspace handoffs.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,6 +29,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use super::batch::{Batch, Outcome, Priority};
+use super::children::{self, Children, Identity, Routing};
 use super::ids;
 use super::ingest::{self, Input};
 use super::schemas::ordered;
@@ -53,6 +58,10 @@ pub(super) struct Run {
     pub instance_id: String,
     pub session_id: String,
     pub delegated: bool,
+    /// The child threads and provider threads of the thread's completed native subagents,
+    /// which this run takes if the provider resumes them.
+    pub related_threads: Vec<String>,
+    pub related_provider_threads: Vec<String>,
 }
 
 impl Run {
@@ -68,11 +77,28 @@ impl Run {
         self.attempt["id"].as_str().unwrap_or_default()
     }
 
+    fn identity(&self) -> Identity<'_> {
+        Identity {
+            thread_id: &self.thread_id,
+            run_id: self.id(),
+            attempt_id: self.attempt_id(),
+            provider_thread_id: &self.provider_thread_id,
+        }
+    }
+
+    fn owner(&self) -> children::Owner<'_> {
+        children::Owner {
+            thread_id: &self.thread_id,
+            run_id: self.id(),
+            provider_instance_id: &self.instance_id,
+        }
+    }
+
     fn input(&self) -> Input<'_> {
         Input {
             thread_id: &self.thread_id,
-            run_id: self.id(),
-            node_id: self.root_id(),
+            run_id: Some(self.id()),
+            node_id: Some(self.root_id()),
             provider_instance_id: &self.instance_id,
         }
     }
@@ -95,6 +121,12 @@ struct State {
     idle_closed: bool,
     /// The checkpoint effect finalization queued.
     queued_effects: bool,
+    /// Which of the session's events are this run's.
+    routing: Routing,
+    /// The child work its turn started.
+    children: Children,
+    /// The provider's process is gone, so the run's open tool calls end with it.
+    runtime_lost: bool,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -119,9 +151,30 @@ fn snapshot_key(event: &Value) -> Option<String> {
     ))
 }
 
-/// Starts ingesting the session's events for `run`.
+/// Starts ingesting the session's events for `run`, from now on.
 pub(super) fn execute(turns: Arc<Turns>, session: Arc<Session>, run: Run, mode: Mode) {
-    tokio::spawn(consume(turns, session, Arc::new(run), mode));
+    let events = session.hub.subscribe();
+    session
+        .consumers
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    tokio::spawn(consume(turns, session, Arc::new(run), mode, events));
+}
+
+/// `routeEvent`: whether the run takes the event. A child another run took over stops counting
+/// here.
+fn route(state: &mut State, run: &Run, event: &Value) -> bool {
+    let identity = run.identity();
+    let child = event["subagent"]["childThreadId"].as_str();
+    let owned_before = event["type"] == "subagent.updated"
+        && child.is_some_and(|child| state.routing.owned_thread_ids.contains(child));
+    let accepted = state.routing.route(event, &identity);
+    if owned_before && child.is_some_and(|child| !state.routing.owned_thread_ids.contains(child)) {
+        let State {
+            routing, children, ..
+        } = state;
+        children.detach(&event["subagent"], routing);
+    }
+    accepted
 }
 
 /// What wakes the stream.
@@ -131,8 +184,13 @@ enum Signal {
     End,
 }
 
-async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: Mode) {
-    let mut events = session.events.lock().await;
+async fn consume(
+    turns: Arc<Turns>,
+    session: Arc<Session>,
+    run: Arc<Run>,
+    mode: Mode,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<Value>,
+) {
     let state = Arc::new(Mutex::new(State {
         latest_provider_thread: run.provider_thread.clone(),
         root_terminal_seen: false,
@@ -144,6 +202,14 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
         reserved: HashSet::new(),
         idle_closed: false,
         queued_effects: false,
+        routing: Routing::new(
+            &run.identity(),
+            run.attempt["providerTurnId"].as_str().map(str::to_owned),
+            run.related_threads.clone(),
+            run.related_provider_threads.clone(),
+        ),
+        children: Children::default(),
+        runtime_lost: false,
     }));
     let stream = turns.batcher.stream(Some(Priority {
         thread_id: run.thread_id.clone(),
@@ -170,6 +236,9 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
             _ => None,
         };
         if let (Some(key), Signal::Event(event)) = (batched, &signal) {
+            if !route(&mut lock(&state), &run, event) {
+                continue;
+            }
             let bytes = event.to_string().len();
             let (run, state, event) = (run.clone(), state.clone(), event.clone());
             let work = Box::new(move |transaction: &Transaction<'_>, batch: &mut Batch| {
@@ -206,6 +275,7 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
         };
         let written = match signal {
             Signal::End => break None,
+            Signal::Event(event) if !route(&mut lock(&state), &run, &event) => Ok(()),
             Signal::Event(event) => {
                 control(
                     &turns,
@@ -231,10 +301,19 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
     };
     drop(stream);
     drop(events);
-    let ended = {
+    let (ended, finalized) = {
         let state = lock(&state);
-        state.terminal.is_none()
+        (state.terminal.is_none(), state.finalized)
     };
+    // The provider's process is gone: what outlived the root run can never report again.
+    let lost = session.lost.load(std::sync::atomic::Ordering::SeqCst);
+    lock(&state).runtime_lost = lost;
+    if lost && finalized {
+        let written = control(&turns, &run, &state, end_work_lost).await;
+        if let Err(error) = written {
+            tracing::warn!(run = run.id(), %error, "work lost with the provider was not ended");
+        }
+    }
     if ended || failure.is_some() {
         // A lost session or a failed write: the run would never settle.
         let message = failure
@@ -277,7 +356,14 @@ async fn consume(turns: Arc<Turns>, session: Arc<Session>, run: Arc<Run>, mode: 
             tracing::warn!(run = run.id(), %error, "a run could not be settled");
         }
     }
-    turns.mark_idle(&run.thread_id, &session);
+    // Another run may still ingest the session's events, and keeps it busy.
+    if session
+        .consumers
+        .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+        == 1
+    {
+        turns.mark_idle(&run.thread_id, &session);
+    }
     let (queued_effects, status) = {
         let state = lock(&state);
         let status = state
@@ -356,13 +442,22 @@ async fn control(
     .map_err(|error| error.to_string())
 }
 
-/// `shouldStopProviderEventIngestion`, for a root turn with no children.
+/// `shouldStopProviderEventIngestion`: the root turn ended and the turns it drives settled, and
+/// no background work it tracks or its provider thread reports is left.
 fn should_stop(state: &State) -> bool {
     let Some(terminal) = &state.terminal else {
         return false;
     };
-    if terminal["status"] != "completed" {
+    if !state.children.agent_turns_settled(terminal) {
+        return false;
+    }
+    if terminal["status"] != "completed" && !children::children_continue(terminal) {
+        // A failed turn can leave background work running in a live provider process.
         return terminal["status"] != "failed" || state.owner_lost || !state.pending_work;
+    }
+    // A run whose ownership moved on still waits for its own children's late reports.
+    if state.children.holds_stream() {
+        return false;
     }
     state.owner_lost || !state.pending_work
 }
@@ -416,6 +511,10 @@ fn process(
         state.root_terminal_seen = true;
         finalize(transaction, batch, run, state, event)?;
     }
+    let State {
+        routing, children, ..
+    } = state;
+    children.track(event, delivered.is_some(), &run.identity(), routing);
     Ok(())
 }
 
@@ -471,6 +570,11 @@ fn ingest_delivered(
     };
     let writers = vec![writer; events.len()];
     write_events(transaction, batch, &mut events, &writers)?;
+    let mut followed = ingest::follow_up(transaction, &run.input(), delivered, &events)?;
+    if !followed.is_empty() {
+        let writers = vec![writer; followed.len()];
+        write_events(transaction, batch, &mut followed, &writers)?;
+    }
     Ok(events.len())
 }
 
@@ -508,11 +612,19 @@ fn flush_idle(
             Some("message.updated") => &event["message"]["threadId"],
             _ => &event["turnItem"]["threadId"],
         };
-        // Settling the root run closed its messages.
+        // Settling the root run closed its messages; only children may still stream.
         if state.finalized && thread == run.thread_id.as_str() {
             continue;
         }
+        // The held text's child may have gone to another run since it arrived.
+        if !state.routing.clone().route(&event, &run.identity()) {
+            continue;
+        }
         ingest_delivered(transaction, batch, run, state, &event, &event)?;
+        let State {
+            routing, children, ..
+        } = &mut *state;
+        children.track(&event, true, &run.identity(), routing);
     }
     Ok(())
 }
@@ -530,7 +642,12 @@ fn finalize(
         return Ok(());
     }
     state.finalized = true;
-    state.idle_closed = true;
+    let status = terminal["status"].as_str().unwrap_or("failed");
+    let ends_children = children::ends_children(status) && !children::children_continue(terminal);
+    if ends_children {
+        // Its children can no longer stream.
+        state.idle_closed = true;
+    }
     if !run_current(
         transaction,
         &run.thread_id,
@@ -538,9 +655,11 @@ fn finalize(
         run.attempt_id(),
         "running",
     )? {
+        if ends_children {
+            state.children.open = children::Open::default();
+        }
         return Ok(());
     }
-    let status = terminal["status"].as_str().unwrap_or("failed");
     let completed_at = iso(Timestamp::now().as_millisecond());
     let settled = |payload: &Map<String, Value>| {
         let mut payload = payload.clone();
@@ -603,7 +722,28 @@ fn finalize(
         }
         run_scoped("turn-item.updated", item)
     };
-    let mut events = vec![run_scoped("run-attempt.updated", attempt)];
+    let mut events = if ends_children && !state.children.open.is_empty() {
+        children::cascade(&run.owner(), &state.children.open, status, &completed_at)
+    } else {
+        Vec::new()
+    };
+    if ends_children {
+        state.children.open = children::Open::default();
+    }
+    // `interruptLostToolCalls`: tool calls on the root thread only the lost process could end.
+    if state.runtime_lost {
+        let calls = stored_open_items(
+            transaction,
+            &run.thread_id,
+            &state.children.open_root_tool_calls,
+        )?;
+        events.extend(
+            calls
+                .into_iter()
+                .map(|item| lost_tool_call(run, item, &completed_at)),
+        );
+    }
+    events.push(run_scoped("run-attempt.updated", attempt));
     if status == "interrupted" {
         // The reason Stop gave, else the provider's.
         let requested: Option<String> = transaction
@@ -683,4 +823,143 @@ fn finalize(
         state.queued_effects = true;
     }
     Ok(())
+}
+
+/// The stored rows of `ids` on the thread whose work is still open.
+fn stored_open_items(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    ids: &[String],
+) -> rusqlite::Result<Vec<Map<String, Value>>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = Value::from(ids.to_vec()).to_string();
+    transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND turn_item_id IN (SELECT value FROM json_each(?2)) \
+               AND status IN ('pending', 'running', 'waiting')",
+        )?
+        .query_map([thread_id, ids.as_str()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map(|rows| {
+            rows.into_iter()
+                .filter_map(|row| serde_json::from_str(&row).ok())
+                .collect()
+        })
+}
+
+/// A tool call the lost process left open, interrupted.
+fn lost_tool_call(run: &Run, mut item: Map<String, Value>, at: &str) -> Domain {
+    item.insert("status".into(), json!("interrupted"));
+    item.insert("completedAt".into(), json!(at));
+    item.insert("updatedAt".into(), json!(at));
+    Domain {
+        kind: "turn-item.updated",
+        thread_id: item["threadId"]
+            .as_str()
+            .unwrap_or(&run.thread_id)
+            .to_owned(),
+        run_id: Some(item["runId"].as_str().unwrap_or(run.id()).to_owned()),
+        node_id: item["nodeId"].as_str().map(str::to_owned),
+        provider_instance_id: Some(run.instance_id.clone()),
+        occurred_at: at.to_owned(),
+        payload: item,
+        ..Domain::default()
+    }
+}
+
+/// `endWorkLostAfterRootRun`: the subagents and root tool calls that outlived the root run die
+/// with the provider's process. Each ends from its stored row, which Stop may have settled
+/// meanwhile.
+fn end_work_lost(
+    transaction: &Transaction<'_>,
+    batch: &mut Batch,
+    run: &Run,
+    state: &mut State,
+) -> rusqlite::Result<()> {
+    let at = iso(Timestamp::now().as_millisecond());
+    let open = std::mem::take(&mut state.children.open);
+    let root_calls = std::mem::take(&mut state.children.open_root_tool_calls);
+    let decode = |row: String| serde_json::from_str::<Value>(&row).ok();
+    let mut events = Vec::new();
+    let tracked: Vec<String> = open.subagents.keys().cloned().collect();
+    let tracked = Value::from(tracked).to_string();
+    let subagents: Vec<Value> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_subagents \
+             WHERE subagent_id IN (SELECT value FROM json_each(?1)) \
+               AND status IN ('pending', 'running', 'waiting')",
+        )?
+        .query_map([tracked.as_str()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect();
+    for subagent in subagents {
+        let id = subagent["id"].as_str().unwrap_or_default();
+        let child = subagent["childThreadId"].as_str();
+        let mut single = children::Open::default();
+        single.subagents.insert(id.to_owned(), subagent.clone());
+        if let Some(item) = open.turn_items.get(id)
+            && let Some(stored) = stored_open_items(
+                transaction,
+                item["threadId"].as_str().unwrap_or_default(),
+                &[item["id"].as_str().unwrap_or_default().to_owned()],
+            )?
+            .pop()
+            && stored.get("type") == Some(&json!("subagent"))
+        {
+            single
+                .turn_items
+                .insert(id.to_owned(), Value::Object(stored));
+        }
+        if let Some(child) = child {
+            let items: Vec<String> = open
+                .child_turn_items
+                .iter()
+                .filter(|(_, item)| item["threadId"] == child)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for item in stored_open_items(transaction, child, &items)? {
+                let key = item["id"].as_str().unwrap_or_default().to_owned();
+                single.child_turn_items.insert(key, Value::Object(item));
+            }
+            single.linked_child_thread_ids.push(child.to_owned());
+        }
+        let nodes: Vec<String> = open
+            .nodes
+            .iter()
+            .filter(|(node_id, node)| {
+                node_id.as_str() == id || (child.is_some() && node["threadId"].as_str() == child)
+            })
+            .map(|(node_id, _)| node_id.clone())
+            .collect();
+        let nodes = Value::from(nodes).to_string();
+        let stored_nodes: Vec<Value> = transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_nodes \
+                 WHERE node_id IN (SELECT value FROM json_each(?1)) \
+                   AND status IN ('pending', 'running', 'waiting')",
+            )?
+            .query_map([nodes.as_str()], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(decode)
+            .collect();
+        for node in stored_nodes {
+            let key = node["id"].as_str().unwrap_or_default().to_owned();
+            single.nodes.insert(key, node);
+        }
+        events.extend(children::cascade(&run.owner(), &single, "failed", &at));
+    }
+    for call in stored_open_items(transaction, &run.thread_id, &root_calls)? {
+        events.push(lost_tool_call(run, call, &at));
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
+    let writers = vec![Writer::default(); events.len()];
+    write_events(transaction, batch, &mut events, &writers)
 }
