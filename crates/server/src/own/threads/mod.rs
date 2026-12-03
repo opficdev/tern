@@ -130,6 +130,7 @@ impl Cause {
 }
 
 /// How `orchestration.dispatchCommand` ends.
+#[derive(Debug)]
 pub enum Answer {
     Exit(Result<Value, Value>),
     /// An input the schema does not decode.
