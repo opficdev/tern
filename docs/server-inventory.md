@@ -46,6 +46,7 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 | 9a | `message.dispatch` (9a-1 done: a user's message to an idle thread; 9a-2 done: with attachments), `thread.model-selection.set` (9a-3 done on the thread's own provider instance: the adapter classifies the change) |
 | 9b | `runtime-request.respond`, `thread.stop`, `queue.resume`, `queued-run.start`, `queued-run.edit`, `queued-run.cancel` (**done**); `queued-message.promote-to-steer` moves to PR 10 with steering |
 | 10 | `checkpoint.rollback`, `thread.fork` |
+| 15 | `thread.metadata.update` with `regenerateTitle` (**done** in 15b) |
 
 `thread.project.adopt-folder` is a command only the server sends at the baseline: upstream's `dispatchCommand` refuses it with a schema defect, and own mode answers the same way. tern no longer sends it; moving a thread to another project continues it in a new thread there.
 
@@ -91,7 +92,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential. It splits in three (12a status and branches, 12b source control providers, which run in the bridge, 12c Git actions); review stays not ported, since only upstream's web client calls it.
 - **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
 - **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
-- **PR 15** also takes provider setup (sign-in, install, usage limit reset credits, MCP server sign-in) and the client activity leases that gate background work.
+- **PR 15** also takes provider setup (sign-in, install, usage limit reset credits, MCP server sign-in), the client activity leases that gate background work, and title generation with `regenerateTitle`, which tern sends.
 - **The cutover** forwards nothing: no method tern uses is stateless, so no throwaway upstream is started.
 
 ## Methods
