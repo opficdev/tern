@@ -13,6 +13,7 @@
 pub mod batch;
 mod checkpoint;
 mod control;
+mod diff;
 pub mod ids;
 mod ingest;
 pub mod intake;
@@ -204,8 +205,8 @@ impl Turns {
         thread_id: &str,
         run_id: &str,
         scope_id: &str,
-    ) -> rusqlite::Result<()> {
-        checkpoint::capture(&self.db, thread_id, run_id, scope_id)
+    ) -> Result<(), String> {
+        checkpoint::capture(&self.db, self.bridge(), thread_id, run_id, scope_id)
     }
 
     /// The bridge, once one is attached.

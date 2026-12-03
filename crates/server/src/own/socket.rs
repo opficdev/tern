@@ -309,6 +309,19 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "orchestration.getTurnDiff" | "orchestration.getFullThreadDiff" => {
+            let input: Option<Value> =
+                payload.and_then(|payload| serde_json::from_str(payload.get()).ok());
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let own = socket.own.clone();
+                match own.turns.turn_diff(&own.legacy, &method, input).await {
+                    threads::Answer::Exit(outcome) => socket.finish(&id, outcome).await,
+                    threads::Answer::Defect(defect) => socket.finish_defect(&id, &defect).await,
+                }
+            })
+            .await;
+        }
         "pullRequests.checks" | "git.resolvePullRequest" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());

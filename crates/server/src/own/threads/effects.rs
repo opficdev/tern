@@ -226,9 +226,9 @@ pub fn run(
             "provider-turn.start" => {
                 tokio::runtime::Handle::current().block_on(turns.start(thread_id, &field("runId")))
             }
-            "checkpoint.capture" => turns
-                .capture_checkpoint(thread_id, &field("runId"), &field("scopeId"))
-                .map_err(|error| error.to_string()),
+            "checkpoint.capture" => {
+                turns.capture_checkpoint(thread_id, &field("runId"), &field("scopeId"))
+            }
             "runtime-request.respond" => {
                 let delivered = tokio::runtime::Handle::current()
                     .block_on(turns.respond(thread_id, &claimed.request));

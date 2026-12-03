@@ -427,7 +427,7 @@ pub(crate) fn workspace(
         .optional()
 }
 
-/// Whether `cwd` is in a Git repository, where a turn's checkpoints write refs (PR 10).
+/// Whether `cwd` is in a Git repository, where a turn's checkpoints write refs.
 pub fn in_repository(cwd: &str) -> bool {
     std::process::Command::new("git")
         .args(["-C", cwd, "rev-parse", "--git-dir"])
@@ -465,10 +465,9 @@ pub fn message(
             "a message to a settled or snoozed thread (PR 10)",
         )));
     }
-    if thread.has("worktreePath") || thread.has("branch") {
-        return Ok(Err(not_applied(
-            "a thread in a worktree or on a branch (PR 11)",
-        )));
+    // A root thread's branch is only what its launch found checked out.
+    if thread.has("worktreePath") {
+        return Ok(Err(not_applied("a thread in a worktree (PR 11)")));
     }
     if thread.has("historyOrigin")
         || thread
@@ -606,9 +605,10 @@ pub fn message(
             "a turn in a project that tracks other folders (PR 11)",
         )));
     }
-    if in_repository(&cwd) {
+    // Submodules get checkpoints of their own, as tracked folders do.
+    if std::path::Path::new(&cwd).join(".gitmodules").exists() {
         return Ok(Err(not_applied(
-            "a turn in a Git repository, whose checkpoints write refs (PR 10)",
+            "a turn in a repository with submodules (PR 11)",
         )));
     }
 

@@ -10,8 +10,8 @@
 //! its turn. A launch the receipt already accepted answers again with `resumed`, and prepares a
 //! run still waiting.
 //!
-//! Own mode launches into the project's own folder (`workspaceStrategy` `root`) of a project
-//! outside Git, where its turns run. Worktrees, branches and the scratch project's folders come
+//! Own mode launches into the project's own folder (`workspaceStrategy` `root`), recording the
+//! branch checked out there, if any. Worktrees, branches and the scratch project's folders come
 //! with PR 11; a thread the launch reuses, and a first message with composer context, are
 //! refused too.
 //!
@@ -350,10 +350,36 @@ pub(crate) fn commit_internal(
     Ok(Err(message))
 }
 
-/// The `thread.metadata.update` a root launch's preparation records: no branch, no worktree.
+/// `launchBranch` for a root launch: the branch checked out in the project's folder
+/// (`GitWorkflowService.currentBranch`), or none outside Git, on a detached head, or when Git
+/// fails.
+fn current_branch(root: &str) -> Option<String> {
+    if !intake::in_repository(root) {
+        return None;
+    }
+    let output = std::process::Command::new("git")
+        .args(["-C", root, "symbolic-ref", "--quiet", "HEAD"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let branch = text
+        .trim_matches(|c: char| c.is_ascii_whitespace())
+        .strip_prefix("refs/heads/")
+        .unwrap_or(text.trim_matches(|c: char| c.is_ascii_whitespace()));
+    (!branch.is_empty()).then(|| branch.to_owned())
+}
+
+/// The `thread.metadata.update` a root launch's preparation records: the branch checked out, no
+/// worktree.
 fn workspace_update(
     transaction: &Transaction<'_>,
     thread_id: &str,
+    branch: Option<&str>,
 ) -> rusqlite::Result<Result<Plan, Refusal>> {
     let mut thread = match thread::read(transaction, thread_id)? {
         None => return Ok(Err(Refusal::Missing)),
@@ -370,7 +396,7 @@ fn workspace_update(
         ))));
     }
     let now = iso(Timestamp::now().as_millisecond());
-    thread.set("branch", Value::Null);
+    thread.set("branch", branch.map_or(Value::Null, |branch| json!(branch)));
     thread.set("worktreePath", Value::Null);
     thread.set("updatedAt", json!(now));
     let Ok(payload) = thread.encode() else {
@@ -767,15 +793,11 @@ impl Threads {
                     preparing_run,
                 }));
             }
-            // A launch outside Git records no branch; own mode runs no turn in a repository.
-            if intake::in_repository(&root) {
-                return Ok(Err(Failure::not_applied(
-                    "create-thread",
-                    "a launch in a Git repository, whose thread records its branch (PR 10 and 11)",
-                )));
-            }
             let now = Timestamp::now().as_millisecond();
-            let created = intake::create(transaction, &launch.thread_id, &launch.create, now)?;
+            // `launchBranch`: the thread starts on the branch checked out in the folder.
+            let mut create = launch.create.clone();
+            create.branch = current_branch(&root).map_or(Value::Null, |branch| json!(branch));
+            let created = intake::create(transaction, &launch.thread_id, &create, now)?;
             let plan = match (created, &launch.message) {
                 (Err(refusal), _) => Err(refusal),
                 (Ok(plan), None) => Ok(plan),
@@ -873,13 +895,20 @@ impl Threads {
     fn prepare_later(self: &Arc<Self>, launch: &Launch, run_id: Option<String>) {
         let this = self.clone();
         let (command_id, thread_id) = (launch.command_id.clone(), launch.thread_id.clone());
+        let project_id = launch.project_id.clone();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
         runtime.spawn_blocking(move || {
+            let branch = this
+                .db
+                .read(|transaction| project_root(transaction, &project_id))
+                .ok()
+                .flatten()
+                .and_then(|root| current_branch(&root));
             let prepared = this.db.write(|transaction| {
                 let workspace = format!("{command_id}:workspace");
-                let decided = workspace_update(transaction, &thread_id)?;
+                let decided = workspace_update(transaction, &thread_id, branch.as_deref())?;
                 if let Err(error) = commit_internal(
                     transaction,
                     &workspace,

@@ -29,6 +29,8 @@ pub(super) struct Context {
     /// The stored provider thread, decoded with its defaults.
     pub provider_thread: Map<String, Value>,
     pub scope_id: String,
+    /// The run's checkpoint scope, whose baseline the turn waits for.
+    pub scope: Map<String, Value>,
     pub cwd: String,
     pub message: Map<String, Value>,
     pub provider_turn_ordinal: i64,
@@ -119,6 +121,7 @@ fn read(
         root_node,
         provider_thread,
         scope_id,
+        scope,
         message,
         provider_turn_ordinal,
     }))
@@ -299,6 +302,30 @@ impl Turns {
             "cwd": context.cwd,
         });
         let model_selection = context.run["modelSelection"].clone();
+        // `forkBaseline`: the folder's state before the turn, while the session opens.
+        let baseline = {
+            let bridge = bridge.clone();
+            let cwd = context.cwd.clone();
+            let input = json!({
+                "scope": context.scope,
+                "ordinalWithinScope": (context.run["ordinal"].as_i64().unwrap_or(1) - 1).max(0),
+            });
+            tokio::spawn(async move {
+                let repository =
+                    tokio::task::spawn_blocking(move || super::intake::in_repository(&cwd))
+                        .await
+                        .unwrap_or(false);
+                if !repository {
+                    return;
+                }
+                if let Err(error) = bridge.request("checkpoints.captureBaseline", input).await {
+                    tracing::warn!(
+                        %error,
+                        "checkpoint baseline capture failed; starting provider without a baseline"
+                    );
+                }
+            })
+        };
         let session = self
             .session(
                 &bridge,
@@ -521,6 +548,8 @@ impl Turns {
             self.streaming_mode(&project_id),
         );
 
+        // The turn starts once the baseline is captured.
+        let _ = baseline.await;
         let message = &context.message;
         let input = json!({
             "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
