@@ -25,6 +25,7 @@
 
 pub mod access;
 pub mod assets;
+pub mod command_output;
 mod config;
 pub mod copy;
 pub mod db;
