@@ -6,39 +6,59 @@
 // upstream's server. It runs in its own runtime, built on the first request,
 // so a bridge that only runs turns never loads it.
 //
+// It also runs the Git actions (`git.runStackedAction` and
+// `git.preparePullRequestThread`) as `ws.ts` runs them, with the link to the
+// thread and the pull request refresh after a push.
+//
 // What it does not get from upstream's server: settings come from Rust (the
 // feed), with secret references resolved by upstream's secret providers,
-// project shells are asked of Rust, text generation runs on the main
-// runtime's provider instances (`textGeneration.ts`), setup scripts run in the
-// main runtime's terminals (`workspace.ts`), and the services `GitManager`
-// holds for Git actions it is not asked to run here (the thread and project
-// stores) are absent.
+// project shells, the thread and project reads `GitManager` makes and the
+// commands it dispatches are asked of Rust, which keeps every write, text
+// generation runs on the main runtime's provider instances
+// (`textGeneration.ts`), and setup scripts run in the main runtime's
+// terminals (`workspace.ts`).
+
+import * as NodeOs from "node:os";
+import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CommandId,
   OrchestrationProjectShell,
+  OrchestrationV2ThreadProjection,
   ProjectId,
   RepositoryIdentity,
+  ThreadId,
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
   VcsStatusRemoteResult,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import * as ServerConfig from "#upstream/apps/server/src/config.ts";
 import * as GitManager from "#upstream/apps/server/src/git/GitManager.ts";
 import * as GitWorkflowService from "#upstream/apps/server/src/git/GitWorkflowService.ts";
+import { linkCreatedPullRequest } from "#upstream/apps/server/src/git/linkCreatedPullRequest.ts";
+import { refreshPushedPullRequests } from "#upstream/apps/server/src/git/refreshPushedPullRequests.ts";
+import * as Orchestrator from "#upstream/apps/server/src/orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "#upstream/apps/server/src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "#upstream/apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as PullRequestFilesViewed from "#upstream/apps/server/src/persistence/PullRequestFilesViewed.ts";
@@ -57,6 +77,13 @@ import * as ServerSettings from "#upstream/apps/server/src/serverSettings.ts";
 import * as BuiltInDrivers from "#upstream/apps/server/src/sourceControl/builtInDrivers.ts";
 import { BUILT_IN_SOURCE_CONTROL_DRIVER_LIST } from "#upstream/apps/server/src/sourceControl/sourceControlDefinitions.ts";
 import { resolveSourceControlHostSecrets } from "#upstream/apps/server/src/sourceControl/sourceControlHostSecrets.ts";
+import {
+  legacyThreadPullRequestKey,
+  normalizeThreadPullRequestKey,
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "#upstream/apps/server/src/sourceControl/threadPullRequests.ts";
 import * as TerminalManager from "#upstream/apps/server/src/terminal/Manager.ts";
 import * as SourceControlProviderRegistry from "#upstream/apps/server/src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "#upstream/apps/server/src/textGeneration/TextGeneration.ts";
@@ -170,14 +197,17 @@ const decodeShells = Schema.decodeUnknownEffect(
   Schema.toCodecJson(Schema.Array(OrchestrationProjectShell)),
 );
 
+/** The project shells Rust keeps, all of them or the ones named. */
+const projectShells = (ask: AskServer, projectIds: ReadonlyArray<ProjectId> | undefined) =>
+  Effect.tryPromise({
+    try: () => ask("projects.shells", projectIds === undefined ? {} : { projectIds }),
+    catch: (cause) => cause,
+  }).pipe(Effect.flatMap(decodeShells));
+
 /** `ProjectService`'s shell reads, asked of Rust, which keeps the projects. */
 const projectsLayer = (ask: AskServer) => {
   const shells = (projectIds: ReadonlyArray<ProjectId> | undefined) =>
-    Effect.tryPromise({
-      try: () => ask("projects.shells", projectIds === undefined ? {} : { projectIds }),
-      catch: (cause) => cause,
-    }).pipe(
-      Effect.flatMap(decodeShells),
+    projectShells(ask, projectIds).pipe(
       Effect.mapError(
         (cause) => new ProjectService.ProjectOperationError({ operation: "list-projects", cause }),
       ),
@@ -187,6 +217,21 @@ const projectsLayer = (ask: AskServer) => {
       shells([projectId]).pipe(Effect.map((found) => Option.fromNullishOr(found[0]))),
     listShells: (options?: { readonly projectIds?: ReadonlyArray<ProjectId> }) =>
       shells(options?.projectIds),
+    // The setup script runner's lookup by folder: the first active project rooted there, its
+    // shell carrying the scripts. Upstream's `WorkspacePaths` also checks the folder exists,
+    // which the checkout the runner is given always does.
+    getByWorkspaceRoot: (workspaceRoot: string) =>
+      shells(undefined).pipe(
+        Effect.map((found) => {
+          const trimmed = workspaceRoot.trim();
+          const expanded =
+            trimmed === "~" || trimmed.startsWith("~/")
+              ? NodePath.join(NodeOs.homedir(), trimmed.slice(1))
+              : trimmed;
+          const root = NodePath.resolve(expanded);
+          return Option.fromNullishOr(found.find((project) => project.workspaceRoot === root));
+        }),
+      ),
   } as unknown as ProjectService.ProjectService["Service"]);
 };
 
@@ -207,6 +252,97 @@ const absent = (tag: any): Layer.Layer<any> =>
       },
     }),
   );
+
+/** Asking Rust, for the stores and the orchestrator the Git actions read and write through. */
+export class RustAsk extends Context.Service<RustAsk, { readonly ask: AskServer }>()(
+  "tern/bridge/RustAsk",
+) {}
+
+const asked = <E>(ask: AskServer, method: string, params: unknown, fail: (cause: unknown) => E) =>
+  Effect.tryPromise({ try: () => ask(method, params), catch: fail });
+
+/**
+ * `getThreadShell` as the Git actions read it, for the thread's project alone: `null` for a
+ * thread that is missing or deleted.
+ */
+const threadShell = <E>(ask: AskServer, threadId: ThreadId, fail: (cause: unknown) => E) =>
+  asked(ask, "threads.project", { threadId }, fail).pipe(
+    Effect.map((answer) => {
+      const projectId = (answer as { readonly projectId?: unknown } | null)?.projectId;
+      return typeof projectId === "string" ? { id: threadId, projectId: ProjectId.make(projectId) } : null;
+    }),
+  );
+
+/** A service with only `methods`; any other is a defect that names it. */
+const partial = (tag: any, methods: Record<string, unknown>): Layer.Layer<any> =>
+  Layer.succeed(
+    tag,
+    new Proxy(methods, {
+      get: (target, property) => {
+        if (typeof property === "string" && property in target) return target[property];
+        if (property === "then") return undefined;
+        throw new Error(`tern's bridge has no ${tag.key}.${String(property)}`);
+      },
+    }),
+  );
+
+const decodeProjection = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadProjection),
+);
+
+/**
+ * The thread reads `GitManager` makes, asked of Rust: a thread's project, and its
+ * projection, for a pull request's thread context. A fork's ancestors are not read: own mode
+ * makes no forks yet (PR 10), and upstream reads them best-effort.
+ */
+const threadStoreLayer = (ask: AskServer) => {
+  const readError = (threadId: ThreadId) => (cause: unknown) =>
+    new ProjectionStore.ProjectionStoreReadError({ threadId, cause });
+  return partial(ProjectionStore.ProjectionStoreV2, {
+    getThreadShell: (threadId: ThreadId) => threadShell(ask, threadId, readError(threadId)),
+    getThreadProjection: (threadId: ThreadId) =>
+      asked(ask, "threads.projection", { threadId }, readError(threadId)).pipe(
+        Effect.flatMap((projection) =>
+          decodeProjection(projection).pipe(Effect.mapError(readError(threadId))),
+        ),
+      ),
+    getThreadRecords: (threadId: ThreadId) =>
+      Effect.fail(readError(threadId)("own mode makes no forks yet")),
+  });
+};
+
+/** The project reads `GitManager` and the push refresh make, asked of Rust. */
+const projectStoreLayer = (ask: AskServer) => {
+  const storeError = (operation: string) => (cause: unknown) =>
+    new ProjectStore.ProjectStoreV2Error({ operation, cause });
+  return partial(ProjectStore.ProjectStoreV2, {
+    findActiveByWorkspaceRoot: (workspaceRoot: string) =>
+      asked(ask, "projects.byWorkspaceRoot", { workspaceRoot }, storeError("findActiveByWorkspaceRoot")).pipe(
+        Effect.map(Option.fromNullishOr),
+      ),
+    getShell: (projectId: ProjectId) =>
+      projectShells(ask, [projectId]).pipe(
+        Effect.map((found) => Option.fromNullishOr(found[0])),
+        Effect.mapError(storeError("getShell")),
+      ),
+    listShells: (options?: { readonly projectIds?: ReadonlyArray<ProjectId> }) =>
+      projectShells(ask, options?.projectIds).pipe(Effect.mapError(storeError("listShells"))),
+  });
+};
+
+/**
+ * What the Git actions need of upstream's orchestrator: a thread's shell, and the commands they
+ * dispatch (the link of a pull request they opened), which Rust decides and commits.
+ */
+const orchestratorOf = (ask: AskServer) =>
+  ({
+    getThreadShell: (threadId: ThreadId) => threadShell(ask, threadId, (cause) => cause),
+    dispatch: (command: unknown) => asked(ask, "threads.dispatch", { command }, (cause) => cause),
+  }) as unknown as Orchestrator.OrchestratorV2["Service"];
+
+/** `serverCommandId` in `ws.ts`. */
+const serverCommandId = (tag: string) =>
+  Effect.sync(() => CommandId.make(`server:${tag}:${crypto.randomUUID()}`));
 
 /** Reads a service from the bridge's main runtime, where the provider instances live. */
 export type HostService = <S>(tag: any) => Promise<S>;
@@ -264,8 +400,8 @@ export const makeSourceControlLayer = (
       Layer.mergeAll(
         fromHost(host, ProviderRegistry.ProviderRegistry),
         setupScripts,
-        absent(ProjectionStore.ProjectionStoreV2),
-        absent(ProjectStore.ProjectStoreV2),
+        threadStoreLayer(ask),
+        projectStoreLayer(ask),
       ),
     ),
   );
@@ -287,6 +423,7 @@ export const makeSourceControlLayer = (
     Layer.provideMerge(settingsLayer(feed)),
     Layer.provideMerge(
       Layer.mergeAll(
+        Layer.succeed(RustAsk, { ask }),
         FeatureFlags.layer,
         Layer.succeed(HostProcess.Environment, hostEnvironment),
       ),
@@ -402,6 +539,190 @@ export const sourceControlMethods: Record<
         workflow.resolvePullRequest(input),
       );
     }),
+  // Rust checks a local checkout is idle first (`assertCheckoutIdle`), and has no status to refresh.
+  "git.preparePullRequestThread": (fields) =>
+    Effect.gen(function* () {
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      return yield* answerRpc("git.preparePullRequestThread", fields.payload, (input) =>
+        workflow.preparePullRequestThread(input),
+      );
+    }),
+  "threadPullRequests.link": (fields) =>
+    linkPullRequest(fields).pipe(Effect.mapError(invalid("threadPullRequests.link"))),
+};
+
+const decodeLinks = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink)));
+const encodeLinks = Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(ThreadPullRequestLink)));
+const decodeLinked = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(Schema.NullOr(ThreadLinkedPullRequest)),
+);
+const encodeLinked = Schema.encodeUnknownEffect(
+  Schema.toCodecJson(Schema.NullOr(ThreadLinkedPullRequest)),
+);
+
+interface LinkCommand {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+  readonly source: ThreadPullRequestLink["source"];
+  readonly repositoryWebUrl?: string;
+}
+
+/**
+ * The `thread.pull-request.link` case of `Orchestrator.ts`'s thread decider, on the thread's
+ * pull request fields Rust read: the links it leaves, or `changed: false` when the thread keeps
+ * its links. A link's identity reads its URL through the source control definitions, which live
+ * here, so Rust asks for it inside the command's transaction and commits the answer.
+ */
+const linkPullRequest = Effect.fn("tern.linkPullRequest")(function* (fields: Record<string, unknown>) {
+  const stored = (fields.thread ?? {}) as Record<string, unknown>;
+  const thread = {
+    ...(stored.pullRequests === undefined
+      ? {}
+      : { pullRequests: yield* decodeLinks(stored.pullRequests) }),
+    ...(stored.linkedPullRequest === undefined
+      ? {}
+      : { linkedPullRequest: yield* decodeLinked(stored.linkedPullRequest) }),
+    ...(stored.branchPullRequest === undefined
+      ? {}
+      : { branchPullRequest: yield* decodeLinked(stored.branchPullRequest) }),
+  };
+  const command = fields.command as LinkCommand;
+  const now = DateTime.makeUnsafe(String(fields.now));
+  const key = normalizeThreadPullRequestKey(command);
+  const links = threadPullRequestsOf(thread);
+  const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
+  const undismisses =
+    existing?.source === "stack-dismissed" &&
+    command.source !== "stack" &&
+    command.source !== "stack-dismissed";
+  if (existing && !undismisses) return { changed: false };
+  const link = existing
+    ? {
+        ...existing,
+        source: command.source,
+        url: canonicalizeGitCafePullRequestUrl(command.url),
+        ...(command.repositoryWebUrl !== undefined && {
+          repositoryWebUrl: command.repositoryWebUrl,
+        }),
+      }
+    : {
+        ...key,
+        url: canonicalizeGitCafePullRequestUrl(command.url),
+        ...(command.repositoryWebUrl !== undefined && {
+          repositoryWebUrl: command.repositoryWebUrl,
+        }),
+        source: command.source,
+        linkedAt: DateTime.formatIso(now),
+        snapshot: null,
+        stack: null,
+      };
+  const branch = thread.branchPullRequest;
+  const branchKey = branch ? legacyThreadPullRequestKey(branch) : null;
+  // A link hides the branch pull request, so the first one keeps it: always when the user
+  // links, and for one opened here when it is in another repository, such as a tracked one.
+  const keepsBranchPullRequest =
+    command.source === "manual" ||
+    (command.source === "created" &&
+      branchKey !== null &&
+      (branchKey.host !== key.host || branchKey.repository !== key.repository));
+  const pullRequests = [
+    ...(keepsBranchPullRequest &&
+    branch &&
+    branchKey &&
+    visibleThreadPullRequests(links).length === 0 &&
+    !threadPullRequestKeysEqual(branchKey, key) &&
+    !links.some((entry) => threadPullRequestKeysEqual(entry, branchKey))
+      ? [
+          {
+            ...branchKey,
+            url: canonicalizeGitCafePullRequestUrl(branch.url),
+            source: "manual" as const,
+            linkedAt: DateTime.formatIso(now),
+            snapshot: null,
+            stack: null,
+          },
+        ]
+      : []),
+    ...links.filter((entry) => !threadPullRequestKeysEqual(entry, key)),
+    link,
+  ];
+  const linkedPullRequest =
+    thread.linkedPullRequest &&
+    pullRequests.some(
+      (entry) =>
+        entry.source !== "stack-dismissed" &&
+        threadPullRequestKeysEqual(entry, legacyThreadPullRequestKey(thread.linkedPullRequest!)),
+    )
+      ? thread.linkedPullRequest
+      : null;
+  return {
+    changed: true,
+    pullRequests: yield* encodeLinks(pullRequests),
+    linkedPullRequest: yield* encodeLinked(linkedPullRequest),
+  };
+});
+
+/** The Git actions' streams, which run here rather than in the main runtime. */
+export const sourceControlStreams: Record<
+  string,
+  (input: any, caller: unknown) => Stream.Stream<unknown, unknown, any>
+> = {
+  // `ws.ts`'s handler: the action's progress, the link of a pull request it opened to the thread,
+  // the pull request refresh after a push, then the end. Own mode keeps no status to refresh.
+  "git.runStackedAction": (input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const { ask } = yield* RustAsk;
+        const projects = yield* ProjectService.ProjectService;
+        const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+        const projectStore = yield* ProjectStore.ProjectStoreV2;
+        const pullRequests = yield* PullRequestService.PullRequestService;
+        const engine = orchestratorOf(ask);
+        return Stream.callback<unknown, unknown>((queue) =>
+          workflow
+            .runStackedAction(input, {
+              actionId: input.actionId,
+              progressReporter: {
+                publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
+              },
+            })
+            .pipe(
+              Effect.matchCauseEffect({
+                onFailure: (cause) => Queue.failCause(queue, cause),
+                onSuccess: (result) =>
+                  (input.threadId === undefined
+                    ? Effect.void
+                    : linkCreatedPullRequest({
+                        threadId: input.threadId,
+                        cwd: input.cwd,
+                        result,
+                        commandId: serverCommandId("pr-created-link"),
+                      }).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, engine),
+                        Effect.provideService(ProjectService.ProjectService, projects),
+                        Effect.provideService(
+                          RepositoryIdentityResolver.RepositoryIdentityResolver,
+                          identities,
+                        ),
+                      )
+                  ).pipe(
+                    Effect.andThen(
+                      refreshPushedPullRequests(input, result).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, engine),
+                        Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                        Effect.provideService(PullRequestService.PullRequestService, pullRequests),
+                      ),
+                    ),
+                    Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
+                  ),
+              }),
+            ),
+        );
+      }),
+    ),
 };
 
 /** The runtime for source control requests, built on the first one. */

@@ -342,7 +342,7 @@ const calls: Record<string, Handler> = {
   ...terminalCalls,
 };
 
-type StreamHandler = (input: any, caller: Caller) => Stream.Stream<unknown, unknown, any>;
+export type StreamHandler = (input: any, caller: Caller) => Stream.Stream<unknown, unknown, any>;
 
 /** The streaming RPCs the bridge answers, by tag. */
 const streams: Record<string, StreamHandler> = {
@@ -417,10 +417,11 @@ export const subscribe = (
   fields: Record<string, unknown>,
   item: (value: unknown) => void,
   end: (exit: unknown) => void,
+  handlers: Record<string, StreamHandler> = streams,
 ) =>
   Effect.gen(function* () {
     const tag = String(fields.method);
-    const handler = streams[tag];
+    const handler = handlers[tag];
     if (handler === undefined) {
       return yield* Effect.fail(new RpcError(ErrorCode.methodNotFound, `no bridge stream ${tag}`));
     }
