@@ -11,6 +11,7 @@
 //! `ProjectionStore.ts` these write through (`write`).
 
 pub mod batch;
+pub mod boundary;
 mod checkpoint;
 pub mod continuation;
 mod control;
@@ -49,6 +50,9 @@ use crate::own::settings::Settings;
 pub(crate) struct Session {
     /// The provider session's id, which is also the bridge's.
     pub id: String,
+    /// The app thread it serves. A thread can hold more than one: a scheduled task's fresh
+    /// session stays up beside the conversation's.
+    pub thread_id: String,
     pub instance_id: String,
     pub driver: String,
     /// What the adapter reported when the session opened.
@@ -79,7 +83,7 @@ pub struct Turns {
     settings: Arc<Settings>,
     batcher: Arc<Batcher>,
     bridge: OnceLock<Arc<Bridge>>,
-    /// The live session of each thread.
+    /// The live sessions, by session id.
     sessions: tokio::sync::Mutex<HashMap<String, Arc<Session>>>,
     /// Where each session's events go, by session id.
     routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,

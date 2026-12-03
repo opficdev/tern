@@ -143,6 +143,8 @@ pub struct BoundSession {
     pub status: String,
     /// `capabilities.sessions.supportsRuntimeModeSwitchInSession`.
     pub switches_runtime_mode: bool,
+    /// `capabilities.sessions.supportsMultipleProviderThreadsPerSession`.
+    pub hosts_many_threads: bool,
 }
 
 /// The thread's bound provider sessions, by `updated_at` then id.
@@ -155,7 +157,9 @@ pub fn bound_sessions(
             "SELECT session.provider_session_id, session.driver, session.provider_instance_id, \
              session.status, \
              json_extract(session.payload_json, \
-               '$.capabilities.sessions.supportsRuntimeModeSwitchInSession') IS 1 \
+               '$.capabilities.sessions.supportsRuntimeModeSwitchInSession') IS 1, \
+             json_extract(session.payload_json, \
+               '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') IS 1 \
              FROM orchestration_v2_projection_provider_sessions AS session \
              JOIN orchestration_v2_projection_provider_session_bindings AS binding \
                ON binding.provider_session_id = session.provider_session_id \
@@ -169,6 +173,7 @@ pub fn bound_sessions(
                 provider_instance_id: row.get(2)?,
                 status: row.get(3)?,
                 switches_runtime_mode: row.get(4)?,
+                hosts_many_threads: row.get(5)?,
             })
         })?
         .collect()

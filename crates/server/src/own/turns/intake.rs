@@ -58,7 +58,16 @@ pub struct Message {
     pub restart_continuation_of: Option<String>,
     /// The handoff a message after a provider switch carries, prepared before it is decided.
     pub switch: Option<super::switch::Prepared>,
+    /// `freshContext`: the run starts a new native conversation.
+    pub fresh_context: bool,
+    /// `scheduledTaskId`: the scheduled task that sent it.
+    pub scheduled_task_id: Option<String>,
+    /// `explicitQueue`: it was asked to queue, so an agent's later send may pass it.
+    pub explicit_queue: bool,
 }
+
+/// Why a fresh run detaches the session it leaves.
+const FRESH_CONTEXT_DETACH_REASON: &str = "Started a fresh session.";
 
 /// `WORKSPACE_PREPARATION_INPUT`: the command a preparing run shows.
 pub const WORKSPACE_PREPARATION_INPUT: &str = "Preparing workspace";
@@ -80,7 +89,7 @@ const INTERACTION_MODES: &[&str] = &["default", "plan"];
 /// A steer own mode does not take yet: an explicit `steer_active` or `restart_active` dispatch
 /// mode, one for a turn that has not started (upstream parks it until the turn runs), and one
 /// for a run that Stop reached.
-const STEERS: &str = "a steer for a turn that is not running (PR 10g)";
+const STEERS: &str = "a steer for a turn that is not running (PR 10i)";
 
 /// A steer a provider with active steering (Claude, Codex) takes into its running turn, which
 /// own mode runs once the cutover brings those providers.
@@ -181,6 +190,9 @@ pub fn decode_create(object: &Map<String, Value>) -> Result<Create, Undecoded> {
 /// The fields of `message.dispatch` own mode applies; any other is refused.
 const MESSAGE_FIELDS: &[&str] = &[
     "type",
+    "freshContext",
+    "scheduledTaskId",
+    "explicitQueue",
     "commandId",
     "threadId",
     "messageId",
@@ -243,6 +255,21 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
     let Some(Value::String(text)) = object.get("text") else {
         return Err(None);
     };
+    let fresh_context = match object.get("freshContext") {
+        None => false,
+        Some(Value::Bool(fresh)) => *fresh,
+        Some(_) => return Err(None),
+    };
+    let explicit_queue = match object.get("explicitQueue") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(None),
+    };
+    let scheduled_task_id = match object.get("scheduledTaskId") {
+        None => None,
+        Some(Value::String(task)) if !task.trim().is_empty() => Some(task.clone()),
+        Some(_) => return Err(None),
+    };
     Ok(Message {
         message_id: trimmed(object, "messageId").ok_or(None)?,
         text: text.clone(),
@@ -256,6 +283,9 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         notification: None,
         restart_continuation_of: None,
         switch: None,
+        fresh_context,
+        scheduled_task_id,
+        explicit_queue,
     })
 }
 
@@ -480,11 +510,6 @@ pub fn message(
             "a message to a deleted or archived thread",
         )));
     }
-    if thread.has("settledOverride") || thread.has("snoozedUntil") {
-        return Ok(Err(not_applied(
-            "a message to a settled or snoozed thread (PR 10)",
-        )));
-    }
     if thread.has("historyOrigin")
         || thread
             .get("lineage")
@@ -511,16 +536,12 @@ pub fn message(
     };
     let ordinal_of =
         |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
-    if runs
-        .iter()
-        .any(|run| run.get("freshContext") == Some(&json!(true)))
-    {
-        return Ok(Err(not_applied("a thread with a fresh context (PR 10)")));
-    }
+    let fresh = message.fresh_context;
     // `resolveMessageDispatch`: a message to a thread with a run under way queues behind it.
     let active_run = runs.iter().find(|run| control::is_active(run));
     let mut steer_target = None;
-    if let (Some(intent), Some(run)) = (&message.delivery_intent, active_run) {
+    // A fresh send never joins a running turn.
+    if let (Some(intent), Some(run), false) = (&message.delivery_intent, active_run, fresh) {
         let status = run_text(run, "status").unwrap_or_default();
         let attempt = run_text(run, "activeAttemptId").unwrap_or_default();
         let turn_running: bool = transaction
@@ -646,39 +667,42 @@ pub fn message(
         )));
     }
 
-    // The thread's active provider thread is reused, with the defaults decoding adds; after a
-    // provider switch the run goes to a provider thread of the selected instance (`switch`).
-    let mut switching = false;
-    let active = match thread.text("activeProviderThreadId") {
-        None => None,
-        Some(id) => {
-            let stored: Option<String> = transaction
-                .prepare_cached(
-                    "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
-                     WHERE provider_thread_id = ?1",
-                )?
-                .query_row([id], |row| row.get(0))
-                .optional()?;
-            let decoded = stored
-                .and_then(|stored| serde_json::from_str::<Map<String, Value>>(&stored).ok())
-                .and_then(|stored| schemas::provider_thread(&stored));
-            match decoded {
-                Some(decoded) if decoded["providerInstanceId"].as_str() == Some(&instance) => {
-                    Some(decoded)
-                }
-                Some(_) => {
-                    switching = true;
-                    None
-                }
-                None => {
-                    return Ok(Err(not_applied(
-                        "a provider thread Rust cannot write back exactly",
-                    )));
-                }
-            }
+    // The conversation's provider thread is reused, with the defaults decoding adds
+    // (`dispatchProviderThread`); after a provider switch the run goes to a provider thread of
+    // the selected instance (`switch`). A fresh run starts a new one, and releases the session of
+    // the active one.
+    let mut instance_changed = false;
+    let dispatched = if fresh {
+        match thread.text("activeProviderThreadId") {
+            None => None,
+            Some(id) => control::provider_thread(transaction, id)?,
         }
+    } else {
+        super::boundary::conversation_provider_thread(
+            transaction,
+            thread_id,
+            thread.text("activeProviderThreadId"),
+        )?
+    };
+    let active = match &dispatched {
+        None => None,
+        Some(stored) => match schemas::provider_thread(stored) {
+            Some(decoded) if decoded["providerInstanceId"].as_str() == Some(&instance) => {
+                (!fresh).then_some(decoded)
+            }
+            Some(_) => {
+                instance_changed = true;
+                None
+            }
+            None => {
+                return Ok(Err(not_applied(
+                    "a provider thread Rust cannot write back exactly",
+                )));
+            }
+        },
     };
 
+    let switching = instance_changed && !fresh;
     let mut events = Vec::new();
     let instance_value = Some(instance.clone());
     if !thread.has("lastVisitedAt") {
@@ -698,10 +722,50 @@ pub fn message(
             ..Event::default()
         });
     }
+    // A message wakes a settled thread, and one someone sent ends its snooze; background wakes
+    // and scheduled runs continue work the user snoozed.
+    let automatic_wake = message.notification.is_some() || message.scheduled_task_id.is_some();
+    for (kind, wakes) in [
+        ("thread.unsettled", thread.has("settledOverride")),
+        (
+            "thread.unsnoozed",
+            thread.has("snoozedUntil") && !automatic_wake,
+        ),
+    ] {
+        if !wakes {
+            continue;
+        }
+        if kind == "thread.unsettled" {
+            let unsettled_at = if thread.settled_override() == Some("active") {
+                thread.get("unsettledAt").cloned().unwrap_or(Value::Null)
+            } else {
+                json!(iso(now))
+            };
+            thread.set("settledOverride", Value::Null);
+            thread.set("settledAt", Value::Null);
+            thread.set("unsettledAt", unsettled_at);
+        } else {
+            thread.set("snoozedUntil", Value::Null);
+            thread.set("snoozedAt", Value::Null);
+        }
+        thread.set("updatedAt", json!(iso(now)));
+        let Ok(payload) = thread.encode() else {
+            return Ok(Err(not_applied("a thread Rust cannot write exactly")));
+        };
+        events.push(Event {
+            kind,
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
+            occurred_at: iso(now),
+            thread: Some(payload.clone()),
+            payload,
+            ..Event::default()
+        });
+    }
     if let Some(target) = steer_target {
         if model_switch_changes(target, &model_selection) {
             return Ok(Err(not_applied(
-                "a steer that changes the running turn's model (PR 10g)",
+                "a steer that changes the running turn's model (PR 10i)",
             )));
         }
         return super::steer::restart(
@@ -770,7 +834,7 @@ pub fn message(
     }
     if switching && (queue_behind.is_some() || message.prepare.is_some()) {
         return Ok(Err(not_applied(
-            "a provider switch for a message that waits (PR 10h)",
+            "a provider switch for a message that waits (PR 10i)",
         )));
     }
     if let Some(behind) = queue_behind {
@@ -791,6 +855,7 @@ pub fn message(
                 cwd: &cwd,
                 run_id: &run_id,
                 ordinal,
+                driver: &driver,
                 held: released == 0 && queued_messages.iter().any(|(run, _)| held(run)),
                 position: queued_messages
                     .iter()
@@ -886,6 +951,9 @@ pub fn message(
     if provider_thread["providerSessionId"].is_null() {
         return Ok(Err(not_applied("a provider thread without a session")));
     }
+    let provider_thread_session = provider_thread["providerSessionId"]
+        .as_str()
+        .map(str::to_owned);
     let handoff = switch
         .as_ref()
         .and_then(|(_, prepared)| prepared.as_ref())
@@ -1058,6 +1126,9 @@ pub fn message(
         }
         run.payload = schemas::with(&run.payload, &changes, schemas::RUN);
     }
+    if fresh && let Some(run) = events.last_mut() {
+        run.payload = schemas::with(&run.payload, &[("freshContext", json!(true))], schemas::RUN);
+    }
     events.push(run_scoped(
         "run-attempt.created",
         ordered(&[
@@ -1182,22 +1253,37 @@ pub fn message(
             ]),
         ));
     }
+    let mut sent = vec![
+        ("createdBy", json!(message.created_by)),
+        ("creationSource", json!(message.creation_source)),
+    ];
+    if let Some(task) = &message.scheduled_task_id {
+        // It names no model, so it runs on the thread's pick when it starts.
+        sent.extend([
+            ("scheduledTaskId", json!(task)),
+            ("followsThreadSelection", json!(true)),
+        ]);
+    }
     events.push(run_scoped(
         "message.updated",
-        ordered(&[
-            ("createdBy", json!(message.created_by)),
-            ("creationSource", json!(message.creation_source)),
-            ("id", json!(message.message_id)),
-            ("threadId", json!(thread_id)),
-            ("runId", json!(run_id)),
-            ("nodeId", json!(root_node_id)),
-            ("role", json!("user")),
-            ("text", json!(text)),
-            ("attachments", json!(message.attachments)),
-            ("streaming", json!(false)),
-            ("createdAt", json!(now)),
-            ("updatedAt", json!(now)),
-        ]),
+        ordered(
+            &[
+                sent.as_slice(),
+                &[
+                    ("id", json!(message.message_id)),
+                    ("threadId", json!(thread_id)),
+                    ("runId", json!(run_id)),
+                    ("nodeId", json!(root_node_id)),
+                    ("role", json!("user")),
+                    ("text", json!(text)),
+                    ("attachments", json!(message.attachments)),
+                    ("streaming", json!(false)),
+                    ("createdAt", json!(now)),
+                    ("updatedAt", json!(now)),
+                ],
+            ]
+            .concat(),
+        ),
     ));
     if let Some(notification) = &message.notification
         && let Some(stored) = events.last_mut()
@@ -1229,6 +1315,17 @@ pub fn message(
             ("creationSource", json!(message.creation_source)),
             ("type", json!("user_message")),
             ("messageId", json!(message.message_id)),
+            (
+                "scheduledTaskId",
+                message
+                    .scheduled_task_id
+                    .as_ref()
+                    .map_or(Value::Null, |task| json!(task)),
+            ),
+            (
+                "freshContext",
+                if fresh { json!(true) } else { Value::Null },
+            ),
             ("inputIntent", json!("turn_start")),
             ("text", json!(text)),
             ("attachments", json!(message.attachments)),
@@ -1242,10 +1339,12 @@ pub fn message(
             ),
         ]),
     ));
-    if let Some(item) = events.last_mut()
-        && item.payload.get("modelSwitch").is_some_and(Value::is_null)
-    {
-        item.payload.shift_remove("modelSwitch");
+    if let Some(item) = events.last_mut() {
+        for key in ["scheduledTaskId", "freshContext", "modelSwitch"] {
+            if item.payload.get(key).is_some_and(Value::is_null) {
+                item.payload.shift_remove(key);
+            }
+        }
     }
     // `notificationTurnItem`: an automatic message's item shows its notice instead.
     if let Some(Value::Object(notification)) = &message.notification
@@ -1323,6 +1422,61 @@ pub fn message(
                 ));
             }
         }
+        if fresh {
+            // The other instances' live sessions after a switch, and the session of the active
+            // provider thread when it hosts one native thread (`sessionsReleasedByFreshContext`).
+            let active_session = dispatched
+                .as_ref()
+                .and_then(|thread| thread.get("providerSessionId"))
+                .and_then(Value::as_str);
+            let live = |session: &&crate::own::threads::records::BoundSession| {
+                session.status != "stopped" && session.status != "error"
+            };
+            let bound = crate::own::threads::records::bound_sessions(transaction, thread_id)?;
+            let mut released: Vec<&crate::own::threads::records::BoundSession> = Vec::new();
+            for session in bound
+                .iter()
+                .filter(live)
+                .filter(|session| instance_changed && session.provider_instance_id != instance)
+                .chain(bound.iter().filter(live).filter(|session| {
+                    Some(session.id.as_str()) == active_session && !session.hosts_many_threads
+                }))
+            {
+                if !released.iter().any(|kept| kept.id == session.id) {
+                    released.push(session);
+                }
+            }
+            if !released.is_empty()
+                && crate::own::threads::records::read(transaction, thread_id)?.background_work
+            {
+                // A schedule has nobody to wait or press Stop, so it leaves the session running.
+                if message.scheduled_task_id.is_some() {
+                    released.clear();
+                } else {
+                    return Ok(Err(Refusal::Dispatch(
+                        "The current session is still running background agents or commands, and a fresh session would end them. Wait for them to finish, or press Stop, then send the message again.".to_owned(),
+                    )));
+                }
+            }
+            let new_session = provider_thread_session.as_deref();
+            for session in released
+                .into_iter()
+                .filter(|session| Some(session.id.as_str()) != new_session)
+            {
+                events.push(crate::own::threads::decide::detached_event(
+                    thread_id,
+                    session,
+                    &now,
+                    FRESH_CONTEXT_DETACH_REASON,
+                ));
+                effects.push(crate::own::threads::decide::detach_effect(
+                    command_id,
+                    session,
+                    FRESH_CONTEXT_DETACH_REASON,
+                    false,
+                ));
+            }
+        }
         effects.push(Effect {
             id: format!("effect:{command_id}:provider-turn.start:{run_id}"),
             request: json!({ "type": "provider-turn.start", "runId": run_id }),
@@ -1337,6 +1491,7 @@ pub fn message(
 
 /// A message that queues behind the run under way.
 struct Queued<'a> {
+    driver: &'a str,
     thread_id: &'a str,
     message: &'a Message,
     behind: &'a Map<String, Value>,
@@ -1371,13 +1526,38 @@ fn queue(
         cwd,
         run_id,
         ordinal,
+        driver,
         held,
         position,
         now,
     } = queued;
-    let provider_thread = match active {
-        Some(active) => Some(active),
-        None => match behind.get("providerThreadId").and_then(Value::as_str) {
+    // A fresh run reserves a provider thread of its own.
+    let reserved = message.fresh_context.then(|| {
+        ordered(&[
+            (
+                "id",
+                json!(ids::provider_thread(driver, &format!("pending:{run_id}"))),
+            ),
+            ("driver", json!(driver)),
+            ("providerInstanceId", json!(instance)),
+            ("providerSessionId", Value::Null),
+            ("appThreadId", json!(thread_id)),
+            ("ownerNodeId", Value::Null),
+            ("nativeThreadRef", Value::Null),
+            ("nativeConversationHeadRef", Value::Null),
+            ("status", json!("not_loaded")),
+            ("firstRunOrdinal", Value::Null),
+            ("lastRunOrdinal", Value::Null),
+            ("handoffIds", json!([])),
+            ("forkedFrom", Value::Null),
+            ("createdAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ])
+    });
+    let provider_thread = match (&reserved, active) {
+        (Some(reserved), _) => Some(reserved.clone()),
+        (None, Some(active)) => Some(active),
+        (None, None) => match behind.get("providerThreadId").and_then(Value::as_str) {
             Some(id) => control::provider_thread(transaction, id)?,
             None => None,
         },
@@ -1439,6 +1619,9 @@ fn queue(
     if held {
         run.push(("queueHeld", json!(true)));
     }
+    if message.explicit_queue {
+        run.push(("explicitQueue", json!(true)));
+    }
     run.extend([
         ("requestedAt", json!(now)),
         ("startedAt", Value::Null),
@@ -1446,6 +1629,19 @@ fn queue(
         ("checkpointId", Value::Null),
         ("contextHandoffId", Value::Null),
     ]);
+    if message.fresh_context {
+        run.push(("freshContext", json!(true)));
+    }
+    if let Some(reserved) = reserved {
+        events.push(Event {
+            kind: "provider-thread.updated",
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: Some(instance.to_owned()),
+            occurred_at: now.to_owned(),
+            payload: reserved,
+            ..Event::default()
+        });
+    }
     events.push(run_scoped("run.created", ordered(&run)));
     events.push(run_scoped(
         "run-attempt.created",
@@ -1509,6 +1705,13 @@ fn queue(
         ordered(&[
             ("createdBy", json!(message.created_by)),
             ("creationSource", json!(message.creation_source)),
+            (
+                "scheduledTaskId",
+                message
+                    .scheduled_task_id
+                    .as_ref()
+                    .map_or(Value::Null, |task| json!(task)),
+            ),
             // It names no model, so it runs on the thread's pick when it starts.
             ("followsThreadSelection", json!(true)),
             ("id", json!(message.message_id)),
@@ -1523,6 +1726,14 @@ fn queue(
             ("updatedAt", json!(now)),
         ]),
     ));
+    if let Some(stored) = events.last_mut()
+        && stored
+            .payload
+            .get("scheduledTaskId")
+            .is_some_and(Value::is_null)
+    {
+        stored.payload.shift_remove("scheduledTaskId");
+    }
     Ok(Ok(Plan {
         events,
         effects,

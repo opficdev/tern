@@ -77,6 +77,9 @@ fn delivery_order(runs: &[Map<String, Value>]) -> Vec<&Map<String, Value>> {
     queued
 }
 
+/// Why a fresh run detaches the session it leaves.
+const FRESH_CONTEXT_DETACH_REASON: &str = "Started a fresh session.";
+
 fn system_event(
     kind: &'static str,
     thread_id: &str,
@@ -150,9 +153,10 @@ pub fn start_next(
     if automatic(&message) || message.contains_key("context") {
         return leave("an automatic message or one with a context (PR 10)");
     }
-    if stored.contains_key("freshContext") || stored.contains_key("outputSchema") {
-        return leave("a fresh context or a requested result (PR 10)");
+    if stored.contains_key("outputSchema") {
+        return leave("a requested result (PR 10i)");
     }
+    let fresh = stored.get("freshContext") == Some(&json!(true));
     let follows = message.get("followsThreadSelection") == Some(&json!(true));
     let thread_selection = app_thread
         .get("modelSelection")
@@ -237,17 +241,38 @@ pub fn start_next(
     } else {
         ordinal(stored)
     };
-    // The conversation the thread follows now.
-    let provider_thread = match app_thread.text("activeProviderThreadId") {
-        Some(id) if follows => control::provider_thread(transaction, id)?,
-        _ => match text(stored, "providerThreadId") {
-            Some(id) => control::provider_thread(transaction, id)?,
-            None => None,
-        },
+    // The conversation the thread follows now; a fresh run starts on the provider thread its
+    // queue reserved.
+    let stored_thread = match text(stored, "providerThreadId") {
+        Some(id) => control::provider_thread(transaction, id)?,
+        None => None,
+    };
+    let provider_thread = if fresh {
+        stored_thread
+    } else {
+        match super::boundary::conversation_provider_thread(
+            transaction,
+            thread_id,
+            app_thread.text("activeProviderThreadId"),
+        )? {
+            Some(active) if follows => Some(active),
+            _ => stored_thread,
+        }
     };
     let Some(provider_thread) = provider_thread else {
         return leave("its provider thread is missing");
     };
+    if fresh
+        && (text(&provider_thread, "providerInstanceId") != Some(instance.as_str())
+            || !provider_thread
+                .get("firstRunOrdinal")
+                .is_none_or(Value::is_null)
+            || !provider_thread
+                .get("nativeThreadRef")
+                .is_none_or(Value::is_null))
+    {
+        return leave("a fresh run whose reserved provider thread was taken (PR 10i)");
+    }
     if text(&provider_thread, "providerInstanceId") != Some(instance.as_str()) {
         return leave("a provider switch (PR 10)");
     }
@@ -329,13 +354,48 @@ pub fn start_next(
         ("creationSource", message["creationSource"].clone()),
         ("type", json!("user_message")),
         ("messageId", json!(message_id)),
+        (
+            "scheduledTaskId",
+            message
+                .get("scheduledTaskId")
+                .cloned()
+                .unwrap_or(Value::Null),
+        ),
+        (
+            "freshContext",
+            if fresh { json!(true) } else { Value::Null },
+        ),
         ("inputIntent", json!("queued_turn")),
         ("text", message["text"].clone()),
         ("attachments", message["attachments"].clone()),
         ("modelSwitch", model_switch),
     ]);
-    if item.get("modelSwitch").is_some_and(Value::is_null) {
-        item.shift_remove("modelSwitch");
+    for key in ["scheduledTaskId", "freshContext", "modelSwitch"] {
+        if item.get(key).is_some_and(Value::is_null) {
+            item.shift_remove(key);
+        }
+    }
+    // A fresh run releases the session of the active provider thread when it hosts one native
+    // thread (`sessionsReleasedByFreshContext`). Nobody waits on a queued start, so a session
+    // that runs background work stays up; own mode reads that work for the thread as a whole.
+    let mut released = Vec::new();
+    if fresh && !crate::own::threads::records::read(transaction, thread_id)?.background_work {
+        let active_session = match app_thread.text("activeProviderThreadId") {
+            Some(id) => control::provider_thread(transaction, id)?
+                .and_then(|active| text(&active, "providerSessionId").map(str::to_owned)),
+            None => None,
+        };
+        let new_session = text(&starting_thread, "providerSessionId");
+        released = crate::own::threads::records::bound_sessions(transaction, thread_id)?
+            .into_iter()
+            .filter(|session| {
+                Some(&session.id) == active_session.as_ref()
+                    && Some(session.id.as_str()) != new_session
+                    && session.status != "stopped"
+                    && session.status != "error"
+                    && !session.hosts_many_threads
+            })
+            .collect();
     }
     let starting_run = schemas::with(
         stored,
@@ -351,7 +411,19 @@ pub fn start_next(
         ],
         RUN,
     );
-    let mut events = [
+    let mut events: Vec<Domain> = released
+        .iter()
+        .map(|session| {
+            crate::own::threads::decide::detached_event(
+                thread_id,
+                session,
+                &now,
+                FRESH_CONTEXT_DETACH_REASON,
+            )
+            .domain()
+        })
+        .collect();
+    events.extend([
         system_event(
             "provider-thread.updated",
             thread_id,
@@ -379,20 +451,27 @@ pub fn start_next(
             &now,
             starting_run,
         ),
-    ];
+    ]);
     write_system(transaction, &mut events)?;
     let command_id = format!("command:system:start-queued:{run_id}");
-    crate::own::threads::effects::enqueue(
-        transaction,
-        &command_id,
-        thread_id,
-        &[Effect {
-            id: format!(
-                "effect:{command_id}:provider-turn.start:{run_id}:{}",
-                ids::event(thread_id, Some(&command_id), None)
-            ),
-            request: json!({ "type": "provider-turn.start", "runId": run_id }),
-        }],
-    )?;
+    let mut effects: Vec<Effect> = released
+        .iter()
+        .map(|session| {
+            crate::own::threads::decide::detach_effect(
+                &command_id,
+                session,
+                FRESH_CONTEXT_DETACH_REASON,
+                false,
+            )
+        })
+        .collect();
+    effects.push(Effect {
+        id: format!(
+            "effect:{command_id}:provider-turn.start:{run_id}:{}",
+            ids::event(thread_id, Some(&command_id), None)
+        ),
+        request: json!({ "type": "provider-turn.start", "runId": run_id }),
+    });
+    crate::own::threads::effects::enqueue(transaction, &command_id, thread_id, &effects)?;
     Ok(true)
 }

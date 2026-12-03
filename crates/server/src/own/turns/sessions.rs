@@ -139,12 +139,12 @@ impl Turns {
         {
             let mut sessions = self.sessions.lock().await;
             let current = sessions
-                .get(thread_id)
+                .get(&session.id)
                 .is_some_and(|live| Arc::ptr_eq(live, session));
             if !current || session.busy.load(Ordering::SeqCst) {
                 return;
             }
-            sessions.remove(thread_id);
+            sessions.remove(&session.id);
         }
         self.release(thread_id, session).await;
     }
@@ -200,11 +200,11 @@ impl Turns {
     /// The sessions of a bridge that exited: each is released, once the turn under way on it
     /// ended, as the stream it read closed.
     pub(super) async fn end_sessions(&self, ended: HashMap<String, Arc<Session>>) {
-        for (thread_id, session) in ended {
+        for session in ended.into_values() {
             session.cancel_idle_release();
             session.gone.store(true, Ordering::SeqCst);
             if !session.busy.load(Ordering::SeqCst) {
-                self.write_release(&thread_id, &session).await;
+                self.write_release(&session.thread_id, &session).await;
             }
         }
     }
@@ -238,8 +238,10 @@ impl Turns {
     pub async fn detach(&self, thread_id: &str, provider_session_id: &str) {
         let detached = {
             let mut sessions = self.sessions.lock().await;
-            match sessions.get(thread_id) {
-                Some(session) if session.id == provider_session_id => sessions.remove(thread_id),
+            match sessions.get(provider_session_id) {
+                Some(session) if session.thread_id == thread_id => {
+                    sessions.remove(provider_session_id)
+                }
                 _ => None,
             }
         };
@@ -266,7 +268,16 @@ impl Turns {
     /// The threads that hold a live session, which a changed provider sign-in may stop
     /// (`getRecoveryThreadIds("runtime")` as `ProviderAuthService` reads it).
     pub async fn threads_with_sessions(&self) -> Vec<String> {
-        self.sessions.lock().await.keys().cloned().collect()
+        let mut threads: Vec<String> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .map(|session| session.thread_id.clone())
+            .collect();
+        threads.sort();
+        threads.dedup();
+        threads
     }
 
     /// A thread's provider sessions as their projection rows record them: each one's id,
@@ -296,11 +307,9 @@ impl Turns {
     pub async fn release_session(&self, provider_session_id: &str) {
         let released = {
             let mut sessions = self.sessions.lock().await;
-            let thread = sessions
-                .iter()
-                .find(|(_, session)| session.id == provider_session_id)
-                .map(|(thread, _)| thread.clone());
-            thread.and_then(|thread| sessions.remove(&thread).map(|session| (thread, session)))
+            sessions
+                .remove(provider_session_id)
+                .map(|session| (session.thread_id.clone(), session))
         };
         if let Some((thread_id, session)) = released {
             self.release(&thread_id, &session).await;
@@ -549,6 +558,7 @@ mod tests {
         });
         let session = Session {
             id: "s".into(),
+            thread_id: "t".into(),
             instance_id: "replay".into(),
             driver: "acpRegistry".into(),
             provider_session: opened.as_object().unwrap().clone(),

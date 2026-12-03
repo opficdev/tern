@@ -595,7 +595,11 @@ impl Threads {
         }
         // A message after a provider switch carries a handoff the bridge prepares.
         if let Kind::Message(message) = &mut command.kind {
-            match self.turns.prepare_switch(&command.thread_id).await {
+            match self
+                .turns
+                .prepare_switch(&command.thread_id, message.fresh_context)
+                .await
+            {
                 Ok(prepared) => message.switch = prepared,
                 Err(error) => {
                     let cause = Cause::dispatch(&command, Some(error));

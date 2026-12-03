@@ -9,7 +9,7 @@
 //! before the message is decided, and the decision takes it while the thread still reads the
 //! same (`Prepared::matches`).
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
 
 use super::Turns;
@@ -109,7 +109,11 @@ pub fn read(
          WHERE thread_id = ?1 AND provider_instance_id = ?2 AND owner_node_id IS NULL",
         [thread_id, instance],
     )?;
-    roots.retain(|candidate| text(candidate, "appThreadId") == Some(thread_id));
+    let boundary = super::boundary::ordinal_of(transaction, thread_id)?;
+    roots.retain(|candidate| {
+        text(candidate, "appThreadId") == Some(thread_id)
+            && !super::boundary::predates(candidate, boundary)
+    });
     roots.sort_by(|left, right| {
         let last = |thread: &Record| {
             thread
@@ -158,6 +162,7 @@ pub fn read(
             runs.iter()
                 .filter(|run| {
                     is_handoff_source(run)
+                        && ordinal_of(run) >= boundary
                         && ordinal_of(run) > after
                         && ordinal_of(run) <= ordinal_of(latest)
                 })
@@ -265,16 +270,15 @@ fn reading(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<O
     else {
         return Ok(None);
     };
-    let Some(active) = thread.text("activeProviderThreadId") else {
-        return Ok(None);
-    };
-    let active_instance: Option<String> = transaction
-        .prepare_cached(
-            "SELECT provider_instance_id FROM orchestration_v2_projection_provider_threads \
-             WHERE provider_thread_id = ?1",
-        )?
-        .query_row([active], |row| row.get(0))
-        .optional()?;
+    let active = super::boundary::conversation_provider_thread(
+        transaction,
+        thread_id,
+        thread.text("activeProviderThreadId"),
+    )?;
+    let active_instance = active
+        .as_ref()
+        .and_then(|active| text(active, "providerInstanceId"))
+        .map(str::to_owned);
     if active_instance.is_none_or(|active| active == instance) {
         return Ok(None);
     }
@@ -294,8 +298,15 @@ fn reading(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<O
 
 impl Turns {
     /// Prepares the handoff a message after a provider switch carries; `None` when the message
-    /// hands nothing over.
-    pub async fn prepare_switch(&self, thread_id: &str) -> Result<Option<Prepared>, String> {
+    /// hands nothing over, as a fresh one never does.
+    pub async fn prepare_switch(
+        &self,
+        thread_id: &str,
+        fresh: bool,
+    ) -> Result<Option<Prepared>, String> {
+        if fresh {
+            return Ok(None);
+        }
         let db = self.db.clone();
         let read_thread = thread_id.to_owned();
         let Some(reading) =
