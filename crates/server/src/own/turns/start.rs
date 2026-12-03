@@ -10,7 +10,6 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc;
 
 use super::batch::Batch;
 use super::ids;
@@ -599,7 +598,7 @@ impl Turns {
                 driver: Some(session.driver.clone()),
                 provider_instance_id: Some(instance_id.clone()),
                 occurred_at: now.clone(),
-                payload: session.provider_session.clone(),
+                payload: session.reported(),
                 ..Domain::default()
             },
             Domain {
@@ -665,10 +664,16 @@ impl Turns {
                 let app_thread = thread::read(transaction, &guard_thread)?
                     .and_then(Result::ok)
                     .map(|thread| thread.0);
-                Ok(Some((has_turns, app_thread)))
+                let related = routable_subagents(transaction, &guard_thread)?;
+                Ok(Some((has_turns, app_thread, related)))
             })
             .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
-        let Some((native_thread_has_turns, app_thread)) = written else {
+        let Some((
+            native_thread_has_turns,
+            app_thread,
+            (related_threads, related_provider_threads),
+        )) = written
+        else {
             return Ok(false);
         };
 
@@ -685,6 +690,8 @@ impl Turns {
             instance_id: instance_id.clone(),
             session_id: session.id.clone(),
             delegated: false,
+            related_threads,
+            related_provider_threads,
         };
         run::execute(
             self.clone(),
@@ -863,14 +870,7 @@ impl Turns {
                 "failure": failure,
                 "failureItemPersisted": false,
             });
-            if let Some(route) = self
-                .routes
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&session.id)
-            {
-                let _ = route.send(terminal);
-            }
+            session.hub.publish(&terminal);
             return Ok(true);
         }
         // After the provider accepted the turn, the handed over conversation is delivered.
@@ -929,11 +929,11 @@ impl Turns {
             || ids::provider_session(instance_id, &thread_id),
             str::to_owned,
         );
-        let (route, events) = mpsc::unbounded_channel();
+        let hub = Arc::new(super::Hub::default());
         self.routes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.clone(), route);
+            .insert(session_id.clone(), hub.clone());
         let mut input = json!({
             "threadId": thread_id,
             "providerSessionId": session_id,
@@ -961,10 +961,7 @@ impl Turns {
         let opened = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                self.routes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(&session_id);
+                self.unroute(&session_id);
                 if let Some(credential) = &credential {
                     self.mcp.release(&thread_id, credential).await;
                 }
@@ -985,7 +982,7 @@ impl Turns {
             thread_id: thread_id.clone(),
             instance_id: instance_id.to_owned(),
             driver: driver.clone(),
-            provider_session: provider_session.clone(),
+            provider_session: std::sync::Mutex::new(provider_session.clone()),
             operations: opened["operations"]
                 .as_array()
                 .into_iter()
@@ -993,10 +990,12 @@ impl Turns {
                 .filter_map(|name| name.as_str().map(str::to_owned))
                 .collect(),
             loaded: Default::default(),
-            events: tokio::sync::Mutex::new(events),
+            hub,
+            consumers: Default::default(),
             busy: Default::default(),
             idle_release: Default::default(),
             gone: Default::default(),
+            lost: Default::default(),
             mcp_credential: std::sync::Mutex::new(
                 credential.map(|credential| (thread_id.clone(), credential)),
             ),
@@ -1411,4 +1410,29 @@ pub(super) fn with_sender_note(scheduled_task_id: &Value, text: &str) -> String 
     } else {
         format!("{note}\n\n{text}")
     }
+}
+
+/// `routableSubagents`: the child threads and provider threads of the thread's completed
+/// provider-native subagents, which the new run takes if the provider resumes one. A running one
+/// stays with the run that launched it.
+fn routable_subagents(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let rows: Vec<(Option<String>, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT child_thread_id, provider_thread_id FROM orchestration_v2_projection_subagents \
+             WHERE thread_id = ?1 AND origin = 'provider_native' AND status = 'completed' \
+             ORDER BY subagent_id ASC",
+        )?
+        .query_map([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().fold(
+        (Vec::new(), Vec::new()),
+        |(mut threads, mut provider_threads), (thread, provider_thread)| {
+            threads.extend(thread);
+            provider_threads.extend(provider_thread);
+            (threads, provider_threads)
+        },
+    ))
 }

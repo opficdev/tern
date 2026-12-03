@@ -144,7 +144,7 @@ impl Turns {
             .collect()
     }
 
-    async fn live_session(&self, id: &str) -> Option<std::sync::Arc<Session>> {
+    pub(super) async fn live_session(&self, id: &str) -> Option<std::sync::Arc<Session>> {
         self.sessions
             .lock()
             .await
@@ -351,7 +351,7 @@ impl Turns {
     }
 
     /// Waits until the turn under way on the thread's live session has been read to its end:
-    /// the run reading it holds the session's events until it has settled.
+    /// each run reading the session's events reads them until it has settled.
     pub async fn await_turn_end(&self, thread_id: &str) {
         let held: Vec<_> = self
             .sessions
@@ -362,7 +362,9 @@ impl Turns {
             .cloned()
             .collect();
         for session in held {
-            drop(session.events.lock().await);
+            while session.consumers.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
         }
     }
 

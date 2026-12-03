@@ -13,6 +13,7 @@
 pub mod batch;
 pub mod boundary;
 mod checkpoint;
+mod children;
 pub mod commands;
 pub mod continuation;
 mod control;
@@ -34,6 +35,7 @@ mod sessions;
 mod start;
 pub mod steer;
 pub mod stream;
+pub(crate) mod subagents;
 pub mod switch;
 pub mod write;
 
@@ -59,23 +61,69 @@ pub(crate) struct Session {
     pub thread_id: String,
     pub instance_id: String,
     pub driver: String,
-    /// What the adapter reported when the session opened.
-    pub provider_session: Map<String, Value>,
+    /// What the adapter reports of the session (`runtime.providerSession`): as it opened, then
+    /// as each `provider_session.updated` left it.
+    pub provider_session: Mutex<Map<String, Value>>,
     /// The bridge methods its runtime has (`session.open`'s `operations`).
     pub operations: Vec<String>,
     /// The load key (`providerThreadLoadKey`) of the provider thread each app thread has
     /// loaded in this session.
     pub loaded: Mutex<HashMap<String, String>>,
-    /// The session's events, which the run under way takes.
-    pub events: tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>,
+    /// Where the session's events go: every run that ingests them (`eventSubscribers`).
+    pub hub: Arc<Hub>,
+    /// The runs that ingest its events now. A run whose subagents outlive its turn keeps
+    /// ingesting beside the next one.
+    pub consumers: std::sync::atomic::AtomicUsize,
     /// A turn runs on it (`busyTurns`), which keeps it from the idle release.
     pub busy: std::sync::atomic::AtomicBool,
     /// The idle release scheduled once its last turn ended.
     pub idle_release: Mutex<Option<tokio::task::AbortHandle>>,
     /// The bridge that held it exited: the turn under way ends, and the session is released then.
     pub gone: std::sync::atomic::AtomicBool,
+    /// Its provider process is gone (the bridge exited, or the session ended on its own), so
+    /// work that outlived its turn can never report again.
+    pub lost: std::sync::atomic::AtomicBool,
     /// The thread and the MCP credential it was opened with, revoked when it closes.
     pub mcp_credential: Mutex<Option<(String, String)>>,
+}
+
+/// The runs subscribed to a session's events (`makeEventSubscription`): each gets every event
+/// published after it subscribed, and decides which are its own.
+#[derive(Default)]
+pub(crate) struct Hub {
+    subscribers: Mutex<Vec<mpsc::UnboundedSender<Value>>>,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl Hub {
+    /// The events published from now on, until the session closes.
+    pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Value> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        if !self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            self.subscribers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(sender);
+        }
+        receiver
+    }
+
+    /// Hands an event to every live subscriber.
+    pub fn publish(&self, event: &Value) {
+        self.subscribers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+
+    /// Ends every subscription: the session's events stop.
+    pub fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.subscribers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
 }
 
 /// Runs a thread's pending effects.
@@ -93,7 +141,7 @@ pub struct Turns {
     /// The live sessions, by session id.
     sessions: tokio::sync::Mutex<HashMap<String, Arc<Session>>>,
     /// Where each session's events go, by session id.
-    routes: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
+    routes: Arc<Mutex<HashMap<String, Arc<Hub>>>>,
     /// Runs a thread's pending effects, once something queued one.
     run_effects: OnceLock<EffectsRunner>,
     /// Sends the commands the server dispatches itself, once `Threads` provides it.
@@ -164,11 +212,20 @@ impl Turns {
                     }
                     bridge::Event::Exited { .. } => {
                         tracing::warn!("the provider bridge exited; its sessions ended");
-                        turns
-                            .routes
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .clear();
+                        for session in turns.sessions.lock().await.values() {
+                            session
+                                .lost
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                        let hubs = std::mem::take(
+                            &mut *turns
+                                .routes
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        );
+                        for hub in hubs.values() {
+                            hub.close();
+                        }
                         let ended = std::mem::take(&mut *turns.sessions.lock().await);
                         turns.end_sessions(ended).await;
                     }
@@ -184,32 +241,144 @@ impl Turns {
         match method {
             "session.event" => {
                 // The session's pump keeps suggestions out of the run, as upstream's does.
-                if params["event"]["type"] == "prompt_suggestion.updated" {
-                    self.suggest(&params["event"]);
+                let event = &params["event"];
+                if event["type"] == "prompt_suggestion.updated" {
+                    self.suggest(event);
                     return;
                 }
-                let routes = self
+                let hub = self
                     .routes
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(route) = routes.get(session_id) {
-                    let _ = route.send(params["event"].clone());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session_id)
+                    .cloned();
+                let Some(hub) = hub else { return };
+                // The session's own record and what belongs to no turn are written here; runs
+                // never take them.
+                if event["type"] == "provider_session.updated" {
+                    self.persist_session_update(session_id, event).await;
                 }
+                if let Some(thread_id) = session_scoped_thread(event) {
+                    self.ingest_session_scoped(session_id, &thread_id, event)
+                        .await;
+                    return;
+                }
+                hub.publish(event);
             }
             "session.ended" => {
                 if let Some(error) = params.get("error") {
                     tracing::warn!(session = session_id, %error, "a provider session failed");
                 }
-                self.routes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(session_id);
+                if let Some(session) = self.live_session(session_id).await {
+                    session
+                        .lost
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.unroute(session_id);
                 self.sessions
                     .lock()
                     .await
                     .retain(|_, session| session.id != session_id);
             }
             _ => {}
+        }
+    }
+
+    /// Stops routing a session's events, which ends every run's subscription to them.
+    pub(super) fn unroute(&self, session_id: &str) {
+        let hub = self
+            .routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id);
+        if let Some(hub) = hub {
+            hub.close();
+        }
+    }
+
+    /// `persistProviderSessionUpdate`: the session's update recorded for the thread it serves.
+    async fn persist_session_update(&self, session_id: &str, event: &Value) {
+        let Some(session) = self.live_session(session_id).await else {
+            return;
+        };
+        let db = self.db.clone();
+        let payload = event["providerSession"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        *session
+            .provider_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = payload.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            db.write(|transaction| {
+                let mut events = [write::Domain {
+                    kind: "provider-session.updated",
+                    thread_id: session.thread_id.clone(),
+                    driver: Some(session.driver.clone()),
+                    provider_instance_id: Some(session.instance_id.clone()),
+                    occurred_at: crate::own::threads::thread::iso(
+                        jiff::Timestamp::now().as_millisecond(),
+                    ),
+                    payload,
+                    ..write::Domain::default()
+                }];
+                let writers = [write::Writer {
+                    command_id: None,
+                    provider_session_id: Some(&session.id),
+                }];
+                let mut batch = batch::Batch::default();
+                start::write_events(transaction, &mut batch, &mut events, &writers)?;
+                batch.finish(transaction)
+            })
+        })
+        .await;
+        if !matches!(written, Ok(Ok(()))) {
+            tracing::warn!(
+                session = session_id,
+                "a provider session's status was not recorded"
+            );
+        }
+    }
+
+    /// What a session reports outside any turn (a request with no turn, a session's own
+    /// provider thread or command), ingested for its thread at once, as upstream's session pump
+    /// does, since it can arrive before a run subscribes.
+    async fn ingest_session_scoped(&self, session_id: &str, thread_id: &str, event: &Value) {
+        let Some(session) = self.live_session(session_id).await else {
+            return;
+        };
+        let attached_only = event["type"] == "provider_thread.updated"
+            || (event["type"] == "turn_item.updated"
+                && event["turnItem"]["type"] == "command_execution");
+        if attached_only && session.thread_id != thread_id {
+            return;
+        }
+        let (db, thread_id, event) = (self.db.clone(), thread_id.to_owned(), event.clone());
+        let written = tokio::task::spawn_blocking(move || {
+            db.write(|transaction| {
+                let input = ingest::Input {
+                    thread_id: &thread_id,
+                    run_id: None,
+                    node_id: None,
+                    provider_instance_id: &session.instance_id,
+                };
+                let mut batch = batch::Batch::default();
+                let mut events = ingest::normalize(transaction, &mut batch, &input, &event)?;
+                let writers = vec![
+                    write::Writer {
+                        command_id: None,
+                        provider_session_id: Some(&session.id),
+                    };
+                    events.len()
+                ];
+                start::write_events(transaction, &mut batch, &mut events, &writers)?;
+                batch.finish(transaction)
+            })
+        })
+        .await;
+        if !matches!(written, Ok(Ok(()))) {
+            tracing::warn!(session = session_id, "a session's event was not ingested");
         }
     }
 
@@ -355,6 +524,41 @@ impl Turns {
             Some("turn") => stream::Mode::Turn,
             _ => stream::Mode::Paragraph,
         }
+    }
+}
+
+/// `sessionScopedArtifactThreadId`: the thread of an event that belongs to the session rather
+/// than to a turn, which the session pump ingests itself.
+fn session_scoped_thread(event: &Value) -> Option<String> {
+    let thread = |value: &Value| value.as_str().map(str::to_owned);
+    match event["type"].as_str()? {
+        "provider_thread.updated" if event["sessionScoped"] == true => {
+            thread(&event["providerThread"]["appThreadId"])
+        }
+        "runtime_request.updated" if event["runtimeRequest"]["providerTurnId"].is_null() => {
+            thread(&event["threadId"])
+        }
+        "node.updated"
+            if event["node"]["runId"].is_null() && !event["node"]["runtimeRequestId"].is_null() =>
+        {
+            thread(&event["node"]["threadId"])
+        }
+        "turn_item.updated" => {
+            let item = &event["turnItem"];
+            if item["type"] == "command_execution" {
+                return (event["sessionScoped"] == true)
+                    .then(|| thread(&item["threadId"]))
+                    .flatten();
+            }
+            (item["runId"].is_null()
+                && matches!(
+                    item["type"].as_str(),
+                    Some("approval_request" | "user_input_request")
+                ))
+            .then(|| thread(&item["threadId"]))
+            .flatten()
+        }
+        _ => None,
     }
 }
 

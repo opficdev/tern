@@ -14,7 +14,7 @@
 //! ([`SourceControl`]).
 
 mod checkout;
-mod git;
+pub(crate) mod git;
 mod provider;
 mod status;
 

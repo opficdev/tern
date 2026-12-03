@@ -9,10 +9,14 @@
 //! `continueThreadsAfterServerUpdate`): the reconcile queues `provider-runtime.continue`, whose
 //! effect sends the continuation message (`continuation`).
 //!
-//! Not ported, as the turns own mode runs make none of it: subagents and delegations, background
-//! work (a provider thread's roster, background-capable items left running outside a cut run,
-//! waiting runs), resends of scheduled and agent prompts, and usage limit resumes. A thread holding
-//! any of it is left as it is, with a warning.
+//! Provider-native subagents end with the provider: each open one is cancelled with its node and
+//! item, and a native subagent's own thread has its runless root turns, their items and provider
+//! turns cancelled, with the background work left running there.
+//!
+//! Not ported: delegated tasks, waiting runs, background work a restart note records on a started
+//! run (`RestartBackgroundNote.ts`: a native subagent, a shell or a roster task cut with its run),
+//! resends of scheduled and agent prompts, and usage limit resumes. A thread holding any of it is
+//! left as it is, with a warning.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -20,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use super::ids;
 use super::schemas::{self, RUN};
+use super::subagents;
 use crate::own::db::Database;
 use crate::own::threads::decide::{Effect, Event, Plan};
 use crate::own::threads::thread::iso;
@@ -393,26 +398,18 @@ fn never_started(run: &Record) -> bool {
 
 /// Why own mode leaves the thread as it is, when it holds work recovery does not port.
 fn unported(projection: &Projection, live: &[&Record]) -> Option<&'static str> {
-    let live_ids: Vec<&str> = live.iter().filter_map(|run| text(run, "id")).collect();
-    if !projection.subagents.is_empty() {
-        return Some("subagents or delegated tasks");
-    }
-    if projection.provider_threads.iter().any(|thread| {
-        thread
-            .get("pendingBackgroundTasks")
-            .and_then(Value::as_array)
-            .is_some_and(|tasks| !tasks.is_empty())
-    }) {
-        return Some("background tasks");
+    if projection
+        .subagents
+        .iter()
+        .any(|subagent| text(subagent, "origin") != Some("provider_native"))
+    {
+        return Some("delegated tasks");
     }
     if live.iter().any(|run| status(run) == "waiting") {
         return Some("a run waiting on background work");
     }
-    if projection.items.iter().any(|item| {
-        background_capable(text(item, "type").unwrap_or_default())
-            && text(item, "runId").is_none_or(|run| !live_ids.contains(&run))
-    }) {
-        return Some("background work outside a run under way");
+    if records_lost_work(projection, live) {
+        return Some("background work a restart note records");
     }
     if live
         .iter()
@@ -420,10 +417,110 @@ fn unported(projection: &Projection, live: &[&Record]) -> Option<&'static str> {
     {
         return Some("a usage limit resume");
     }
-    if projection.thread["lineage"]["relationshipToParent"] == "subagent" {
-        return Some("a subagent thread");
+    if projection.thread["lineage"]["relationshipToParent"] == "subagent"
+        && !is_native_subagent(&projection.thread)
+    {
+        return Some("a delegated subagent thread");
     }
     None
+}
+
+/// `isProviderNativeSubagentThread`.
+fn is_native_subagent(thread: &Record) -> bool {
+    thread["lineage"]["relationshipToParent"] == "subagent"
+        && thread.get("creationSource") == Some(&json!("provider"))
+}
+
+/// `isAppOwnedDelegation`, for a subagent record or item.
+fn app_owned_delegation(task: &Record) -> bool {
+    text(task, "origin") == Some("app_owned")
+        && (task.get("childThreadId").is_some_and(|id| !id.is_null())
+            || task.contains_key("remoteChild"))
+}
+
+/// `awaitingProviderThreadId`.
+fn awaiting_provider_thread<'a>(item: &'a Record, runs: &'a [Record]) -> Option<&'a str> {
+    let run_thread = runs
+        .iter()
+        .find(|run| run.get("id") == item.get("runId"))
+        .and_then(|run| text(run, "providerThreadId"));
+    if text(item, "type") == Some("subagent") && text(item, "origin") == Some("provider_native") {
+        run_thread.or_else(|| text(item, "providerThreadId"))
+    } else {
+        text(item, "providerThreadId").or(run_thread)
+    }
+}
+
+/// Whether the reconcile would record cancelled background work on a started run
+/// (`run.background-work-cancelled`), which the continuation and the next turn read back as a
+/// note (`RestartBackgroundNote.ts`, not ported). A native subagent's own thread has no runs, so
+/// its work is never recorded.
+fn records_lost_work(projection: &Projection, live: &[&Record]) -> bool {
+    let live_ids: Vec<&str> = live.iter().filter_map(|run| text(run, "id")).collect();
+    let mut provider_threads: Vec<&str> = Vec::new();
+    for item in &projection.items {
+        let kind = text(item, "type").unwrap_or_default();
+        if !background_capable(kind) || !nonterminal_item(status(item)) {
+            continue;
+        }
+        let cut = text(item, "runId").is_some_and(|run| live_ids.contains(&run));
+        let recorded = if cut {
+            kind == "subagent" && text(item, "origin") == Some("provider_native")
+        } else {
+            !app_owned_delegation(item)
+        };
+        if recorded && let Some(id) = awaiting_provider_thread(item, &projection.runs) {
+            provider_threads.push(id);
+        }
+    }
+    for provider_thread in &projection.provider_threads {
+        let roster = provider_thread
+            .get("pendingBackgroundTasks")
+            .and_then(Value::as_array)
+            .is_some_and(|tasks| !tasks.is_empty());
+        if roster
+            && provider_thread
+                .get("ownerNodeId")
+                .is_none_or(Value::is_null)
+            && let Some(id) = text(provider_thread, "id")
+        {
+            provider_threads.push(id);
+        }
+    }
+    provider_threads.iter().any(|id| {
+        projection.runs.iter().any(|run| {
+            text(run, "providerThreadId") == Some(id)
+                && !matches!(status(run), "queued" | "rolled_back")
+                && !never_started(run)
+        })
+    })
+}
+
+/// `resolveStaleBackgroundItemProviderInstanceId`.
+fn stale_item_instance(item: &Record, projection: &Projection) -> Option<String> {
+    if let Some(run) = projection.runs.iter().find(|run| {
+        item.get("runId").is_some_and(|id| !id.is_null()) && run.get("id") == item.get("runId")
+    }) {
+        return text(run, "providerInstanceId").map(str::to_owned);
+    }
+    if text(item, "type") == Some("subagent") {
+        return text(item, "providerInstanceId").map(str::to_owned);
+    }
+    if let Some(provider_thread) = text(item, "providerThreadId").and_then(|id| {
+        projection
+            .provider_threads
+            .iter()
+            .find(|thread| text(thread, "id") == Some(id))
+    }) {
+        return text(provider_thread, "providerInstanceId").map(str::to_owned);
+    }
+    projection
+        .provider_threads
+        .first()
+        .map_or(&projection.thread, |thread| thread)
+        .get("providerInstanceId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Whether a provider turn of the run's attempts proves the provider accepted its prompt.
@@ -673,6 +770,7 @@ fn reconcile(
                                 })
                         })
                 })
+                && !is_native_subagent(&projection.thread)
         })
         .collect();
     let question_ids: Vec<&Value> = questions.iter().map(|request| &request["id"]).collect();
@@ -1098,14 +1196,92 @@ fn reconcile(
             ]),
         ));
     }
+    let live_ids: Vec<&Value> = runs.iter().map(|run| &run["id"]).collect();
+    let mut stale_nodes: Vec<&str> = Vec::new();
+    for item in &projection.items {
+        if item
+            .get("runId")
+            .is_some_and(|id| !id.is_null() && live_ids.contains(&id))
+            || !background_capable(text(item, "type").unwrap_or_default())
+            || !nonterminal_item(status(item))
+            || app_owned_delegation(item)
+        {
+            continue;
+        }
+        let provider_instance_id = stale_item_instance(item, &projection);
+        let run_id = text(item, "runId");
+        events.push(event(
+            "turn-item.updated",
+            run_id,
+            text(item, "nodeId"),
+            provider_instance_id.clone(),
+            cancelled_item(item, &now),
+        ));
+        let Some(node) = text(item, "nodeId").and_then(|id| {
+            projection
+                .nodes
+                .iter()
+                .find(|node| text(node, "id") == Some(id) && nonterminal_item(status(node)))
+        }) else {
+            continue;
+        };
+        let node_id = text(node, "id").unwrap_or_default();
+        if stale_nodes.contains(&node_id) {
+            continue;
+        }
+        stale_nodes.push(node_id);
+        events.push(event(
+            "node.updated",
+            run_id,
+            Some(node_id),
+            provider_instance_id,
+            with(
+                node,
+                &[("status", json!("cancelled")), ("completedAt", json!(now))],
+            ),
+        ));
+    }
+    // No provider process survives the server: open native subagents never report, and a native
+    // subagent's thread has no runs to end its runless root turns.
+    for subagent in &projection.subagents {
+        let ended = subagents::end_orphaned(
+            transaction,
+            text(subagent, "id").unwrap_or_default(),
+            "cancelled",
+            &now,
+            &events,
+        )?;
+        events.extend(ended);
+    }
+    let ended = subagents::end_runless_root_turns(
+        transaction,
+        thread_id,
+        text(&projection.thread, "providerInstanceId"),
+        "cancelled",
+        &now,
+        &events,
+    )?;
+    events.extend(ended);
     for provider_thread in &projection.provider_threads {
-        if status(provider_thread) != "active" {
+        let idle = status(provider_thread) == "active";
+        let roster = provider_thread
+            .get("pendingBackgroundTasks")
+            .and_then(Value::as_array)
+            .is_some_and(|tasks| !tasks.is_empty());
+        if !idle && !roster {
             continue;
         }
         let mut payload = with(
             provider_thread,
             &[
-                ("status", json!("idle")),
+                (
+                    "status",
+                    if idle {
+                        json!("idle")
+                    } else {
+                        provider_thread["status"].clone()
+                    },
+                ),
                 ("pendingBackgroundTasks", json!([])),
                 ("updatedAt", json!(now)),
             ],
@@ -1275,4 +1451,88 @@ pub fn recover(
             .query_map([], |row| row.get(0))?
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(value: Value) -> Record {
+        value.as_object().unwrap().clone()
+    }
+
+    fn projection(thread: Value, runs: Vec<Value>, items: Vec<Value>) -> Projection {
+        Projection {
+            thread: record(thread),
+            runs: runs.into_iter().map(record).collect(),
+            attempts: Vec::new(),
+            nodes: Vec::new(),
+            subagents: Vec::new(),
+            sessions: Vec::new(),
+            provider_threads: Vec::new(),
+            provider_turns: Vec::new(),
+            requests: Vec::new(),
+            messages: Vec::new(),
+            items: items.into_iter().map(record).collect(),
+        }
+    }
+
+    fn native_subagent_item(run: Value) -> Value {
+        json!({ "type": "subagent", "origin": "provider_native", "status": "running", "runId": run, "providerThreadId": "pt-child" })
+    }
+
+    #[test]
+    fn a_native_subagent_cut_with_its_run_is_left_for_the_restart_note() {
+        let run = json!({ "id": "run-1", "status": "running", "providerThreadId": "pt-1", "startedAt": "2026-12-01T00:00:00.000Z" });
+        let projection = projection(
+            json!({ "lineage": { "relationshipToParent": null } }),
+            vec![run],
+            vec![native_subagent_item(json!("run-1"))],
+        );
+        let live: Vec<&Record> = projection.runs.iter().collect();
+        assert_eq!(
+            unported(&projection, &live),
+            Some("background work a restart note records")
+        );
+    }
+
+    #[test]
+    fn a_native_subagents_thread_is_recovered() {
+        // Its work runs under runless root turns, so no run of the thread records it.
+        let projection = projection(
+            json!({ "lineage": { "relationshipToParent": "subagent" }, "creationSource": "provider" }),
+            Vec::new(),
+            vec![
+                json!({ "type": "command_execution", "status": "running", "runId": null, "providerThreadId": "pt-child" }),
+            ],
+        );
+        assert_eq!(unported(&projection, &[]), None);
+    }
+
+    #[test]
+    fn a_completed_native_subagent_leaves_nothing_to_note() {
+        let run = json!({ "id": "run-1", "status": "running", "providerThreadId": "pt-1", "startedAt": "2026-12-01T00:00:00.000Z" });
+        let mut item = native_subagent_item(json!("run-1"));
+        item["status"] = json!("completed");
+        let projection = projection(
+            json!({ "lineage": { "relationshipToParent": null } }),
+            vec![run],
+            vec![item],
+        );
+        let live: Vec<&Record> = projection.runs.iter().collect();
+        assert_eq!(unported(&projection, &live), None);
+    }
+
+    #[test]
+    fn a_delegated_child_thread_is_left_as_it_is() {
+        let projection = projection(
+            json!({ "lineage": { "relationshipToParent": "subagent" }, "creationSource": "mcp" }),
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            unported(&projection, &[]),
+            Some("a delegated subagent thread")
+        );
+    }
 }
