@@ -52,6 +52,10 @@ pub struct Message {
     pub queue: bool,
     /// `deliveryIntent`: how the message joins a run under way.
     pub delivery_intent: Option<String>,
+    /// `notification`: what an automatic message's turn item shows in its place.
+    pub notification: Option<Value>,
+    /// `restartContinuationOfRunId`: the run a restart cut short that the message continues.
+    pub restart_continuation_of: Option<String>,
 }
 
 /// `WORKSPACE_PREPARATION_INPUT`: the command a preparing run shows.
@@ -242,6 +246,8 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         title_seed: None,
         queue,
         delivery_intent,
+        notification: None,
+        restart_continuation_of: None,
     })
 }
 
@@ -712,6 +718,11 @@ pub fn message(
         }
     }
     if let Some(behind) = queue_behind {
+        if message.restart_continuation_of.is_some() {
+            return Ok(Err(not_applied(
+                "a restart continuation behind a run under way",
+            )));
+        }
         return queue(
             transaction,
             Queued {
@@ -834,6 +845,34 @@ pub fn message(
     {
         run.payload.shift_remove("workspacePreparation");
     }
+    // `wakeWorkStartedAt`: a continuation counts its work from when the run before it started.
+    if let Some(source) = &message.restart_continuation_of
+        && let Some(run) = events.last_mut()
+    {
+        let mut changes = vec![("restartContinuationOfRunId", json!(source))];
+        let previous = runs
+            .iter()
+            .filter(|run| run.get("startedAt").is_some_and(|at| !at.is_null()))
+            .max_by(|left, right| {
+                let at = |run: &Map<String, Value>| {
+                    run.get("startedAt")
+                        .and_then(Value::as_str)
+                        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+                };
+                at(left)
+                    .cmp(&at(right))
+                    .then(ordinal_of(left).cmp(&ordinal_of(right)))
+            });
+        if let Some(previous) = previous {
+            let started = ["workStartedAt", "startedAt", "requestedAt"]
+                .iter()
+                .find_map(|key| previous.get(*key).filter(|at| !at.is_null()))
+                .cloned()
+                .unwrap_or(Value::Null);
+            changes.push(("workStartedAt", started));
+        }
+        run.payload = schemas::with(&run.payload, &changes, schemas::RUN);
+    }
     events.push(run_scoped(
         "run-attempt.created",
         ordered(&[
@@ -914,6 +953,14 @@ pub fn message(
             ("updatedAt", json!(now)),
         ]),
     ));
+    if let Some(notification) = &message.notification
+        && let Some(stored) = events.last_mut()
+    {
+        // The schema writes it first.
+        stored
+            .payload
+            .shift_insert(0, "notification".into(), notification.clone());
+    }
     events.push(run_scoped(
         "turn-item.updated",
         ordered(&[
@@ -946,6 +993,29 @@ pub fn message(
         && item.payload.get("modelSwitch").is_some_and(Value::is_null)
     {
         item.payload.shift_remove("modelSwitch");
+    }
+    // `notificationTurnItem`: an automatic message's item shows its notice instead.
+    if let Some(Value::Object(notification)) = &message.notification
+        && let Some(item) = events.last_mut()
+    {
+        for key in [
+            "createdBy",
+            "creationSource",
+            "type",
+            "messageId",
+            "inputIntent",
+            "text",
+            "attachments",
+            "modelSwitch",
+        ] {
+            item.payload.shift_remove(key);
+        }
+        item.payload.insert("type".into(), json!("notification"));
+        item.payload.extend(
+            notification
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
     }
     if message.prepare.is_some() {
         events.push(run_scoped(

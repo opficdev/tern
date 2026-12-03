@@ -22,6 +22,8 @@
 //!   delivery that fails sends `runtime-request.delivery.fail`, which shows it in the timeline.
 //! - `provider-turn.interrupt`: stops the turn and waits for it to settle (`turns`), then sends
 //!   `thread.background-work.settle`.
+//! - `provider-runtime.continue`: sends the message that continues a turn a restart cut short
+//!   (`turns::continuation`).
 //! - `thread-title.generate`: generates the title through the bridge in the background and
 //!   commits it (`titles`); the thread's other effects go on meanwhile, as upstream's title
 //!   effects keep a lane of their own.
@@ -193,6 +195,7 @@ const RUNS: &[&str] = &[
     "thread-title.generate",
     "runtime-request.respond",
     "provider-turn.interrupt",
+    "provider-runtime.continue",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
@@ -272,6 +275,30 @@ pub fn run(
                     });
                 }
                 interrupted
+            }
+            "provider-runtime.continue" => {
+                let source = field("sourceRunId");
+                let loss = claimed.request["processLossCount"].as_i64();
+                let continues = |project: &str| turns.continues_after_restart(project);
+                let now = Timestamp::now().as_millisecond();
+                let message = db.read(|transaction| {
+                    crate::own::turns::continuation::message(
+                        transaction,
+                        thread_id,
+                        &source,
+                        loss,
+                        &continues,
+                        now,
+                    )
+                })?;
+                if let Some(message) = message {
+                    dispatch(&Command {
+                        command_id: format!("command:restart-continuation:{source}"),
+                        thread_id: thread_id.to_owned(),
+                        kind: Kind::Message(Box::new(message)),
+                    });
+                }
+                Ok(())
             }
             "provider-session.detach" => {
                 tokio::runtime::Handle::current()

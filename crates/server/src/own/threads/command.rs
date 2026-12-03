@@ -65,7 +65,7 @@ pub enum Kind {
     /// `thread.create`.
     Create(Box<Create>),
     /// `message.dispatch` of a user's message with nothing attached.
-    Message(Message),
+    Message(Box<Message>),
     /// `thread.model-selection.set` on the thread's provider instance. The transition the
     /// provider plans is read before the command is decided (`turns::selection`).
     ModelSelectionSet {
@@ -364,7 +364,7 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             Err(Some(what)) => return Err(not_applied(what)),
         },
         "message.dispatch" => match intake::decode_message(object) {
-            Ok(message) => Kind::Message(message),
+            Ok(message) => Kind::Message(Box::new(message)),
             Err(None) => return Err(invalid()),
             Err(Some(what)) => return Err(not_applied(what)),
         },

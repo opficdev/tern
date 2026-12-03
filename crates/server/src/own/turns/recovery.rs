@@ -5,9 +5,9 @@
 //! active provider threads go idle. The effects only a live process could finish are cancelled
 //! and the others requeued (`EffectOutbox.reconcileAfterProcessLoss`).
 //!
-//! Not yet: continuing a turn a restart cut short (`restartContinuationRun`,
-//! `continueThreadsAfterServerUpdate`), which needs the interrupt and restart steering runs on
-//! (PR 10c). Until then own mode reconciles as upstream does with the setting off.
+//! A turn a restart cut short is continued (`restartContinuationRun`,
+//! `continueThreadsAfterServerUpdate`): the reconcile queues `provider-runtime.continue`, whose
+//! effect sends the continuation message (`continuation`).
 //!
 //! Not ported, as the turns own mode runs make none of it: subagents and delegations, background
 //! work (a provider thread's roster, background-capable items left running outside a cut run,
@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use super::ids;
 use super::schemas::{self, RUN};
 use crate::own::db::Database;
-use crate::own::threads::decide::{Event, Plan};
+use crate::own::threads::decide::{Effect, Event, Plan};
 use crate::own::threads::thread::iso;
 
 /// `PROCESS_BOUND_EFFECT_TYPES`: effects only the process that queued them could finish.
@@ -466,6 +466,109 @@ fn delivery_order(queued: &[Record]) -> Vec<Record> {
     queued
 }
 
+/// `runRanAfter`: whether `run` was requested after `other`, by ordinal.
+fn ran_after(run: &Record, other: &Record) -> bool {
+    run["ordinal"].as_i64().unwrap_or_default() > other["ordinal"].as_i64().unwrap_or_default()
+}
+
+/// `restartContinuationBlocked`, for the records own mode keeps.
+fn continuation_blocked(projection: &Projection, source: &Record, now: i64, settled: bool) -> bool {
+    let thread = &projection.thread;
+    let snoozed = thread
+        .get("snoozedUntil")
+        .and_then(Value::as_str)
+        .and_then(|until| until.parse::<Timestamp>().ok())
+        .is_some_and(|until| until.as_millisecond() > now);
+    if !thread.get("archivedAt").is_none_or(Value::is_null)
+        || !thread.get("deletedAt").is_none_or(Value::is_null)
+        || thread.get("settledOverride") == Some(&json!("settled"))
+        || snoozed
+    {
+        return true;
+    }
+    let attempt = text(source, "activeAttemptId");
+    let turn = projection
+        .provider_turns
+        .iter()
+        .filter(|turn| text(turn, "runAttemptId") == attempt)
+        .max_by_key(|turn| turn["ordinal"].as_i64().unwrap_or_default());
+    if !settled
+        && turn.is_some_and(|turn| matches!(status(turn), "completed" | "failed" | "interrupted"))
+    {
+        return true;
+    }
+    projection.requests.iter().any(|request| {
+        !matches!(
+            text(request, "kind"),
+            Some("dynamic_tool_call" | "auth_refresh")
+        ) && request["responseCapability"]["type"] != "message"
+            && status(request) == "pending"
+    })
+}
+
+/// `restartContinuationRun`: the run a restart cut short that should continue, if any.
+fn continuation_run(projection: &Projection, now: i64) -> Option<Record> {
+    let run = projection
+        .runs
+        .iter()
+        .filter(|run| status(run) != "queued" && !never_started(run))
+        .fold(None::<&Record>, |latest, run| match latest {
+            Some(latest) if !ran_after(run, latest) => Some(latest),
+            _ => Some(run),
+        })?;
+    let prepared = status(run) == "starting" && run.contains_key("restartContinuationOfRunId");
+    let settled = matches!(status(run), "completed" | "waiting");
+    if status(run) != "running" && !prepared && !settled {
+        return None;
+    }
+    // A settled run continues only for background work it waits on, which own mode keeps none of.
+    if settled || continuation_blocked(projection, run, now, settled) {
+        return None;
+    }
+    let live_turn_required = !prepared;
+    if projection.thread.get("providerInstanceId") != run.get("providerInstanceId") {
+        return None;
+    }
+    let provider_thread = projection
+        .provider_threads
+        .iter()
+        .find(|thread| thread.get("id") == run.get("providerThreadId"))?;
+    let native = &provider_thread["nativeThreadRef"];
+    if provider_thread.get("appThreadId") != projection.thread.get("id")
+        || !provider_thread
+            .get("ownerNodeId")
+            .is_none_or(Value::is_null)
+        || provider_thread.get("providerInstanceId") != run.get("providerInstanceId")
+        || native["nativeId"].is_null()
+        || native["strength"] != "strong"
+        || native["driver"] != provider_thread["driver"]
+        || (live_turn_required && status(provider_thread) != "active")
+        || matches!(status(provider_thread), "closed" | "archived")
+    {
+        return None;
+    }
+    let session = projection
+        .sessions
+        .iter()
+        .find(|session| session.get("id") == provider_thread.get("providerSessionId"))?;
+    if session.get("providerInstanceId") != run.get("providerInstanceId")
+        || session.get("driver") != provider_thread.get("driver")
+        || (!prepared && matches!(status(session), "stopped" | "error"))
+    {
+        return None;
+    }
+    if live_turn_required
+        && !projection.provider_turns.iter().any(|turn| {
+            turn.get("providerThreadId") == provider_thread.get("id")
+                && turn.get("runAttemptId") == run.get("activeAttemptId")
+                && status(turn) == "running"
+        })
+    {
+        return None;
+    }
+    Some(run.clone())
+}
+
 /// `cancelledItem`.
 fn cancelled_item(item: &Record, now: &str) -> Record {
     let mut out = item.clone();
@@ -497,6 +600,7 @@ fn reconcile(
     transaction: &Transaction<'_>,
     thread_id: &str,
     trigger: Trigger,
+    continue_after_restart: bool,
     now_millis: i64,
 ) -> rusqlite::Result<Option<(String, Plan)>> {
     let Some(mut projection) = read(transaction, thread_id)? else {
@@ -679,6 +783,24 @@ fn reconcile(
         .filter(|run| retryable(run))
         .cloned()
         .collect();
+    if trigger == Trigger::Startup
+        && continue_after_restart
+        && unstarted.iter().any(|run| {
+            !retryable(run)
+                && message_of(run).is_some_and(|message| {
+                    !message.contains_key("notification")
+                        && !message.contains_key("delegatedCompletion")
+                        && (message.contains_key("scheduledTaskId")
+                            || text(message, "creationSource") == Some("mcp"))
+                })
+        })
+    {
+        tracing::warn!(
+            thread = thread_id,
+            "recovery leaves a thread with an unsent scheduled or agent prompt as it is"
+        );
+        return Ok(None);
+    }
     for run in &retryable_runs {
         let run_id = text(run, "id");
         for attempt in projection.attempts.iter().filter(|attempt| {
@@ -1032,6 +1154,40 @@ fn reconcile(
             )
         });
     }
+    let mut effects = Vec::new();
+    if trigger == Trigger::Startup
+        && continue_after_restart
+        && let Some(run) = continuation_run(&projection, now_millis)
+    {
+        let run_id = text(&run, "id").unwrap_or_default().to_owned();
+        let mut process_loss_count = 1;
+        if let Some(previous) = text(&run, "restartContinuationOfRunId")
+            && !matches!(status(&run), "completed" | "waiting")
+        {
+            let request: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT payload_json FROM orchestration_v2_effect_outbox WHERE effect_id = ?1",
+                )?
+                .query_row([format!("effect:restart-continuation:{previous}")], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if let Some(request) =
+                request.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                && request["type"] == "provider-runtime.continue"
+            {
+                process_loss_count += request["processLossCount"].as_i64().unwrap_or(0);
+            }
+        }
+        effects.push(Effect {
+            id: format!("effect:restart-continuation:{run_id}"),
+            request: json!({
+                "type": "provider-runtime.continue",
+                "sourceRunId": run_id,
+                "processLossCount": process_loss_count,
+            }),
+        });
+    }
     if events.is_empty() {
         crate::own::threads::effects::cancel_unsettled(
             transaction,
@@ -1045,7 +1201,7 @@ fn reconcile(
         command_id,
         Plan {
             events,
-            effects: Vec::new(),
+            effects,
             cancel_unsettled: Some((PROCESS_BOUND, detail.to_owned())),
         },
     )))
@@ -1072,8 +1228,13 @@ fn reconcile_outbox(transaction: &Transaction<'_>, now: &str) -> rusqlite::Resul
 }
 
 /// Reconciles every thread a restart or shutdown left work in, then the outbox. Returns the
-/// threads with effects left to run.
-pub fn recover(db: &Database, trigger: Trigger) -> rusqlite::Result<Vec<String>> {
+/// threads with effects left to run. `continues` says whether a project's threads continue
+/// after a restart (`continueThreadsAfterServerUpdate`).
+pub fn recover(
+    db: &Database,
+    trigger: Trigger,
+    continues: &dyn Fn(&str) -> bool,
+) -> rusqlite::Result<Vec<String>> {
     let threads: Vec<String> = db.read(|transaction| {
         transaction
             .prepare(RUNTIME_THREADS)?
@@ -1082,8 +1243,18 @@ pub fn recover(db: &Database, trigger: Trigger) -> rusqlite::Result<Vec<String>>
     })?;
     for thread_id in &threads {
         db.write(|transaction| {
+            let project: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+                )?
+                .query_row([thread_id], |row| row.get(0))
+                .optional()?
+                .flatten();
+            let continues = continues(project.as_deref().unwrap_or_default());
             let now = Timestamp::now().as_millisecond();
-            if let Some((command_id, plan)) = reconcile(transaction, thread_id, trigger, now)? {
+            if let Some((command_id, plan)) =
+                reconcile(transaction, thread_id, trigger, continues, now)?
+            {
                 crate::own::threads::commit(
                     transaction,
                     &command_id,

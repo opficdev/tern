@@ -179,6 +179,8 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             title_seed: (generate_title == Some(true)).then(|| title.clone()),
             queue: false,
             delivery_intent: None,
+            notification: None,
+            restart_continuation_of: None,
         }),
     };
     Ok(Launch {

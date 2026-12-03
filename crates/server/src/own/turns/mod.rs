@@ -12,6 +12,7 @@
 
 pub mod batch;
 mod checkpoint;
+pub mod continuation;
 mod control;
 mod diff;
 pub mod ids;
@@ -217,7 +218,10 @@ impl Turns {
     /// effects left to run.
     pub async fn recover(&self, trigger: recovery::Trigger) {
         let db = self.db.clone();
-        match tokio::task::spawn_blocking(move || recovery::recover(&db, trigger)).await {
+        let settings = self.settings.current();
+        let continues = move |project_id: &str| continues_after_restart(&settings, project_id);
+        match tokio::task::spawn_blocking(move || recovery::recover(&db, trigger, &continues)).await
+        {
             Ok(Ok(threads)) if trigger == recovery::Trigger::Startup => {
                 for thread_id in threads {
                     self.run_effects_later(&thread_id);
@@ -245,6 +249,11 @@ impl Turns {
             .map_err(|error| error.to_string())
     }
 
+    /// Whether a project's threads continue a turn a restart cut short.
+    pub(crate) fn continues_after_restart(&self, project_id: &str) -> bool {
+        continues_after_restart(&self.settings.current(), project_id)
+    }
+
     /// The streaming mode of a thread's project (`responseStreamingMode`).
     fn streaming_mode(&self, project_id: &str) -> stream::Mode {
         let settings = self.settings.current();
@@ -256,6 +265,14 @@ impl Turns {
             _ => stream::Mode::Paragraph,
         }
     }
+}
+
+/// `continueThreadsAfterServerUpdate`, as a project's settings resolve it.
+fn continues_after_restart(settings: &Value, project_id: &str) -> bool {
+    settings["projectSettingsOverrides"][project_id]["continueThreadsAfterServerUpdate"]
+        .as_bool()
+        .or_else(|| settings["continueThreadsAfterServerUpdate"].as_bool())
+        .unwrap_or(true)
 }
 
 impl intake::Providers for Turns {
