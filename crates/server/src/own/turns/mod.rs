@@ -278,6 +278,23 @@ impl Turns {
             .map(drop)
     }
 
+    /// Whether a terminal of the thread still runs a program (`hasActiveSubprocess`).
+    pub(crate) async fn has_active_terminal(&self, thread_id: &str) -> bool {
+        matches!(
+            self.ask_running_bridge(
+                "terminals.hasActiveSubprocess",
+                json!({ "threadId": thread_id })
+            )
+            .await,
+            Ok(Some(Value::Bool(true)))
+        )
+    }
+
+    /// The settings as they are now.
+    pub(crate) fn settings(&self) -> Value {
+        self.settings.current()
+    }
+
     /// What a settled thread's terminals do (`TerminalManager.closeOnSettle`).
     pub(crate) async fn settle_terminals(&self, thread_id: &str) {
         if let Err(error) = self

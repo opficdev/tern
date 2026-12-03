@@ -22,6 +22,7 @@ pub mod launch;
 mod opens;
 pub mod purge;
 pub(crate) mod records;
+mod settlement;
 pub(crate) mod thread;
 mod titles;
 pub mod workspace;
@@ -76,6 +77,8 @@ pub struct Threads {
     assets: Arc<super::assets::Assets>,
     /// The launches whose run is being prepared.
     preparations: launch::Preparations,
+    /// The settle script slot, one script at a time.
+    settle_scripts: settlement::SettleScripts,
 }
 
 /// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
@@ -509,6 +512,7 @@ impl Threads {
             turns: turns.clone(),
             assets,
             preparations: launch::Preparations::default(),
+            settle_scripts: Default::default(),
         });
         let weak = Arc::downgrade(&threads);
         turns.set_effects_runner(Box::new(move |thread_id| {
@@ -635,11 +639,8 @@ impl Threads {
                 if let Some(options) = started {
                     self.start_queued(&command.thread_id, options).await;
                 }
-                // `ThreadSettlementService.cleanUpSettledThread`: a settled thread closes its
-                // terminals that stop on settle and those idle at a prompt.
                 if matches!(command.kind, Kind::Settle { .. }) {
-                    let (turns, thread_id) = (self.turns.clone(), command.thread_id.clone());
-                    tokio::spawn(async move { turns.settle_terminals(&thread_id).await });
+                    self.clean_up_settled(&command.thread_id);
                 }
                 self.run_effects_later(&command.thread_id);
                 Ok(json!({ "sequence": sequence }))
@@ -758,6 +759,16 @@ impl Threads {
                 Kind::BackgroundWorkSettle { .. } | Kind::DeliveryFail { .. } => {
                     internal(transaction, command, now)?
                 }
+                Kind::AutoSettle {
+                    snapshot_at,
+                    settled_at,
+                } => settlement::decide_auto_settle(
+                    transaction,
+                    command,
+                    snapshot_at,
+                    settled_at.as_deref(),
+                    now,
+                )?,
                 _ => decide::decide(transaction, command, now)?,
             };
             let refused = match decided {

@@ -109,6 +109,12 @@ pub enum Kind {
     DeliveryFail {
         request_id: String,
     },
+    /// `thread.auto-settle`, which only the settlement sweep sends (`settlement`).
+    AutoSettle {
+        /// The thread's `updatedAt` when the sweep read it.
+        snapshot_at: String,
+        settled_at: Option<String>,
+    },
 }
 
 impl Command {
@@ -143,6 +149,7 @@ impl Command {
             Kind::QueuedRunEdit { .. } => "queued-run.edit",
             Kind::BackgroundWorkSettle { .. } => "thread.background-work.settle",
             Kind::DeliveryFail { .. } => "runtime-request.delivery.fail",
+            Kind::AutoSettle { .. } => "thread.auto-settle",
         }
     }
 }

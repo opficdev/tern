@@ -207,6 +207,12 @@ impl Own {
         maintenance::start(self.db.clone());
     }
 
+    /// Starts the sweep that settles threads the settings settle, every minute
+    /// (`ThreadSettlementService`).
+    pub fn settle_threads_automatically(&self) {
+        self.threads.settle_automatically();
+    }
+
     pub fn base_dir(&self) -> &Path {
         &self.base_dir
     }

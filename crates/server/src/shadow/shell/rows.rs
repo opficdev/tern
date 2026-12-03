@@ -17,7 +17,7 @@ use crate::store::Snapshot;
 const IDLE_COMPACTION_TEXT: &str = "/compact";
 
 /// Mirrors `idleCompactionOf`, including JavaScript trim whitespace.
-fn is_idle_compaction_message(alias: &str) -> String {
+pub(crate) fn is_idle_compaction_message(alias: &str) -> String {
     let payload = format!("{alias}.payload_json");
     format!(
         "(

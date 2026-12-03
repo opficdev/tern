@@ -46,7 +46,7 @@ pub fn is_temporary_branch(name: &str) -> bool {
 
 /// The project a launch prepares in, as the bridge gets it.
 #[derive(Debug, Clone)]
-struct Project {
+pub(super) struct Project {
     id: String,
     title: String,
     root: String,
@@ -55,7 +55,7 @@ struct Project {
 }
 
 impl Project {
-    fn wire(&self) -> Value {
+    pub(super) fn wire(&self) -> Value {
         json!({
             "id": self.id,
             "title": self.title,
@@ -65,7 +65,10 @@ impl Project {
     }
 }
 
-fn read_project(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Project>> {
+pub(super) fn read_project(
+    transaction: &Transaction<'_>,
+    id: &str,
+) -> rusqlite::Result<Option<Project>> {
     transaction
         .prepare_cached(
             "SELECT title, workspace_root, scripts_json, tracked_folders_json != '[]' \

@@ -89,7 +89,7 @@ pub enum Refusal {
     Failed { name: &'static str, message: String },
 }
 
-type Decided = Result<Plan, Refusal>;
+pub(super) type Decided = Result<Plan, Refusal>;
 
 pub(super) fn not_applied(what: &str, pr: &str) -> Refusal {
     Refusal::NotApplied(format!("{what} ({pr})"))
@@ -742,7 +742,8 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         | Kind::PromoteToSteer { .. }
         | Kind::QueuedRunEdit { .. }
         | Kind::BackgroundWorkSettle { .. }
-        | Kind::DeliveryFail { .. } => {
+        | Kind::DeliveryFail { .. }
+        | Kind::AutoSettle { .. } => {
             unreachable!("decided elsewhere")
         }
     };

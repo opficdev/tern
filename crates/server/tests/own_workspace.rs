@@ -476,3 +476,154 @@ async fn worktree_launches() {
     );
     drop(own);
 }
+
+/// A project's settle script, which runs in a thread's worktree once the thread settles.
+fn set_settle_script(db: &Path, command: &str) {
+    let connection = rusqlite::Connection::open(db).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    let scripts = json!([{
+        "id": "settle",
+        "name": "Settle",
+        "command": command,
+        "icon": "configure",
+        "runOnWorktreeCreate": false,
+        "runOnSettle": true,
+    }]);
+    connection
+        .execute(
+            "UPDATE projection_projects SET scripts_json = ?1 WHERE project_id = 'p-main'",
+            [scripts.to_string()],
+        )
+        .unwrap();
+}
+
+/// Moves every time a thread's activity is read from back to `at`, as if nobody had touched it
+/// since.
+fn age(db: &Path, thread: &str, at: &str) {
+    let connection = rusqlite::Connection::open(db).unwrap();
+    connection.busy_timeout(Duration::from_secs(10)).unwrap();
+    connection
+        .execute(
+            "UPDATE orchestration_v2_projection_messages SET updated_at = ?2 WHERE thread_id = ?1",
+            [thread, at],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE orchestration_v2_projection_runs SET requested_at = ?2, completed_at = ?2, \
+             payload_json = json_set(payload_json, '$.startedAt', ?2) WHERE thread_id = ?1",
+            [thread, at],
+        )
+        .unwrap();
+}
+
+fn settled(db: &Path, thread: &str) -> (Option<String>, Option<String>) {
+    rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(payload_json, '$.settledOverride'), json_extract(payload_json, '$.settledAt') \
+             FROM orchestration_v2_projection_threads WHERE thread_id = ?1",
+            [thread],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+async fn wait_for_file(path: &Path) {
+    let started = Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{} never appeared",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Automatic settlement in own mode: a thread quiet for longer than the setting's seven days
+/// settles at its last activity and runs the project's settle script in its worktree, a thread
+/// whose terminal still runs a program stays open until the program ends, and a recent thread
+/// stays open.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs an installed upstream checkout and Node; see the file's comment"]
+async fn automatic_settlement() {
+    let Setup { own, address, root } = setup().await;
+    let repository = root.join("main");
+    harness::git(&repository, &["init", "-q"]);
+    std::fs::write(repository.join("README.md"), "tern\n").unwrap();
+    harness::git(&repository, &["add", "."]);
+    harness::git(&repository, &["commit", "-qm", "first"]);
+    let db = own.db.path().to_owned();
+    let mut socket = open(&address).await;
+    set_settle_script(&db, "printf settled > settled.txt");
+
+    for (id, thread) in [(2, "t-quiet"), (3, "t-busy"), (4, "t-recent")] {
+        let exit = call(
+            &mut socket,
+            id,
+            "orchestration.launchThread",
+            &launch(
+                &format!("c-{thread}"),
+                thread,
+                json!({ "type": "worktree", "baseRef": "main" }),
+            ),
+        )
+        .await;
+        assert_eq!(exit["_tag"], "Success", "{exit}");
+        settle(&db, thread, 1).await;
+        assert_eq!(run_status(&db, thread), "completed");
+    }
+    let last_activity = "2026-01-02T03:04:05.000Z";
+    age(&db, "t-quiet", last_activity);
+    age(&db, "t-busy", last_activity);
+
+    // A program still running in the busy thread's terminal.
+    let busy_worktree = PathBuf::from(workspace_of(&db, "t-busy").1.unwrap());
+    let attach = json!({ "threadId": "t-busy", "terminalId": "work", "cwd": busy_worktree, "cols": 80, "rows": 24 });
+    let mut terminal_socket = open(&address).await;
+    start_stream(&mut terminal_socket, 1, "terminal.attach", &attach).await;
+    let mut terminal = Streamed::default();
+    collect(
+        &mut terminal_socket,
+        1,
+        &mut terminal,
+        |items| {
+            items
+                .iter()
+                .any(|item| item["type"] == "started" || item["type"] == "snapshot")
+        },
+        Duration::from_secs(60),
+    )
+    .await;
+    let write = json!({ "threadId": "t-busy", "terminalId": "work", "data": "sleep 600\r" });
+    assert_eq!(
+        call(&mut socket, 5, "terminal.write", &write).await["_tag"],
+        "Success"
+    );
+    // The terminal manager notices a running program on its next poll.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    own.threads.sweep().await;
+    assert_eq!(
+        settled(&db, "t-quiet"),
+        (Some("settled".into()), Some(last_activity.into()))
+    );
+    assert_eq!(settled(&db, "t-busy"), (None, None));
+    assert_eq!(settled(&db, "t-recent"), (None, None));
+    let quiet_worktree = PathBuf::from(workspace_of(&db, "t-quiet").1.unwrap());
+    wait_for_file(&quiet_worktree.join("settled.txt")).await;
+    assert!(!busy_worktree.join("settled.txt").exists());
+
+    // Once the program ends, the next sweep settles the busy thread too.
+    let close = json!({ "threadId": "t-busy", "terminalId": "work" });
+    assert_eq!(
+        call(&mut socket, 6, "terminal.close", &close).await["_tag"],
+        "Success"
+    );
+    own.threads.sweep().await;
+    assert_eq!(settled(&db, "t-busy").0.as_deref(), Some("settled"));
+    wait_for_file(&busy_worktree.join("settled.txt")).await;
+    assert_eq!(settled(&db, "t-recent"), (None, None));
+    drop(own);
+}
