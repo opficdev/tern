@@ -567,6 +567,38 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             )
             .await;
         }
+        "scheduledTasks.upsert"
+        | "scheduledTasks.setEnabled"
+        | "scheduledTasks.delete"
+        | "scheduledTasks.runNow" => {
+            let input: Value = payload
+                .and_then(|payload| serde_json::from_str(payload.get()).ok())
+                .unwrap_or(Value::Null);
+            let method = tag.to_owned();
+            start(socket, id, None, |socket, id, _| async move {
+                let tasks = socket.own.scheduled_tasks.clone();
+                let answer = match method.as_str() {
+                    "scheduledTasks.upsert" => tasks.upsert(&input).await,
+                    "scheduledTasks.setEnabled" => tasks.set_enabled(&input).await,
+                    "scheduledTasks.delete" => tasks.delete(&input).await,
+                    _ => tasks.run_now(&input).await,
+                };
+                socket.finish_answer(&id, answer).await;
+            })
+            .await;
+        }
+        "scheduledTasks.subscribe" => {
+            let (acks, received) = mpsc::unbounded_channel();
+            start(
+                socket,
+                id,
+                Some((acks, received)),
+                |socket, id, acks| async move {
+                    stream_scheduled_tasks(&socket, &id, acks.expect("a stream has acks")).await;
+                },
+            )
+            .await;
+        }
         "subscribeServerConfig" => {
             let (acks, received) = mpsc::unbounded_channel();
             start(
@@ -746,6 +778,62 @@ async fn next_change(own: &Own, changes: &mut broadcast::Receiver<Value>) -> Opt
         // Only the latest settings matter to a client that fell behind.
         Err(broadcast::error::RecvError::Lagged(_)) => Some(own.settings.current()),
         Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
+/// `scheduledTasks.subscribe`: the task list, then the list again whenever a write changed it,
+/// one chunk per ack with only the latest. Webhook URLs start agents, so a session that may not
+/// operate gets the tasks without them, as upstream's `withVisibleWebhookUrls` does.
+async fn stream_scheduled_tasks(
+    socket: &Socket,
+    id: &RequestKey,
+    mut acks: mpsc::UnboundedReceiver<()>,
+) {
+    let operates = socket
+        .scopes
+        .iter()
+        .any(|scope| scope == "orchestration:operate");
+    // Watched before the first read, so a write after it is not missed.
+    let mut changes = socket.own.db.changes();
+    changes.borrow_and_update();
+    let read = || {
+        let tasks = socket.own.scheduled_tasks.clone();
+        async move {
+            tokio::task::spawn_blocking(move || tasks.list())
+                .await
+                .unwrap_or_else(|error| {
+                    Err(crate::own::scheduled_tasks::TaskError {
+                        message: error.to_string(),
+                        task_id: None,
+                    })
+                })
+        }
+    };
+    let mut last: Option<Value> = None;
+    loop {
+        let mut list = match read().await {
+            Ok(list) => list,
+            Err(error) => return socket.finish(id, Err(error.to_json())).await,
+        };
+        if !operates && let Some(Value::Array(tasks)) = list.get_mut("tasks") {
+            for task in tasks {
+                if let Some(task) = task.as_object_mut() {
+                    task.shift_remove("webhook");
+                }
+            }
+        }
+        if last.as_ref() != Some(&list) {
+            socket
+                .send(envelope::chunk(id, std::slice::from_ref(&list)))
+                .await;
+            last = Some(list);
+            if acks.recv().await.is_none() {
+                return;
+            }
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
     }
 }
 

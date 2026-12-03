@@ -172,6 +172,36 @@ fn optional_bool(object: &Map<String, Value>, key: &str) -> Result<Option<bool>,
     }
 }
 
+/// `OrchestrationV2ThreadLaunchWorkspaceStrategy`: `Err(None)` when the schema refuses it, else
+/// what own mode does not apply.
+pub(crate) fn decode_strategy(strategy: &Map<String, Value>) -> Result<Strategy, Option<String>> {
+    let invalid = |_: Undecoded| None;
+    Ok(match strategy.get("type").and_then(Value::as_str) {
+        Some("root") => Strategy::Root {
+            branch: ref_name(strategy, "branch").map_err(invalid)?,
+        },
+        Some("existing_worktree") => Strategy::ExistingWorktree {
+            worktree_path: trimmed(strategy, "worktreePath").ok_or(None)?,
+            branch: ref_name(strategy, "branch").map_err(invalid)?,
+        },
+        Some("worktree") => {
+            let base_ref = ref_name(strategy, "baseRef")
+                .map_err(invalid)?
+                .ok_or(None)?;
+            let start_from_origin = optional_bool(strategy, "startFromOrigin").map_err(invalid)?;
+            if strategy.contains_key("repositories") {
+                return Err(Some("a worktree for chosen tracked folders".to_owned()));
+            }
+            Strategy::Worktree {
+                base_ref,
+                branch: ref_name(strategy, "branch").map_err(invalid)?,
+                start_from_origin,
+            }
+        }
+        _ => return Err(None),
+    })
+}
+
 /// `OrchestrationV2ThreadLaunchInput`, as `ws.ts` passes it on: created by the user.
 pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
     let object = input.as_object().ok_or(Undecoded::Invalid)?;
@@ -205,27 +235,10 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
         .get("workspaceStrategy")
         .and_then(Value::as_object)
         .ok_or(Undecoded::Invalid)?;
-    let strategy = match strategy.get("type").and_then(Value::as_str) {
-        Some("root") => Strategy::Root {
-            branch: ref_name(strategy, "branch")?,
-        },
-        Some("existing_worktree") => Strategy::ExistingWorktree {
-            worktree_path: trimmed(strategy, "worktreePath").ok_or(Undecoded::Invalid)?,
-            branch: ref_name(strategy, "branch")?,
-        },
-        Some("worktree") => {
-            let base_ref = ref_name(strategy, "baseRef")?.ok_or(Undecoded::Invalid)?;
-            let start_from_origin = optional_bool(strategy, "startFromOrigin")?;
-            if strategy.contains_key("repositories") {
-                return Err(not_applied("a worktree for chosen tracked folders"));
-            }
-            Strategy::Worktree {
-                base_ref,
-                branch: ref_name(strategy, "branch")?,
-                start_from_origin,
-            }
-        }
-        _ => return Err(Undecoded::Invalid),
+    let strategy = match decode_strategy(strategy) {
+        Ok(strategy) => strategy,
+        Err(None) => return Err(Undecoded::Invalid),
+        Err(Some(what)) => return Err(not_applied(&what)),
     };
     let message = match object.get("initialMessage") {
         None => None,
@@ -370,7 +383,7 @@ struct Launched {
 }
 
 /// The project's folder, unless it is gone.
-pub(super) fn project_root(
+pub(crate) fn project_root(
     transaction: &Transaction<'_>,
     project_id: &str,
 ) -> rusqlite::Result<Option<String>> {
@@ -384,7 +397,7 @@ pub(super) fn project_root(
 }
 
 /// `scratchFolderRoot`: the folder of the No project's threads.
-fn is_scratch_root(state_dir: &Path, root: &str) -> bool {
+pub(crate) fn is_scratch_root(state_dir: &Path, root: &str) -> bool {
     let Some(base) = state_dir.parent() else {
         return false;
     };
@@ -654,7 +667,7 @@ impl Threads {
     /// `orchestration.launchThread`: `{ threadId, projection, resumed, sequence }`, or the error
     /// upstream answers.
     pub async fn launch(self: &Arc<Self>, input: &Value) -> Answer {
-        let mut launch = match decode(input) {
+        let launch = match decode(input) {
             Ok(launch) => launch,
             Err(Undecoded::Invalid) => {
                 return Answer::Defect(
@@ -680,6 +693,12 @@ impl Threads {
                 })));
             }
         };
+        self.launch_decoded(launch).await
+    }
+
+    /// A decoded launch, as `ThreadLaunchService.launch` runs it for the server's own callers
+    /// too (a scheduled task's run).
+    pub(crate) async fn launch_decoded(self: &Arc<Self>, mut launch: Launch) -> Answer {
         // `checkWorktreeBase`: a new worktree's base and branch are checked before anything is
         // written, unless the launch was accepted already.
         if let Err(answer) = self.check_worktree_base(&launch).await {

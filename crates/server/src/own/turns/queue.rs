@@ -21,7 +21,7 @@ use super::schemas::{self, RUN, ordered};
 use super::start::write_events;
 use super::write::{Domain, Writer};
 use crate::own::threads::control::{
-    self, automatic, is_active, latest_executed, root_failure_class, usage_limited,
+    self, automatic, is_active, latest_executed, root_failure_class, scheduled, usage_limited,
 };
 use crate::own::threads::decide::Effect;
 use crate::own::threads::thread::{self, iso};
@@ -108,6 +108,66 @@ fn write_system(transaction: &Transaction<'_>, events: &mut [Domain]) -> rusqlit
     batch.finish(transaction)
 }
 
+/// `releaseUnattendedHolds`: a hold waits for a person to review what they queued, and nobody
+/// reviews a scheduled task's or an agent's messages, so the thread's newest run completing
+/// releases those, unless Stop reached it.
+pub fn release_unattended_holds(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    completed_run_id: &str,
+) -> rusqlite::Result<()> {
+    let runs = control::runs(transaction, thread_id)?;
+    let held: Vec<&Map<String, Value>> = runs
+        .iter()
+        .filter(|run| {
+            text(run, "status") == Some("queued") && run.get("queueHeld") == Some(&json!(true))
+        })
+        .collect();
+    if held.is_empty()
+        || latest_executed(&runs).and_then(|run| text(run, "id")) != Some(completed_run_id)
+    {
+        return Ok(());
+    }
+    let stopped: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
+        )?
+        .query_row([thread_id, completed_run_id], |row| row.get(0))?;
+    if stopped {
+        return Ok(());
+    }
+    let now = iso(jiff::Timestamp::now().as_millisecond());
+    let mut events = Vec::new();
+    for run in held {
+        let message = match text(run, "userMessageId") {
+            Some(id) => control::message(transaction, thread_id, id)?,
+            None => None,
+        };
+        let unattended = message.is_some_and(|message| {
+            text(&message, "createdBy") != Some("user")
+                || message
+                    .get("scheduledTaskId")
+                    .is_some_and(|task| !task.is_null())
+        });
+        if unattended {
+            events.push(system_event(
+                "run.updated",
+                thread_id,
+                text(run, "id"),
+                None,
+                text(run, "providerInstanceId").unwrap_or_default(),
+                &now,
+                schemas::with(run, &[("queueHeld", json!(false))], RUN),
+            ));
+        }
+    }
+    if !events.is_empty() {
+        write_system(transaction, &mut events)?;
+    }
+    Ok(())
+}
+
 /// Starts the thread's next queued run, or holds its queue. Whether it wrote anything.
 pub fn start_next(
     transaction: &Transaction<'_>,
@@ -150,7 +210,7 @@ pub fn start_next(
     }) else {
         return leave("its message is missing");
     };
-    if automatic(&message) || message.contains_key("context") {
+    if (automatic(&message) && !scheduled(&message)) || message.contains_key("context") {
         return leave("an automatic message or one with a context (PR 10)");
     }
     if stored.contains_key("outputSchema") {

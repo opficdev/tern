@@ -391,7 +391,8 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         Some(_) => return Err(None),
     };
     let created_by = literal(object, "createdBy", ACTORS)?;
-    if created_by != "user" {
+    // A scheduled task's prompt is sent as whoever made the task.
+    if created_by != "user" && object.get("scheduledTaskId").is_none() {
         return Err(Some(format!("a message from an {created_by}")));
     }
     let Some(Value::String(text)) = object.get("text") else {
@@ -731,7 +732,9 @@ pub fn message(
             None => None,
         };
         match stored {
-            Some(stored) if !control::automatic(&stored) => queued_messages.push((run, stored)),
+            Some(stored) if !control::automatic(&stored) || control::scheduled(&stored) => {
+                queued_messages.push((run, stored));
+            }
             _ => {
                 return Ok(Err(not_applied(
                     "a message to a thread whose queue holds an automatic message (PR 10)",
@@ -950,7 +953,8 @@ pub fn message(
     let run_id = ids::run(thread_id, ordinal);
     // A user's message from a client releases the held queue.
     let sent_by_user = message.created_by == "user"
-        && matches!(message.creation_source.as_str(), "web" | "mobile");
+        && matches!(message.creation_source.as_str(), "web" | "mobile")
+        && message.scheduled_task_id.is_none();
     let held = |run: &Map<String, Value>| run.get("queueHeld") == Some(&json!(true));
     let mut released = 0;
     if sent_by_user {
@@ -1386,11 +1390,12 @@ pub fn message(
         ("creationSource", json!(message.creation_source)),
     ];
     if let Some(task) = &message.scheduled_task_id {
-        // It names no model, so it runs on the thread's pick when it starts.
-        sent.extend([
-            ("scheduledTaskId", json!(task)),
-            ("followsThreadSelection", json!(true)),
-        ]);
+        sent.push(("scheduledTaskId", json!(task)));
+        // A launch's message names the launch's model; any other names none, so it runs on the
+        // thread's pick when it starts.
+        if message.prepare.is_none() {
+            sent.push(("followsThreadSelection", json!(true)));
+        }
     }
     events.push(run_scoped(
         "message.updated",
