@@ -25,6 +25,7 @@ import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@t3tools/provider-opencode/server/OpenCodeServerLedger";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -83,6 +84,11 @@ export interface HostInput {
 
 /** Asks Rust; see `Bridge to server requests` in the protocol. */
 export type AskServer = (method: string, params: unknown) => Promise<unknown>;
+
+/** Asking Rust, for the handlers that need it. */
+export class ServerAsk extends Context.Service<ServerAsk, { readonly ask: AskServer }>()(
+  "tern/bridge/ServerAsk",
+) {}
 
 const decodeSettings = Schema.decodeUnknownEffect(Schema.toCodecJson(ServerSettings));
 
