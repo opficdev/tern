@@ -218,6 +218,18 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
             })
             .await;
         }
+        "orchestration.launchThread" => {
+            let input: Value = payload
+                .and_then(|payload| serde_json::from_str(payload.get()).ok())
+                .unwrap_or(Value::Null);
+            start(socket, id, None, |socket, id, _| async move {
+                match socket.own.threads.launch(&input).await {
+                    threads::Answer::Exit(outcome) => socket.finish(&id, outcome).await,
+                    threads::Answer::Defect(defect) => socket.finish_defect(&id, &defect).await,
+                }
+            })
+            .await;
+        }
         "attachments.createUploadUrl" | "assets.createUrl" => {
             let input: Option<Value> =
                 payload.and_then(|payload| serde_json::from_str(payload.get()).ok());

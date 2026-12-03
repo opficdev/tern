@@ -9,12 +9,15 @@
 //! receipt, so a retry with the same id gets the first answer. The effects then run in Rust
 //! (`effects`), as upstream's effect worker runs them.
 //!
+//! `orchestration.launchThread` commits `thread.create` with its first message (`launch`).
+//!
 //! One connection serves every command, so commands commit one at a time, which also stands in
 //! for upstream's per-thread locks.
 
 mod command;
 pub(crate) mod decide;
 pub(crate) mod effects;
+pub mod launch;
 mod opens;
 pub mod purge;
 pub(crate) mod records;
@@ -49,6 +52,8 @@ pub struct Threads {
     turns: Arc<Turns>,
     /// Where a message's uploads are claimed.
     assets: Arc<super::assets::Assets>,
+    /// The launches whose run is being prepared.
+    preparations: launch::Preparations,
 }
 
 /// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
@@ -481,6 +486,7 @@ impl Threads {
             state_dir,
             turns: turns.clone(),
             assets,
+            preparations: launch::Preparations::default(),
         });
         let weak = Arc::downgrade(&threads);
         turns.set_effects_runner(Box::new(move |thread_id| {

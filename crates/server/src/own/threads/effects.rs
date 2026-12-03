@@ -18,6 +18,9 @@
 //! - `checkpoint.capture`: records the run's checkpoint (`turns`).
 //! - `scheduled-tasks.cleanup`: deletes the thread's scheduled tasks and their deliveries.
 //! - `thread-content.purge`: `purgeDeletedThread` (`purge`).
+//! - `thread-title.generate`: own mode generates no titles yet (PR 15), so a launch's title
+//!   ends as a failed generation does: the thread keeps the title it was launched with
+//!   (`launch`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -89,6 +92,7 @@ pub fn cancel_unsettled(
 /// A claimed effect.
 struct Claimed {
     id: String,
+    command_id: String,
     kind: String,
     request: serde_json::Value,
 }
@@ -115,13 +119,14 @@ fn claim(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<Opt
                          AND active.effect_type != 'thread-title.generate'))) \
                ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC \
                LIMIT 1) \
-             RETURNING effect_id, effect_type, payload_json",
+             RETURNING effect_id, command_id, effect_type, payload_json",
         )?
         .query_row(params![thread_id, WORKER, now], |row| {
             Ok(Claimed {
                 id: row.get(0)?,
-                kind: row.get(1)?,
-                request: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+                command_id: row.get(1)?,
+                kind: row.get(2)?,
+                request: serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default(),
             })
         })
         .optional()
@@ -176,6 +181,7 @@ const RUNS: &[&str] = &[
     "thread-content.purge",
     "provider-turn.start",
     "checkpoint.capture",
+    "thread-title.generate",
 ];
 
 /// Runs the thread's pending effects until none is left to claim. An effect own mode does not
@@ -244,6 +250,17 @@ pub fn run(
             match claimed.kind.as_str() {
                 "scheduled-tasks.cleanup" => delete_scheduled_tasks(transaction, thread_id)?,
                 "thread-content.purge" => purge::purge_deleted_thread(transaction, thread_id)?,
+                "thread-title.generate" => {
+                    if let Err(error) = super::launch::complete_title(
+                        transaction,
+                        thread_id,
+                        &claimed.command_id,
+                        &claimed.request,
+                    )? {
+                        tracing::warn!(effect = claimed.id, %error, "an effect failed");
+                        return fail(transaction, &claimed.id, &error);
+                    }
+                }
                 _ => {}
             }
             succeed(transaction, &claimed.id)

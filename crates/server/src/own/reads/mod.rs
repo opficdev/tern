@@ -182,6 +182,20 @@ fn read_cause(thread_id: &str, error: &projection::ReadError) -> Value {
     })
 }
 
+/// `getThreadProjection` as the wire carries it (`projectThreadProjectionForWire`), which a
+/// launch answers with.
+pub fn wire_projection(db: &Database, thread_id: &str) -> Result<Value, String> {
+    let snapshot = db
+        .snapshot(|transaction| {
+            Ok::<_, rusqlite::Error>(projection::snapshot(transaction, thread_id))
+        })
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:?}"))?;
+    let mut value = bounded::projection_value(&bounded::project_for_wire(snapshot.projection));
+    js::to_wire(&mut value);
+    Ok(value)
+}
+
 /// What a read inside one transaction ends with.
 enum Read<T> {
     Done(T),
