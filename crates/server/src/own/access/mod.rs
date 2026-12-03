@@ -100,6 +100,8 @@ const REPLAY_MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const REPLAY_MARKER_PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// The subject `t3 auth session issue` gives a session (`DEFAULT_SESSION_SUBJECT`).
 pub const CLI_SUBJECT: &str = "cli-issued-session";
+/// The subject of the session tern's app gets from the own mode it starts (`--app-session`).
+pub const APP_SUBJECT: &str = "tern-app-session";
 
 /// What a session is issued with (`SessionStore.issue`).
 pub struct Issue<'a> {
@@ -267,6 +269,42 @@ impl Access {
         self.issue(
             &Issue {
                 subject: CLI_SUBJECT,
+                scopes: &scopes,
+                method: "bearer-access-token",
+                ttl_ms: SESSION_TTL_MS,
+                renewal_window_ms: None,
+                proof_key: None,
+                client: &client,
+            },
+            now_ms,
+        )
+    }
+
+    /// The session tern's app connects with to the own mode it started: the standard scopes for
+    /// 30 days. The app asks for one at every start and keeps it only for that run, so the
+    /// sessions earlier starts got are revoked first.
+    pub fn issue_app_session(&self, now_ms: i64) -> Result<Issued, Error> {
+        let earlier: Vec<String> = self.db.read(|transaction| {
+            transaction
+                .prepare(
+                    "SELECT session_id FROM auth_sessions WHERE subject = ?1 \
+                     AND revoked_at IS NULL",
+                )?
+                .query_map([APP_SUBJECT], |row| row.get(0))?
+                .collect()
+        })?;
+        for session_id in earlier {
+            self.revoke(&session_id, now_ms)?;
+        }
+        let scopes: Vec<String> = STANDARD_SCOPES.iter().map(|&scope| scope.into()).collect();
+        let client = Client {
+            label: Some("tern".to_owned()),
+            device_type: "desktop".into(),
+            ..Client::default()
+        };
+        self.issue(
+            &Issue {
+                subject: APP_SUBJECT,
                 scopes: &scopes,
                 method: "bearer-access-token",
                 ttl_ms: SESSION_TTL_MS,
@@ -634,6 +672,29 @@ impl Sessions for Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_start_of_the_app_revokes_the_session_the_last_one_got() {
+        let state = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open(state.path()).unwrap());
+        let access = Access::new(db.clone(), state.path());
+        let cli = access.issue_cli_session("cli", 1).unwrap();
+        let first = access.issue_app_session(1).unwrap();
+        let second = access.issue_app_session(2).unwrap();
+        let revoked = |session: &str| -> bool {
+            db.read(|transaction| {
+                transaction.query_row(
+                    "SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE session_id = ?1",
+                    [session],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap()
+        };
+        assert!(revoked(&first.session_id));
+        assert!(!revoked(&second.session_id));
+        assert!(!revoked(&cli.session_id), "other sessions stay");
+    }
 
     #[test]
     fn a_proof_is_accepted_once_and_old_markers_are_pruned() {

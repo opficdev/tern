@@ -18,7 +18,8 @@ use tracing_subscriber::EnvFilter;
 const USAGE: &str =
     "usage: tern-server [--listen <address:port>] --upstream <http://host:port> [--base-dir <dir>]
                    [--exit-with-stdin]
-       tern-server [--listen <address:port>] --own <dir> [--exit-with-stdin] [--no-dev-session]
+       tern-server [--listen <address:port>] --own <dir> [--copy-from <dir>] [--exit-with-stdin]
+                   [--no-dev-session] [--app-session]
        tern-server auth pairing create --base-dir <dir> [--json] [--label <label>] [--ttl <ttl>]
                    [--scope <scope>]... [--base-url <url>]
 
@@ -26,9 +27,14 @@ const USAGE: &str =
   --upstream         the upstream server to forward to
   --base-dir         the upstream server's base folder (default $T3CODE_HOME, else ~/.t3)
   --exit-with-stdin  stop when standard input closes or the app that started it exits
-  --own              serve this base folder without an upstream server, for development on
-                     scratch folders only; prints a session token for development to stderr
+  --own              serve this base folder without an upstream server; prints a session token
+                     for development to stderr
+  --copy-from        in own mode, a T3 home whose data the base folder takes a copy of the
+                     first time, when it holds no database yet (default: none)
   --no-dev-session   in own mode, issue no session at start; clients pair with a code
+  --app-session      in own mode, issue tern's app a session at start, revoking the one an
+                     earlier start issued, and print `tern-server session <token>` to standard
+                     output before the listening line
 
 `auth pairing create` mints a one-time pairing code in the base folder, as `t3 auth pairing
 create` does, whether or not own mode serves it. The code is valid for 5 minutes unless --ttl
@@ -36,8 +42,9 @@ says otherwise (such as 2m, 1h or 30d).
 
 Once it listens, it prints `tern-server listening on http://<address:port>` to standard output.
 
-In own mode, set TERN_NODE (Node 26.13.1) and TERN_UPSTREAM_DIR (an installed upstream checkout)
-to run turns through the provider bridge.
+In own mode, TERN_NODE names the Node that runs the provider bridge. The bridge is the packed one
+in TERN_BRIDGE, else the one beside tern-server in tern.app, else, with TERN_UPSTREAM_DIR (an
+installed upstream checkout), the bridge's source in this repository.
 
 Set RUST_LOG=tern_server=debug to log each RPC and how long it took.";
 
@@ -54,7 +61,9 @@ enum Mode {
     },
     Own {
         dir: PathBuf,
+        copy_from: Option<PathBuf>,
         dev_session: bool,
+        app_session: bool,
     },
     Pairing(Pairing),
 }
@@ -175,6 +184,8 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut exit_with_stdin = false;
     let mut own = None;
     let mut dev_session = true;
+    let mut copy_from = None;
+    let mut app_session = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => listen = args.next().ok_or("--listen needs a value")?,
@@ -187,6 +198,12 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--exit-with-stdin" => exit_with_stdin = true,
             "--own" => own = Some(PathBuf::from(args.next().ok_or("--own needs a value")?)),
             "--no-dev-session" => dev_session = false,
+            "--app-session" => app_session = true,
+            "--copy-from" => {
+                copy_from = Some(PathBuf::from(
+                    args.next().ok_or("--copy-from needs a value")?,
+                ));
+            }
             "-h" | "--help" => return Err(String::new()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -196,7 +213,15 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         (Some(_), None) if base_dir.is_some() => {
             return Err("--own names the base folder; leave out --base-dir".into());
         }
-        (Some(dir), None) => Mode::Own { dir, dev_session },
+        (Some(dir), None) => Mode::Own {
+            dir,
+            copy_from,
+            dev_session,
+            app_session,
+        },
+        (None, _) if copy_from.is_some() || app_session => {
+            return Err("--copy-from and --app-session need --own".into());
+        }
         (None, upstream) => Mode::Proxy {
             upstream: upstream.ok_or("--upstream is required")?,
             base_dir: base_dir.or_else(default_base_dir),
@@ -312,11 +337,20 @@ fn main() -> ExitCode {
             base_dir,
             args.exit_with_stdin,
         )),
-        Mode::Own { dir, dev_session } => runtime.block_on(run_own(
+        Mode::Own {
+            dir,
+            copy_from,
+            dev_session,
+            app_session,
+        } => runtime.block_on(run_own(
             &args.listen,
             dir,
+            copy_from,
             args.exit_with_stdin,
-            dev_session,
+            Sessions {
+                dev: dev_session,
+                app: app_session,
+            },
         )),
         Mode::Pairing(pairing) => create_pairing(&pairing),
     };
@@ -471,9 +505,76 @@ impl ShutdownSignals {
     }
 }
 
-async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session: bool) -> ExitCode {
+/// The provider bridge own mode runs, from the environment: the packed bridge in `TERN_BRIDGE`,
+/// else the one beside tern-server in `tern.app`, else the source with `TERN_UPSTREAM_DIR`. All
+/// run with `TERN_NODE`.
+fn bridge_command() -> Option<tern_server::bridge::Command> {
+    let node = PathBuf::from(std::env::var_os("TERN_NODE")?);
+    let packed = std::env::var_os("TERN_BRIDGE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| own::packed_bridge_beside(&exe))
+        });
+    if let Some(folder) = packed {
+        return Some(own::packed_bridge(&node, &folder));
+    }
+    let upstream = std::env::var_os("TERN_UPSTREAM_DIR")?;
+    Some(own::source_bridge(&node, upstream.as_ref()))
+}
+
+/// The exit code when the T3 home's database is off tern's baseline, so own mode cannot take
+/// it; tern then runs the upstream server behind the proxy.
+const EXIT_OFF_BASELINE: u8 = 3;
+
+/// The sessions own mode issues at start.
+struct Sessions {
+    /// One for development, printed to standard error.
+    dev: bool,
+    /// tern's app's, printed to standard output for the app that started it.
+    app: bool,
+}
+
+/// What own mode prints before tern's app session, which the app reads and never logs.
+const APP_SESSION: &str = "tern-server session ";
+
+async fn run_own(
+    listen: &str,
+    dir: PathBuf,
+    copy_from: Option<PathBuf>,
+    exit_with_stdin: bool,
+    sessions: Sessions,
+) -> ExitCode {
     // Caught before the listening line, which tells a parent it may stop the server.
     let signals = ShutdownSignals::catch();
+    let bridge = bridge_command();
+    if let Some(t3_home) = copy_from {
+        let (home, base, check) = (t3_home.clone(), dir.clone(), bridge.clone());
+        let copied = tokio::task::spawn_blocking(move || {
+            own::copy::copy_home(&home, &base, |settings| match &check {
+                Some(command) => own::check_settings(command, settings),
+                None => own::copy::SettingsVerdict::Unchecked,
+            })
+        })
+        .await;
+        match copied {
+            Ok(Ok(copied)) => {
+                if let own::copy::Copied::Copied(settings) = copied {
+                    tracing::info!(from = %t3_home.display(), ?settings, "took a copy of the T3 home");
+                }
+            }
+            Ok(Err(own::copy::CopyError::Mismatch(mismatch))) => {
+                eprintln!("cannot take a copy of {}: {mismatch}", t3_home.display());
+                return ExitCode::from(EXIT_OFF_BASELINE);
+            }
+            Ok(Err(error)) => {
+                eprintln!("cannot take a copy of {}: {error}", t3_home.display());
+                return ExitCode::FAILURE;
+            }
+            Err(_) => return ExitCode::FAILURE,
+        }
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| dir.clone());
     let own = match own::Own::open(&dir, cwd) {
         Ok(own) => own,
@@ -489,6 +590,20 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
             return ExitCode::FAILURE;
         }
     };
+    if sessions.app {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        match own.access.issue_app_session(now_ms) {
+            Ok(issued) => {
+                let mut stdout = std::io::stdout();
+                let _ = writeln!(stdout, "{APP_SESSION}{}", issued.token);
+                let _ = stdout.flush();
+            }
+            Err(error) => {
+                eprintln!("cannot issue tern's session: {error:?}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     // The runtime file is in place before the listening line, so whoever waits for the line
     // finds the file too.
     let ready = |listener: &TcpListener| {
@@ -505,19 +620,16 @@ async fn run_own(listen: &str, dir: PathBuf, exit_with_stdin: bool, dev_session:
         return ExitCode::FAILURE;
     };
     tracing::info!(%listen, base_dir = %dir.display(), "serving the base folder itself");
-    // Turns run through the provider bridge, from source until it ships (PR 16).
-    if let (Some(node), Some(upstream)) = (
-        std::env::var_os("TERN_NODE"),
-        std::env::var_os("TERN_UPSTREAM_DIR"),
-    ) {
-        own.attach_bridge(own::source_bridge(node.as_ref(), upstream.as_ref()));
+    // Turns, and everything else upstream's code runs, go through the provider bridge.
+    if let Some(bridge) = bridge {
+        own.attach_bridge(bridge);
     }
     own.recover(own::turns::recovery::Trigger::Startup).await;
     own.import_legacy_transcripts_later();
     own.maintain_database();
     own.settle_threads_automatically();
     own.run_scheduled_tasks();
-    if dev_session {
+    if sessions.dev {
         let now_ms = jiff::Timestamp::now().as_millisecond();
         match own.access.issue_cli_session("tern-server --own", now_ms) {
             // Printed to the terminal only, never logged or written to disk.

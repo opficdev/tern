@@ -6,8 +6,8 @@
 //!
 //! The snapshot's ledger is checked before it is published: own mode writes
 //! only upstream's schema at tern's baseline, so a file another version
-//! migrated is refused and nothing is left behind. Wiring this to the live
-//! folder is the cutover's (PR 16); until then it runs on scratch folders.
+//! migrated is refused and nothing is left behind. tern takes the copy from
+//! the T3 home the first time it starts own mode ([`copy_home`]).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,16 @@ impl From<std::io::Error> for CopyError {
 /// and returns the copy's path. The source is only read, and may be in use
 /// by its server: the snapshot is one consistent read.
 pub fn copy_database(source: &Path, state_dir: &Path) -> Result<PathBuf, CopyError> {
+    copy_database_then(source, state_dir, |_| Ok(()))
+}
+
+/// [`copy_database`], with `change` made to the snapshot once its ledger checks out and before
+/// it is published, so the copy is published with the change or not at all.
+fn copy_database_then(
+    source: &Path,
+    state_dir: &Path,
+    change: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> Result<PathBuf, CopyError> {
     let destination = state_dir.join(db::FILE_NAME);
     if destination.try_exists()? {
         return Err(CopyError::Exists(destination));
@@ -87,10 +97,11 @@ pub fn copy_database(source: &Path, state_dir: &Path) -> Result<PathBuf, CopyErr
     connection.execute("VACUUM INTO ?1", [snapshot.to_string_lossy()])?;
     drop(connection);
 
-    let copy = Connection::open_with_flags(&snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let copy = Connection::open_with_flags(&snapshot, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let checked = baseline::check(&copy)?;
-    drop(copy);
     checked.map_err(CopyError::Mismatch)?;
+    change(&copy)?;
+    drop(copy);
 
     match std::fs::hard_link(&snapshot, &destination) {
         Ok(()) => Ok(destination),
@@ -99,6 +110,135 @@ pub fn copy_database(source: &Path, state_dir: &Path) -> Result<PathBuf, CopyErr
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// What upstream's server makes of a settings file, as the bridge's check
+/// (`bin.mjs __check-settings`) says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsVerdict {
+    /// Upstream reads the file as it is.
+    Reads,
+    /// Upstream rejects the file and reads its defaults instead.
+    Rejects,
+    /// No bridge could check it; own mode reads what parses.
+    Unchecked,
+}
+
+/// What upstream reads in place of a settings file it rejects: the defaults,
+/// with the opt-in choices the file may have held turned off
+/// (`decodeSettingsFile` in `serverSettings.ts`).
+const REJECTED_SETTINGS: &str = r#"{
+  "continueThreadsAfterServerUpdate": false,
+  "usageHistoryRetentionDays": "unlimited",
+  "requireConnectDeviceApproval": true,
+  "enablePreviewTunnel": false,
+  "enableAgentBrowserAccess": false,
+  "defaultRuntimeMode": "approval-required"
+}
+"#;
+
+/// The files beside the database that own mode reads, copied with it: the
+/// server's settings and keybindings, its secrets (the signing key, the
+/// secret store providers keep credentials in), the environment id threads
+/// were made under, and the files messages carry.
+const BESIDE: [&str; 4] = [
+    "keybindings.json",
+    "secrets",
+    "environment-id",
+    "attachments",
+];
+const SETTINGS: &str = "settings.json";
+
+/// What [`copy_home`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Copied {
+    /// The folder already holds a database, so nothing was copied.
+    Already,
+    /// The T3 home holds no database; own mode starts a new one.
+    Nothing,
+    /// The T3 home's data was copied, with what upstream made of its settings.
+    Copied(SettingsVerdict),
+}
+
+/// Copies a T3 home's data into own mode's base folder once, the first time
+/// own mode opens it (`docs/server-orchestration.md`, "Decided: own mode takes
+/// a copy"). Scheduled tasks come over turned off. The database goes last and marks the copy
+/// done: a copy refused
+/// for another baseline leaves no database, so the next start tries again, and
+/// files copied before it are copied again over themselves.
+///
+/// `check` says what upstream makes of the settings file. A rejected file is
+/// replaced with what upstream reads instead.
+pub fn copy_home(
+    t3_home: &Path,
+    base_dir: &Path,
+    check: impl FnOnce(&Path) -> SettingsVerdict,
+) -> Result<Copied, CopyError> {
+    let state_dir = base_dir.join("userdata");
+    if state_dir.join(db::FILE_NAME).try_exists()? {
+        return Ok(Copied::Already);
+    }
+    let source = t3_home.join("userdata");
+    if !source.join(db::FILE_NAME).try_exists()? {
+        return Ok(Copied::Nothing);
+    }
+    std::fs::create_dir_all(&state_dir)?;
+    for name in BESIDE {
+        copy_tree(&source.join(name), &state_dir.join(name))?;
+    }
+    let settings = source.join(SETTINGS);
+    let verdict = if settings.try_exists()? {
+        let verdict = check(&settings);
+        match verdict {
+            SettingsVerdict::Rejects => {
+                std::fs::write(state_dir.join(SETTINGS), REJECTED_SETTINGS)?;
+            }
+            SettingsVerdict::Reads | SettingsVerdict::Unchecked => {
+                std::fs::copy(&settings, state_dir.join(SETTINGS))?;
+            }
+        }
+        verdict
+    } else {
+        SettingsVerdict::Reads
+    };
+    copy_database_then(
+        &source.join(db::FILE_NAME),
+        &state_dir,
+        disable_scheduled_tasks,
+    )?;
+    Ok(Copied::Copied(verdict))
+}
+
+/// Turns every scheduled task in the copy off, so T3 Code and tern never both run one; the user
+/// turns on in tern the ones tern should run. A task turned off has no next run, as
+/// `scheduledTasks.setEnabled` leaves it.
+fn disable_scheduled_tasks(copy: &Connection) -> rusqlite::Result<()> {
+    copy.execute(
+        "UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL WHERE enabled != 0",
+        [],
+    )
+    .map(drop)
+}
+
+/// Copies a file, or a folder and what it holds, over what `to` holds.
+/// Missing sources are skipped. On APFS a file copy is a clone.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let metadata = match std::fs::symlink_metadata(from) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_dir() {
+        std::fs::create_dir_all(to)?;
+        std::fs::set_permissions(to, metadata.permissions())?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if metadata.is_file() {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
 }
 
 /// A folder removed when dropped, named with this process's id so another
@@ -210,6 +350,97 @@ mod tests {
         ));
     }
 
+    fn t3_home(dir: &Path) -> PathBuf {
+        let home = dir.join("t3");
+        let state = home.join("userdata");
+        let db = Database::open(&state).unwrap();
+        db.write(|tx| {
+            tx.execute(
+                "INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, \
+                 project_id, workspace_strategy_json, model_selection_json, runtime_mode, \
+                 interaction_mode, created_by, creation_source, created_at, updated_at, \
+                 next_run_at, last_run_status, run_count) VALUES ('task', 'Daily', 'Go', 1, '{}', \
+                 'p', '{}', '{}', 'full-access', 'default', 'user', 'web', 't', 't', 'next', \
+                 'never', 0)",
+                [],
+            )
+        })
+        .unwrap();
+        drop(db);
+        std::fs::write(
+            state.join(SETTINGS),
+            r#"{"defaultRuntimeMode":"full-access"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(state.join("secrets")).unwrap();
+        std::fs::write(state.join("secrets/server-signing-key.bin"), b"key").unwrap();
+        std::fs::create_dir_all(state.join("attachments/thread")).unwrap();
+        std::fs::write(state.join("attachments/thread/a.png"), b"png").unwrap();
+        std::fs::write(state.join("environment-id"), "env").unwrap();
+        home
+    }
+
+    #[test]
+    fn the_first_start_copies_the_t3_home_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = t3_home(dir.path());
+        let base = dir.path().join("tern");
+        let copied = copy_home(&home, &base, |_| SettingsVerdict::Reads).unwrap();
+        assert_eq!(copied, Copied::Copied(SettingsVerdict::Reads));
+        let state = base.join("userdata");
+        for name in [
+            db::FILE_NAME,
+            SETTINGS,
+            "secrets/server-signing-key.bin",
+            "attachments/thread/a.png",
+            "environment-id",
+        ] {
+            assert!(state.join(name).exists(), "{name}");
+        }
+        let task: (i64, Option<String>) = Database::open(&state)
+            .unwrap()
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT enabled, next_run_at FROM scheduled_tasks",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .unwrap();
+        assert_eq!(task, (0, None), "tasks come over turned off");
+        // Changes on either side after the copy stay there.
+        std::fs::write(home.join("userdata").join(SETTINGS), "{}").unwrap();
+        let again = copy_home(&home, &base, |_| unreachable!()).unwrap();
+        assert_eq!(again, Copied::Already);
+        assert_eq!(
+            std::fs::read_to_string(state.join(SETTINGS)).unwrap(),
+            r#"{"defaultRuntimeMode":"full-access"}"#
+        );
+    }
+
+    #[test]
+    fn settings_upstream_rejects_are_read_as_upstream_reads_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = t3_home(dir.path());
+        let base = dir.path().join("tern");
+        let copied = copy_home(&home, &base, |_| SettingsVerdict::Rejects).unwrap();
+        assert_eq!(copied, Copied::Copied(SettingsVerdict::Rejects));
+        let settings: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(base.join("userdata").join(SETTINGS)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(settings["defaultRuntimeMode"], "approval-required");
+    }
+
+    #[test]
+    fn a_t3_home_without_a_database_copies_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("tern");
+        let copied = copy_home(&dir.path().join("none"), &base, |_| unreachable!()).unwrap();
+        assert_eq!(copied, Copied::Nothing);
+        assert!(!base.exists());
+    }
+
     #[test]
     fn a_source_off_the_baseline_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -227,5 +458,15 @@ mod tests {
             Err(CopyError::Mismatch(Mismatch::Ledger { .. }))
         ));
         assert_eq!(std::fs::read_dir(&own).unwrap().count(), 0);
+        // A whole home off the baseline leaves no database, so own mode does not start on it.
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join("userdata")).unwrap();
+        std::fs::copy(&source, home.join("userdata").join(db::FILE_NAME)).unwrap();
+        let base = dir.path().join("tern");
+        assert!(matches!(
+            copy_home(&home, &base, |_| SettingsVerdict::Reads),
+            Err(CopyError::Mismatch(_))
+        ));
+        assert!(!base.join("userdata").join(db::FILE_NAME).exists());
     }
 }

@@ -368,9 +368,7 @@ fn continues_after_restart(settings: &Value, project_id: &str) -> bool {
 impl intake::Providers for Turns {
     fn driver(&self, instance_id: &str) -> Result<String, String> {
         if self.bridge().is_none() {
-            return Err(
-                "a turn without the provider bridge (set TERN_NODE and TERN_UPSTREAM_DIR)".into(),
-            );
+            return Err("a turn without the provider bridge (set TERN_NODE)".into());
         }
         let settings = self.settings.current();
         let instance = &settings["providerInstances"][instance_id];
@@ -378,16 +376,31 @@ impl intake::Providers for Turns {
             return Err(format!("a turn on the disabled provider {instance_id}"));
         }
         match instance["driver"].as_str() {
-            Some("acpRegistry") => Ok("acpRegistry".to_owned()),
-            Some(driver) => Err(format!(
-                "a turn on {driver}: own mode runs only the Replay provider so far"
-            )),
+            Some(driver) => Ok(driver.to_owned()),
+            // Every built-in driver but the ACP registry has an instance named after it that the
+            // settings need not list (`deriveProviderInstanceConfigMap`).
+            None if DEFAULT_INSTANCE_DRIVERS.contains(&instance_id) => Ok(instance_id.to_owned()),
             None => Err(format!(
                 "a turn on {instance_id}, which the settings do not list"
             )),
         }
     }
 }
+
+/// The built-in drivers that have a default instance, whose id is the driver's
+/// (`BUILT_IN_DRIVERS` in `provider/builtInDrivers.ts`, `defaultInstanceIdForDriver`).
+const DEFAULT_INSTANCE_DRIVERS: [&str; 10] = [
+    "codex",
+    "claudeAgent",
+    "cursor",
+    "grok",
+    "fx",
+    "opencode",
+    "antigravity",
+    "kiro",
+    "pi",
+    "muse",
+];
 
 /// Answers the bridge's questions: own mode stores no credentials and holds no wakes yet.
 pub struct Questions;

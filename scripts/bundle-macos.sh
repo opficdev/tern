@@ -2,7 +2,10 @@
 # Builds tern.app in the release folder of cargo's target directory, which
 # follows CARGO_TARGET_DIR or a local .cargo/config.toml. tern-server ships
 # beside tern in Contents/MacOS, where tern starts it in front of the server
-# on this Mac (docs/server.md).
+# on this Mac (docs/server.md), and the provider bridge it runs in own mode in
+# Contents/Resources/bridge (scripts/bundle-bridge.sh, which needs an installed
+# upstream checkout at UPSTREAM_REF and Node 26.13.1: TERN_UPSTREAM_DIR and
+# TERN_NODE).
 # Pass --install to copy it to /Applications. A locally built app carries no
 # quarantine attribute, so it runs without Developer ID signing or notarization.
 set -euo pipefail
@@ -19,6 +22,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$target/release/tern" "$app/Contents/MacOS/tern"
 cp "$target/release/tern-server" "$app/Contents/MacOS/tern-server"
+"$root/scripts/bundle-bridge.sh" "$app/Contents/Resources/bridge"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
