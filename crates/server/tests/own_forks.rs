@@ -154,6 +154,7 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         let exit = call(&mut socket, id, DISPATCH, &message(thread, index)).await;
         replies.push(json!({ "step": step, "exit": exit }));
         settle(db, thread, runs).await;
+        effects_done(db).await;
     }
     // A source made here, so both servers hold its session, takes messages after it was forked.
     id += 1;
@@ -170,6 +171,7 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         let exit = call(&mut socket, id, DISPATCH, &message("t-live", index)).await;
         replies.push(json!({ "step": format!("message {index} to a source"), "exit": exit }));
         settle(db, "t-live", index + 1).await;
+        effects_done(db).await;
         if index == 0 {
             id += 1;
             let command = fork(
@@ -184,6 +186,32 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         }
     }
     replies
+}
+
+/// Waits until no effect waits, such as a turn's checkpoint, so the next command comes after it.
+async fn effects_done(db: &Path) {
+    let started = std::time::Instant::now();
+    loop {
+        let waiting: i64 =
+            rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .and_then(|connection| {
+                    connection.query_row(
+                        "SELECT COUNT(*) FROM orchestration_v2_effect_outbox \
+                 WHERE status IN ('pending', 'running')",
+                        [],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap_or(1);
+        if waiting == 0 {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "{waiting} effects still waiting"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn synchronized(items: &[Value]) -> bool {

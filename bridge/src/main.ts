@@ -676,6 +676,8 @@ const main = async () => {
         }
         case "handoffs.prepare":
           return run(Handoffs.prepare(fields), signal);
+        case "handoffs.prepareLegacyImport":
+          return run(Handoffs.prepareLegacyImport(fields), signal);
         case "handoffs.deliver":
           return run(Handoffs.deliver(session(fields.sessionId).runtime, fields), signal);
         case "session.close": {

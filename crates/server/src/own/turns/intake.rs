@@ -60,6 +60,8 @@ pub struct Message {
     pub switch: Option<super::switch::Prepared>,
     /// The handoff a fork's first message carries, prepared before it is decided.
     pub fork: Option<super::fork::Prepared>,
+    /// The transcript a message to an imported thread carries, prepared before it is decided.
+    pub import: Option<super::imported::Prepared>,
     /// `freshContext`: the run starts a new native conversation.
     pub fresh_context: bool,
     /// `scheduledTaskId`: the scheduled task that sent it.
@@ -469,6 +471,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         restart_continuation_of: None,
         switch: None,
         fork: None,
+        import: None,
         fresh_context,
         scheduled_task_id,
         explicit_queue,
@@ -704,11 +707,17 @@ pub fn message(
         && thread
             .get("forkedFrom")
             .is_some_and(|forked| forked["type"] == "run");
-    if thread.has("historyOrigin")
-        || (!run_fork && (!lineage["relationshipToParent"].is_null() || thread.has("forkedFrom")))
+    if thread
+        .text("historyOrigin")
+        .is_some_and(|origin| origin != "v1_import")
     {
         return Ok(Err(not_applied(
-            "a message to an imported or child thread, or a side chat (PR 10m)",
+            "a message to a thread imported from a provider's session (not ported)",
+        )));
+    }
+    if !run_fork && (!lineage["relationshipToParent"].is_null() || thread.has("forkedFrom")) {
+        return Ok(Err(not_applied(
+            "a message to a child thread or a side chat (PR 13)",
         )));
     }
     let text = message.text.as_str();
@@ -767,12 +776,14 @@ pub fn message(
         )));
     }
     // `pendingForkTransferForThread`: a fork's first message carries its source's history.
-    let pending_fork = super::fork::pending_transfer(transaction, thread_id)?;
-    if pending_fork.is_some() && fresh {
-        return Ok(Err(not_applied(
-            "a fresh message to a fork before its first turn (PR 10m)",
-        )));
-    }
+    let mut pending_fork = super::fork::pending_transfer(transaction, thread_id)?;
+    // A fresh session drops a fork's pending context; a scheduled fresh run is a side
+    // conversation and must not.
+    let superseded_fork = if fresh && message.scheduled_task_id.is_none() {
+        pending_fork.take()
+    } else {
+        None
+    };
     let mut queued_messages = Vec::new();
     for run in runs
         .iter()
@@ -879,6 +890,12 @@ pub fn message(
     };
 
     let switching = instance_changed && !fresh;
+    // `legacyImportRecoveryHandoff`: the switch path hands an imported transcript over too.
+    if switching && super::imported::before_first_completed_run(transaction, thread_id)? {
+        return Ok(Err(not_applied(
+            "a provider switch on an imported thread before its first completed turn (PR 16)",
+        )));
+    }
     let mut events = Vec::new();
     let instance_value = Some(instance.clone());
     if !thread.has("lastVisitedAt") && !maintenance {
@@ -1078,6 +1095,11 @@ pub fn message(
             effects,
         );
     }
+    if fresh && pending_fork.is_some() {
+        return Ok(Err(Refusal::Dispatch(
+            "A fresh session can't start while a fork or merge is still being applied.".to_owned(),
+        )));
+    }
     let switch = if switching {
         let switch = super::switch::read(transaction, thread_id, &instance)?;
         let target_id = match &switch.target {
@@ -1184,6 +1206,32 @@ pub fn message(
     if provider_thread["providerSessionId"].is_null() {
         return Ok(Err(not_applied("a provider thread without a session")));
     }
+    // `shouldPrepareLegacyImportHandoff`: an imported transcript, handed to the first turn.
+    let legacy = if handing_over || fresh {
+        None
+    } else {
+        match (
+            super::imported::need(transaction, thread_id)?,
+            &message.import,
+        ) {
+            (None, _) => None,
+            (Some(_), Some(prepared))
+                if prepared.ordinal == ordinal && prepared.target == provider_thread_id =>
+            {
+                Some(prepared.handoff.clone())
+            }
+            (Some(_), _) => {
+                return Ok(Err(not_applied(
+                    "an imported thread that changed while its handoff was prepared",
+                )));
+            }
+        }
+    };
+    if let Some(legacy) = &legacy
+        && let Some(Value::Array(ids)) = provider_thread.get_mut("handoffIds")
+    {
+        ids.push(legacy["id"].clone());
+    }
     let provider_thread_session = provider_thread["providerSessionId"]
         .as_str()
         .map(str::to_owned);
@@ -1277,6 +1325,12 @@ pub fn message(
         payload: provider_thread,
         ..Event::default()
     });
+    if let Some(legacy) = &legacy {
+        events.push(run_event(
+            "context-handoff.updated",
+            legacy.as_object().cloned().unwrap_or_default(),
+        ));
+    }
     if let Some((_, _, prepared)) = &fork {
         events.push(run_event(
             "context-handoff.updated",
@@ -1356,6 +1410,7 @@ pub fn message(
                 "contextHandoffId",
                 handoff
                     .as_ref()
+                    .or(legacy.as_ref())
                     .map_or(Value::Null, |handoff| handoff["id"].clone()),
             ),
             (
@@ -1399,6 +1454,12 @@ pub fn message(
     }
     if fresh && let Some(run) = events.last_mut() {
         run.payload = schemas::with(&run.payload, &[("freshContext", json!(true))], schemas::RUN);
+    }
+    if let Some(transfer) = &superseded_fork {
+        events.push(run_event(
+            "context-transfer.updated",
+            super::fork::superseded(transfer, &now),
+        ));
     }
     events.push(run_scoped(
         "run-attempt.created",

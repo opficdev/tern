@@ -20,6 +20,7 @@ mod diff;
 pub mod fork;
 mod handoff;
 pub mod ids;
+pub mod imported;
 mod ingest;
 pub mod intake;
 pub mod queue;

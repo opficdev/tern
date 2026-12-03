@@ -65,6 +65,15 @@ const PrepareInput = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
 });
 
+const LegacyImportInput = Schema.Struct({
+  threadId: ThreadId,
+  targetRunId: RunId,
+  toProviderThreadId: ProviderThreadId,
+  toProviderInstanceId: ProviderInstanceId,
+  items: Schema.Array(OrchestrationV2TurnItem),
+  createdAt: Schema.DateTimeUtc,
+});
+
 const DeliverInput = Schema.Struct({
   handoffs: Schema.Array(OrchestrationV2ContextHandoff),
   providerThread: OrchestrationV2ProviderThread,
@@ -112,6 +121,14 @@ export const prepare = (fields: unknown) =>
       createdAt: input.createdAt,
     });
     return { transferId, handoff: yield* encodeHandoff(handoff) };
+  }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provideMerge(IdAllocator.layer))));
+
+/** `prepareLegacyImport`: an imported thread's transcript, handed to its first turn. */
+export const prepareLegacyImport = (fields: unknown) =>
+  Effect.gen(function* () {
+    const input = yield* decode("handoffs.prepareLegacyImport", LegacyImportInput, fields);
+    const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+    return yield* encodeHandoff(yield* service.prepareLegacyImport(input));
   }).pipe(Effect.provide(ContextHandoffService.layer.pipe(Layer.provideMerge(IdAllocator.layer))));
 
 /**
