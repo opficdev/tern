@@ -27,14 +27,14 @@ When a PR moves a method, it changes the row's class to Rust. When tern starts c
 | Class | Methods | tern calls |
 | :-- | --: | --: |
 | Rust | 14 | 10 |
-| Cutover | 51 | 51 |
+| Cutover | 52 | 52 |
 | Stateless | 0 | 0 |
-| Not ported | 197 | 0 |
-| **Total** | **262** | **61** |
+| Not ported | 196 | 0 |
+| **Total** | **262** | **62** |
 
-- tern calls 61 methods. Ten are in Rust already; the other four Rust methods (`server.probe`, `server.getHostResources`, `filesystem.getMetadata`, `projects.listIgnoredFiles`) serve upstream's web client, which the done checklist in `docs/server.md` uses.
+- tern calls 62 methods. Ten are in Rust already; the other four Rust methods (`server.probe`, `server.getHostResources`, `filesystem.getMetadata`, `projects.listIgnoredFiles`) serve upstream's web client, which the done checklist in `docs/server.md` uses.
 - Every method tern calls that is not in Rust touches state the upstream server owns. None is stateless, so **the cutover needs no throwaway upstream.** The stateless examples the plan named (speech, HTML rendering) are methods and routes tern does not call.
-- The 51 cutover methods spread over the PRs the tables name. Seven HTTP routes and the `t3` CLI are in [their own table](#http-routes-and-the-cli).
+- The 52 cutover methods spread over the PRs the tables name. Seven HTTP routes and the `t3` CLI are in [their own table](#http-routes-and-the-cli).
 
 ### Commands tern dispatches
 
@@ -77,7 +77,7 @@ Upstream's other routes are not ported: the auth management endpoints besides th
 
 ## Upstream's web client and the done checklist
 
-`docs/server.md` checks each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open`, `terminal.observe` and `terminal.clear`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
+`docs/server.md` checks each step with upstream's web client through the proxy: threads, sending a message (Replay provider only), terminal, file search and settings. On those paths the web client also calls methods tern does not: `server.getConfig` and `server.probe` when it connects (`packages/client-runtime/src/rpc/session.ts`), `subscribeServerLifecycle`, `subscribeAuthAccess`, `terminal.open` and `terminal.observe`, and `subscribeVcsStatus` and `subscribeVcsBranch` for the branch next to the composer.
 
 That check fits the proxy phases, where everything Rust does not serve is forwarded. It does not hold after the cutover: those methods are not ported, so a web client connected to own mode loses them. Own mode takes a copy of the data ([Decided: own mode takes a copy](server-orchestration.md#decided-own-mode-takes-a-copy)), so T3 Code's clients keep their own server and these rows stay not ported.
 
@@ -89,6 +89,7 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 - **PR 7b** names the HTTP history route, which tern uses for older pages. Its thread commands left `thread.model-selection.set` to PR 9a, which brings the provider registry it checks.
 - **PR 8** also takes the settings and keybindings files, `server.updateSettings` and `subscribeServerConfig`. The bridge gets each instance's settings from Rust, so Rust reads them first, and tern subscribes to the server config on every connection. Agents write settings too (`t3_environment_preferences_update`), which the MCP tool server routes to the same owner in PR 13.
 - **PR 9a** also takes attachment upload and asset URLs, over RPC and HTTP (9a-2, done in own mode), and the two unstored streams, `subscribeCommandOutput` and `subscribePromptSuggestion`, which phase 1 left upstream (9a-3; both done in own mode, `subscribeCommandOutput` without the live tails of output deltas, which the bridge's drivers do not send). 9a-1 also applies `thread.create`, which tern does not send but the harness and agents do.
+- **PR 11** also takes `terminal.clear`, which tern's Cmd-K sends. Terminals run with upstream's terminal manager in the bridge (11a).
 - **PR 12** also takes the pull request reads tern makes (`pullRequests.checks`, `git.resolvePullRequest`), which use the server's source control credential. It splits in three (12a status and branches, 12b source control providers, which run in the bridge, 12c Git actions); review stays not ported, since only upstream's web client calls it.
 - **PR 13** also takes the device hub's HTTP and WebSocket proxy (`/api/device-hub/*`), which tern's device mirror uses.
 - **PR 14** also takes the environment descriptor, the token exchange and a pairing code command for tern.
@@ -183,12 +184,12 @@ That check fits the proxy phases, where everything Rust does not serve is forwar
 
 | Method | Kind | Scope | Callers | State it reads and writes | Class | PR |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| `subscribeTerminalMetadata` | stream | `terminal:read` | tern (terminal), web | Reads the terminal manager's metadata | Cutover | 11 |
-| `terminal.attach` | stream | `terminal:operate` | tern (terminal), web | Starts or attaches to a terminal process and its history; reads the thread's worktree | Cutover | 11 |
-| `terminal.close` | unary | `terminal:operate` | tern (terminal), web | Stops a terminal process and deletes its history | Cutover | 11 |
-| `terminal.resize` | unary | `terminal:operate` | tern (terminal), web | Resizes a terminal process | Cutover | 11 |
-| `terminal.write` | unary | `terminal:operate` | tern (terminal), web | Writes to a terminal process | Cutover | 11 |
-| `terminal.clear` | unary | `terminal:operate` | web | Clears a terminal's history | Not ported | — |
+| `subscribeTerminalMetadata` | stream | `terminal:read` | tern (terminal), web | Reads the terminal manager's metadata | Cutover | 11 (own mode: 11a) |
+| `terminal.attach` | stream | `terminal:operate` | tern (terminal), web | Starts or attaches to a terminal process and its history; reads the thread's worktree | Cutover | 11 (own mode: 11a) |
+| `terminal.clear` | unary | `terminal:operate` | tern (terminal), web | Clears a terminal's history | Cutover | 11 (own mode: 11a) |
+| `terminal.close` | unary | `terminal:operate` | tern (terminal), web | Stops a terminal process and deletes its history | Cutover | 11 (own mode: 11a) |
+| `terminal.resize` | unary | `terminal:operate` | tern (terminal), web | Resizes a terminal process | Cutover | 11 (own mode: 11a) |
+| `terminal.write` | unary | `terminal:operate` | tern (terminal), web | Writes to a terminal process | Cutover | 11 (own mode: 11a) |
 | `terminal.observe` | stream | `terminal:read` | web | Reads a terminal's output without attaching | Not ported | — |
 | `terminal.open` | unary | `terminal:operate` | web | Starts a terminal process; reads the thread's worktree and settings | Not ported | — |
 
