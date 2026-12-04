@@ -3,14 +3,15 @@
 //! automatic message that asks the agent to continue the turn the restart cut short, shown as a
 //! notice in place of a user's message.
 //!
-//! Own mode keeps no background work, so a cut run carries no note of lost work and the message
-//! is always the continue prompt. The notice's summary names no product: upstream's names T3
-//! Code, which tern does not show.
+//! A run whose background work the restart cut carries a note of it (`restart_note`): the note
+//! leads the continue prompt, or is the whole message when the run had ended on its own. The
+//! notice's summary names no product: upstream's names T3 Code, which tern does not show.
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Map, Value, json};
 
 use super::intake::Message;
+use super::restart_note;
 use crate::own::threads::control;
 
 /// `CONTINUE_PROMPT`.
@@ -18,6 +19,10 @@ pub const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn w
 
 /// The notice's summary, where upstream's says "T3 Code restarted and resumed this turn".
 pub const SUMMARY: &str = "The server restarted and resumed this turn";
+
+/// The summary for a run that had ended, where upstream's says "T3 Code restarted and stopped
+/// background work".
+pub const STOPPED_SUMMARY: &str = "The server restarted and stopped background work";
 
 const MAX_CONTINUATION_CHAIN: i64 = 3;
 /// `CONTINUATION_START_RETRY_DELAYS_MS`.
@@ -99,16 +104,16 @@ pub fn message(
     )?;
     let attempt = source.get("activeAttemptId");
     let status = text(source, "status").unwrap_or_default();
-    // `isRestartContinuationSource`, for a run with no lost background work, or
-    // `continuationFailedBeforePrompt`.
+    // `isRestartContinuationSource` or `continuationFailedBeforePrompt`.
     let failed_before_prompt = status == "failed"
         && source.contains_key("restartContinuationOfRunId")
         && !turns.iter().any(|turn| {
             turn.get("runAttemptId") == attempt && turn.get("promptDropped") != Some(&json!(true))
         });
-    if status != "cancelled" && !failed_before_prompt {
+    if !restart_note::is_restart_continuation_source(source, &turns) && !failed_before_prompt {
         return Ok(None);
     }
+    let settled = restart_note::is_restart_note_source(source, &turns);
     // `restartContinuationBlocked`.
     let snoozed = millis(thread.get("snoozedUntil")).is_some_and(|until| until > now);
     if !thread.get("archivedAt").is_none_or(Value::is_null)
@@ -122,12 +127,14 @@ pub fn message(
         .iter()
         .filter(|turn| !attempt.is_none_or(Value::is_null) && turn.get("runAttemptId") == attempt)
         .max_by_key(|turn| turn["ordinal"].as_i64().unwrap_or_default());
-    if turn.is_some_and(|turn| {
-        matches!(
-            text(turn, "status"),
-            Some("completed" | "failed" | "interrupted")
-        )
-    }) {
+    if !settled
+        && turn.is_some_and(|turn| {
+            matches!(
+                text(turn, "status"),
+                Some("completed" | "failed" | "interrupted")
+            )
+        })
+    {
         return Ok(None);
     }
     let waiting = requests.iter().any(|request| {
@@ -144,18 +151,14 @@ pub fn message(
     if waiting {
         return Ok(None);
     }
-    let ordinal = |run: &Record| run["ordinal"].as_i64().unwrap_or_default();
     // A run cancelled before it started supersedes nothing.
-    let cancelled_before_start = |run: &Record| {
-        text(run, "status") == Some("cancelled")
-            && run.get("startedAt").is_none_or(Value::is_null)
-            && !run.contains_key("restartContinuationOfRunId")
-    };
+    let cancelled_before_start =
+        |run: &Record| text(run, "status") == Some("cancelled") && restart_note::never_started(run);
     if runs.iter().any(|run| {
         text(run, "id") != Some(source_run_id)
             && text(run, "status") != Some("queued")
             && !cancelled_before_start(run)
-            && ordinal(run) > ordinal(source)
+            && restart_note::ran_after(run, source)
     }) {
         return Ok(None);
     }
@@ -203,9 +206,28 @@ pub fn message(
     if stopped {
         return Ok(None);
     }
+    let attempts = records(
+        transaction,
+        "orchestration_v2_projection_run_attempts",
+        thread_id,
+    )?;
+    let (work, note_settled) =
+        restart_note::restart_continuation_note(source, &runs, &turns, &attempts);
+    let text = if work.is_empty() {
+        CONTINUE_PROMPT.to_owned()
+    } else if note_settled {
+        restart_note::note(&work)
+    } else {
+        format!("{}\n\n{CONTINUE_PROMPT}", restart_note::note(&work))
+    };
+    let summary = if note_settled {
+        STOPPED_SUMMARY
+    } else {
+        SUMMARY
+    };
     Ok(Some(Message {
         message_id,
-        text: CONTINUE_PROMPT.to_owned(),
+        text: text.clone(),
         attachments: Vec::new(),
         created_by: "agent".to_owned(),
         creation_source: "server".to_owned(),
@@ -216,8 +238,8 @@ pub fn message(
         notification: Some(json!({
             "source": { "kind": "system" },
             "outcome": "updated",
-            "summary": SUMMARY,
-            "detail": CONTINUE_PROMPT,
+            "summary": summary,
+            "detail": text,
         })),
         restart_continuation_of: Some(source_run_id.to_owned()),
         switch: None,

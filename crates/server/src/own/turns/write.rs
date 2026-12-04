@@ -441,6 +441,24 @@ pub fn apply(
                 json,
             ])?;
         }
+        "run.background-work-cancelled" => {
+            // Only this field changes, so a concurrent lifecycle write is never regressed.
+            transaction
+                .prepare_cached(
+                    "UPDATE orchestration_v2_projection_runs SET payload_json = json_set(\
+                     payload_json, '$.restartCancelledBackgroundWork', json(?3)) \
+                     WHERE run_id = ?1 AND thread_id = ?2",
+                )?
+                .execute(params![
+                    text(payload, "runId"),
+                    event.thread_id,
+                    payload
+                        .get("restartCancelledBackgroundWork")
+                        .cloned()
+                        .unwrap_or_else(|| Value::Array(Vec::new()))
+                        .to_string(),
+                ])?;
+        }
         "run-attempt.created" | "run-attempt.updated" => {
             transaction
                 .prepare_cached(

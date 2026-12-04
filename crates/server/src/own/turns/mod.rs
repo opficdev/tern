@@ -27,6 +27,7 @@ mod ingest;
 pub mod intake;
 pub mod queue;
 pub mod recovery;
+pub mod restart_note;
 pub mod rollback;
 mod run;
 pub mod schemas;

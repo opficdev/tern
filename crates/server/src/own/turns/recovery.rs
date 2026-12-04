@@ -13,16 +13,21 @@
 //! item, and a native subagent's own thread has its runless root turns, their items and provider
 //! turns cancelled, with the background work left running there.
 //!
-//! Not ported: delegated tasks, waiting runs, background work a restart note records on a started
-//! run (`RestartBackgroundNote.ts`: a native subagent, a shell or a roster task cut with its run),
-//! resends of scheduled and agent prompts, and usage limit resumes. A thread holding any of it is
-//! left as it is, with a warning.
+//! Background work a restart cuts (a native subagent cut with its run, a tool call another run
+//! left open, a task a provider thread's roster lists) is recorded on the latest run that started
+//! on the provider thread that awaited it (`run.background-work-cancelled`), for the
+//! continuation and the next turn to mention (`restart_note`). A run that completed continues
+//! when such work was what it waited on.
+//!
+//! Not ported: delegated tasks, waiting runs, resends of scheduled and agent prompts, and usage
+//! limit resumes. A thread holding any of it is left as it is, with a warning.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
 use super::ids;
+use super::restart_note::{self, never_started, ran_after};
 use super::schemas::{self, RUN};
 use super::subagents;
 use crate::own::db::Database;
@@ -390,12 +395,6 @@ fn background_capable(kind: &str) -> bool {
     matches!(kind, "command_execution" | "dynamic_tool" | "subagent")
 }
 
-/// `neverStarted`.
-fn never_started(run: &Record) -> bool {
-    run.get("startedAt").is_none_or(Value::is_null)
-        && !run.contains_key("restartContinuationOfRunId")
-}
-
 /// Why own mode leaves the thread as it is, when it holds work recovery does not port.
 fn unported(projection: &Projection, live: &[&Record]) -> Option<&'static str> {
     if projection
@@ -407,9 +406,6 @@ fn unported(projection: &Projection, live: &[&Record]) -> Option<&'static str> {
     }
     if live.iter().any(|run| status(run) == "waiting") {
         return Some("a run waiting on background work");
-    }
-    if records_lost_work(projection, live) {
-        return Some("background work a restart note records");
     }
     if live
         .iter()
@@ -451,49 +447,101 @@ fn awaiting_provider_thread<'a>(item: &'a Record, runs: &'a [Record]) -> Option<
     }
 }
 
-/// Whether the reconcile would record cancelled background work on a started run
-/// (`run.background-work-cancelled`), which the continuation and the next turn read back as a
-/// note (`RestartBackgroundNote.ts`, not ported). A native subagent's own thread has no runs, so
-/// its work is never recorded.
-fn records_lost_work(projection: &Projection, live: &[&Record]) -> bool {
-    let live_ids: Vec<&str> = live.iter().filter_map(|run| text(run, "id")).collect();
-    let mut provider_threads: Vec<&str> = Vec::new();
-    for item in &projection.items {
-        let kind = text(item, "type").unwrap_or_default();
-        if !background_capable(kind) || !nonterminal_item(status(item)) {
-            continue;
-        }
-        let cut = text(item, "runId").is_some_and(|run| live_ids.contains(&run));
-        let recorded = if cut {
-            kind == "subagent" && text(item, "origin") == Some("provider_native")
-        } else {
-            !app_owned_delegation(item)
+/// The background work the reconcile cancels, by the provider thread that awaited it, in the
+/// order upstream's map keeps (`recordCancelledBackgroundWork`).
+#[derive(Default)]
+struct LostWork {
+    by_thread: Vec<(String, Vec<restart_note::Work>)>,
+    native_ids: Vec<String>,
+}
+
+impl LostWork {
+    fn record(&mut self, provider_thread_id: Option<&str>, work: restart_note::Work) {
+        let Some(id) = provider_thread_id else {
+            return;
         };
-        if recorded && let Some(id) = awaiting_provider_thread(item, &projection.runs) {
-            provider_threads.push(id);
+        match self.by_thread.iter_mut().find(|(thread, _)| thread == id) {
+            Some((_, list)) => list.push(work),
+            None => self.by_thread.push((id.to_owned(), vec![work])),
         }
     }
-    for provider_thread in &projection.provider_threads {
-        let roster = provider_thread
-            .get("pendingBackgroundTasks")
-            .and_then(Value::as_array)
-            .is_some_and(|tasks| !tasks.is_empty());
-        if roster
+
+    /// `recordCancelledBackgroundItem`.
+    fn record_item(&mut self, item: &Record, projection: &Projection) {
+        if !background_capable(text(item, "type").unwrap_or_default()) {
+            return;
+        }
+        let awaiting = awaiting_provider_thread(item, &projection.runs);
+        let own_thread = if text(item, "providerThreadId") == awaiting {
+            None
+        } else {
+            projection
+                .provider_threads
+                .iter()
+                .find(|thread| thread.get("id") == item.get("providerThreadId"))
+        };
+        let resume = own_thread.and_then(|thread| {
+            thread.get("nativeThreadRef").unwrap_or(&Value::Null)["nativeId"].as_str()
+        });
+        let Some(mut work) = restart_note::cancelled_turn_item_work(item, resume) else {
+            return;
+        };
+        let native_id = item.get("nativeItemRef").unwrap_or(&Value::Null)["nativeId"].as_str();
+        // The roster lists this shell too, by its own id or the item's: record it once, keeping
+        // its wait.
+        let roster_task = match native_id {
+            Some(native) if text(item, "type") == Some("command_execution") => projection
+                .provider_threads
+                .iter()
+                .find(|thread| text(thread, "id") == awaiting)
+                .and_then(|thread| {
+                    thread
+                        .get("pendingBackgroundTasks")
+                        .and_then(Value::as_array)
+                })
+                .and_then(|tasks| {
+                    tasks.iter().filter_map(Value::as_object).find(|task| {
+                        text(task, "taskId") == Some(native)
+                            || text(task, "nativeItemId") == Some(native)
+                    })
+                }),
+            _ => None,
+        };
+        if roster_task.is_some_and(|task| task.get("awaited") == Some(&json!(true))) {
+            work.insert("awaited".into(), json!(true));
+        }
+        self.record(awaiting, work);
+        if let Some(native) = native_id {
+            self.native_ids.push(native.to_owned());
+        }
+        if let Some(task_id) = roster_task.and_then(|task| text(task, "taskId")) {
+            self.native_ids.push(task_id.to_owned());
+        }
+    }
+}
+
+/// `hasOpenAwaitedWork`: work the run's provider thread waits on that a restart cuts. App-owned
+/// delegations continue in their own threads and report back.
+fn has_open_awaited_work(projection: &Projection, provider_thread: &Record) -> bool {
+    let open_item = projection.items.iter().any(|item| {
+        nonterminal_item(status(item))
+            && !(text(item, "type") == Some("subagent") && app_owned_delegation(item))
+            && restart_note::cancelled_turn_item_work(item, None)
+                .is_some_and(|work| restart_note::is_awaited(&work))
+            && awaiting_provider_thread(item, &projection.runs) == text(provider_thread, "id")
+    });
+    open_item
+        || (provider_thread
+            .get("ownerNodeId")
+            .is_none_or(Value::is_null)
             && provider_thread
-                .get("ownerNodeId")
-                .is_none_or(Value::is_null)
-            && let Some(id) = text(provider_thread, "id")
-        {
-            provider_threads.push(id);
-        }
-    }
-    provider_threads.iter().any(|id| {
-        projection.runs.iter().any(|run| {
-            text(run, "providerThreadId") == Some(id)
-                && !matches!(status(run), "queued" | "rolled_back")
-                && !never_started(run)
-        })
-    })
+                .get("pendingBackgroundTasks")
+                .and_then(Value::as_array)
+                .is_some_and(|tasks| {
+                    tasks.iter().filter_map(Value::as_object).any(|task| {
+                        restart_note::is_awaited(&restart_note::cancelled_roster_task_work(task))
+                    })
+                }))
 }
 
 /// `resolveStaleBackgroundItemProviderInstanceId`.
@@ -563,11 +611,6 @@ fn delivery_order(queued: &[Record]) -> Vec<Record> {
     queued
 }
 
-/// `runRanAfter`: whether `run` was requested after `other`, by ordinal.
-fn ran_after(run: &Record, other: &Record) -> bool {
-    run["ordinal"].as_i64().unwrap_or_default() > other["ordinal"].as_i64().unwrap_or_default()
-}
-
 /// `restartContinuationBlocked`, for the records own mode keeps.
 fn continuation_blocked(projection: &Projection, source: &Record, now: i64, settled: bool) -> bool {
     let thread = &projection.thread;
@@ -618,11 +661,10 @@ fn continuation_run(projection: &Projection, now: i64) -> Option<Record> {
     if status(run) != "running" && !prepared && !settled {
         return None;
     }
-    // A settled run continues only for background work it waits on, which own mode keeps none of.
-    if settled || continuation_blocked(projection, run, now, settled) {
+    if continuation_blocked(projection, run, now, settled) {
         return None;
     }
-    let live_turn_required = !prepared;
+    let live_turn_required = !prepared && !settled;
     if projection.thread.get("providerInstanceId") != run.get("providerInstanceId") {
         return None;
     }
@@ -653,6 +695,11 @@ fn continuation_run(projection: &Projection, now: i64) -> Option<Record> {
         || (!prepared && matches!(status(session), "stopped" | "error"))
     {
         return None;
+    }
+    // Settled runs continue only for work they wait on, and need a live session so stale
+    // crash records cannot wake them.
+    if settled {
+        return has_open_awaited_work(projection, provider_thread).then(|| run.clone());
     }
     if live_turn_required
         && !projection.provider_turns.iter().any(|turn| {
@@ -800,6 +847,7 @@ fn reconcile(
         trigger.name()
     );
     let mut events: Vec<Event> = Vec::new();
+    let mut lost = LostWork::default();
     let instance = |record: &Record| text(record, "providerInstanceId").map(str::to_owned);
     let event = |kind: &'static str,
                  run: Option<&str>,
@@ -1150,6 +1198,12 @@ fn reconcile(
                     ))
                 && nonterminal_item(status(item))
         }) {
+            // Cut native subagents do not resume; record them for the continuation to restart.
+            if text(item, "type") == Some("subagent")
+                && text(item, "origin") == Some("provider_native")
+            {
+                lost.record_item(item, &projection);
+            }
             events.push(event(
                 "turn-item.updated",
                 run_id,
@@ -1209,6 +1263,7 @@ fn reconcile(
             continue;
         }
         let provider_instance_id = stale_item_instance(item, &projection);
+        lost.record_item(item, &projection);
         let run_id = text(item, "runId");
         events.push(event(
             "turn-item.updated",
@@ -1271,6 +1326,32 @@ fn reconcile(
         if !idle && !roster {
             continue;
         }
+        if provider_thread
+            .get("ownerNodeId")
+            .is_none_or(Value::is_null)
+        {
+            for task in provider_thread
+                .get("pendingBackgroundTasks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object)
+            {
+                let task_id = text(task, "taskId").unwrap_or_default();
+                // A subagent already recorded covers the shells it started.
+                if lost.native_ids.iter().any(|id| id == task_id)
+                    || text(task, "parentTaskId")
+                        .is_some_and(|parent| lost.native_ids.iter().any(|id| id == parent))
+                {
+                    continue;
+                }
+                lost.native_ids.push(task_id.to_owned());
+                lost.record(
+                    text(provider_thread, "id"),
+                    restart_note::cancelled_roster_task_work(task),
+                );
+            }
+        }
         let mut payload = with(
             provider_thread,
             &[
@@ -1329,6 +1410,34 @@ fn reconcile(
                 with(session, &changes),
             )
         });
+    }
+    for (provider_thread_id, work) in &lost.by_thread {
+        let Some(note_run) = restart_note::latest_started_run(&projection.runs, provider_thread_id)
+        else {
+            continue;
+        };
+        // A separate event, so a stale run snapshot never overwrites a later lifecycle change.
+        let mut payload = Map::new();
+        payload.insert(
+            "runId".into(),
+            note_run.get("id").cloned().unwrap_or(Value::Null),
+        );
+        payload.insert(
+            "restartCancelledBackgroundWork".into(),
+            Value::Array(
+                restart_note::merge(&restart_note::work_of(note_run), work)
+                    .into_iter()
+                    .map(Value::Object)
+                    .collect(),
+            ),
+        );
+        events.push(event(
+            "run.background-work-cancelled",
+            text(note_run, "id"),
+            None,
+            instance(note_run),
+            payload,
+        ));
     }
     let mut effects = Vec::new();
     if trigger == Trigger::Startup
@@ -1482,18 +1591,41 @@ mod tests {
     }
 
     #[test]
-    fn a_native_subagent_cut_with_its_run_is_left_for_the_restart_note() {
-        let run = json!({ "id": "run-1", "status": "running", "providerThreadId": "pt-1", "startedAt": "2026-12-01T00:00:00.000Z" });
+    fn a_native_subagent_cut_with_its_run_is_noted_on_that_run() {
+        let run = json!({ "id": "run-1", "ordinal": 1, "status": "running", "providerThreadId": "pt-1", "startedAt": "2026-12-01T00:00:00.000Z" });
+        let mut item = native_subagent_item(json!("run-1"));
+        item["id"] = json!("item-1");
+        item["title"] = json!("Survey");
         let projection = projection(
             json!({ "lineage": { "relationshipToParent": null } }),
             vec![run],
-            vec![native_subagent_item(json!("run-1"))],
+            vec![item],
         );
-        let live: Vec<&Record> = projection.runs.iter().collect();
-        assert_eq!(
-            unported(&projection, &live),
-            Some("background work a restart note records")
+        let mut lost = LostWork::default();
+        lost.record_item(&projection.items[0], &projection);
+        assert_eq!(lost.by_thread.len(), 1);
+        let (provider_thread, work) = &lost.by_thread[0];
+        assert_eq!(provider_thread, "pt-1");
+        assert_eq!(work[0]["label"], "Survey");
+        let noted = restart_note::latest_started_run(&projection.runs, provider_thread);
+        assert_eq!(noted.map(|run| &run["id"]), Some(&json!("run-1")));
+    }
+
+    #[test]
+    fn a_completed_run_continues_only_for_work_it_waited_on() {
+        let mut projection = projection(
+            json!({ "lineage": { "relationshipToParent": null } }),
+            Vec::new(),
+            Vec::new(),
         );
+        let mut provider_thread = record(json!({
+            "id": "pt-1", "ownerNodeId": null,
+            "pendingBackgroundTasks": [{ "taskId": "b2u", "kind": "command", "description": "cargo build" }],
+        }));
+        projection.provider_threads.push(provider_thread.clone());
+        assert!(!has_open_awaited_work(&projection, &provider_thread));
+        provider_thread["pendingBackgroundTasks"][0]["awaited"] = json!(true);
+        assert!(has_open_awaited_work(&projection, &provider_thread));
     }
 
     #[test]
@@ -1507,20 +1639,6 @@ mod tests {
             ],
         );
         assert_eq!(unported(&projection, &[]), None);
-    }
-
-    #[test]
-    fn a_completed_native_subagent_leaves_nothing_to_note() {
-        let run = json!({ "id": "run-1", "status": "running", "providerThreadId": "pt-1", "startedAt": "2026-12-01T00:00:00.000Z" });
-        let mut item = native_subagent_item(json!("run-1"));
-        item["status"] = json!("completed");
-        let projection = projection(
-            json!({ "lineage": { "relationshipToParent": null } }),
-            vec![run],
-            vec![item],
-        );
-        let live: Vec<&Record> = projection.runs.iter().collect();
-        assert_eq!(unported(&projection, &live), None);
     }
 
     #[test]

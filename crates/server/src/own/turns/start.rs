@@ -34,6 +34,8 @@ pub(super) struct Context {
     pub cwd: String,
     pub message: Map<String, Value>,
     pub provider_turn_ordinal: i64,
+    /// The note of background work a restart cut that the turn carries, or empty.
+    pub restart_note: String,
 }
 
 fn payload(
@@ -113,7 +115,9 @@ fn read(
              WHERE provider_thread_id = ?1",
         )?
         .query_row([&provider_thread_id], |row| row.get(0))?;
+    let restart_note = super::restart_note::for_turn(transaction, thread_id, &run)?;
     Ok(Some(Context {
+        restart_note,
         thread: thread.0,
         cwd: text(&scope, "cwd").to_owned(),
         run,
@@ -753,6 +757,14 @@ impl Turns {
         // command's turn leaves it for the next turn.
         let user_text = with_sender_note(message, &user_text);
         let mut prompt = user_text.clone();
+        // The note of work a restart cut rides ahead of the message, in the budget too.
+        let restart_note = context.restart_note.as_str();
+        let budget_text = if restart_note.is_empty() {
+            user_text.clone()
+        } else {
+            format!("{restart_note}\n\n{user_text}")
+        };
+        let mut delivered_context = String::new();
         let mut delivered = Vec::new();
         let (mut handoffs, delivered_items) = self
             .db
@@ -831,7 +843,7 @@ impl Turns {
                         "providerThread": running_thread,
                         "modelSelection": model_selection,
                         "cwd": context.cwd,
-                        "userText": user_text,
+                        "userText": budget_text,
                         "attachments": attachments,
                         "nativeContextEstimate": 0,
                         "alreadyDeliveredItemIds": delivered_items,
@@ -844,17 +856,22 @@ impl Turns {
                     let list = |key: &str| delivery[key].as_array().cloned().unwrap_or_default();
                     self.persist_handoffs(&thread_id, &context.run, &list("persisted"));
                     delivered = list("delivered");
-                    if !slash_command {
-                        prompt = super::handoff::with_inline_context(
-                            delivery["context"].as_str().unwrap_or_default(),
-                            &user_text,
-                        );
-                    }
+                    delivery["context"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .clone_into(&mut delivered_context);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the kept conversation could not be handed over");
                 }
             }
+        }
+        if !slash_command {
+            let inline: Vec<&str> = [delivered_context.as_str(), restart_note]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            prompt = super::handoff::with_inline_context(&inline.join("\n\n"), &user_text);
         }
         let mut input = json!({
             "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
