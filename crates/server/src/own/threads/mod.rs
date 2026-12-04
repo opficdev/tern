@@ -14,6 +14,7 @@
 //! One connection serves every command, so commands commit one at a time, which also stands in
 //! for upstream's per-thread locks.
 
+pub mod agents;
 pub(crate) mod command;
 pub(crate) mod control;
 pub(crate) mod decide;
@@ -236,6 +237,7 @@ fn not_applied_error(command_id: &str, command_type: &str, what: &str) -> Value 
 /// A thread command receipt (`CommandReceiptV2`).
 struct Receipt {
     thread_id: String,
+    command_type: String,
     result_sequence: i64,
     status: String,
     error: Option<String>,
@@ -248,7 +250,8 @@ fn read_receipt(
 ) -> rusqlite::Result<Option<Receipt>> {
     transaction
         .prepare_cached(
-            "SELECT aggregate_id, result_sequence, status, error FROM orchestration_command_receipts \
+            "SELECT aggregate_id, result_sequence, status, error, command_type \
+             FROM orchestration_command_receipts \
              WHERE command_id = ?1 AND aggregate_kind = 'thread'",
         )?
         .query_row([command_id], |row| {
@@ -257,6 +260,7 @@ fn read_receipt(
                 result_sequence: row.get(1)?,
                 status: row.get(2)?,
                 error: row.get(3)?,
+                command_type: row.get(4)?,
             })
         })
         .optional()
@@ -519,6 +523,46 @@ pub fn delete_project_threads(
     Ok(Ok(()))
 }
 
+/// `withCreationProvenance`: what a client sends is the user's; only the server stamps a link's
+/// origin or folds a first message into `thread.create`.
+pub fn with_client_provenance(input: &Value) -> Value {
+    let mut command = input.clone();
+    let Some(object) = command.as_object_mut() else {
+        return command;
+    };
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(
+        kind,
+        "thread.create"
+            | "message.dispatch"
+            | "thread.fork"
+            | "thread.merge_back"
+            | "delegated_task.request"
+    ) {
+        return command;
+    }
+    if kind == "thread.create" {
+        for key in [
+            "linkOrigin",
+            "delegatedFrom",
+            "initialMessage",
+            "workflowRun",
+        ] {
+            object.remove(key);
+        }
+    }
+    let source = object
+        .get("creationSource")
+        .cloned()
+        .unwrap_or_else(|| json!("web"));
+    object.insert("createdBy".into(), json!("user"));
+    object.insert("creationSource".into(), source);
+    command
+}
+
 impl Threads {
     pub fn new(
         db: Arc<Database>,
@@ -557,8 +601,24 @@ impl Threads {
         threads
     }
 
-    /// `orchestration.dispatchCommand`: `{ sequence }`, or the error upstream answers.
+    /// `orchestration.dispatchCommand` from a client: the command as the user's
+    /// (`withCreationProvenance`), then dispatched.
+    pub async fn dispatch_from_client(self: &Arc<Self>, input: &Value) -> Answer {
+        self.dispatch(&with_client_provenance(input)).await
+    }
+
+    /// A command the server sends itself: `{ sequence }`, or the error upstream answers.
     pub async fn dispatch(self: &Arc<Self>, input: &Value) -> Answer {
+        self.dispatch_with(input, None).await
+    }
+
+    /// A command dispatched for an agent whose modes are `limit` (`DispatchModeLimit`): the
+    /// thread it changes and a turn it steers may not run above them.
+    pub async fn dispatch_with(
+        self: &Arc<Self>,
+        input: &Value,
+        limit: Option<intake::Limit>,
+    ) -> Answer {
         let command = match command::decode(input) {
             Ok(command) => command,
             Err(Refused::NotApplied {
@@ -579,6 +639,9 @@ impl Threads {
         // `ThreadMessageIntake`: a message's uploads are claimed for its thread before the
         // command is decided, and released again unless the stored message carries them.
         let mut command = command;
+        if let Kind::Message(message) = &mut command.kind {
+            message.limit = limit.clone();
+        }
         let mut claimed_paths = Vec::new();
         if let Kind::Message(message) = &mut command.kind
             && !message.attachments.is_empty()
@@ -681,6 +744,14 @@ impl Threads {
             {
                 Some(self.turns.steer_facts(&command.thread_id, None, None).await)
             }
+            Kind::Message(message) if !message.fresh_context => match &message.explicit_steer {
+                Some((_, target)) => Some(
+                    self.turns
+                        .steer_facts(&command.thread_id, Some(target), None)
+                        .await,
+                ),
+                None => None,
+            },
             Kind::PromoteToSteer {
                 queued_run_id,
                 target_run_id,
@@ -730,13 +801,14 @@ impl Threads {
         };
         let this = self.clone();
         let blocking = command.clone();
-        let outcome = tokio::task::spawn_blocking(move || this.run(&blocking, &live))
-            .await
-            .unwrap_or_else(|error| {
-                Err(rusqlite::Error::InvalidParameterName(format!(
-                    "the command's task ended: {error}"
-                )))
-            });
+        let outcome =
+            tokio::task::spawn_blocking(move || this.run(&blocking, &live, limit.as_ref()))
+                .await
+                .unwrap_or_else(|error| {
+                    Err(rusqlite::Error::InvalidParameterName(format!(
+                        "the command's task ended: {error}"
+                    )))
+                });
         let (id, kind) = (&command.command_id, command.kind_name());
         if !claimed_paths.is_empty() {
             match &outcome {
@@ -810,7 +882,12 @@ impl Threads {
         let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread_id, &options)).await;
     }
 
-    fn run(&self, command: &Command, live: &HashSet<String>) -> rusqlite::Result<Outcome> {
+    fn run(
+        &self,
+        command: &Command,
+        live: &HashSet<String>,
+        limit: Option<&intake::Limit>,
+    ) -> rusqlite::Result<Outcome> {
         // `ensureCommandTranscripts`: a command imports the thread's V1 transcript first, but for
         // the read-state commands, which never touch messages.
         if !matches!(command.kind, Kind::Visit { .. } | Kind::MarkUnread) {
@@ -836,6 +913,26 @@ impl Threads {
         self.db.write(|transaction| {
             if let Some(receipt) = read_receipt(transaction, &command.command_id)? {
                 return Ok(replay(command, &receipt));
+            }
+            // Rechecked under the lock: the user may have raised the thread's modes since the
+            // caller checked them. Nothing is recorded for a refused command.
+            if let Some(limit) = limit
+                && let Some(Ok(thread)) = thread::read(transaction, &command.thread_id)?
+                && let Some(Refusal::Caused {
+                    name,
+                    message,
+                    cause,
+                }) = limit.refusal(
+                    &command.thread_id,
+                    thread.text("runtimeMode").unwrap_or_default(),
+                    thread.text("interactionMode").unwrap_or_default(),
+                )
+            {
+                return Ok(Outcome::Failed(Cause {
+                    name,
+                    message,
+                    cause: Some(cause),
+                }));
             }
             let now = Timestamp::now().as_millisecond();
             let decided = match &command.kind {
@@ -1010,7 +1107,7 @@ impl Threads {
             }
             _ => HashSet::new(),
         };
-        match self.run(command, &live) {
+        match self.run(command, &live, None) {
             Ok(Outcome::Accepted(_)) => {}
             Ok(outcome) => {
                 tracing::warn!(

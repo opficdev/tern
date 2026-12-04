@@ -418,12 +418,33 @@ impl bridge::Handler for Requests {
                         .map_err(|error| failed(error.to_string()))?;
                     Ok(project.map_or(Value::Null, |id| json!({ "projectId": id })))
                 }
+                // The thread tools' launches, sends, waits and settles (`threads::agents`). An
+                // answer that is an error carries upstream's tagged error as the RPC error's
+                // data.
+                "threads.launch"
+                | "threads.checkWorktreeBase"
+                | "threads.send"
+                | "threads.wait"
+                | "threads.settle" => {
+                    let answer = match method.as_str() {
+                        "threads.launch" => own.threads.launch_agent(&params["input"]).await,
+                        "threads.checkWorktreeBase" => {
+                            own.threads.check_launch_base(&params["input"]).await
+                        }
+                        "threads.send" => own.threads.send(&params).await,
+                        "threads.wait" => own.threads.wait(&params).await,
+                        _ => own.threads.settle_thread(&params).await,
+                    };
+                    agent_answer(answer)
+                }
                 "threads.dispatch" => {
                     let Some(link) = threads::pull_requests::Link::read(&params["command"]) else {
-                        return Err(failed(format!(
-                            "own mode does not take {} from the bridge",
-                            params["command"]["type"]
-                        )));
+                        // Another command an agent's tool sends, with the agent's modes.
+                        return agent_answer(
+                            own.threads
+                                .dispatch_with(&params["command"], threads::agents::limit(&params))
+                                .await,
+                        );
                     };
                     let (db, source_control) = (own.db.clone(), own.source_control.clone());
                     let method = if link.kind == "thread.pull-request.link" {
@@ -515,6 +536,24 @@ impl bridge::Handler for Requests {
 }
 
 /// The project of a thread that is not deleted (`getThreadShell`'s `projectId`).
+/// A thread request's answer to the bridge: the value, or an RPC error whose data is the error
+/// upstream answers, so the bridge raises it as upstream's own.
+fn agent_answer(answer: threads::Answer) -> Result<Value, bridge::RpcError> {
+    match answer {
+        threads::Answer::Exit(Ok(value)) => Ok(value),
+        threads::Answer::Exit(Err(error)) => {
+            let message = error["message"].as_str().unwrap_or("refused").to_owned();
+            let mut failure = bridge::RpcError::new(bridge::RpcError::FAILED, message);
+            failure.data = Some(error);
+            Err(failure)
+        }
+        threads::Answer::Defect(defect) => Err(bridge::RpcError::new(
+            bridge::RpcError::INVALID_PARAMS,
+            defect,
+        )),
+    }
+}
+
 fn thread_project(db: &db::Database, thread_id: &str) -> rusqlite::Result<Option<String>> {
     use rusqlite::OptionalExtension;
     db.read(|transaction| {
