@@ -5,7 +5,8 @@
 //!   (`prepareMcpSession`), which the bridge hands to the adapter with the user's own MCP
 //!   servers (`mcpSessions.prepare`). Rust keeps only its hash with the scope it grants. A token
 //!   idle for a day stops authenticating until a turn of its thread touches it again; a released
-//!   session, an archive and a delete revoke it.
+//!   session, an archive and a delete revoke it. Before the session opens, Rust lists the
+//!   thread's tools once with the token, so the agent's first requests meet a warm server.
 //! - **Outside clients.** An MCP client session (`mcp-client`, a bearer token) authenticates
 //!   too, as upstream's `McpClientAuthenticator` does. MCP OAuth, which issues such sessions, is
 //!   not ported (docs/server-orchestration.md, "Agent tools in own mode").
@@ -44,6 +45,10 @@ const LIVENESS: Duration = Duration::from_secs(24 * 60 * 60);
 /// Previews and background waits are left out while own mode serves none of their tools, so
 /// adapters do not tell agents about them; devices join when settings let agents use them.
 const THREAD_CAPABILITIES: &[&str] = &["orchestration", "worktree", "pull-requests", "issues"];
+/// The protocol version tern lists a thread's tools with before its session opens.
+const WARM_PROTOCOL: &str = "2025-06-18";
+/// How long that listing may take before the session opens without it.
+const WARM_WAIT: Duration = Duration::from_secs(5);
 /// What an outside client may do (`layerMcpClientAuthenticator`).
 const CLIENT_CAPABILITIES: &[&str] = &["orchestration", "worktree", "pull-requests"];
 
@@ -257,10 +262,115 @@ impl Mcp {
             input["toolOverrides"] = overrides.clone();
         }
         match bridge.request("mcpSessions.prepare", input).await {
-            Ok(_) => Some(caller.credential_id),
+            Ok(_) => {
+                self.warm(&bridge, &raw).await;
+                Some(caller.credential_id)
+            }
             Err(error) => {
                 tracing::warn!(thread = prepare.thread_id, %error, "the agent tools were not prepared");
                 self.revoke_where(|known| known.credential_id == caller.credential_id);
+                None
+            }
+        }
+    }
+
+    /// Lists the thread's tools once through the bridge's MCP server, with its new credential,
+    /// before the session opens with it. The bridge's server is slow to answer a thread's first
+    /// request: it starts on the first request it gets, its code runs cold, and it looks up
+    /// whether a forge serves the thread's project. A Claude session that met it so sent its
+    /// first prompt with none of the server's tools, while upstream's server, which runs from
+    /// the moment it listens, answers in time. Answered here instead, the agent's own requests
+    /// find all of that done.
+    async fn warm(&self, bridge: &Bridge, raw: &str) {
+        let port = match bridge
+            .request("mcp.address", json!({ "secret": self.secret }))
+            .await
+        {
+            Ok(answer) => answer["port"]
+                .as_u64()
+                .and_then(|port| u16::try_from(port).ok()),
+            Err(error) => {
+                tracing::warn!(%error, "the bridge's MCP server did not start");
+                None
+            }
+        };
+        let (Some(port), Some((caller, issued_at))) = (port, self.resolve(raw)) else {
+            return;
+        };
+        let environment_id = self.environment_id.get().cloned().unwrap_or_default();
+        let scope = thread_scope(&environment_id, &caller, issued_at);
+        let messages = [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": WARM_PROTOCOL,
+                "capabilities": {},
+                "clientInfo": { "name": "tern", "version": env!("CARGO_PKG_VERSION") },
+            } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+        ];
+        let mut session: Option<HeaderValue> = None;
+        for message in messages {
+            let Some(answered) = self
+                .local(
+                    port,
+                    &scope,
+                    hyper::Method::POST,
+                    session.as_ref(),
+                    Some(&message),
+                )
+                .await
+            else {
+                return;
+            };
+            session = session.or(answered);
+        }
+        if let Some(session) = session {
+            self.local(port, &scope, hyper::Method::DELETE, Some(&session), None)
+                .await;
+        }
+    }
+
+    /// One request to the bridge's MCP server as `scope`, its answer read to the end; the
+    /// session id it names, or `None` when it failed or took too long.
+    async fn local(
+        &self,
+        port: u16,
+        scope: &Value,
+        method: hyper::Method,
+        session: Option<&HeaderValue>,
+        message: Option<&Value>,
+    ) -> Option<Option<HeaderValue>> {
+        let body = message.map(Value::to_string).unwrap_or_default();
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("http://127.0.0.1:{port}{PATH}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(SCOPE_HEADER, base64url_encode(scope.to_string().as_bytes()))
+            .header(SECRET_HEADER, &self.secret);
+        if let Some(session) = session {
+            request = request
+                .header("mcp-session-id", session)
+                .header("mcp-protocol-version", WARM_PROTOCOL);
+        }
+        let request = request
+            .body(
+                Full::new(Bytes::from(body))
+                    .map_err(|never| match never {})
+                    .boxed(),
+            )
+            .ok()?;
+        let answered = tokio::time::timeout(WARM_WAIT, async {
+            let response = self.client.request(request).await.ok()?;
+            let session = response.headers().get("mcp-session-id").cloned();
+            response.into_body().collect().await.ok()?;
+            Some(session)
+        })
+        .await;
+        match answered {
+            Ok(Some(session)) => Some(session),
+            _ => {
+                tracing::debug!("the bridge's MCP server did not answer a thread's first listing");
                 None
             }
         }
