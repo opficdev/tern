@@ -864,14 +864,28 @@ impl Threads {
         }
     }
 
-    /// `checkWorktreeBase` alone, as an agent's launch asks it before launching: `null`, or the
-    /// error that refuses the base or the branch.
+    /// `checkWorktreeBase({ projectId, workspaceStrategy })` alone, as an agent's launch asks it
+    /// before launching: `null`, or the error that refuses the base or the branch, as upstream's
+    /// check fails with it.
     pub async fn check_launch_base(self: &Arc<Self>, input: &Value) -> Answer {
-        let launch = match decode_agent(input) {
-            Ok(launch) => launch,
-            Err(undecoded) => return undecoded_answer(undecoded, "thread launch"),
+        let invalid =
+            || Answer::Defect("The worktree check payload does not match its schema.".to_owned());
+        let Some(object) = input.as_object() else {
+            return invalid();
         };
-        match self.check_worktree_base(&launch).await {
+        let Some(project_id) = trimmed(object, "projectId") else {
+            return invalid();
+        };
+        let Some(strategy) = object.get("workspaceStrategy").and_then(Value::as_object) else {
+            return invalid();
+        };
+        let strategy = match decode_strategy(strategy) {
+            Ok(strategy) => strategy,
+            Err(None) => return invalid(),
+            // A strategy own mode does not apply is refused by the launch that follows.
+            Err(Some(_)) => return Answer::Exit(Ok(Value::Null)),
+        };
+        match self.check_base(&project_id, &strategy, None).await {
             Ok(()) => Answer::Exit(Ok(Value::Null)),
             Err(answer) => answer,
         }

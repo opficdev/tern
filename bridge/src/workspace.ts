@@ -95,10 +95,26 @@ const encodeDefect = Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Defect
 
 /**
  * A launch error of the check: its message and the error as `OrchestrationV2ThreadLaunchError`
- * carries it in `cause`, which Rust wraps as `ws.ts` does.
+ * carries it in `cause`, which Rust wraps as `ws.ts` does, and the error itself (`tagged`).
  */
 const checkError = (error: Error) =>
-  encodeDefect(error).pipe(Effect.map((cause) => ({ error: { message: error.message, cause } })));
+  encodeDefect(error).pipe(
+    Effect.map((cause) => ({ error: { message: error.message, cause, tagged: taggedFields(error) } })),
+  );
+
+/**
+ * The check error's own fields with its tag, which an agent's launch answers with as upstream's
+ * `checkWorktreeBase` fails (`threads.checkWorktreeBase`).
+ */
+const taggedFields = (error: Error) => {
+  const fields: Record<string, unknown> = { _tag: (error as { _tag?: string })._tag };
+  for (const [key, value] of Object.entries(error)) {
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      fields[key] = value;
+    }
+  }
+  return { ...fields, message: error.message };
+};
 
 /** `ThreadLaunchService.checkWorktreeBase` for a project that is one repository. */
 const checkWorktreeBase = (fields: Record<string, unknown>) =>
