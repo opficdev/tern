@@ -546,16 +546,17 @@ fn literal(object: &Map<String, Value>, key: &str, allowed: &[&str]) -> Result<S
     }
 }
 
-/// A model selection own mode writes back as it came: an instance and a model, no options.
+/// `ModelSelection`: an instance, a model, and the options it was chosen with, which decode to
+/// their array form (`ProviderOptionSelections`).
 pub(crate) fn model_selection(value: Option<&Value>) -> Result<Value, Undecoded> {
     let Some(Value::Object(selection)) = value else {
         return Err(None);
     };
-    if selection
+    if let Some(key) = selection
         .keys()
-        .any(|key| key != "instanceId" && key != "model")
+        .find(|key| !matches!(key.as_str(), "instanceId" | "model" | "options"))
     {
-        return Err(Some("a model selection with options".to_owned()));
+        return Err(Some(format!("`{key}` of a model selection")));
     }
     let (Some(instance), Some(model)) = (
         trimmed(selection, "instanceId"),
@@ -563,7 +564,47 @@ pub(crate) fn model_selection(value: Option<&Value>) -> Result<Value, Undecoded>
     ) else {
         return Err(None);
     };
-    Ok(json!({ "instanceId": instance, "model": model }))
+    let mut decoded = json!({ "instanceId": instance, "model": model });
+    match selection.get("options") {
+        None | Some(Value::Null) => {}
+        Some(options) => decoded["options"] = Value::Array(option_selections(options)?),
+    }
+    Ok(decoded)
+}
+
+/// `ProviderOptionSelections`: an array of `{ id, value }`, or the older object of values by id,
+/// which keeps its usable entries (`coerceLegacyOptionsObjectToArray`).
+fn option_selections(options: &Value) -> Result<Vec<Value>, Undecoded> {
+    match options {
+        Value::Array(selections) => selections
+            .iter()
+            .map(|selection| {
+                let selection = selection.as_object().ok_or(None)?;
+                let id = trimmed(selection, "id").ok_or(None)?;
+                let value = match selection.get("value") {
+                    Some(Value::Bool(value)) => json!(value),
+                    Some(Value::String(_)) => json!(trimmed(selection, "value").ok_or(None)?),
+                    _ => return Err(None),
+                };
+                Ok(json!({ "id": id, "value": value }))
+            })
+            .collect(),
+        Value::Object(legacy) => Ok(legacy
+            .iter()
+            .filter_map(|(id, value)| {
+                let id = js_trim(id);
+                let value = match value {
+                    Value::String(text) => {
+                        Some(js_trim(text)).filter(|text| !text.is_empty())?.into()
+                    }
+                    Value::Bool(value) => json!(value),
+                    _ => return None,
+                };
+                (!id.is_empty()).then(|| json!({ "id": id, "value": value }))
+            })
+            .collect()),
+        _ => Err(None),
+    }
 }
 
 /// The fields of `thread.create` own mode applies; any other is refused.
