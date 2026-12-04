@@ -400,6 +400,32 @@ struct Preparation {
     strategy: Strategy,
     run_id: Option<String>,
     message: Option<(String, Vec<Value>)>,
+    /// Set when an agent asked for the run, with the thread it asked from if it has one
+    /// (`askedByAgent`).
+    asked_by_agent: Option<Option<String>>,
+}
+
+/// `projectCommandsForAgent` without linked environments: whether the project's own code (its
+/// setup script) may run for a preparation an agent asked for. Only a thread in Full access may
+/// have it run: the one the agent asked from, or the one prepared when it named none. A thread
+/// that cannot be read counts as below Full access.
+fn agent_may_run_project_commands(
+    transaction: &Transaction<'_>,
+    asker: &str,
+) -> rusqlite::Result<bool> {
+    let modes: Option<(Option<String>, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.runtimeMode'), \
+             json_extract(payload_json, '$.interactionMode') \
+             FROM orchestration_v2_projection_threads \
+             WHERE thread_id = ?1 AND json_extract(payload_json, '$.deletedAt') IS NULL",
+        )?
+        .query_row([asker], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(matches!(
+        modes,
+        Some((Some(runtime), Some(interaction))) if runtime == "full-access" && interaction == "default"
+    ))
 }
 
 impl Threads {
@@ -479,6 +505,13 @@ impl Threads {
                 .message
                 .as_ref()
                 .map(|message| (message.text.clone(), message.attachments.clone())),
+            asked_by_agent: match &launch.message {
+                Some(message) if message.created_by == "agent" => {
+                    Some(message.sender_thread_id.clone())
+                }
+                Some(_) => None,
+                None => (launch.create.created_by == "agent").then_some(None),
+            },
         };
         let this = self.clone();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -545,6 +578,7 @@ impl Threads {
             strategy,
             run_id,
             message,
+            asked_by_agent,
         } = preparation;
         let db = self.db.clone();
         let id = project_id.clone();
@@ -686,13 +720,35 @@ impl Threads {
                 .await
                 .map_err(update)?;
             }
+            // The saved setup script is the project's code too: below Full access an agent's
+            // own commands wait for a person, so the project's do not run for it either.
+            let permitted = match asked_by_agent {
+                None => true,
+                Some(asker) => {
+                    let (db, asker) = (
+                        self.db.clone(),
+                        asker.clone().unwrap_or_else(|| thread_id.clone()),
+                    );
+                    tokio::task::spawn_blocking(move || {
+                        db.read(|transaction| agent_may_run_project_commands(transaction, &asker))
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or(false)
+                }
+            };
             let params = json!({
                 "threadId": thread_id,
                 "worktreePath": path,
                 "project": project.wire(),
             });
-            let ran = step(self.turns.ask_bridge("workspace.runScript", params).await)
-                .map_err(|error| Failure::new("run-setup-script", error))?;
+            let ran = if permitted {
+                step(self.turns.ask_bridge("workspace.runScript", params).await)
+                    .map_err(|error| Failure::new("run-setup-script", error))?
+            } else {
+                json!({ "status": "no-script" })
+            };
             if ran["status"] == "started"
                 && ran["async"] != true
                 && let Some(code) = ran.get("exitCode")
