@@ -11,8 +11,10 @@ mod bounded;
 mod events;
 mod history;
 mod js;
+mod listing;
 mod paging;
 mod projection;
+mod records;
 mod tool_output;
 pub(crate) mod visibility;
 mod wire;
@@ -238,6 +240,65 @@ pub fn full_projection(db: &Database, thread_id: &str) -> Result<Value, String> 
     let mut value = bounded::projection_value(&snapshot.projection);
     js::to_wire(&mut value);
     Ok(value)
+}
+
+/// A read the agent tools make, failed: upstream's tagged store error, which the bridge reads.
+fn store_error(thread_id: &str, error: ReadError) -> Value {
+    match error {
+        ReadError::NotFound => json!({
+            "_tag": "ProjectionStoreThreadNotFoundError",
+            "threadId": thread_id,
+            "message": format!("Thread {thread_id} was not found."),
+        }),
+        other => json!({
+            "_tag": "ProjectionStoreReadError",
+            "threadId": thread_id,
+            "message": format!("Failed to read thread {thread_id}."),
+            "cause": format!("{other:?}"),
+        }),
+    }
+}
+
+/// `getThreadRecords` for the agent tools (`records`): the thread and the `fields` asked for,
+/// filtered by `filter`, as stored.
+pub fn thread_records(
+    db: &Database,
+    thread_id: &str,
+    fields: &[String],
+    filter: &Map<String, Value>,
+) -> Result<Value, Value> {
+    db.snapshot(|transaction| records::thread_records(transaction, thread_id, fields, filter))
+        .map(Value::Object)
+        .map_err(|error| store_error(thread_id, error))
+}
+
+/// `getRunCount`.
+pub fn run_count(db: &Database, thread_id: &str) -> Result<Value, Value> {
+    db.snapshot(|transaction| records::run_count(transaction, thread_id))
+        .map(|count| json!(count))
+        .map_err(|error| store_error(thread_id, ReadError::Sqlite(error)))
+}
+
+/// `getTimelinePage` for `t3_thread_read` (`records`).
+pub fn timeline_page(
+    db: &Database,
+    thread_id: &str,
+    options: &Map<String, Value>,
+) -> Result<Value, Value> {
+    db.snapshot(|transaction| records::timeline_page(transaction, thread_id, options))
+        .map_err(|error| store_error(thread_id, error))
+}
+
+/// `listActiveThreads`, of one project or every one (`listing`).
+pub fn active_threads(db: &Database, project_id: Option<&str>) -> Result<Value, String> {
+    db.snapshot(|transaction| listing::active_threads(transaction, project_id))
+        .map_err(|error| error.to_string())
+}
+
+/// `listActiveShellIndex` (`listing`).
+pub fn active_shell_index(db: &Database) -> Result<Value, String> {
+    db.snapshot(listing::active_shell_index)
+        .map_err(|error| error.to_string())
 }
 
 /// What a read inside one transaction ends with.

@@ -1354,8 +1354,21 @@ fn read_window_records(
 }
 
 /// `sortMessagesByTurnItemOrder` with the loaded items' ordinals.
-fn sort_messages(mut messages: Vec<Record>, turn_items: &[Arc<Record>]) -> Vec<Record> {
-    let mut ordinals: HashMap<&str, i64> = HashMap::new();
+fn sort_messages(messages: Vec<Record>, turn_items: &[Arc<Record>]) -> Vec<Record> {
+    sort_messages_with(messages, turn_items, HashMap::new())
+}
+
+/// `sortMessagesByTurnItemOrder` with the first ordinals a read already looked up
+/// (`messageOrdinals`), which the items' own lower them.
+pub(super) fn sort_messages_with(
+    mut messages: Vec<Record>,
+    turn_items: &[Arc<Record>],
+    first: HashMap<String, i64>,
+) -> Vec<Record> {
+    let mut ordinals: HashMap<&str, i64> = first
+        .iter()
+        .map(|(message, ordinal)| (message.as_str(), *ordinal))
+        .collect();
     for item in turn_items {
         if !matches!(
             text(item, "type"),
@@ -1512,6 +1525,15 @@ pub fn snapshot_window(
         sequence: snapshot_sequence(transaction, thread_id)?,
         projection,
     })
+}
+
+/// `readProjection` without a window: the thread's rows and, for a fork, its source's history,
+/// a deleted thread's included, as the timeline index reads them.
+pub(super) fn whole(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> Result<Projection, ReadError> {
+    read_projection(transaction, thread_id, None, &HashSet::new())
 }
 
 /// `getThreadSnapshot`: the whole projection.

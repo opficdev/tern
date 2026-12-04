@@ -212,6 +212,28 @@ impl Shell {
         }
     }
 
+    /// `getShellSnapshot({ location: "active", threadIds })`, as `t3_thread_list` reads the
+    /// shells of a page: `{ snapshotSequence, threads }`. It blocks.
+    pub fn active_shells(&self, thread_ids: &[String]) -> Result<Value, String> {
+        let filter = shell::rows::Filter {
+            thread_id: None,
+            location: shell::rows::Location::Active,
+            thread_ids: Some(thread_ids),
+            include_deleted: false,
+        };
+        match self.db.view(|snapshot| shell::threads(snapshot, &filter)) {
+            Ok(Ok(threads)) => Ok(json!({
+                "snapshotSequence": threads.snapshot_sequence,
+                "threads": threads.threads,
+            })),
+            Ok(Err(why)) => Err(unported(why)),
+            Err(error) => Err(match read_error(&error) {
+                Value::String(text) => text,
+                other => other.to_string(),
+            }),
+        }
+    }
+
     /// Each project's repository identity as `enrichProjectShells` adds it.
     pub fn identities(&self, projects: &[Project]) -> Vec<Value> {
         projects
