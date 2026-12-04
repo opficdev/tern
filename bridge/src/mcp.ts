@@ -8,7 +8,8 @@
 // registry, or an MCP client session) and passes the request on to this
 // server on a loopback port, with the credential's scope in a header and a
 // secret only Rust knows. What the handlers read and write goes to Rust:
-// thread shells (`threads.shell`) and commands (`threads.dispatch`).
+// thread shells (`threads.shell`) and commands (`threads.dispatch`), and for
+// the thread tools what `threads.ts` asks.
 // docs/server-orchestration.md ("Agent tools in own mode") lists the
 // toolkits served and the ones left out.
 
@@ -52,10 +53,27 @@ import {
   expandEnvironmentReferences,
 } from "#upstream/apps/server/src/mcp/mcpEnvironmentReferences.ts";
 import { agentTools, resolveAgentTools } from "#upstream/apps/server/src/mcp/resolveAgentTools.ts";
+import * as OrchestratorMcpService from "#upstream/apps/server/src/mcp/OrchestratorMcpService.ts";
+import * as OrchestratorHandlers from "#upstream/apps/server/src/mcp/toolkits/orchestrator/handlers.ts";
+import { OrchestratorToolkit } from "#upstream/apps/server/src/mcp/toolkits/orchestrator/tools.ts";
+import * as ProjectHandlers from "#upstream/apps/server/src/mcp/toolkits/project/handlers.ts";
+import { ProjectToolkit } from "#upstream/apps/server/src/mcp/toolkits/project/tools.ts";
 import * as PullRequestsHandlers from "#upstream/apps/server/src/mcp/toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "#upstream/apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import * as ThreadHandlers from "#upstream/apps/server/src/mcp/toolkits/thread/handlers.ts";
+import { ThreadToolkit } from "#upstream/apps/server/src/mcp/toolkits/thread/tools.ts";
 import * as Orchestrator from "#upstream/apps/server/src/orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "#upstream/apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunchService from "#upstream/apps/server/src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "#upstream/apps/server/src/orchestration-v2/ThreadManagementService.ts";
+import * as RemoteDelegation from "#upstream/apps/server/src/peer/RemoteDelegation.ts";
+import * as ManagedProjectFolders from "#upstream/apps/server/src/project/ManagedProjectFolders.ts";
+import * as DocumentText from "#upstream/apps/server/src/provider/DocumentText.ts";
+import * as ProviderRegistry from "#upstream/apps/server/src/provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "#upstream/apps/server/src/scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "#upstream/apps/server/src/secrets/SecretRequests.ts";
+import * as ServerConfig from "#upstream/apps/server/src/config.ts";
+import * as GitVcsDriver from "#upstream/apps/server/src/vcs/GitVcsDriver.ts";
 import { readLoginShellVariables } from "#upstream/apps/server/src/os-jank.ts";
 import * as ProjectService from "#upstream/apps/server/src/project/ProjectService.ts";
 import * as DeviceService from "#upstream/apps/server/src/device/DeviceService.ts";
@@ -69,6 +87,7 @@ import * as ServerSettings from "#upstream/apps/server/src/serverSettings.ts";
 import type { AskServer } from "./host.ts";
 import { makeLoopbackServer } from "./loopback.ts";
 import { ErrorCode, RpcError } from "./protocol.ts";
+import { threadLaunch, threadManagement } from "./threads.ts";
 
 /** Where Rust puts the credential's scope, and the secret that proves Rust sent it. */
 const SCOPE_HEADER = "x-tern-mcp-scope";
@@ -86,6 +105,36 @@ const SERVED_PULL_REQUEST_TOOLS = [
 const ServedPullRequestsToolkit = Toolkit.make(
   ...SERVED_PULL_REQUEST_TOOLS.map((name) => PullRequestsToolkit.tools[name]),
 ) as unknown as typeof PullRequestsToolkit;
+
+/**
+ * The thread tools own mode serves, from three of upstream's toolkits: reads, sends and waits
+ * (the orchestrator's), organizing a thread (the threads toolkit's) and launching one (the
+ * projects toolkit's). Rust answers what they read and write (`threads.ts`).
+ */
+const SERVED_ORCHESTRATOR_TOOLS = [
+  "t3_thread_list",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_wait",
+] as const;
+
+const ServedOrchestratorToolkit = Toolkit.make(
+  ...SERVED_ORCHESTRATOR_TOOLS.map((name) => OrchestratorToolkit.tools[name]),
+) as unknown as typeof OrchestratorToolkit;
+
+const ServedThreadToolkit = Toolkit.make(
+  ThreadToolkit.tools.t3_thread_organize,
+) as unknown as typeof ThreadToolkit;
+
+const ServedProjectToolkit = Toolkit.make(
+  ProjectToolkit.tools.t3_thread_launch,
+) as unknown as typeof ProjectToolkit;
+
+/** A launch into the No project's scratch folders, which own mode does not lay out. */
+const scratchRefused = Effect.fail({
+  message:
+    "A thread without a project cannot be launched here yet. Pass the projectId of a project.",
+});
 
 // `mcpProtocols` in `McpHttpServer.ts`: the first is the fallback for an unknown version.
 const mcpProtocols = [McpProtocol.v2025_06_18, McpProtocol.v2026_07_28] as const;
@@ -322,16 +371,54 @@ const servicesLayer = (
           cause: cause instanceof Error ? cause.message : String(cause),
         } as never),
     });
+  const threads = partial(
+    ThreadManagementService.ThreadManagementService,
+    threadManagement(ask, getThreadShell),
+  );
+  const launches = partial(ThreadLaunchService.ThreadLaunchService, threadLaunch(ask));
+  const providers = fromRuntime(main, ProviderRegistry.ProviderRegistry);
+  const git = fromRuntime(sourceControl, GitVcsDriver.GitVcsDriver);
+  const projects = fromRuntime(sourceControl, ProjectService.ProjectService);
+  const settings = fromRuntime(sourceControl, ServerSettings.ServerSettingsService);
+  // Upstream's service for the orchestrator's tools, on the services above. Delegation,
+  // scheduled tasks, secrets and linked environments, which its served tools never reach, are
+  // left out.
+  const orchestratorMcp = OrchestratorMcpService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        threads,
+        launches,
+        providers,
+        git,
+        projects,
+        settings,
+        partial(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {}),
+        partial(ScheduledTaskService.ScheduledTaskService, {}),
+        partial(SecretRequests.SecretRequests, {}),
+        partial(RemoteDelegation.RemoteDelegation, {}),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
   return Layer.mergeAll(
-    partial(ThreadManagementService.ThreadManagementService, { getThreadShell }),
+    threads,
+    launches,
+    orchestratorMcp,
     partial(Orchestrator.OrchestratorV2, { getThreadShell, dispatch }),
+    partial(ManagedProjectFolders.ManagedProjectFolders, { ensureScratchProject: scratchRefused }),
+    // Reads uploaded documents, which a launch here never carries (uploads are not served).
+    partial(DocumentText.DocumentText, {}),
+    partial(RemoteDelegation.RemoteDelegation, {}),
+    providers,
+    git,
+    fromRuntime(sourceControl, ServerConfig.ServerConfig),
     // Watches and review guides are not served (their tools are not registered).
     partial(PullRequestWatchService.PullRequestWatchService, {}),
     partial(PullRequestReviewGuideService.PullRequestReviewGuideService, {}),
     fromRuntime(sourceControl, PullRequestService.PullRequestService),
     fromRuntime(sourceControl, GitManager.GitManager),
-    fromRuntime(sourceControl, ProjectService.ProjectService),
-    fromRuntime(sourceControl, ServerSettings.ServerSettingsService),
+    projects,
+    settings,
     fromRuntime(main, McpProviderSessions.McpProviderSessions),
     fromRuntime(main, DeviceService.DeviceService),
     NodeServices.layer,
@@ -349,6 +436,9 @@ const transportLayer = (secret: string) =>
     allowSessionTermination: true,
     registrations: Layer.mergeAll(
       McpHttpServer.toolkitRegistration(ServedPullRequestsToolkit, PullRequestsHandlers.layer as never),
+      McpHttpServer.toolkitRegistration(ServedOrchestratorToolkit, OrchestratorHandlers.layer as never),
+      McpHttpServer.toolkitRegistration(ServedThreadToolkit, ThreadHandlers.layer as never),
+      McpHttpServer.toolkitRegistration(ServedProjectToolkit, ProjectHandlers.layer as never),
       McpHttpServer.layerToolSearch,
       // Shown to a credential with the `device` capability only (`EnabledWhen`).
       McpHttpServer.layerDeviceToolkit,
