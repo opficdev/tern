@@ -381,6 +381,7 @@ async fn consume(
     if let Some(status) = status.filter(|status| status != "completed") {
         let options = super::queue::Options {
             failed_run_id: (status == "failed").then(|| run.id().to_owned()),
+            ended_run_id: Some(run.id().to_owned()),
             ..Default::default()
         };
         let (starter, thread_id) = (turns.clone(), run.thread_id.clone());

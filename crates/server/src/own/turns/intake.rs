@@ -32,6 +32,66 @@ pub struct Create {
     pub worktree_path: Value,
     pub created_by: String,
     pub creation_source: String,
+    /// `toolOverrides`: an agent's launch hands the new thread its caller's tools.
+    pub tool_overrides: Option<Value>,
+}
+
+/// `DispatchModeLimit`: the modes of the agent a command is sent for, which the thread it
+/// changes and the turn it steers may not exceed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limit {
+    pub runtime_mode: String,
+    pub interaction_mode: String,
+}
+
+/// `isRuntimeModeAbove`: the runtime modes from the least to the most access.
+fn runtime_rank(mode: &str) -> usize {
+    RUNTIME_MODES
+        .iter()
+        .position(|known| *known == mode)
+        .unwrap_or(0)
+}
+
+impl Limit {
+    /// `exceededDispatchModeLimit`: which of `modes` is above the limit.
+    pub fn exceeded(&self, runtime_mode: &str, interaction_mode: &str) -> Option<&'static str> {
+        let interaction = |mode: &str| usize::from(mode != "plan");
+        if runtime_rank(runtime_mode) > runtime_rank(&self.runtime_mode) {
+            Some("runtime")
+        } else if interaction(interaction_mode) > interaction(&self.interaction_mode) {
+            Some("interaction")
+        } else {
+            None
+        }
+    }
+
+    /// `OrchestratorThreadAboveModeLimitError` for a thread in `modes`, when they are above it.
+    pub fn refusal(
+        &self,
+        thread_id: &str,
+        runtime_mode: &str,
+        interaction_mode: &str,
+    ) -> Option<Refusal> {
+        let mode = self.exceeded(runtime_mode, interaction_mode)?;
+        Some(Refusal::Caused {
+            name: "OrchestratorThreadAboveModeLimitError",
+            message: format!(
+                "Thread {thread_id} now runs in {runtime_mode}/{interaction_mode} mode, above what \
+                 this caller may change."
+            ),
+            cause: json!({
+                "threadId": thread_id,
+                "mode": mode,
+                "runtimeMode": runtime_mode,
+                "interactionMode": interaction_mode,
+            }),
+        })
+    }
+
+    /// `limitForbidsParkedSteer`: only a caller allowed any turn may park a steer.
+    pub fn forbids_parked_steer(&self) -> bool {
+        self.exceeded("full-access", "default").is_some()
+    }
 }
 
 /// `message.dispatch`, with the fields own mode applies.
@@ -70,6 +130,58 @@ pub struct Message {
     pub explicit_queue: bool,
     /// What a steer needs from the provider, asked before the message is decided.
     pub steer: Option<super::steer::Facts>,
+    /// `senderThreadId`: the thread whose agent sent it.
+    pub sender_thread_id: Option<String>,
+    /// An explicit `steer_active` (`false`) or `restart_active` (`true`) dispatch mode, with its
+    /// target run, which only agents send.
+    pub explicit_steer: Option<(bool, String)>,
+    /// The modes of the agent it is sent for.
+    pub limit: Option<Limit>,
+}
+
+/// Puts `key` after the last of `after` the object has, or at its end: the schema's order for an
+/// optional field.
+pub(crate) fn insert_after(
+    object: &mut Map<String, Value>,
+    after: &[&str],
+    key: &str,
+    value: Value,
+) {
+    let at = after
+        .iter()
+        .rev()
+        .find_map(|known| object.keys().position(|present| present == known))
+        .map_or(object.len(), |at| at + 1);
+    object.shift_insert(at, key.to_owned(), value);
+}
+
+/// A stored message with its `senderThreadId`, where `OrchestrationV2ConversationMessage` puts
+/// it.
+pub(crate) fn message_with_sender(message: &mut Map<String, Value>, sender: Option<&Value>) {
+    if let Some(sender) = sender.filter(|sender| sender.is_string()) {
+        insert_after(
+            message,
+            &[
+                "creationSource",
+                "scheduledTaskId",
+                "followsThreadSelection",
+            ],
+            "senderThreadId",
+            sender.clone(),
+        );
+    }
+}
+
+/// A user message's turn item with its `senderThreadId`, where the schema puts it.
+pub(crate) fn item_with_sender(item: &mut Map<String, Value>, sender: Option<&Value>) {
+    if let Some(sender) = sender.filter(|sender| sender.is_string()) {
+        insert_after(
+            item,
+            &["messageId", "scheduledTaskId"],
+            "senderThreadId",
+            sender.clone(),
+        );
+    }
 }
 
 /// Why a fresh run detaches the session it leaves.
@@ -91,9 +203,6 @@ const RUNTIME_MODES: &[&str] = &[
     "full-access",
 ];
 const INTERACTION_MODES: &[&str] = &["default", "plan"];
-
-/// The explicit dispatch modes, which only agents send.
-const STEERS: &str = "an explicit `steer_active` or `restart_active` dispatch mode (PR 13)";
 
 /// How a message with a delivery intent joins the thread's active run.
 enum Steer {
@@ -205,6 +314,15 @@ fn steer_mode(
     if stopped && (intent == "auto" || mode == Mode::Restart) {
         mode = Mode::Queue;
     }
+    // An agent's automatic send must not overtake its own earlier message still queued, or the
+    // agent receives them out of send order. A message it explicitly queued is no such barrier.
+    if intent == "auto"
+        && message.created_by == "agent"
+        && mode != Mode::Queue
+        && own_message_queued(transaction, thread_id, message.sender_thread_id.as_deref())?
+    {
+        mode = Mode::Queue;
+    }
     let maintenance = super::commands::is_maintenance(&message.text, &message.attachments);
     if mode == Mode::Restart
         && !maintenance
@@ -218,10 +336,20 @@ fn steer_mode(
             "a restart that stops the provider's turn and runs the message next",
         )));
     }
-    if mode == Mode::Steer
+    let parks = mode == Mode::Steer
         && (matches!(status, "preparing" | "starting") || (status == "running" && !turn_running))
-        && !stopped
+        && !stopped;
+    // A parked steer is delivered later, without the caller's limit, so only a caller allowed
+    // any turn may park one; such a caller's message waits for its own turn instead.
+    if parks
+        && message
+            .limit
+            .as_ref()
+            .is_some_and(Limit::forbids_parked_steer)
     {
+        return Ok(Ok(Steer::Queue));
+    }
+    if parks {
         let Some(facts) = message
             .steer
             .as_ref()
@@ -289,12 +417,118 @@ fn steer_mode(
     };
     let force_restart = mode == Mode::Restart
         || super::steer::attachments_need_restart(&session_turns, &message.attachments);
-    Ok(
-        steering_execution(&session_turns, force_restart).map(|policy| Steer::Restart {
-            selection_changed,
-            policy,
-        }),
+    let policy = match steering_execution(&session_turns, force_restart) {
+        Ok(policy) => policy,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // A steer into the running turn runs in the modes the turn started with.
+    if policy == super::steer::Policy::Active
+        && let Some(limit) = &message.limit
+    {
+        let (runtime_mode, interaction_mode) =
+            turn_started_modes(transaction, text("activeAttemptId"))?;
+        if let Some(refusal) = limit.refusal(thread_id, &runtime_mode, &interaction_mode) {
+            return Ok(Err(refusal));
+        }
+    }
+    Ok(Ok(Steer::Restart {
+        selection_changed,
+        policy,
+    }))
+}
+
+/// Whether an agent sent the message from a thread through the tools (`wakeWorkStartedAt`).
+fn agent_sent(message: &Message) -> bool {
+    message.created_by == "agent"
+        && message.creation_source == "mcp"
+        && message.sender_thread_id.is_some()
+}
+
+/// Whether the sender is a child thread this thread delegated a task to.
+fn delegated_to_sender(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    message: &Message,
+) -> rusqlite::Result<bool> {
+    let Some(sender) = &message.sender_thread_id else {
+        return Ok(false);
+    };
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents \
+             WHERE thread_id = ?1 AND origin = 'app_owned' AND child_thread_id = ?2)",
+        )?
+        .query_row([thread_id, sender.as_str()], |row| row.get(0))
+}
+
+/// `orchestrationV2RunWorkStartedAt` of the run that started last, which a run that continues
+/// its work counts from.
+pub(crate) fn previous_work_started_at(runs: &[Map<String, Value>]) -> Option<Value> {
+    let at = |run: &Map<String, Value>| {
+        run.get("startedAt")
+            .and_then(Value::as_str)
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+    };
+    let ordinal =
+        |run: &Map<String, Value>| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0);
+    let previous = runs
+        .iter()
+        .filter(|run| run.get("startedAt").is_some_and(|at| !at.is_null()))
+        .max_by(|left, right| {
+            at(left)
+                .cmp(&at(right))
+                .then(ordinal(left).cmp(&ordinal(right)))
+        })?;
+    Some(
+        ["workStartedAt", "startedAt", "requestedAt"]
+            .iter()
+            .find_map(|key| previous.get(*key).filter(|at| !at.is_null()))
+            .cloned()
+            .unwrap_or(Value::Null),
     )
+}
+
+/// `turnStartedModes`: the modes the run's active attempt started in, full access when it
+/// recorded none.
+fn turn_started_modes(
+    transaction: &Transaction<'_>,
+    attempt_id: &str,
+) -> rusqlite::Result<(String, String)> {
+    let modes: Option<(Option<String>, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.startedModes.runtimeMode'), \
+             json_extract(payload_json, '$.startedModes.interactionMode') \
+             FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ?1",
+        )?
+        .query_row([attempt_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(match modes {
+        Some((Some(runtime), Some(interaction))) => (runtime, interaction),
+        _ => ("full-access".to_owned(), "default".to_owned()),
+    })
+}
+
+/// Whether a run still queued automatically (not held, not explicitly queued) carries a message
+/// the same agent sent.
+fn own_message_queued(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    sender: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let senders = transaction
+        .prepare_cached(
+            "SELECT json_extract(message.payload_json, '$.senderThreadId') \
+             FROM orchestration_v2_projection_runs AS run \
+             JOIN orchestration_v2_projection_messages AS message \
+               ON message.message_id = json_extract(run.payload_json, '$.userMessageId') \
+             WHERE run.thread_id = ?1 AND run.status = 'queued' \
+               AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1 \
+               AND json_extract(run.payload_json, '$.explicitQueue') IS NOT 1 \
+               AND json_extract(message.payload_json, '$.createdBy') = 'agent'",
+        )?
+        .query_map([thread_id], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(senders.iter().any(|queued| queued.as_deref() == sender))
 }
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, which turn start checks the prompt against.
@@ -378,6 +612,7 @@ pub fn decode_create(object: &Map<String, Value>) -> Result<Create, Undecoded> {
         worktree_path,
         created_by: literal(object, "createdBy", ACTORS)?,
         creation_source: literal(object, "creationSource", SOURCES)?,
+        tool_overrides: None,
     })
 }
 
@@ -396,6 +631,7 @@ const MESSAGE_FIELDS: &[&str] = &[
     "creationSource",
     "dispatchMode",
     "deliveryIntent",
+    "senderThreadId",
 ];
 
 pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded> {
@@ -420,20 +656,44 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
             }
         }
     }
-    let queue = match object
-        .get("dispatchMode")
+    let dispatch_mode = object.get("dispatchMode").and_then(Value::as_object);
+    let mut explicit_steer = None;
+    let mut prepare = None;
+    let queue = match dispatch_mode
         .and_then(|mode| mode.get("type"))
         .and_then(Value::as_str)
     {
         Some("start_immediately") => false,
         Some("queue_after_active") => true,
-        Some("steer_active" | "restart_active") => return Err(Some(STEERS.to_owned())),
+        Some(kind @ ("steer_active" | "restart_active")) => {
+            let target = dispatch_mode
+                .and_then(|mode| trimmed(mode, "targetRunId"))
+                .ok_or(None)?;
+            explicit_steer = Some((kind == "restart_active", target));
+            false
+        }
+        // `defer_start`: the run waits in `preparing` until its workspace is ready, as a launch
+        // that reuses a thread sends its first message.
         Some("defer_start") => {
-            return Err(Some(
-                "a message whose run waits for its workspace (PR 13)".to_owned(),
-            ));
+            match dispatch_mode.and_then(|mode| mode.get("workspaceStrategy")) {
+                None => {
+                    return Err(Some(
+                        "a deferred start without a workspace strategy".to_owned(),
+                    ));
+                }
+                Some(Value::Object(strategy)) => {
+                    prepare =
+                        Some(crate::own::threads::launch::decode_strategy(strategy)?.encode());
+                }
+                Some(_) => return Err(None),
+            }
+            false
         }
         _ => return Err(None),
+    };
+    let sender_thread_id = match object.get("senderThreadId") {
+        None => None,
+        Some(_) => Some(trimmed(object, "senderThreadId").ok_or(None)?),
     };
     let delivery_intent = match object.get("deliveryIntent") {
         None => None,
@@ -443,8 +703,9 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         Some(_) => return Err(None),
     };
     let created_by = literal(object, "createdBy", ACTORS)?;
-    // A scheduled task's prompt is sent as whoever made the task.
-    if created_by != "user" && object.get("scheduledTaskId").is_none() {
+    // A scheduled task's prompt is sent as whoever made the task, and an agent's message comes
+    // through its tools; the server's own messages are decided where they are made.
+    if created_by == "system" && object.get("scheduledTaskId").is_none() {
         return Err(Some(format!("a message from an {created_by}")));
     }
     let Some(Value::String(text)) = object.get("text") else {
@@ -471,7 +732,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         attachments,
         created_by,
         creation_source: literal(object, "creationSource", SOURCES)?,
-        prepare: None,
+        prepare,
         title_seed: None,
         queue,
         delivery_intent,
@@ -484,6 +745,9 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         scheduled_task_id,
         explicit_queue,
         steer: None,
+        sender_thread_id,
+        explicit_steer,
+        limit: None,
     })
 }
 
@@ -547,6 +811,11 @@ pub fn create(
         ("interactionMode", json!(create.interaction_mode)),
         ("branch", create.branch.clone()),
         ("worktreePath", create.worktree_path.clone()),
+    ]);
+    if let Some(overrides) = &create.tool_overrides {
+        fields.push(("toolOverrides", overrides.clone()));
+    }
+    fields.extend([
         ("activeProviderThreadId", Value::Null),
         ("pullRequests", json!([])),
         (
@@ -761,8 +1030,32 @@ pub fn message(
     // `steerWhenReadyRunId`: a steer for a turn that has not started waits for it in the queue.
     let mut park_on = None;
     let mut selection_changed = false;
-    // A fresh send never joins a running turn.
-    if let (Some(intent), Some(run), false) = (&message.delivery_intent, active_run, fresh) {
+    // A delivery intent decides how the message joins the active run; without one, an agent's
+    // explicit `steer_active` or `restart_active` names the run it steers. A fresh send never
+    // joins a running turn.
+    let explicit = match (&message.delivery_intent, &message.explicit_steer) {
+        (None, Some((restart, target))) => {
+            let Some(run) = runs
+                .iter()
+                .find(|run| run_text(run, "id").as_deref() == Some(target))
+            else {
+                return Ok(Err(Refusal::Dispatch(format!(
+                    "Target run {target} was not found."
+                ))));
+            };
+            // The client may still show a running turn while its completion is being projected:
+            // steering is too late, so the message is a new turn.
+            let status = run_text(run, "status").unwrap_or_default();
+            let late = status == "completed" || (*restart && !control::is_active(run));
+            (!late).then_some((if *restart { "restart" } else { "steer" }, run))
+        }
+        _ => None,
+    };
+    let steering = match (&message.delivery_intent, active_run) {
+        (Some(intent), Some(run)) => Some((intent.as_str(), run)),
+        _ => explicit,
+    };
+    if let (Some((intent, run)), false) = (steering, fresh) {
         let selection = thread.get("modelSelection").cloned().unwrap_or(Value::Null);
         match steer_mode(transaction, thread_id, message, intent, run, &selection)? {
             Ok(Steer::Queue) => {}
@@ -829,7 +1122,7 @@ pub fn message(
             None => None,
         };
         match stored {
-            Some(stored) if !control::automatic(&stored) || control::scheduled(&stored) => {
+            Some(stored) if control::starts_as_typed(&stored) => {
                 queued_messages.push((run, stored));
             }
             _ => {
@@ -1449,32 +1742,20 @@ pub fn message(
     {
         run.payload.shift_remove("workspacePreparation");
     }
-    // `wakeWorkStartedAt`: a continuation counts its work from when the run before it started.
-    if let Some(source) = &message.restart_continuation_of
+    // `wakeWorkStartedAt`: a continuation counts its work from when the run before it started,
+    // and so does an agent's message to a thread that runs a task it delegated.
+    let mut changes = Vec::new();
+    if let Some(source) = &message.restart_continuation_of {
+        changes.push(("restartContinuationOfRunId", json!(source)));
+    }
+    let wakes = message.restart_continuation_of.is_some()
+        || (agent_sent(message) && delegated_to_sender(transaction, thread_id, message)?);
+    if wakes && let Some(started) = previous_work_started_at(&runs) {
+        changes.push(("workStartedAt", started));
+    }
+    if !changes.is_empty()
         && let Some(run) = events.last_mut()
     {
-        let mut changes = vec![("restartContinuationOfRunId", json!(source))];
-        let previous = runs
-            .iter()
-            .filter(|run| run.get("startedAt").is_some_and(|at| !at.is_null()))
-            .max_by(|left, right| {
-                let at = |run: &Map<String, Value>| {
-                    run.get("startedAt")
-                        .and_then(Value::as_str)
-                        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-                };
-                at(left)
-                    .cmp(&at(right))
-                    .then(ordinal_of(left).cmp(&ordinal_of(right)))
-            });
-        if let Some(previous) = previous {
-            let started = ["workStartedAt", "startedAt", "requestedAt"]
-                .iter()
-                .find_map(|key| previous.get(*key).filter(|at| !at.is_null()))
-                .cloned()
-                .unwrap_or(Value::Null);
-            changes.push(("workStartedAt", started));
-        }
         run.payload = schemas::with(&run.payload, &changes, schemas::RUN);
     }
     if fresh && let Some(run) = events.last_mut() {
@@ -1648,6 +1929,13 @@ pub fn message(
             .concat(),
         ),
     ));
+    let sender = message
+        .sender_thread_id
+        .as_ref()
+        .map(|sender| json!(sender));
+    if let Some(stored) = events.last_mut() {
+        message_with_sender(&mut stored.payload, sender.as_ref());
+    }
     if let Some(notification) = &message.notification
         && let Some(stored) = events.last_mut()
     {
@@ -1708,6 +1996,7 @@ pub fn message(
                 item.payload.shift_remove(key);
             }
         }
+        item_with_sender(&mut item.payload, sender.as_ref());
     }
     // `notificationTurnItem`: an automatic message's item shows its notice instead.
     if let Some(Value::Object(notification)) = &message.notification
@@ -2095,13 +2384,19 @@ fn queue(
             ("updatedAt", json!(now)),
         ]),
     ));
-    if let Some(stored) = events.last_mut()
-        && stored
+    if let Some(stored) = events.last_mut() {
+        if stored
             .payload
             .get("scheduledTaskId")
             .is_some_and(Value::is_null)
-    {
-        stored.payload.shift_remove("scheduledTaskId");
+        {
+            stored.payload.shift_remove("scheduledTaskId");
+        }
+        let sender = message
+            .sender_thread_id
+            .as_ref()
+            .map(|sender| json!(sender));
+        message_with_sender(&mut stored.payload, sender.as_ref());
     }
     Ok(Ok(Plan {
         events,

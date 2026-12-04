@@ -26,7 +26,7 @@ use super::schemas::{self, RUN, ordered};
 use super::start::write_events;
 use super::write::{Domain, Writer};
 use crate::own::threads::control::{
-    self, automatic, is_active, latest_executed, root_failure_class, scheduled, usage_limited,
+    self, is_active, latest_executed, root_failure_class, scheduled, starts_as_typed, usage_limited,
 };
 use crate::own::threads::decide::Effect;
 use crate::own::threads::thread::{self, iso};
@@ -42,6 +42,8 @@ pub struct Options {
     pub latest_run_ended: bool,
     /// The plan of a queued run's model change, made before asking again.
     pub selection: Option<PreparedSelection>,
+    /// The run whose end starts the queue (`endedRunId`).
+    pub ended_run_id: Option<String>,
 }
 
 /// The plan of the model change a queued run starts with.
@@ -195,6 +197,36 @@ pub fn release_unattended_holds(
 }
 
 /// Starts the thread's next queued run, or holds its queue.
+/// Whether the queue drains this run on its own (`queueDelivery` is `automatic-queue`): a run's
+/// end starts it, it was not held, and that run was not stopped.
+fn automatic_delivery(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    runs: &[Map<String, Value>],
+    queued: &Map<String, Value>,
+    options: &Options,
+) -> rusqlite::Result<bool> {
+    let ended = if options.latest_run_ended {
+        crate::own::threads::control::latest_executed(runs)
+            .and_then(|run| text(run, "id").map(str::to_owned))
+    } else {
+        options.ended_run_id.clone()
+    };
+    let Some(ended) = ended else {
+        return Ok(false);
+    };
+    if queued.get("queueHeld") == Some(&json!(true)) {
+        return Ok(false);
+    }
+    let stopped: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND run_id = ?2 AND type = 'run_interrupt_request')",
+        )?
+        .query_row([thread_id, ended.as_str()], |row| row.get(0))?;
+    Ok(!stopped)
+}
+
 pub fn start_next(
     transaction: &Transaction<'_>,
     thread_id: &str,
@@ -251,7 +283,7 @@ fn start(
     }) else {
         return leave("its message is missing");
     };
-    if (automatic(&message) && !scheduled(&message)) || message.contains_key("context") {
+    if !starts_as_typed(&message) || message.contains_key("context") {
         return leave("an automatic message or one with a context");
     }
     if stored.contains_key("outputSchema") {
@@ -506,6 +538,7 @@ fn start(
             item.shift_remove(key);
         }
     }
+    super::intake::item_with_sender(&mut item, message.get("senderThreadId"));
     // A fresh run releases the session of the active provider thread when it hosts one native
     // thread (`sessionsReleasedByFreshContext`). Nobody waits on a queued start, so a session
     // that runs background work stays up; own mode reads that work for the thread as a whole.
@@ -528,20 +561,27 @@ fn start(
             })
             .collect();
     }
-    let starting_run = schemas::with(
-        stored,
-        &[
-            ("modelSelection", model_selection.clone()),
-            ("providerInstanceId", json!(instance)),
-            ("providerThreadId", json!(provider_thread_id)),
-            ("ordinal", json!(run_ordinal)),
-            ("status", json!("starting")),
-            ("queuePosition", Value::Null),
-            ("startedAt", Value::Null),
-            ("contextHandoffId", Value::Null),
-        ],
-        RUN,
-    );
+    let mut changes = vec![
+        ("modelSelection", model_selection.clone()),
+        ("providerInstanceId", json!(instance)),
+        ("providerThreadId", json!(provider_thread_id)),
+        ("ordinal", json!(run_ordinal)),
+        ("status", json!("starting")),
+        ("queuePosition", Value::Null),
+        ("startedAt", Value::Null),
+        ("contextHandoffId", Value::Null),
+    ];
+    // `wakeWorkStartedAt`: an agent's message the queue drains on its own continues the work
+    // before it; one someone started or resumed starts it again.
+    if text(&message, "createdBy") == Some("agent")
+        && text(&message, "creationSource") == Some("mcp")
+        && message.get("senderThreadId").is_some_and(Value::is_string)
+        && automatic_delivery(transaction, thread_id, &runs, stored, options)?
+        && let Some(started) = super::intake::previous_work_started_at(&runs)
+    {
+        changes.push(("workStartedAt", started));
+    }
+    let starting_run = schemas::with(stored, &changes, RUN);
     // A fresh session drops a fork's pending context, unless a scheduled task sent it.
     let superseded = if fresh && !scheduled(&message) {
         super::fork::pending_transfer(transaction, thread_id)?

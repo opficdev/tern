@@ -627,6 +627,12 @@ fn steering_records(
     if let Some(task) = &message.scheduled_task_id {
         item.shift_insert(2, "scheduledTaskId".into(), json!(task));
     }
+    let sender = message
+        .sender_thread_id
+        .as_ref()
+        .map(|sender| json!(sender));
+    super::intake::message_with_sender(&mut stored, sender.as_ref());
+    super::intake::item_with_sender(&mut item, sender.as_ref());
     if !model_switch.is_null() {
         item.insert("modelSwitch".into(), model_switch);
     }
@@ -968,6 +974,9 @@ pub fn promote(
         scheduled_task_id: text(&queued_message, "scheduledTaskId"),
         explicit_queue: false,
         steer: None,
+        sender_thread_id: text(&queued_message, "senderThreadId"),
+        explicit_steer: None,
+        limit: None,
     };
     restart(
         transaction,
