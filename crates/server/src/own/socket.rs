@@ -236,7 +236,7 @@ async fn receive(socket: &Arc<Socket>, message: &envelope::Message<'_>) {
                 .and_then(|payload| serde_json::from_str(payload.get()).ok())
                 .unwrap_or(Value::Null);
             start(socket, id, None, |socket, id, _| async move {
-                match socket.own.threads.dispatch(&input).await {
+                match socket.own.threads.dispatch_from_client(&input).await {
                     threads::Answer::Exit(outcome) => socket.finish(&id, outcome).await,
                     threads::Answer::Defect(defect) => socket.finish_defect(&id, &defect).await,
                 }

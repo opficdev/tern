@@ -132,10 +132,18 @@ fn ref_name(object: &Map<String, Value>, key: &str) -> Result<Option<String>, Un
 pub struct Launch {
     pub command_id: String,
     pub project_id: String,
+    /// The thread the launch makes or reuses. A launch that names none gets the one its receipt
+    /// recorded, or a new one, before it is committed (`resolve_ids`).
     pub thread_id: String,
+    /// `reuseExistingThread`: the launch claims an empty thread instead of creating one.
+    pub reuse: bool,
     pub strategy: Strategy,
     pub create: Create,
+    /// The first message; one that names no id gets one before it is committed.
     pub message: Option<Message>,
+    /// `DispatchModeLimit` for an agent's first message to a thread it reuses: the launch's own
+    /// modes.
+    pub limit: Option<intake::Limit>,
 }
 
 /// Why a launch's input is not applied.
@@ -202,8 +210,46 @@ pub(crate) fn decode_strategy(strategy: &Map<String, Value>) -> Result<Strategy,
     })
 }
 
+/// Who launches: a client of the RPC socket (`ws.ts`, created by the user) or an agent through
+/// its tools (`ThreadLaunchInput` as the thread tools build it).
+#[derive(Clone, Copy, PartialEq)]
+enum Caller {
+    Client,
+    Agent,
+}
+
 /// `OrchestrationV2ThreadLaunchInput`, as `ws.ts` passes it on: created by the user.
 pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
+    decode_as(input, Caller::Client)
+}
+
+/// `ThreadLaunchInput` as the thread tools send it (`t3_thread_launch`): created by the agent,
+/// with the fields only the server's own callers set.
+pub fn decode_agent(input: &Value) -> Result<Launch, Undecoded> {
+    decode_as(input, Caller::Agent)
+}
+
+/// The fields an agent's launch may send.
+const AGENT_FIELDS: &[&str] = &[
+    "commandId",
+    "threadId",
+    "reuseExistingThread",
+    "projectId",
+    "title",
+    "generateTitle",
+    "titleRenamed",
+    "modelSelection",
+    "runtimeMode",
+    "interactionMode",
+    "toolOverrides",
+    "workspaceStrategy",
+    "initialMessage",
+    "createdBy",
+    "creationSource",
+    "delegatedFrom",
+];
+
+fn decode_as(input: &Value, caller: Caller) -> Result<Launch, Undecoded> {
     let object = input.as_object().ok_or(Undecoded::Invalid)?;
     let command_id = trimmed(object, "commandId").ok_or(Undecoded::Invalid)?;
     let project_id = trimmed(object, "projectId").ok_or(Undecoded::Invalid)?;
@@ -212,9 +258,25 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
         project_id: project_id.clone(),
         what: what.to_owned(),
     };
-    let creation_source = match object.get("creationSource") {
-        None => "web".to_owned(),
-        Some(_) => literal(object, "creationSource", SOURCES).ok_or(Undecoded::Invalid)?,
+    if caller == Caller::Agent {
+        // A link's origin and a workflow run come only with linked environments and workflows,
+        // which own mode does not have; `delegatedFrom` is kept only beside a link's origin.
+        if let Some(key) = object
+            .keys()
+            .find(|key| !AGENT_FIELDS.contains(&key.as_str()))
+        {
+            return Err(not_applied(&format!("`{key}` of a thread launch")));
+        }
+    }
+    let creation_source = match (caller, object.get("creationSource")) {
+        (Caller::Client, None) => "web".to_owned(),
+        _ => literal(object, "creationSource", SOURCES).ok_or(Undecoded::Invalid)?,
+    };
+    let created_by = match caller {
+        Caller::Client => "user".to_owned(),
+        Caller::Agent => {
+            literal(object, "createdBy", &["user", "agent", "system"]).ok_or(Undecoded::Invalid)?
+        }
     };
     let thread_id = match object.get("threadId") {
         None => None,
@@ -223,6 +285,15 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
     let reuse = optional_bool(object, "reuseExistingThread")?;
     let title = trimmed(object, "title").ok_or(Undecoded::Invalid)?;
     let generate_title = optional_bool(object, "generateTitle")?;
+    let title_renamed = match caller {
+        Caller::Client => None,
+        Caller::Agent => optional_bool(object, "titleRenamed")?,
+    };
+    let tool_overrides = match (caller, object.get("toolOverrides")) {
+        (Caller::Agent, Some(Value::Object(overrides))) => Some(Value::Object(overrides.clone())),
+        (Caller::Agent, Some(_)) => return Err(Undecoded::Invalid),
+        _ => None,
+    };
     let model_selection = match intake::model_selection(object.get("modelSelection")) {
         Ok(selection) => selection,
         Err(None) => return Err(Undecoded::Invalid),
@@ -262,43 +333,55 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
             if message.contains_key("context") {
                 return Err(not_applied("a first message with composer context"));
             }
+            if message.contains_key("outputSchema") {
+                return Err(not_applied(
+                    "a first message that asks for a result (`t3_submit_output` is not ported)",
+                ));
+            }
+            if caller == Caller::Agent
+                && let Some(key) = message.keys().find(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "messageId" | "senderThreadId" | "text" | "attachments"
+                    )
+                })
+            {
+                return Err(not_applied(&format!("`{key}` of a launch's first message")));
+            }
             let message_id = match message.get("messageId") {
                 None => None,
                 Some(_) => Some(trimmed(message, "messageId").ok_or(Undecoded::Invalid)?),
             };
-            Some((message_id, text.clone(), attachments))
+            let sender_thread_id = match message.get("senderThreadId") {
+                None => None,
+                Some(_) => Some(trimmed(message, "senderThreadId").ok_or(Undecoded::Invalid)?),
+            };
+            Some(Message {
+                // A launch that names no id gets one before it is committed.
+                message_id: message_id.unwrap_or_default(),
+                text: text.clone(),
+                attachments,
+                created_by: created_by.clone(),
+                creation_source: creation_source.clone(),
+                prepare: Some(strategy.encode()),
+                title_seed: (generate_title == Some(true)).then(|| title.clone()),
+                queue: false,
+                delivery_intent: None,
+                notification: None,
+                restart_continuation_of: None,
+                switch: None,
+                fork: None,
+                import: None,
+                fresh_context: false,
+                scheduled_task_id: None,
+                explicit_queue: false,
+                steer: None,
+                sender_thread_id,
+                explicit_steer: None,
+                limit: None,
+            })
         }
         Some(_) => return Err(Undecoded::Invalid),
-    };
-    if reuse == Some(true) {
-        return Err(not_applied("a launch that reuses a thread"));
-    }
-    let Some(thread_id) = thread_id else {
-        return Err(not_applied("a launch without a thread id"));
-    };
-    let message = match message {
-        None => None,
-        Some((None, ..)) => return Err(not_applied("a first message without an id")),
-        Some((Some(message_id), text, attachments)) => Some(Message {
-            message_id,
-            text,
-            attachments,
-            created_by: "user".to_owned(),
-            creation_source: creation_source.clone(),
-            prepare: Some(strategy.encode()),
-            title_seed: (generate_title == Some(true)).then(|| title.clone()),
-            queue: false,
-            delivery_intent: None,
-            notification: None,
-            restart_continuation_of: None,
-            switch: None,
-            fork: None,
-            import: None,
-            fresh_context: false,
-            scheduled_task_id: None,
-            explicit_queue: false,
-            steer: None,
-        }),
     };
     // `launchBranch` and the worktree a launch starts in; a root launch without a branch takes
     // the one checked out, read when it commits.
@@ -309,24 +392,31 @@ pub fn decode(input: &Value) -> Result<Launch, Undecoded> {
         ),
         _ => (strategy.branch().map(|branch| json!(branch)), Value::Null),
     };
+    let limit = (created_by == "agent").then(|| intake::Limit {
+        runtime_mode: runtime_mode.clone(),
+        interaction_mode: interaction_mode.clone(),
+    });
     Ok(Launch {
         command_id,
         project_id: project_id.clone(),
-        thread_id,
+        thread_id: thread_id.unwrap_or_default(),
+        reuse: reuse == Some(true),
         strategy,
         create: Create {
             project_id,
             title,
-            title_renamed: None,
+            title_renamed,
             model_selection,
             runtime_mode,
             interaction_mode,
             branch: branch.unwrap_or(Value::Null),
             worktree_path,
-            created_by: "user".to_owned(),
+            created_by,
             creation_source,
+            tool_overrides,
         },
         message,
+        limit,
     })
 }
 
@@ -405,19 +495,112 @@ pub(crate) fn is_scratch_root(state_dir: &Path, root: &str) -> bool {
     resolve(Path::new(root)) == resolve(&scratch)
 }
 
-/// The run the launch's message created, when it is still preparing.
-fn preparing_run(
+/// The run a command created, and whether it still waits on its workspace.
+fn command_run(
+    transaction: &Transaction<'_>,
+    command_id: &str,
+) -> rusqlite::Result<Option<(String, bool)>> {
+    let run: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.id') FROM orchestration_events \
+             WHERE command_id = ?1 AND event_type = 'run.created' ORDER BY sequence LIMIT 1",
+        )?
+        .query_row([command_id], |row| row.get(0))
+        .optional()?;
+    let Some(run) = run else {
+        return Ok(None);
+    };
+    let preparing = transaction
+        .prepare_cached(
+            "SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id = ?1 \
+             AND status = 'preparing'",
+        )?
+        .exists([&run])?;
+    Ok(Some((run, preparing)))
+}
+
+/// `validateReusableThread`: only an empty active thread of the launch's project can change
+/// workspace during a launch.
+fn reusable(
     transaction: &Transaction<'_>,
     thread_id: &str,
-    message_id: &str,
-) -> rusqlite::Result<Option<String>> {
-    transaction
+    project_id: &str,
+) -> rusqlite::Result<Result<(), Failure>> {
+    let Some(Ok(thread)) = thread::read(transaction, thread_id)? else {
+        return Ok(Err(Failure::new(
+            "update-thread",
+            json!({
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": format!("Thread {thread_id} was not found."),
+            }),
+        )));
+    };
+    let used: bool = transaction
         .prepare_cached(
-            "SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ?1 \
-             AND json_extract(payload_json, '$.userMessageId') = ?2 AND status = 'preparing'",
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ?1) \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1)",
         )?
-        .query_row([thread_id, message_id], |row| row.get(0))
-        .optional()
+        .query_row([thread_id], |row| row.get(0))?;
+    if thread.text("projectId") != Some(project_id) || thread.archived() || thread.deleted() || used
+    {
+        return Ok(Err(Failure::new(
+            "update-thread",
+            "Only an empty active thread in the target project can change workspace during launch.",
+        )));
+    }
+    Ok(Ok(()))
+}
+
+/// `thread.metadata.update` with `expectedEmpty`: a launch claims a thread it reuses.
+fn claim_empty(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    now: i64,
+) -> rusqlite::Result<Result<Plan, Refusal>> {
+    let mut thread = match thread::read(transaction, thread_id)? {
+        None => return Ok(Err(Refusal::Missing)),
+        Some(Err(_)) => {
+            return Ok(Err(Refusal::NotApplied(
+                "a thread whose stored payload Rust cannot write back exactly".to_owned(),
+            )));
+        }
+        Some(Ok(thread)) => thread,
+    };
+    if thread.deleted() {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Thread {thread_id} is deleted."
+        ))));
+    }
+    let used: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id = ?1) \
+             OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1)",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    if used {
+        return Ok(Err(Refusal::Dispatch(format!(
+            "Thread {thread_id} is no longer empty."
+        ))));
+    }
+    let now = iso(now);
+    thread.set("updatedAt", json!(now));
+    let Ok(payload) = thread.encode() else {
+        return Ok(Err(Refusal::NotApplied(
+            "a thread Rust cannot write exactly".to_owned(),
+        )));
+    };
+    Ok(Ok(Plan {
+        events: vec![Event {
+            kind: "thread.metadata-updated",
+            thread_id: thread_id.to_owned(),
+            provider_instance_id: thread.provider_instance_id().map(str::to_owned),
+            occurred_at: now,
+            thread: Some(payload.clone()),
+            payload,
+            ..Event::default()
+        }],
+        ..Plan::default()
+    }))
 }
 
 /// Commits an internal command (a launch's preparation, a title's completion) as upstream's
@@ -666,45 +849,97 @@ impl Threads {
     /// `orchestration.launchThread`: `{ threadId, projection, resumed, sequence }`, or the error
     /// upstream answers.
     pub async fn launch(self: &Arc<Self>, input: &Value) -> Answer {
-        let launch = match decode(input) {
+        match decode(input) {
+            Ok(launch) => self.launch_decoded(launch, true).await,
+            Err(undecoded) => undecoded_answer(undecoded, "orchestration.launchThread"),
+        }
+    }
+
+    /// `ThreadMessageIntake.launchThread` for an agent's launch (`t3_thread_launch`), which its
+    /// handler checks the worktree's base for first (`threads.checkWorktreeBase`).
+    pub async fn launch_agent(self: &Arc<Self>, input: &Value) -> Answer {
+        match decode_agent(input) {
+            Ok(launch) => self.launch_decoded(launch, false).await,
+            Err(undecoded) => undecoded_answer(undecoded, "thread launch"),
+        }
+    }
+
+    /// `checkWorktreeBase` alone, as an agent's launch asks it before launching: `null`, or the
+    /// error that refuses the base or the branch.
+    pub async fn check_launch_base(self: &Arc<Self>, input: &Value) -> Answer {
+        let launch = match decode_agent(input) {
             Ok(launch) => launch,
-            Err(Undecoded::Invalid) => {
-                return Answer::Defect(
-                    "The orchestration.launchThread payload does not match its schema.".to_owned(),
-                );
-            }
-            Err(Undecoded::NotApplied {
-                command_id,
-                project_id,
-                what,
-            }) => {
-                let cause = Failure::not_applied("create-thread", &what);
-                return Answer::Exit(Err(json!({
-                    "_tag": "OrchestrationV2ThreadLaunchError",
-                    "commandId": command_id,
-                    "projectId": project_id,
-                    "message": "Failed to launch thread",
-                    "cause": {
-                        "name": "ThreadLaunchError",
-                        "message": format!("Thread launch {command_id} failed during {}.", cause.operation),
-                        "cause": cause.cause,
-                    },
-                })));
-            }
+            Err(undecoded) => return undecoded_answer(undecoded, "thread launch"),
         };
-        self.launch_decoded(launch).await
+        match self.check_worktree_base(&launch).await {
+            Ok(()) => Answer::Exit(Ok(Value::Null)),
+            Err(answer) => answer,
+        }
     }
 
     /// A decoded launch, as `ThreadLaunchService.launch` runs it for the server's own callers
-    /// too (a scheduled task's run).
-    pub(crate) async fn launch_decoded(self: &Arc<Self>, mut launch: Launch) -> Answer {
+    /// too (a scheduled task's run). `check_base` runs `checkWorktreeBase` first, as `ws.ts`
+    /// does.
+    pub(crate) async fn launch_decoded(
+        self: &Arc<Self>,
+        mut launch: Launch,
+        check_base: bool,
+    ) -> Answer {
         // `checkWorktreeBase`: a new worktree's base and branch are checked before anything is
         // written, unless the launch was accepted already.
-        if let Err(answer) = self.check_worktree_base(&launch).await {
+        if check_base && let Err(answer) = self.check_worktree_base(&launch).await {
             return answer;
         }
-        // `ThreadMessageIntake.launchThread`: the first message's uploads are claimed for the
-        // new thread first.
+        // `ThreadMessageIntake.launchThread`: uploads are claimed for the thread the launch names.
+        let pending_uploads = launch.message.as_ref().is_some_and(|message| {
+            message.attachments.iter().any(|attachment| {
+                crate::own::assets::names::is_pending(
+                    attachment
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                )
+            })
+        });
+        if pending_uploads && launch.thread_id.is_empty() {
+            let error = json!({
+                "name": "AttachmentClaimError",
+                "message": "Uploaded attachments need a thread id at launch.",
+            });
+            return Answer::Exit(Err(json!({
+                "_tag": "OrchestrationV2ThreadLaunchError",
+                "commandId": launch.command_id,
+                "projectId": launch.project_id,
+                "message": error["message"],
+                "cause": error,
+            })));
+        }
+        // The thread and message ids a launch names none of: those its receipt recorded, or new.
+        let this = self.clone();
+        let blocking = launch.clone();
+        let resolved = tokio::task::spawn_blocking(move || this.resolve_ids(&blocking))
+            .await
+            .unwrap_or_else(|error| {
+                Ok(Err(Failure::new(
+                    "create-thread",
+                    format!("the launch's task ended: {error}"),
+                )))
+            });
+        match resolved {
+            Ok(Ok((thread_id, message_id))) => {
+                launch.thread_id = thread_id;
+                if let (Some(message), Some(id)) = (&mut launch.message, message_id) {
+                    message.message_id = id;
+                }
+            }
+            Ok(Err(failure)) => return Answer::Exit(Err(launch_error(&launch, failure))),
+            Err(error) => {
+                return Answer::Exit(Err(launch_error(
+                    &launch,
+                    Failure::new("read-receipt", error.to_string()),
+                )));
+            }
+        }
         let mut claimed_paths = Vec::new();
         if let Some(message) = &mut launch.message
             && !message.attachments.is_empty()
@@ -776,7 +1011,57 @@ impl Threads {
         Answer::Exit(Ok(Value::Object(answer)))
     }
 
-    /// `thread.create` with its first message, in one transaction.
+    /// The launch's thread id and the id its message gets: the ones it names, the thread a
+    /// receipt recorded for a launch that names none (a retry has no client id, and a new id
+    /// would collide with the receipt), or new ones.
+    fn resolve_ids(
+        &self,
+        launch: &Launch,
+    ) -> rusqlite::Result<Result<(String, Option<String>), Failure>> {
+        self.db.read(|transaction| {
+            if project_root(transaction, &launch.project_id)?.is_none() {
+                return Ok(Err(Failure::new("resolve-project", "Project not found.")));
+            }
+            if launch.reuse && launch.thread_id.is_empty() {
+                return Ok(Err(Failure::new(
+                    "update-thread",
+                    "Reusing an existing thread requires a thread id.",
+                )));
+            }
+            let mut thread_id = launch.thread_id.clone();
+            if thread_id.is_empty() {
+                let receipt = read_receipt(transaction, &launch.command_id)?.filter(|receipt| {
+                    receipt.status == "accepted" && receipt.command_type == "thread.create"
+                });
+                thread_id = match receipt {
+                    Some(receipt) => {
+                        let Some(Ok(thread)) = thread::read(transaction, &receipt.thread_id)?
+                        else {
+                            return Ok(Err(Failure::new("create-thread", "Thread not found.")));
+                        };
+                        if thread.text("projectId") != Some(launch.project_id.as_str()) {
+                            return Ok(Err(Failure::new(
+                                "resolve-project",
+                                "Project identity changed.",
+                            )));
+                        }
+                        receipt.thread_id
+                    }
+                    None => crate::own::turns::ids::allocate_thread(&launch.project_id),
+                };
+            }
+            let message_id = launch
+                .message
+                .as_ref()
+                .filter(|message| message.message_id.is_empty())
+                .map(|_| crate::own::turns::ids::allocate_message(&thread_id, 1));
+            Ok(Ok((thread_id, message_id)))
+        })
+    }
+
+    /// The launch's claim on its thread (`thread.create` with its first message, or
+    /// `thread.metadata.update` on a thread it reuses), then a first message the claim did not
+    /// carry (`<command id>:initial-message`), in one transaction.
     fn commit_launch(&self, launch: &Launch) -> rusqlite::Result<Result<Launched, Failure>> {
         self.db.write(|transaction| {
             let Some(root) = project_root(transaction, &launch.project_id)? else {
@@ -788,14 +1073,11 @@ impl Threads {
                     "a launch into the No project's folders",
                 )));
             }
-            let message_id = launch
-                .message
-                .as_ref()
-                .map(|message| message.message_id.as_str());
-            if let Some(receipt) = read_receipt(transaction, &launch.command_id)? {
-                if receipt.status != "accepted" {
+            let receipt = read_receipt(transaction, &launch.command_id)?;
+            let claim = match receipt {
+                Some(receipt) if receipt.status != "accepted" => {
                     return Ok(Err(Failure::new(
-                        "create-thread",
+                        if launch.reuse { "update-thread" } else { "create-thread" },
                         json!({
                             "name": "OrchestratorCommandPreviouslyRejectedError",
                             "message": format!(
@@ -806,116 +1088,264 @@ impl Threads {
                         }),
                     )));
                 }
-                let preparing_run = match message_id {
-                    Some(id) => preparing_run(transaction, &receipt.thread_id, id)?,
-                    None => None,
-                };
-                return Ok(Ok(Launched {
+                Some(receipt) => Claim {
                     sequence: receipt.result_sequence,
                     replayed: true,
-                    prepare: preparing_run.is_some(),
-                    preparing_run,
-                }));
-            }
-            let now = Timestamp::now().as_millisecond();
-            // `launchBranch`: a root launch that names no branch starts on the one checked out.
-            let mut create = launch.create.clone();
-            if launch.strategy == (Strategy::Root { branch: None }) {
-                create.branch = current_branch(&root).map_or(Value::Null, |branch| json!(branch));
-            }
-            let created = intake::create(transaction, &launch.thread_id, &create, now)?;
-            let plan = match (created, &launch.message) {
-                (Err(refusal), _) => Err(refusal),
-                (Ok(plan), None) => Ok(plan),
-                (Ok(mut plan), Some(message)) => {
-                    // `threadCreateInitialMessage`: the message is decided against the thread the
-                    // command creates, which the savepoint holds only while it is decided.
-                    transaction.execute_batch("SAVEPOINT launch")?;
-                    let decided = match plan.events[0].thread.as_ref() {
-                        Some(created) => thread::write(transaction, created).and_then(|()| {
-                            intake::message(
-                                transaction,
-                                &launch.thread_id,
-                                &launch.command_id,
-                                message,
-                                self.turns.as_ref(),
-                                now,
-                            )
-                        }),
-                        None => Ok(Err(Refusal::NotApplied(
-                            "a thread Rust cannot write exactly".to_owned(),
-                        ))),
-                    };
-                    transaction.execute_batch("ROLLBACK TO launch; RELEASE launch")?;
-                    match decided? {
-                        Ok(message_plan) => {
-                            plan.events.extend(message_plan.events);
-                            plan.effects.extend(message_plan.effects);
-                            Ok(plan)
-                        }
-                        Err(refusal) => Err(refusal),
+                },
+                None => {
+                    if launch.reuse
+                        && let Err(failure) =
+                            reusable(transaction, &launch.thread_id, &launch.project_id)?
+                    {
+                        return Ok(Err(failure));
+                    }
+                    match self.claim(transaction, launch, &root)? {
+                        Ok(claim) => claim,
+                        Err(failure) => return Ok(Err(failure)),
                     }
                 }
             };
-            let operation = if launch.message.is_some() {
-                "dispatch-message"
-            } else {
-                "create-thread"
-            };
-            let plan = match plan {
-                Ok(plan) => plan,
-                Err(Refusal::NotApplied(what)) => {
-                    return Ok(Err(Failure::not_applied(operation, &what)));
-                }
-                Err(refusal) => {
-                    let message = match refusal {
-                        Refusal::Failed { message, .. } | Refusal::Caused { message, .. } => {
-                            message
-                        }
-                        Refusal::Dispatch(cause) => cause,
-                        _ => format!(
-                            "No orchestration projection exists for thread {}.",
-                            launch.thread_id
-                        ),
-                    };
-                    let sequence = records::latest_sequence(transaction, &launch.thread_id)?;
-                    insert_receipt(
-                        transaction,
-                        &launch.command_id,
-                        &launch.thread_id,
-                        "thread.create",
-                        &iso(Timestamp::now().as_millisecond()),
-                        sequence,
-                        Some(&message),
-                    )?;
-                    return Ok(Err(Failure::new("create-thread", message)));
-                }
-            };
-            let committed = commit(
-                transaction,
-                &launch.command_id,
-                &launch.thread_id,
-                "thread.create",
-                &plan,
-            )?;
-            for (sequence, keys) in committed.undefined {
-                self.db.note_undefined(sequence, keys);
+            let thread_matches = thread::read(transaction, &launch.thread_id)?
+                .and_then(Result::ok)
+                .is_some_and(|thread| thread.text("projectId") == Some(launch.project_id.as_str()));
+            if !thread_matches {
+                return Ok(Err(Failure::new("resolve-project", "Project identity changed.")));
             }
-            let preparing_run = match message_id {
-                Some(id) => preparing_run(transaction, &launch.thread_id, id)?,
-                None => None,
+            let Some(message) = &launch.message else {
+                return Ok(Ok(Launched {
+                    sequence: claim.sequence,
+                    replayed: claim.replayed,
+                    preparing_run: None,
+                    prepare: !claim.replayed,
+                }));
+            };
+            // A new thread's claim carries its first message; a reused thread, or a replayed claim
+            // that carried none, takes it in a command of its own.
+            if let Some((run, preparing)) = command_run(transaction, &launch.command_id)? {
+                return Ok(Ok(Launched {
+                    sequence: claim.sequence,
+                    replayed: claim.replayed,
+                    preparing_run: preparing.then_some(run),
+                    prepare: preparing,
+                }));
+            }
+            let message_command = format!("{}:initial-message", launch.command_id);
+            let (sequence, replayed) = match read_receipt(transaction, &message_command)? {
+                Some(receipt) if receipt.status == "accepted" => (receipt.result_sequence, true),
+                Some(receipt) => {
+                    return Ok(Err(Failure::new(
+                        "dispatch-message",
+                        json!({
+                            "name": "OrchestratorCommandPreviouslyRejectedError",
+                            "message": format!(
+                                "Command {message_command} was previously rejected: {}",
+                                receipt.error.unwrap_or_else(|| "Previously rejected.".to_owned())
+                            ),
+                        }),
+                    )));
+                }
+                None => {
+                    // An agent's launch can land on a thread a concurrent launch made with broader
+                    // modes; the message is refused under the thread's lock.
+                    if let Some(limit) = &launch.limit
+                        && let Some(Ok(thread)) = thread::read(transaction, &launch.thread_id)?
+                        && let Some(refusal) = limit.refusal(
+                            &launch.thread_id,
+                            thread.text("runtimeMode").unwrap_or_default(),
+                            thread.text("interactionMode").unwrap_or_default(),
+                        )
+                    {
+                        let Refusal::Caused { message, .. } = refusal else {
+                            unreachable!("a limit refuses with its error");
+                        };
+                        return Ok(Err(Failure::new(
+                            "dispatch-message",
+                            json!({ "name": "OrchestratorThreadAboveModeLimitError", "message": message }),
+                        )));
+                    }
+                    let mut message = message.clone();
+                    message.limit = launch.limit.clone();
+                    let now = Timestamp::now().as_millisecond();
+                    let decided = intake::message(
+                        transaction,
+                        &launch.thread_id,
+                        &message_command,
+                        &message,
+                        self.turns.as_ref(),
+                        now,
+                    )?;
+                    match commit_internal(
+                        transaction,
+                        &message_command,
+                        &launch.thread_id,
+                        "message.dispatch",
+                        decided,
+                    )? {
+                        Ok(sequence) => (sequence, false),
+                        Err(cause) => return Ok(Err(Failure::new("dispatch-message", cause))),
+                    }
+                }
+            };
+            let Some((run, preparing)) = command_run(transaction, &message_command)? else {
+                return Ok(Err(Failure::new(
+                    "dispatch-message",
+                    "Initial message was accepted without a durable run.",
+                )));
             };
             Ok(Ok(Launched {
-                sequence: committed.sequence,
-                replayed: committed.replayed,
-                prepare: if message_id.is_some() {
-                    preparing_run.is_some()
-                } else {
-                    !committed.replayed
-                },
-                preparing_run,
+                sequence,
+                replayed,
+                preparing_run: preparing.then_some(run),
+                prepare: preparing,
             }))
         })
+    }
+
+    /// The launch's first write: `thread.create` with its first message, or the claim on a
+    /// thread it reuses.
+    fn claim(
+        &self,
+        transaction: &Transaction<'_>,
+        launch: &Launch,
+        root: &str,
+    ) -> rusqlite::Result<Result<Claim, Failure>> {
+        let now = Timestamp::now().as_millisecond();
+        if launch.reuse {
+            let plan = claim_empty(transaction, &launch.thread_id, now)?;
+            return Ok(
+                match commit_internal(
+                    transaction,
+                    &launch.command_id,
+                    &launch.thread_id,
+                    "thread.metadata.update",
+                    plan,
+                )? {
+                    Ok(sequence) => Ok(Claim {
+                        sequence,
+                        replayed: false,
+                    }),
+                    Err(cause) => Err(Failure::new("update-thread", cause)),
+                },
+            );
+        }
+        // `launchBranch`: a root launch that names no branch starts on the one checked out.
+        let mut create = launch.create.clone();
+        if launch.strategy == (Strategy::Root { branch: None }) {
+            create.branch = current_branch(root).map_or(Value::Null, |branch| json!(branch));
+        }
+        let created = intake::create(transaction, &launch.thread_id, &create, now)?;
+        let plan = match (created, &launch.message) {
+            (Err(refusal), _) => Err(refusal),
+            (Ok(plan), None) => Ok(plan),
+            (Ok(mut plan), Some(message)) => {
+                // `threadCreateInitialMessage`: the message is decided against the thread the
+                // command creates, which the savepoint holds only while it is decided.
+                transaction.execute_batch("SAVEPOINT launch")?;
+                let decided = match plan.events[0].thread.as_ref() {
+                    Some(created) => thread::write(transaction, created).and_then(|()| {
+                        intake::message(
+                            transaction,
+                            &launch.thread_id,
+                            &launch.command_id,
+                            message,
+                            self.turns.as_ref(),
+                            now,
+                        )
+                    }),
+                    None => Ok(Err(Refusal::NotApplied(
+                        "a thread Rust cannot write exactly".to_owned(),
+                    ))),
+                };
+                transaction.execute_batch("ROLLBACK TO launch; RELEASE launch")?;
+                match decided? {
+                    Ok(message_plan) => {
+                        plan.events.extend(message_plan.events);
+                        plan.effects.extend(message_plan.effects);
+                        Ok(plan)
+                    }
+                    Err(refusal) => Err(refusal),
+                }
+            }
+        };
+        let operation = if launch.message.is_some() {
+            "dispatch-message"
+        } else {
+            "create-thread"
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(Refusal::NotApplied(what)) => {
+                return Ok(Err(Failure::not_applied(operation, &what)));
+            }
+            Err(refusal) => {
+                let message = match refusal {
+                    Refusal::Failed { message, .. } | Refusal::Caused { message, .. } => message,
+                    Refusal::Dispatch(cause) => cause,
+                    _ => format!(
+                        "No orchestration projection exists for thread {}.",
+                        launch.thread_id
+                    ),
+                };
+                let sequence = records::latest_sequence(transaction, &launch.thread_id)?;
+                insert_receipt(
+                    transaction,
+                    &launch.command_id,
+                    &launch.thread_id,
+                    "thread.create",
+                    &iso(Timestamp::now().as_millisecond()),
+                    sequence,
+                    Some(&message),
+                )?;
+                return Ok(Err(Failure::new("create-thread", message)));
+            }
+        };
+        let committed = commit(
+            transaction,
+            &launch.command_id,
+            &launch.thread_id,
+            "thread.create",
+            &plan,
+        )?;
+        for (sequence, keys) in committed.undefined {
+            self.db.note_undefined(sequence, keys);
+        }
+        Ok(Ok(Claim {
+            sequence: committed.sequence,
+            replayed: committed.replayed,
+        }))
+    }
+}
+
+/// What the launch's claim on its thread left.
+struct Claim {
+    sequence: i64,
+    replayed: bool,
+}
+
+/// The answer to a launch whose input own mode does not decode or apply.
+fn undecoded_answer(undecoded: Undecoded, method: &str) -> Answer {
+    match undecoded {
+        Undecoded::Invalid => {
+            Answer::Defect(format!("The {method} payload does not match its schema."))
+        }
+        Undecoded::NotApplied {
+            command_id,
+            project_id,
+            what,
+        } => {
+            let cause = Failure::not_applied("create-thread", &what);
+            Answer::Exit(Err(json!({
+                "_tag": "OrchestrationV2ThreadLaunchError",
+                "commandId": command_id,
+                "projectId": project_id,
+                "message": "Failed to launch thread",
+                "cause": {
+                    "name": "ThreadLaunchError",
+                    "message": format!("Thread launch {command_id} failed during {}.", cause.operation),
+                    "cause": cause.cause,
+                },
+            })))
+        }
     }
 }
 
@@ -971,18 +1401,17 @@ mod tests {
     }
 
     #[test]
-    fn task_folders_and_reused_threads_are_not_applied() {
-        for (key, value) in [
-            (
-                "workspaceStrategy",
-                json!({ "type": "worktree", "baseRef": "main", "repositories": [] }),
-            ),
-            ("reuseExistingThread", json!(true)),
-        ] {
-            let mut input = input();
-            input[key] = value;
-            assert!(matches!(decode(&input), Err(Undecoded::NotApplied { .. })));
-        }
+    fn task_folders_are_not_applied_and_reused_threads_are() {
+        let mut task_folder = input();
+        task_folder["workspaceStrategy"] =
+            json!({ "type": "worktree", "baseRef": "main", "repositories": [] });
+        assert!(matches!(
+            decode(&task_folder),
+            Err(Undecoded::NotApplied { .. })
+        ));
+        let mut reused = input();
+        reused["reuseExistingThread"] = json!(true);
+        assert!(decode(&reused).unwrap().reuse);
         for strategy in [
             json!({ "type": "elsewhere" }),
             json!({ "type": "worktree", "baseRef": "  " }),
@@ -992,5 +1421,64 @@ mod tests {
             input["workspaceStrategy"] = strategy;
             assert_eq!(decode(&input), Err(Undecoded::Invalid));
         }
+    }
+
+    #[test]
+    fn a_client_launch_is_the_users_and_an_agent_launch_keeps_its_caller() {
+        let mut client = input();
+        client["createdBy"] = json!("agent");
+        let launch = decode(&client).unwrap();
+        assert_eq!(launch.create.created_by, "user");
+        assert_eq!(launch.limit, None);
+
+        let mut agent = input();
+        agent["createdBy"] = json!("agent");
+        agent["creationSource"] = json!("mcp");
+        agent["titleRenamed"] = json!(true);
+        agent["toolOverrides"] = json!({ "mcpServers": {} });
+        agent["initialMessage"]["senderThreadId"] = json!("parent");
+        let launch = decode_agent(&agent).unwrap();
+        assert_eq!(launch.create.created_by, "agent");
+        assert_eq!(launch.create.title_renamed, Some(true));
+        assert_eq!(
+            launch.create.tool_overrides,
+            Some(json!({ "mcpServers": {} }))
+        );
+        let message = launch.message.unwrap();
+        assert_eq!(message.created_by, "agent");
+        assert_eq!(message.sender_thread_id.as_deref(), Some("parent"));
+        // The launch's own modes bound the first message to a thread it reuses.
+        assert_eq!(
+            launch.limit,
+            Some(intake::Limit {
+                runtime_mode: "full-access".into(),
+                interaction_mode: "default".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_agent_launch_refuses_what_needs_links_workflows_or_results() {
+        for (key, value) in [
+            ("linkOrigin", json!({ "environmentId": "e" })),
+            ("workflowRun", json!({ "runId": "w" })),
+        ] {
+            let mut agent = input();
+            agent["createdBy"] = json!("agent");
+            agent["creationSource"] = json!("mcp");
+            agent[key] = value;
+            assert!(matches!(
+                decode_agent(&agent),
+                Err(Undecoded::NotApplied { .. })
+            ));
+        }
+        let mut result = input();
+        result["createdBy"] = json!("agent");
+        result["creationSource"] = json!("mcp");
+        result["initialMessage"]["outputSchema"] = json!({ "type": "object" });
+        assert!(matches!(
+            decode_agent(&result),
+            Err(Undecoded::NotApplied { .. })
+        ));
     }
 }

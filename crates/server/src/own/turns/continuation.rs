@@ -227,6 +227,9 @@ pub fn message(
         scheduled_task_id: None,
         explicit_queue: false,
         steer: None,
+        sender_thread_id: None,
+        explicit_steer: None,
+        limit: None,
     }))
 }
 

@@ -307,6 +307,7 @@ impl Turns {
                 self.retry_continuation_start(thread_id, run_id);
                 let options = super::queue::Options {
                     failed_run_id: Some(run_id.to_owned()),
+                    ended_run_id: Some(run_id.to_owned()),
                     ..Default::default()
                 };
                 let (turns, thread) = (self.clone(), thread_id.to_owned());
@@ -320,6 +321,7 @@ impl Turns {
                 self.idle_without_turn(thread_id).await;
                 let options = super::queue::Options {
                     failed_run_id: failed.then(|| run_id.to_owned()),
+                    ended_run_id: Some(run_id.to_owned()),
                     ..Default::default()
                 };
                 let (turns, thread) = (self.clone(), thread_id.to_owned());
@@ -749,10 +751,7 @@ impl Turns {
         let message = &context.message;
         // `startWithHandoffs`: the handed over conversation rides ahead of the user's text; a
         // command's turn leaves it for the next turn.
-        let user_text = with_sender_note(
-            message.get("scheduledTaskId").unwrap_or(&Value::Null),
-            &user_text,
-        );
+        let user_text = with_sender_note(message, &user_text);
         let mut prompt = user_text.clone();
         let mut delivered = Vec::new();
         let (mut handoffs, delivered_items) = self
@@ -1435,20 +1434,30 @@ static LEADING_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock:
     regex::Regex::new(r"^\s*(?:/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])").expect("a valid pattern")
 });
 
-/// `withMessageSenderNote` for the messages own mode sends on its own: a scheduled task's prompt
-/// tells the model who sent it, in a line before its text. Upstream's line names its product;
-/// tern's names none.
-pub(super) fn with_sender_note(scheduled_task_id: &Value, text: &str) -> String {
-    let Some(task) = scheduled_task_id.as_str() else {
-        return text.to_owned();
+/// `withMessageSenderNote`: a message an agent or a scheduled task sent tells the model who sent
+/// it, in a line before its text. Upstream's lines name its product; tern's name none.
+pub(super) fn with_sender_note(message: &Map<String, Value>, text: &str) -> String {
+    let field = |key: &str| message.get(key).and_then(Value::as_str);
+    let agent = field("createdBy") == Some("agent");
+    let quoted = |id: &str| serde_json::to_string(id).unwrap_or_default();
+    let note = match (agent, field("senderThreadId"), field("scheduledTaskId")) {
+        (true, Some(sender), _) => format!(
+            "[The agent in thread {} sent this message, not the user.]",
+            quoted(sender)
+        ),
+        (_, _, Some(task)) => format!(
+            "[Scheduled task {} sent this prompt, not the user typing in this chat.]",
+            quoted(task)
+        ),
+        (true, None, None) if field("creationSource") == Some("mcp") => {
+            "[This message came through the app's tools, not from the user typing in this chat.]"
+                .to_owned()
+        }
+        _ => return text.to_owned(),
     };
     if LEADING_COMMAND.is_match(text) {
         return text.to_owned();
     }
-    let note = format!(
-        "[Scheduled task {} sent this prompt, not the user typing in this chat.]",
-        serde_json::to_string(task).unwrap_or_default()
-    );
     if text.is_empty() {
         note
     } else {

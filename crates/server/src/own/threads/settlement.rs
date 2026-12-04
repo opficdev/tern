@@ -708,7 +708,8 @@ impl Threads {
         };
         let this = self.clone();
         let outcome =
-            tokio::task::spawn_blocking(move || this.run(&command, &Default::default())).await;
+            tokio::task::spawn_blocking(move || this.run(&command, &Default::default(), None))
+                .await;
         match outcome {
             Ok(Ok(Outcome::Accepted(_))) => {
                 self.clean_up_settled(&thread_id);

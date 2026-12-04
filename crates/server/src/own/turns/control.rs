@@ -89,7 +89,7 @@ impl Turns {
         let mut sent = json!({
             "messageId": message_id,
             "text": super::start::with_sender_note(
-                &scheduled_task_id,
+                &message,
                 message.get("text").and_then(Value::as_str).unwrap_or_default(),
             ),
             "attachments": message.get("attachments").cloned().unwrap_or(json!([])),
@@ -98,6 +98,12 @@ impl Turns {
         });
         if scheduled_task_id.is_string() {
             sent["scheduledTaskId"] = scheduled_task_id;
+        }
+        if let Some(sender) = message
+            .get("senderThreadId")
+            .filter(|sender| sender.is_string())
+        {
+            sent["senderThreadId"] = sender.clone();
         }
         let mut input = json!({
             "threadId": thread_id,

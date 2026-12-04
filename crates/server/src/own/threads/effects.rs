@@ -96,6 +96,9 @@ fn steer_follow_up(
         scheduled_task_id: text("scheduledTaskId"),
         explicit_queue: false,
         steer: None,
+        sender_thread_id: text("senderThreadId"),
+        explicit_steer: None,
+        limit: None,
     }
 }
 
@@ -486,7 +489,10 @@ pub fn run(
                     let started = crate::own::turns::queue::start_next(
                         transaction,
                         thread_id,
-                        &crate::own::turns::queue::Options::default(),
+                        &crate::own::turns::queue::Options {
+                            ended_run_id: claimed.request["runId"].as_str().map(str::to_owned),
+                            ..Default::default()
+                        },
                     )?;
                     plan_queued =
                         matches!(started, crate::own::turns::queue::Started::Prepare { .. });

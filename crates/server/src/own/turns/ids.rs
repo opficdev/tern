@@ -60,6 +60,28 @@ pub fn root_scope(thread_id: &str) -> String {
     join("checkpoint-scope", &["thread", thread_id, "name", "root"])
 }
 
+/// `allocate.thread`: a new thread of a project.
+pub fn allocate_thread(project_id: &str) -> String {
+    join(
+        "thread",
+        &["project", project_id, &uuid::Uuid::new_v4().to_string()],
+    )
+}
+
+/// `allocate.message`: a new message of a thread, at `ordinal`.
+pub fn allocate_message(thread_id: &str, ordinal: i64) -> String {
+    join(
+        "message",
+        &[
+            "thread",
+            thread_id,
+            "ordinal",
+            &ordinal.to_string(),
+            &uuid::Uuid::new_v4().to_string(),
+        ],
+    )
+}
+
 /// `allocate.providerSession`: a new session for one thread.
 pub fn provider_session(instance_id: &str, thread_id: &str) -> String {
     join(

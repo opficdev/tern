@@ -1510,6 +1510,8 @@ impl ScheduledTasks {
             command_id: command_id.to_owned(),
             project_id: task.project_id.clone(),
             thread_id: thread_id.clone(),
+            reuse: false,
+            limit: None,
             message: Some(Message {
                 message_id: message_id.to_owned(),
                 text: task.prompt.clone(),
@@ -1529,6 +1531,9 @@ impl ScheduledTasks {
                 scheduled_task_id: Some(task.id.clone()),
                 explicit_queue: false,
                 steer: None,
+                sender_thread_id: None,
+                explicit_steer: None,
+                limit: None,
             }),
             strategy,
             create: Create {
@@ -1542,9 +1547,10 @@ impl ScheduledTasks {
                 worktree_path,
                 created_by: task.created_by.clone(),
                 creation_source: task.creation_source.clone(),
+                tool_overrides: None,
             },
         };
-        match self.threads.launch_decoded(launch).await {
+        match self.threads.launch_decoded(launch, true).await {
             Answer::Exit(Ok(_)) => {}
             Answer::Exit(Err(error)) => return Err(failure_message(&error)),
             Answer::Defect(defect) => return Err(defect),

@@ -143,6 +143,18 @@ pub(crate) fn scheduled(message: &Map<String, Value>) -> bool {
             .all(|key| message.get(*key).is_none_or(Value::is_null))
 }
 
+/// A message that waits and starts as a typed one does: the user's, a scheduled task's prompt,
+/// or an agent's (which only gains its sender note). Notifications and delegated completions
+/// are not ported.
+pub(crate) fn starts_as_typed(message: &Map<String, Value>) -> bool {
+    !automatic(message)
+        || scheduled(message)
+        || (text(message, "createdBy") == Some("agent")
+            && ["notification", "delegatedCompletion"]
+                .iter()
+                .all(|key| message.get(*key).is_none_or(Value::is_null)))
+}
+
 /// `isActiveRun`.
 pub(crate) fn is_active(run: &Map<String, Value>) -> bool {
     matches!(
@@ -666,7 +678,7 @@ pub fn stop(
             Some(id) => message(transaction, thread_id, id)?,
             None => None,
         };
-        if message.is_none_or(|message| automatic(&message) && !scheduled(&message)) {
+        if message.is_none_or(|message| !starts_as_typed(&message)) {
             return Ok(Err(not_applied_yet(
                 "stopping a thread whose queue holds an automatic message",
             )));
