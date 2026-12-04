@@ -213,7 +213,10 @@ fn end_watches(thread: &mut Thread) -> Result<(), Refusal> {
 }
 
 /// `{ ...limitRecovery, ...changes }`, re-encoded in the schema's order.
-fn limit_recovery_with(recovery: &Value, changes: &[(&str, Value)]) -> Result<Value, Refusal> {
+pub(crate) fn limit_recovery_with(
+    recovery: &Value,
+    changes: &[(&str, Value)],
+) -> Result<Value, Refusal> {
     let Value::Object(mut recovery) = recovery.clone() else {
         return Err(unreadable(Unreadable));
     };
@@ -970,7 +973,7 @@ fn check_snooze(
             "Thread {id} has a pending approval and cannot be snoozed."
         ))));
     }
-    let mut user_runs = 0;
+    let mut user_runs = Vec::new();
     for run in work.runs.iter().filter(|run| run.status == "queued") {
         let automatic = match &run.user_message_id {
             Some(message_id) => records::message(transaction, id, message_id)?
@@ -978,21 +981,28 @@ fn check_snooze(
             None => false,
         };
         if !automatic {
-            user_runs += 1;
+            user_runs.push(run.id.as_str());
         }
     }
-    if user_runs > 0 {
-        let latest_executed_failed = work
-            .runs
-            .iter()
-            .filter(|run| run.status != "queued")
-            .max_by_key(|run| run.ordinal)
-            .is_some_and(|run| run.status == "failed");
-        if latest_executed_failed {
-            return Ok(Err(not_applied_yet(
-                "snoozing a thread whose queue waits for a usage limit",
-            )));
+    if user_runs.is_empty() {
+        return Ok(Ok(until));
+    }
+    // User work waiting behind a usage limit cannot start until the reset or the user acts.
+    let runs = super::control::runs(transaction, id)?;
+    let mut held = super::control::latest_executed(&runs)
+        .is_some_and(|run| run.get("status") == Some(&json!("failed")));
+    for queued in runs.iter().filter(|run| {
+        run.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|run_id| user_runs.contains(&run_id))
+    }) {
+        if !held {
+            break;
         }
+        let instance = queued.get("providerInstanceId").and_then(Value::as_str);
+        held = super::control::usage_limit_holds_queue(transaction, id, &runs, instance)?;
+    }
+    if !held {
         return Ok(Err(Refusal::Dispatch(format!(
             "Thread {id} has a queued run and cannot be snoozed."
         ))));

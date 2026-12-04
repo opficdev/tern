@@ -17,9 +17,10 @@ use serde_json::{Map, Value, json};
 
 use super::command::Command;
 use super::decide::{
-    Effect, Event, Plan, Refusal, load, not_applied, not_applied_yet, thread_event,
+    Effect, Event, Plan, Refusal, limit_recovery_with, load, not_applied, not_applied_yet,
+    thread_event,
 };
-use super::thread::iso;
+use super::thread::{Thread, iso};
 use crate::orchestration::schema::js_trim;
 use crate::own::turns::ids;
 use crate::own::turns::schemas::{self, RUN, ordered};
@@ -182,17 +183,17 @@ pub(crate) fn latest_executed(runs: &[Map<String, Value>]) -> Option<&Map<String
         .max_by_key(|run| (end(run), ordinal(run)))
 }
 
-/// `latestRootProviderFailure`'s class: the failed run's last error on its root node.
-pub(crate) fn root_failure_class(
+/// `latestRootProviderFailure`: the failed run's last error on its root node.
+pub(crate) fn root_failure(
     transaction: &Transaction<'_>,
     run: &Map<String, Value>,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<Option<Map<String, Value>>> {
     if text(run, "status") != Some("failed") {
         return Ok(None);
     }
-    transaction
+    let failure: Option<String> = transaction
         .prepare_cached(
-            "SELECT json_extract(payload_json, '$.failure.class') \
+            "SELECT json_extract(payload_json, '$.failure') \
              FROM orchestration_v2_projection_turn_items \
              WHERE run_id = ?1 AND node_id = ?2 AND type = 'error' AND status = 'failed' \
              ORDER BY updated_at DESC, ordinal DESC, turn_item_id DESC LIMIT 1",
@@ -205,7 +206,17 @@ pub(crate) fn root_failure_class(
             |row| row.get(0),
         )
         .optional()
-        .map(Option::flatten)
+        .map(Option::flatten)?;
+    Ok(failure.and_then(|failure| serde_json::from_str(&failure).ok()))
+}
+
+/// `latestRootProviderFailure`'s class.
+pub(crate) fn root_failure_class(
+    transaction: &Transaction<'_>,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<Option<String>> {
+    Ok(root_failure(transaction, run)?
+        .and_then(|failure| text(&failure, "class").map(str::to_owned)))
 }
 
 /// Whether the thread's latest run stopped on a usage limit, which holds its queue
@@ -218,6 +229,47 @@ pub(crate) fn usage_limited(
         Some(run) => Ok(root_failure_class(transaction, run)?.as_deref() == Some("usage_limit")),
         None => Ok(false),
     }
+}
+
+/// `usageLimitHoldsQueue` with no time, as snooze asks it: the instance's latest run stopped on
+/// its usage limit, its latest session reports no other error since, and nothing ran after it.
+pub(crate) fn usage_limit_holds_queue(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    runs: &[Map<String, Value>],
+    instance: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let own: Vec<Map<String, Value>> = runs
+        .iter()
+        .filter(|run| text(run, "providerInstanceId") == instance)
+        .cloned()
+        .collect();
+    let Some(limited) = latest_executed(&own) else {
+        return Ok(false);
+    };
+    let Some(failure) = root_failure(transaction, limited)? else {
+        return Ok(false);
+    };
+    let session_error: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(session.payload_json, '$.lastError') \
+             FROM orchestration_v2_projection_provider_sessions AS session \
+             JOIN orchestration_v2_projection_provider_session_bindings AS binding \
+               ON binding.provider_session_id = session.provider_session_id \
+             WHERE binding.thread_id = ?1 \
+               AND json_extract(session.payload_json, '$.providerInstanceId') IS ?2 \
+             ORDER BY session.updated_at DESC, session.provider_session_id ASC LIMIT 1",
+        )?
+        .query_row(rusqlite::params![thread_id, instance], |row| row.get(0))
+        .optional()
+        .map(Option::flatten)?;
+    // `threadErrorSummary`: a session error other than the failure's own is the current one.
+    let current = session_error
+        .as_deref()
+        .is_none_or(|error| text(&failure, "message") == Some(error));
+    Ok(current
+        && text(&failure, "class") == Some("usage_limit")
+        && latest_executed(runs).and_then(|run| text(run, "id")) == text(limited, "id"))
 }
 
 /// An event of the command, scoped as `emit` scopes it.
@@ -610,13 +662,151 @@ fn stop_reached(
         .query_row([thread_id, run_id], |row| row.get(0))
 }
 
-/// `holdStoppedThread` for the queues own mode holds: each queued run not held yet is held.
-fn hold_queue(thread_id: &str, runs: &[Map<String, Value>], now: &str, events: &mut Vec<Event>) {
+/// `holdStoppedThread`'s limit recovery: the usage limit the latest run stopped on, or the
+/// thread's armed recovery, kept with its automatic resume off under the Stop's request.
+fn disarmed_recovery(
+    transaction: &Transaction<'_>,
+    thread: &Thread,
+    runs: &[Map<String, Value>],
+    command_id: &str,
+    now: &str,
+) -> rusqlite::Result<Result<Option<Event>, Refusal>> {
+    let stored = thread.get("limitRecovery").filter(|value| !value.is_null());
+    let mut recovery = stored.cloned();
+    if let Some(latest) = latest_executed(runs)
+        && let Some(failure) = root_failure(transaction, latest)?
+        && text(&failure, "class") == Some("usage_limit")
+        && text(&failure, "resetAt").is_some_and(|at| super::thread::parse_millis(at).is_some())
+        && recovery.as_ref().is_none_or(|recovery| {
+            recovery.get("runId") != latest.get("id")
+                || recovery.get("resetAt") != failure.get("resetAt")
+        })
+    {
+        recovery = Some(json!({
+            "runId": latest.get("id"),
+            "resetAt": failure.get("resetAt"),
+            "autoResume": false,
+            "snooze": false,
+        }));
+    }
+    let Some(recovery) = recovery else {
+        return Ok(Ok(None));
+    };
+    if stored == Some(&recovery) && recovery.get("autoResume") != Some(&json!(true)) {
+        return Ok(Ok(None));
+    }
+    let recovery = match limit_recovery_with(
+        &recovery,
+        &[
+            ("autoResume", json!(false)),
+            ("requestId", json!(command_id)),
+        ],
+    ) {
+        Ok(recovery) => recovery,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut updated = thread.clone();
+    updated.set("limitRecovery", recovery);
+    updated.set("updatedAt", json!(now));
+    Ok(
+        thread_event("thread.metadata-updated", &updated, now).map(|mut event| {
+            event.provider_instance_id = None;
+            Some(event)
+        }),
+    )
+}
+
+/// `holdStoppedThread` for what own mode holds: the usage limit recovery disarmed, the Stop
+/// recorded on each run whose restart continuation has not run yet, so it never starts, and
+/// each queued run not held yet held.
+fn hold_stopped(
+    transaction: &Transaction<'_>,
+    thread: &Thread,
+    command_id: &str,
+    runs: &[Map<String, Value>],
+    reason: &str,
+    now: &str,
+    events: &mut Vec<Event>,
+) -> rusqlite::Result<Result<(), Refusal>> {
+    match disarmed_recovery(transaction, thread, runs, command_id, now)? {
+        Ok(event) => events.extend(event),
+        Err(refusal) => return Ok(Err(refusal)),
+    }
+    let thread_id = thread.id();
     for run in runs {
+        let continued = match text(run, "status") {
+            Some("cancelled") => true,
+            Some("failed") => run.contains_key("restartContinuationOfRunId"),
+            _ => false,
+        };
+        if continued && awaits_restart_continuation(transaction, run)? {
+            mark_stopped(transaction, thread_id, run, reason, now, events)?;
+        }
         if text(run, "status") == Some("queued") && run.get("queueHeld") != Some(&json!(true)) {
             events.push(hold_event(thread_id, run, true, now));
         }
     }
+    Ok(Ok(()))
+}
+
+/// `awaitsRestartContinuation`: the run's restart continuation is queued or running.
+fn awaits_restart_continuation(
+    transaction: &Transaction<'_>,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<bool> {
+    let status: Option<String> = transaction
+        .prepare_cached("SELECT status FROM orchestration_v2_effect_outbox WHERE effect_id = ?1")?
+        .query_row(
+            [format!(
+                "effect:restart-continuation:{}",
+                text(run, "id").unwrap_or_default()
+            )],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(matches!(status.as_deref(), Some("pending" | "running")))
+}
+
+/// `markStoppedRun`: records that Stop reached a run, once, so nothing it left starts again.
+fn mark_stopped(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run: &Map<String, Value>,
+    reason: &str,
+    now: &str,
+    events: &mut Vec<Event>,
+) -> rusqlite::Result<()> {
+    let run_id = text(run, "id").unwrap_or_default();
+    if run.get("rootNodeId").is_none_or(Value::is_null)
+        || run.get("providerThreadId").is_none_or(Value::is_null)
+    {
+        return Ok(());
+    }
+    let pending = events.iter().any(|event| {
+        event.kind == "turn-item.updated"
+            && text(&event.payload, "runId") == Some(run_id)
+            && text(&event.payload, "type") == Some("run_interrupt_request")
+    });
+    if pending || stop_reached(transaction, thread_id, run_id)? {
+        return Ok(());
+    }
+    events.push(scoped(
+        "turn-item.updated",
+        thread_id,
+        Some(run_id),
+        text(run, "rootNodeId"),
+        text(run, "providerInstanceId"),
+        now,
+        interrupt_request(
+            thread_id,
+            run,
+            &run["providerThreadId"],
+            &Value::Null,
+            reason,
+            now,
+        ),
+    ));
+    Ok(())
 }
 
 /// `dispatchThreadStop`: interrupts the run under way, or records that Stop reached the last
@@ -661,15 +851,6 @@ pub fn stop(
         return Ok(Err(not_applied("ending a pull request watch", "PR 12")));
     }
     let runs = runs(transaction, thread_id)?;
-    let limited = thread
-        .get("limitRecovery")
-        .is_some_and(|value| !value.is_null())
-        || usage_limited(transaction, &runs)?;
-    if limited {
-        return Ok(Err(not_applied_yet(
-            "stopping a thread that waits for a usage limit",
-        )));
-    }
     for run in runs
         .iter()
         .filter(|run| text(run, "status") == Some("queued"))
@@ -773,7 +954,17 @@ pub fn stop(
             &now_iso,
             &mut events,
         )?;
-        hold_queue(thread_id, &runs, &now_iso, &mut events);
+        if let Err(refusal) = hold_stopped(
+            transaction,
+            &thread,
+            &command.command_id,
+            &runs,
+            reason,
+            &now_iso,
+            &mut events,
+        )? {
+            return Ok(Err(refusal));
+        }
         return Ok(Ok(Plan {
             events,
             ..Plan::default()
@@ -904,7 +1095,17 @@ pub fn stop(
             settled(&root, "interrupted", &now_iso),
         ));
         events.push(event("run.updated", settled(run, "interrupted", &now_iso)));
-        hold_queue(thread_id, &runs, &now_iso, &mut events);
+        if let Err(refusal) = hold_stopped(
+            transaction,
+            &thread,
+            &command.command_id,
+            &runs,
+            reason,
+            &now_iso,
+            &mut events,
+        )? {
+            return Ok(Err(refusal));
+        }
         return Ok(Ok(Plan {
             events,
             effects: Vec::new(),
@@ -924,7 +1125,17 @@ pub fn stop(
         // Nothing is left to stop, and no terminal will come: the run settles here.
         let reason = text(&request, "message").unwrap_or_default().to_owned();
         events.push(event("turn-item.updated", request));
-        hold_queue(thread_id, &runs, &now_iso, &mut events);
+        if let Err(refusal) = hold_stopped(
+            transaction,
+            &thread,
+            &command.command_id,
+            &runs,
+            &reason,
+            &now_iso,
+            &mut events,
+        )? {
+            return Ok(Err(refusal));
+        }
         let mut effects = Vec::new();
         settle_interrupted(
             transaction,
@@ -958,7 +1169,17 @@ pub fn stop(
     }
     let provider_turn_id = text(&provider_turn, "id").unwrap_or_default();
     events.push(event("turn-item.updated", request));
-    hold_queue(thread_id, &runs, &now_iso, &mut events);
+    if let Err(refusal) = hold_stopped(
+        transaction,
+        &thread,
+        &command.command_id,
+        &runs,
+        reason,
+        &now_iso,
+        &mut events,
+    )? {
+        return Ok(Err(refusal));
+    }
     Ok(Ok(Plan {
         events,
         effects: vec![Effect {
