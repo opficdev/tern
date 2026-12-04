@@ -413,8 +413,11 @@ pub fn run(
                 Ok(())
             }
             "provider-thread.rollback" => {
-                let rolled = tokio::runtime::Handle::current()
-                    .block_on(turns.rollback(thread_id, &claimed.request));
+                let rolled = tokio::runtime::Handle::current().block_on(turns.rollback(
+                    thread_id,
+                    &claimed.request,
+                    &claimed.command_id,
+                ));
                 if let Err(failed) = &rolled {
                     dispatch(&Command {
                         command_id: format!("{}:rollback-failed", claimed.command_id),

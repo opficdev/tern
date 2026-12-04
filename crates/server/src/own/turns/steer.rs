@@ -926,7 +926,7 @@ pub fn promote(
         Ok(policy) => policy,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let Some((cwd, _)) = super::intake::workspace(
+    let Some(cwd) = super::intake::workspace(
         transaction,
         &match crate::own::threads::thread::read(transaction, thread_id)? {
             Some(Ok(thread)) => thread,

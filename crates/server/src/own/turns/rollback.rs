@@ -10,7 +10,11 @@
 //! `checkpoint.rollback.fail`, which shows the failure on the thread.
 //!
 //! Files are restored only in a worktree no other thread works in (`restore_isolated`), as
-//! upstream restores them; a thread in its project's folder rewinds its conversation alone.
+//! upstream restores them; a thread in its project's folder rewinds its conversation alone. A
+//! thread in a task folder restores the folder's repositories with it, each to its own snapshot
+//! (`repository_rewind_checkpoint`), and a repository a discarded run changed without one is left
+//! as it is and named on the thread. Every rewind drops the snapshots the thread's tracked
+//! repositories took at the discarded runs (`discardRepositorySnapshots`).
 //!
 //! A provider that cannot truncate its conversation (ACP's) rolls back into a fresh native
 //! session; the next turn hands it the kept conversation (`native_session_misses_kept_turns`,
@@ -95,6 +99,71 @@ fn scope(
     )
 }
 
+/// The thread's repository scopes' checkpoints.
+fn repository_checkpoints(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<Vec<Record>> {
+    records(
+        transaction,
+        "SELECT payload_json FROM orchestration_v2_projection_checkpoints \
+         WHERE thread_id = ?1 AND scope_id IN (SELECT scope_id \
+           FROM orchestration_v2_projection_checkpoint_scopes \
+           WHERE thread_id = ?1 AND json_type(payload_json, '$.repositoryPath') = 'text') \
+         ORDER BY scope_id ASC, ordinal_within_scope ASC",
+        [thread_id],
+    )
+}
+
+/// `repositoryRewindCheckpoint`: the checkpoint a file rewind to run `target` restores a tracked
+/// repository to, given that scope's checkpoints. Its records are sparse: the first snapshot at
+/// or after the target is the target's own, or the baseline taken before the first later run that
+/// changed it. `None` when no later run changed it, or when that state was never snapshotted.
+fn repository_rewind_checkpoint<'a>(
+    checkpoints: impl Iterator<Item = &'a Record> + Clone,
+    target: i64,
+) -> Option<&'a Record> {
+    let ordinal = |checkpoint: &Record| checkpoint["ordinalWithinScope"].as_i64().unwrap_or(0);
+    let first = checkpoints
+        .clone()
+        .filter(|checkpoint| {
+            text(checkpoint, "status") == Some("ready") && ordinal(checkpoint) >= target
+        })
+        .min_by_key(|checkpoint| ordinal(checkpoint))?;
+    // A later run's own checkpoint holds that run's changes, not the state before them.
+    let has_run = |checkpoint: &Record| !checkpoint.get("runId").is_none_or(Value::is_null);
+    if ordinal(first) != target && has_run(first) {
+        return None;
+    }
+    // A run whose snapshot failed in between may have changed the repository unrecorded.
+    let end = ordinal(first);
+    let unrecorded = checkpoints.into_iter().any(|checkpoint| {
+        has_run(checkpoint)
+            && matches!(text(checkpoint, "status"), Some("error" | "missing"))
+            && ordinal(checkpoint) > target
+            && ordinal(checkpoint) < end
+    });
+    (!unrecorded).then_some(first)
+}
+
+/// The task folder the thread's worktree is in (`TaskFolderStore.findContaining`).
+fn task_folder(transaction: &Transaction<'_>, thread: &Thread) -> rusqlite::Result<Option<Value>> {
+    match thread.text("worktreePath") {
+        Some(worktree) => super::stores::containing(transaction, worktree),
+        None => Ok(None),
+    }
+}
+
+/// The repository worktrees a task folder's file restore reaches.
+fn task_repositories(task_folder: Option<&Value>) -> Vec<String> {
+    task_folder
+        .and_then(|folder| folder["repositories"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|repository| repository["worktreePath"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// The capabilities the provider session reported, which are its adapter's.
 fn session_capabilities(
     transaction: &Transaction<'_>,
@@ -170,10 +239,11 @@ fn folders(
         .collect())
 }
 
-/// `isCheckpointRestoreIsolated`, for a thread without a task folder (own mode makes none): the
-/// thread works in a worktree that is the checkpoint's folder, and no other thread's worktree,
-/// checkpoint folder or open session's folder is inside it or holds it. An idle side chat that
-/// never ran a command, changed a file or called a tool does not count.
+/// `isCheckpointRestoreIsolated`: the thread works in a worktree that is the checkpoint's folder,
+/// and no other thread's worktree, checkpoint folder or open session's folder is inside it or
+/// holds it, nor inside or around the task folder's repository worktrees (`repositories`) a file
+/// restore reaches too. An idle side chat that never ran a command, changed a file or called a
+/// tool does not count.
 ///
 /// Upstream also leaves out a finished subagent's thread in the same worktree; own mode runs
 /// none, so one from a copied database counts as sharing it.
@@ -181,6 +251,7 @@ fn restore_isolated(
     transaction: &Transaction<'_>,
     thread: &Thread,
     scope_cwd: &str,
+    repositories: &[String],
 ) -> rusqlite::Result<bool> {
     let Some(worktree) = thread.text("worktreePath") else {
         return Ok(false);
@@ -189,6 +260,9 @@ fn restore_isolated(
     if cwd != resolved(worktree) {
         return Ok(false);
     }
+    let restored: Vec<std::path::PathBuf> = std::iter::once(cwd.clone())
+        .chain(repositories.iter().map(|path| resolved(path)))
+        .collect();
     let others = records(
         transaction,
         "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id != ?1",
@@ -245,7 +319,10 @@ fn restore_isolated(
             let Ok(other_cwd) = std::fs::canonicalize(&path) else {
                 continue;
             };
-            if other_cwd.starts_with(&cwd) || cwd.starts_with(&other_cwd) {
+            if restored
+                .iter()
+                .any(|folder| other_cwd.starts_with(folder) || folder.starts_with(&other_cwd))
+            {
                 return Ok(false);
             }
         }
@@ -329,8 +406,39 @@ pub fn dispatch(
         return dispatch(format!("Checkpoint {checkpoint_id} was not found."));
     };
     let keeps_files = restore_files == Some(false);
+    let task_folder = if keeps_files {
+        None
+    } else {
+        task_folder(transaction, &thread)?
+    };
+    // A task folder's linked project folder has no snapshot; its repositories can still restore.
+    let restores_repositories = task_folder
+        .as_ref()
+        .is_some_and(|folder| folder["projectIsWorktree"] == false)
+        && {
+            let checkpoints = repository_checkpoints(transaction, thread_id)?;
+            let target_ordinal = target["appRunOrdinal"].as_i64().unwrap_or(0);
+            let mut scopes: Vec<&str> = checkpoints
+                .iter()
+                .filter_map(|checkpoint| text(checkpoint, "scopeId"))
+                .collect();
+            scopes.dedup();
+            scopes.into_iter().any(|scope| {
+                repository_rewind_checkpoint(
+                    checkpoints
+                        .iter()
+                        .filter(|checkpoint| text(checkpoint, "scopeId") == Some(scope)),
+                    target_ordinal,
+                )
+                .is_some()
+            })
+        };
     let status = text(&target, "status").unwrap_or_default();
-    if status != "ready" && !(matches!(status, "error" | "missing") && keeps_files) {
+    // Missing or failed snapshots otherwise support conversation rewind only.
+    if status != "ready"
+        && !(status == "error" && keeps_files)
+        && !(status == "missing" && (keeps_files || restores_repositories))
+    {
         return dispatch(format!(
             "Checkpoint {checkpoint_id} is {status} and cannot be restored."
         ));
@@ -357,6 +465,7 @@ pub fn dispatch(
             transaction,
             &thread,
             text(&target_scope, "cwd").unwrap_or_default(),
+            &task_repositories(task_folder.as_ref()),
         )?
     {
         return dispatch(SHARED_WORKSPACE_RESTORE_MESSAGE.to_owned());
@@ -560,6 +669,14 @@ struct Context {
     target_ordinal: i64,
     /// The checkpoint the files go back to, when they are restored.
     restore: Option<Record>,
+    /// Whether the thread's task folder repositories are restored with its files.
+    restores_repositories: bool,
+    /// What the bridge's `WorkspaceFolders` reads for the thread (`stores::for_thread`).
+    stores: Value,
+    /// The repository scopes' checkpoints, when the repositories are restored.
+    repository_checkpoints: Vec<Record>,
+    /// Why a rewind with nothing to restore is refused.
+    invalid_message: String,
 }
 
 /// Why a rollback did not run, and the message the thread shows for it
@@ -617,11 +734,18 @@ fn read(
     else {
         return invalid();
     };
+    let task_folder = task_folder(transaction, &thread)?;
+    // A linked project folder is not a repository: it has no snapshot, by design.
+    let linked_project_folder = task_folder
+        .as_ref()
+        .is_some_and(|folder| folder["projectIsWorktree"] == false);
     let status = text(&checkpoint, "status").unwrap_or_default();
     if provider_thread["providerSessionId"].is_null()
         || scope.get("repositoryPath").is_some_and(Value::is_string)
         || text(&checkpoint, "scopeId") != text(&scope, "id")
-        || (status != "ready" && !(matches!(status, "error" | "missing") && !restore_files))
+        || (status != "ready"
+            && !(status == "error" && !restore_files)
+            && !(status == "missing" && (!restore_files || linked_project_folder)))
     {
         return invalid();
     }
@@ -745,28 +869,53 @@ fn read(
         }
         target
     };
-    // Upstream makes a worktree its storage cleanup removed again first; own mode does not port
-    // storage cleanup, so only a worktree removed by hand is gone.
-    if restore_files
-        && let Some(worktree) = thread.text("worktreePath")
-        && !std::path::Path::new(worktree).join(".git").exists()
-    {
-        return Ok(Err(format!("The worktree {worktree} is gone.")));
+    // Upstream makes a worktree its storage cleanup removed again first, and a task folder's
+    // missing checkouts; own mode does not port storage cleanup, so only a checkout removed by
+    // hand is gone.
+    let repositories = task_repositories(task_folder.as_ref());
+    if restore_files && let Some(worktree) = thread.text("worktreePath") {
+        let checkouts = repositories.iter().map(String::as_str);
+        let gone = if linked_project_folder {
+            std::iter::once(worktree)
+                .filter(|path| !std::path::Path::new(path).exists())
+                .chain(checkouts.filter(|path| !std::path::Path::new(path).join(".git").exists()))
+                .next()
+        } else {
+            std::iter::once(worktree)
+                .chain(checkouts)
+                .find(|path| !std::path::Path::new(path).join(".git").exists())
+        };
+        if let Some(gone) = gone {
+            return Ok(Err(format!("The worktree {gone} is gone.")));
+        }
     }
     if restore_files
         && !restore_isolated(
             transaction,
             &thread,
             text(&scope, "cwd").unwrap_or_default(),
+            &repositories,
         )?
     {
         return Ok(Err(SHARED_WORKSPACE_RESTORE_MESSAGE.to_owned()));
     }
-    // A rewind with nothing to restore is refused before the conversation changes.
+    // A rewind with nothing to restore is refused before the conversation changes; a task
+    // folder's repositories are read first (`restore_targets`).
     let restore = (restore_files && status == "ready").then(|| checkpoint.clone());
-    if restore_files && restore.is_none() {
+    if restore_files && restore.is_none() && task_folder.is_none() {
         return invalid();
     }
+    let stores = super::stores::for_thread(
+        transaction,
+        thread.text("projectId").unwrap_or_default(),
+        thread.text("worktreePath"),
+        false,
+    )?;
+    let repository_checkpoints = if restore_files && task_folder.is_some() {
+        repository_checkpoints(transaction, thread_id)?
+    } else {
+        Vec::new()
+    };
     let provider_thread_turns = provider_turns
         .into_iter()
         .filter(|turn| {
@@ -779,7 +928,14 @@ fn read(
         "interactionMode": thread.get("interactionMode"),
         "cwd": scope["cwd"],
     });
+    let invalid_message = format!(
+        "Rollback target {checkpoint_id} for provider thread {provider_thread_id} on thread {thread_id} is incomplete or invalid."
+    );
     Ok(Ok(Some(Context {
+        restores_repositories: restore_files && task_folder.is_some(),
+        stores,
+        repository_checkpoints,
+        invalid_message,
         instance_id: model_selection["instanceId"]
             .as_str()
             .unwrap_or_default()
@@ -805,6 +961,7 @@ impl Turns {
         self: &Arc<Self>,
         thread_id: &str,
         request: &Value,
+        request_id: &str,
     ) -> Result<(), Failed> {
         let db = self.db.clone();
         let (thread, input) = (thread_id.to_owned(), request.clone());
@@ -814,12 +971,108 @@ impl Turns {
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())??;
-        let Some(context) = context else {
+        let Some(mut context) = context else {
             return Ok(());
         };
         let Some(bridge) = self.bridge().cloned() else {
             return Err(String::from("The provider bridge is not running.").into());
         };
+        let root_scope = Value::Object(context.scope.clone());
+        let thread_stores = |rest: Value| {
+            let mut input = rest;
+            input["thread"] = context.stores["thread"].clone();
+            input["stores"] = context.stores["stores"].clone();
+            input
+        };
+        // Before the provider conversation changes: a rewind with nothing to restore is refused.
+        let repositories: Vec<Record> = if context.restores_repositories {
+            let read = bridge
+                .request(
+                    "checkpoints.repositoryScopes",
+                    thread_stores(json!({ "rootScope": root_scope })),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            // Unknown repositories are not "none": the rewind would leave their changes unmentioned.
+            let Some(read) = read.as_array() else {
+                return Err(String::from("The thread's repositories could not be read.").into());
+            };
+            read.iter()
+                .filter_map(|scope| scope.as_object().cloned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let target_ordinal = context.target_ordinal;
+        let recorded = &context.repository_checkpoints;
+        let of_scope = |scope: &Record| {
+            let id = text(scope, "id").map(str::to_owned);
+            recorded
+                .iter()
+                .filter(move |checkpoint| text(checkpoint, "scopeId").map(str::to_owned) == id)
+        };
+        let repository_targets: Vec<(Record, Record)> = repositories
+            .iter()
+            .filter_map(|scope| {
+                repository_rewind_checkpoint(of_scope(scope), target_ordinal)
+                    .map(|checkpoint| (scope.clone(), checkpoint.clone()))
+            })
+            .collect();
+        // Changed by a discarded run, with no snapshot of how it was before: left as it is.
+        let unrestorable: Vec<&Record> = repositories
+            .iter()
+            .filter(|scope| {
+                !repository_targets
+                    .iter()
+                    .any(|(target, _)| text(target, "id") == text(scope, "id"))
+                    && of_scope(scope).any(|checkpoint| {
+                        checkpoint["ordinalWithinScope"].as_i64().unwrap_or(0) > target_ordinal
+                            && (text(checkpoint, "status") == Some("ready")
+                                || !checkpoint.get("runId").is_none_or(Value::is_null))
+                    })
+            })
+            .collect();
+        if !unrestorable.is_empty() {
+            let folders: Vec<&str> = unrestorable
+                .iter()
+                .filter_map(|scope| text(scope, "cwd"))
+                .collect();
+            tracing::warn!(
+                thread = thread_id,
+                ?folders,
+                "Edit from here cannot restore repositories without a snapshot"
+            );
+        }
+        let unrestorable: Vec<String> = unrestorable
+            .iter()
+            .map(|scope| {
+                text(scope, "label").map_or_else(
+                    || {
+                        std::path::Path::new(text(scope, "cwd").unwrap_or_default())
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    },
+                    str::to_owned,
+                )
+            })
+            .collect();
+        let mut restore_targets: Vec<Value> = context
+            .restore
+            .iter()
+            .map(|checkpoint| json!({ "scope": root_scope, "checkpoint": checkpoint }))
+            .collect();
+        restore_targets.extend(
+            repository_targets
+                .iter()
+                .map(|(scope, checkpoint)| json!({ "scope": scope, "checkpoint": checkpoint })),
+        );
+        if context.restores_repositories && restore_targets.is_empty() {
+            return Err(context.invalid_message.clone().into());
+        }
+        if let Some(workspace) = super::start::runtime_workspace(&bridge, &context.stores).await {
+            context.runtime_policy["workspace"] = workspace;
+        }
         let session = self
             .session(
                 &bridge,
@@ -858,14 +1111,13 @@ impl Turns {
             self.mark_idle(thread_id, &session);
         }
         let mut provider_thread = rolled?;
-        if let Some(checkpoint) = &context.restore {
+        if !restore_targets.is_empty() {
+            let mut scopes = vec![root_scope.clone()];
+            scopes.extend(repositories.iter().cloned().map(Value::Object));
             let restored = bridge
                 .request(
                     "checkpoints.restore",
-                    json!({
-                        "targets": [{ "scope": context.scope, "checkpoint": checkpoint }],
-                        "scopes": [context.scope],
-                    }),
+                    json!({ "targets": restore_targets, "scopes": scopes }),
                 )
                 .await
                 .map_err(|error| error.to_string())?;
@@ -895,6 +1147,23 @@ impl Turns {
                 )
                 .await
                 .map_err(|error| error.to_string())?;
+        }
+        // A rollback reuses the ordinals, and a snapshot left behind would pass for a later
+        // turn's baseline; a failure is logged, not raised.
+        let ordinals: Vec<i64> = context
+            .runs
+            .iter()
+            .filter_map(|run| run["ordinal"].as_i64())
+            .collect();
+        if !ordinals.is_empty()
+            && let Err(error) = bridge
+                .request(
+                    "checkpoints.discardRepositorySnapshots",
+                    thread_stores(json!({ "rootScope": root_scope, "ordinals": ordinals })),
+                )
+                .await
+        {
+            tracing::warn!(%error, "stale repository snapshots kept");
         }
 
         let now = iso(Timestamp::now().as_millisecond());
@@ -956,10 +1225,37 @@ impl Turns {
                 events.push(scoped("node.updated", rolled_back(root)));
             }
         }
-        let writers = vec![Writer::default(); events.len()];
         let db = self.db.clone();
+        let (thread_id, request_id) = (thread_id.to_owned(), request_id.to_owned());
         tokio::task::spawn_blocking(move || {
             db.write(|transaction| {
+                // First, so a client that sees the runs rolled back already knows what was left.
+                if !unrestorable.is_empty()
+                    && let Some(Ok(mut thread)) =
+                        crate::own::threads::thread::read(transaction, &thread_id)?
+                {
+                    thread.set(
+                        "rollbackUnrestored",
+                        json!({ "requestId": request_id, "repositories": unrestorable }),
+                    );
+                    thread.set("updatedAt", json!(now));
+                    if let Ok(payload) = thread.encode() {
+                        events.insert(
+                            0,
+                            Domain {
+                                kind: "thread.metadata-updated",
+                                thread_id: thread_id.clone(),
+                                provider_instance_id: thread
+                                    .provider_instance_id()
+                                    .map(str::to_owned),
+                                occurred_at: now.clone(),
+                                payload,
+                                ..Domain::default()
+                            },
+                        );
+                    }
+                }
+                let writers = vec![Writer::default(); events.len()];
                 let mut batch = Batch::default();
                 write_events(transaction, &mut batch, &mut events, &writers)?;
                 batch.finish(transaction)

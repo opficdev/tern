@@ -241,7 +241,46 @@ fn running_provider_thread(
     out
 }
 
+/// `RuntimePolicyV2.resolve`'s `workspace`: the tracked folders the thread reaches, which
+/// upstream announces to the agent and grants it when they lie outside its folder; `None` when
+/// there are none or they cannot be read.
+pub(super) async fn runtime_workspace(
+    bridge: &Arc<crate::bridge::Bridge>,
+    stores: &Value,
+) -> Option<Value> {
+    let thread = stores["thread"].clone();
+    if thread.is_null() {
+        return None;
+    }
+    let input = json!({ "thread": thread, "stores": stores["stores"] });
+    match bridge.request("checkpoints.threadWorkspace", input).await {
+        Ok(Value::Null) => None,
+        Ok(workspace) => Some(workspace),
+        Err(error) => {
+            tracing::warn!(%error, "could not resolve the thread's tracked folders");
+            None
+        }
+    }
+}
+
 impl Turns {
+    /// `stores::for_thread` for an app thread's payload.
+    pub(super) fn thread_stores(&self, thread: &Map<String, Value>) -> Result<Value, String> {
+        let project_id = text(thread, "projectId").to_owned();
+        let worktree = thread
+            .get("worktreePath")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let side_chat = thread
+            .get("lineage")
+            .is_some_and(|lineage| lineage["sideChat"] == true);
+        self.db
+            .read(|transaction| {
+                super::stores::for_thread(transaction, &project_id, worktree.as_deref(), side_chat)
+            })
+            .map_err(|error| error.to_string())
+    }
+
     /// The `provider-turn.start` effect. `Err` says why the turn did not start; the run is then
     /// settled as failed.
     pub async fn start(self: &Arc<Self>, thread_id: &str, run_id: &str) -> Result<(), String> {
@@ -342,26 +381,31 @@ impl Turns {
         }
         let compact = super::commands::is_compaction(&user_text, &attachments);
         let slash_command = super::commands::is_slash_command_message(&user_text);
-        let runtime_policy = json!({
+        let stores = self
+            .thread_stores(&context.thread)
+            .map_err(Failure::BeforeRunning)?;
+        let mut runtime_policy = json!({
             "runtimeMode": context.thread["runtimeMode"],
             "interactionMode": context.thread["interactionMode"],
             "cwd": context.cwd,
         });
+        if let Some(workspace) = runtime_workspace(&bridge, &stores).await {
+            runtime_policy["workspace"] = workspace;
+        }
         let model_selection = context.run["modelSelection"].clone();
-        // `forkBaseline`: the folder's state before the turn, while the session opens.
+        // `forkBaseline`: the folders' state before the turn, while the session opens. Side
+        // chats share the parent's worktree; a snapshot would capture the parent's edits.
         let baseline = {
             let bridge = bridge.clone();
-            let cwd = context.cwd.clone();
-            let input = json!({
+            let side_chat = stores["thread"].is_null();
+            let mut input = json!({
                 "scope": context.scope,
                 "ordinalWithinScope": (context.run["ordinal"].as_i64().unwrap_or(1) - 1).max(0),
             });
+            input["thread"] = stores["thread"].clone();
+            input["stores"] = stores["stores"].clone();
             tokio::spawn(async move {
-                let repository =
-                    tokio::task::spawn_blocking(move || super::intake::in_repository(&cwd))
-                        .await
-                        .unwrap_or(false);
-                if !repository {
+                if side_chat {
                     return;
                 }
                 if let Err(error) = bridge.request("checkpoints.captureBaseline", input).await {

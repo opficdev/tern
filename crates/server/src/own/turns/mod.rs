@@ -34,6 +34,7 @@ pub mod selection;
 mod sessions;
 mod start;
 pub mod steer;
+pub(crate) mod stores;
 pub mod stream;
 pub(crate) mod subagents;
 pub mod switch;

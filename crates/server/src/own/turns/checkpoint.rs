@@ -1,8 +1,14 @@
-//! The `checkpoint.capture` effect (`CheckpointCaptureService.ts`). In a Git repository,
-//! upstream's `CheckpointServiceV2` in the provider bridge snapshots the folder into the
-//! checkpoint's ref and lists the files the run changed (`bridge/src/checkpoints.ts`), and this
-//! writes the records it returns. In a folder outside Git there is nothing to snapshot, so every
-//! checkpoint is recorded `missing` with no files, here, as upstream's service records it.
+//! The `checkpoint.capture` effect (`CheckpointCaptureService.ts`). Upstream's
+//! `CheckpointServiceV2` in the provider bridge snapshots the folder into the checkpoint's ref and
+//! lists the files the run changed (`bridge/src/checkpoints.ts`), and this writes the records it
+//! returns. Without a bridge, a folder outside Git has nothing to snapshot, so every checkpoint is
+//! recorded `missing` with no files, here, as upstream's service records it.
+//!
+//! Each tracked Git folder the thread reaches, and each submodule, has a scope of its own under
+//! the thread's (`repositoryScopes`). The bridge captures those beside the thread's folder and
+//! returns only the ones a run changed, each with its baseline unless one is recorded and with its
+//! scope when the record is new or the folder was renamed. Their records come first, then the
+//! thread's own, so a client that takes the latest ordinal-0 baseline gets the thread's.
 //!
 //! A run's checkpoint gets the scope ordinal of its run. Before it, the baseline it compares
 //! against (the previous ordinal) and the thread's start (ordinal 0) are recorded again unless a
@@ -38,20 +44,33 @@ fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> &'a str {
     payload.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The checkpoints the bridge captured in a Git repository: the thread's start and the baseline
-/// when they were recorded again, then the run's own.
+/// A tracked Git folder's capture: its scope when the record is new or renamed, its baseline
+/// unless one is recorded, and its checkpoint.
+struct Repository {
+    scope: Option<Map<String, Value>>,
+    baseline: Option<Map<String, Value>>,
+    checkpoint: Map<String, Value>,
+}
+
+/// The checkpoints the bridge captured: the tracked folders' first, then the thread's start and
+/// the baseline when they were recorded again, then the run's own.
 pub(super) struct Captured {
+    repositories: Vec<Repository>,
     thread_start: Option<Map<String, Value>>,
     baseline: Option<Map<String, Value>>,
     checkpoint: Map<String, Value>,
 }
 
-/// What the bridge needs to capture the run's checkpoints.
+/// What the bridge needs to capture the run's checkpoints (`getCheckpointCaptureContext`).
 fn target(
     transaction: &Transaction<'_>,
+    thread_id: &str,
     run_id: &str,
     scope_id: &str,
 ) -> rusqlite::Result<Option<Value>> {
+    let Some(thread) = payload(transaction, "threads", "thread_id", thread_id)? else {
+        return Ok(None);
+    };
     let Some(run) = payload(transaction, "runs", "run_id", run_id)? else {
         return Ok(None);
     };
@@ -69,14 +88,50 @@ fn target(
             row.get(0)
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(json!({
+    let repository_scopes: Vec<Value> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes \
+             WHERE thread_id = ?1 AND kind = 'manual' ORDER BY scope_id ASC",
+        )?
+        .query_map([thread_id], |row| row.get::<_, String>(0))?
+        .filter_map(|stored| match stored {
+            Ok(stored) => serde_json::from_str(&stored).ok().map(Ok),
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<rusqlite::Result<_>>()?;
+    let with_baseline: Vec<String> = transaction
+        .prepare_cached(
+            "SELECT scope_id FROM orchestration_v2_projection_checkpoints \
+             WHERE thread_id = ?1 AND ordinal_within_scope = ?2 \
+               AND scope_id IN (SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes \
+                 WHERE thread_id = ?1 AND kind = 'manual') \
+               AND (status = 'ready' OR (status IN ('missing', 'error') AND run_id IS NOT NULL))",
+        )?
+        .query_map(rusqlite::params![thread_id, (ordinal - 1).max(0)], |row| {
+            row.get(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stores = super::stores::for_thread(
+        transaction,
+        text(&thread, "projectId"),
+        thread.get("worktreePath").and_then(Value::as_str),
+        thread
+            .get("lineage")
+            .is_some_and(|lineage| lineage["sideChat"] == true),
+    )?;
+    let mut target = json!({
         "scope": scope,
         "runId": run_id,
         "nodeId": run["rootNodeId"],
         "ordinal": ordinal,
         "requestedAt": run["requestedAt"],
         "preserved": preserved,
-    })))
+        "repositoryScopes": repository_scopes,
+        "repositoryScopesWithBaseline": with_baseline,
+    });
+    target["thread"] = stores["thread"].take();
+    target["stores"] = stores["stores"].take();
+    Ok(Some(target))
 }
 
 /// The capture's command and events, or `None` when the run or its records are gone.
@@ -151,13 +206,36 @@ fn plan(
     let requested_at = run["requestedAt"].clone();
     let checkpoint_id = ids::checkpoint(scope_id, ordinal);
     let (baselines, own) = match captured {
-        Some(captured) => (
-            [captured.thread_start, captured.baseline]
-                .into_iter()
-                .flatten()
-                .collect(),
-            captured.checkpoint,
-        ),
+        Some(captured) => {
+            for repository in captured.repositories {
+                if let Some(scope) = repository.scope {
+                    events.push(event("checkpoint-scope.created", Some(run_id), None, scope));
+                }
+                for checkpoint in repository
+                    .baseline
+                    .into_iter()
+                    .chain([repository.checkpoint])
+                {
+                    let run = checkpoint
+                        .get("runId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    events.push(event(
+                        "checkpoint.captured",
+                        run.as_deref(),
+                        Some(&driver),
+                        checkpoint,
+                    ));
+                }
+            }
+            (
+                [captured.thread_start, captured.baseline]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                captured.checkpoint,
+            )
+        }
         None => {
             let mut baselines = Vec::new();
             if baseline != 0 && !kept.contains(&0) {
@@ -244,7 +322,7 @@ fn plan(
 }
 
 /// Captures the run's checkpoint, once: a second capture finds the receipt and writes nothing.
-/// In a Git repository the bridge snapshots the folder first; without one the capture fails, as
+/// The bridge snapshots the folders first; without one, a Git repository fails the capture, as
 /// upstream's would without Git, and the effect is retried.
 pub fn capture(
     db: &crate::own::db::Database,
@@ -256,30 +334,46 @@ pub fn capture(
     let command_id = format!("command:effect:checkpoint.capture:{run_id}");
     let now = Timestamp::now().as_millisecond();
     let target = db
-        .read(|transaction| target(transaction, run_id, scope_id))
+        .read(|transaction| target(transaction, thread_id, run_id, scope_id))
         .map_err(|error| error.to_string())?;
-    let cwd = target
-        .as_ref()
-        .and_then(|target| target["scope"]["cwd"].as_str())
-        .unwrap_or_default();
-    let captured = match target {
-        Some(mut target) if super::intake::in_repository(cwd) => {
-            let Some(bridge) = bridge else {
-                return Err("a checkpoint in a Git repository needs the provider bridge".into());
-            };
+    let captured = match (target, bridge) {
+        (Some(mut target), Some(bridge)) => {
             target["capturedAt"] = json!(iso(now));
             let answer = tokio::runtime::Handle::current()
                 .block_on(bridge.request("checkpoints.capture", target))
                 .map_err(|error| error.to_string())?;
-            let checkpoint = |key: &str| answer.get(key).and_then(Value::as_object).cloned();
-            let Some(own) = checkpoint("checkpoint") else {
+            let checkpoint =
+                |value: &Value, key: &str| value.get(key).and_then(Value::as_object).cloned();
+            let (Some(own), Some(repositories)) = (
+                checkpoint(&answer, "checkpoint"),
+                answer.get("repositories").and_then(Value::as_array),
+            ) else {
                 return Err("checkpoints.capture: the bridge answered oddly".into());
             };
+            let repositories = repositories
+                .iter()
+                .map(|repository| {
+                    Some(Repository {
+                        scope: checkpoint(repository, "scope"),
+                        baseline: checkpoint(repository, "baseline"),
+                        checkpoint: checkpoint(repository, "checkpoint")?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or("checkpoints.capture: the bridge answered oddly")?;
             Some(Captured {
-                thread_start: checkpoint("threadStart"),
-                baseline: checkpoint("baseline"),
+                repositories,
+                thread_start: checkpoint(&answer, "threadStart"),
+                baseline: checkpoint(&answer, "baseline"),
                 checkpoint: own,
             })
+        }
+        (Some(target), None)
+            if super::intake::in_repository(
+                target["scope"]["cwd"].as_str().unwrap_or_default(),
+            ) =>
+        {
+            return Err("a checkpoint in a Git repository needs the provider bridge".into());
         }
         _ => None,
     };
