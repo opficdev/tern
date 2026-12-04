@@ -107,12 +107,33 @@ pub enum RpcError {
 }
 
 /// What a server error says, for people: its `message` when it has one, as
-/// upstream's errors carry, or else the error as the server sent it.
+/// upstream's errors carry, or else the error as the server sent it. A launch
+/// that failed during a step adds why, which its message leaves to the cause.
 fn reason(error: &Value) -> String {
-    match error.get("message").and_then(Value::as_str) {
+    let message = match error.get("message").and_then(Value::as_str) {
         Some(message) if !message.trim().is_empty() => message.to_owned(),
-        _ => error.to_string(),
+        _ => return error.to_string(),
+    };
+    match launch_failure(error) {
+        Some(why) if why != message => format!("{message}: {why}"),
+        _ => message,
     }
+}
+
+/// Why a launch failed: the cause of the `ThreadLaunchError` an
+/// `OrchestrationV2ThreadLaunchError` wraps, as text or as an error's message.
+fn launch_failure(error: &Value) -> Option<&str> {
+    if error["_tag"] != "OrchestrationV2ThreadLaunchError"
+        || error["cause"]["name"] != "ThreadLaunchError"
+    {
+        return None;
+    }
+    let cause = &error["cause"]["cause"];
+    cause
+        .as_str()
+        .or_else(|| cause["message"].as_str())
+        .map(str::trim)
+        .filter(|why| !why.is_empty())
 }
 
 /// A handle to an open connection. Clones share the same socket, which closes
@@ -631,6 +652,37 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "the server rejected the request: Thread t has a queued message."
+        );
+    }
+
+    #[test]
+    fn a_failed_launch_shows_why() {
+        let launch = |cause: Value| {
+            RpcError::Failed(json!({
+                "_tag": "OrchestrationV2ThreadLaunchError",
+                "commandId": "c",
+                "projectId": "p",
+                "message": "Failed to launch thread",
+                "cause": {
+                    "name": "ThreadLaunchError",
+                    "message": "Thread launch c failed during create-thread.",
+                    "cause": cause,
+                },
+            }))
+            .to_string()
+        };
+        assert_eq!(
+            launch(json!("Project not found.")),
+            "the server rejected the request: Failed to launch thread: Project not found."
+        );
+        assert_eq!(
+            launch(json!({ "name": "GitCommandError", "message": "git failed" })),
+            "the server rejected the request: Failed to launch thread: git failed"
+        );
+        // Nothing to add: the message alone.
+        assert_eq!(
+            launch(json!({ "name": "Defect" })),
+            "the server rejected the request: Failed to launch thread"
         );
     }
 

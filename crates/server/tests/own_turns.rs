@@ -224,7 +224,8 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         replies.push(json!({ "step": format!("prompt suggestion of {thread}"), "items": streamed.items, "exit": streamed.exit }));
     }
     // Launches: a thread with its first message, whose run is prepared and then runs; the same
-    // launch again; one without a message; one into a project that is gone.
+    // launch again; one without a message; one into a project that is gone; then one with model
+    // options.
     for (step, thread, project, first) in [
         ("l-launch", "t-launch", "p-main", true),
         ("l-launch", "t-launch", "p-main", true),
@@ -242,6 +243,34 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         replies.push(json!({ "step": format!("launch {step}"), "exit": exit }));
         quiet(db, thread, usize::from(first && project == "p-main")).await;
     }
+    // A launch whose model was chosen with options, as tern's composer follows the project's
+    // latest thread: the thread and its run keep them. It goes once t-empty's workspace is
+    // recorded in the background, so both commit in the same order.
+    let started = Instant::now();
+    while !Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| {
+            connection
+                .prepare(
+                    "SELECT 1 FROM orchestration_command_receipts \
+                     WHERE command_id = 'l-empty:workspace'",
+                )?
+                .exists([])
+        })
+        .unwrap_or(false)
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "t-empty's workspace was not recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut input = launch("l-options", "t-options", "p-main", true);
+    input["modelSelection"]["options"] =
+        json!([{ "id": "effort", "value": " high " }, { "id": "fastMode", "value": false }]);
+    id += 1;
+    let exit = call(&mut socket, id, LAUNCH, &input).await;
+    replies.push(json!({ "step": "launch l-options", "exit": exit }));
+    quiet(db, "t-options", 1).await;
     // The output of t-command's settled commands, folded through the terminal, and of an item
     // that is not a command.
     let commands: Vec<String> =

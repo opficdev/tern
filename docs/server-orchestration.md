@@ -278,6 +278,8 @@ The third part of 9a-3 (`crates/server/src/own/threads/launch.rs`): `orchestrati
 - **Preparation.** Then, in the background, the thread records its workspace (`thread.metadata.update` with no branch and no worktree, `<command id>:workspace`) and the run is released (`prepared-run.release`, `<command id>:release`): its checkpoint scope with the project's folder, the preparation item completed as "Workspace ready", the run `starting`, and `provider-turn.start`. A launch without a message records only the workspace.
 - **Again.** A launch whose command id was accepted answers with `resumed: true`, and prepares its run if it still waits, unless a preparation for it is under way.
 - **Titles.** A launch with `generateTitle` gives the thread `titleRegeneration` and queues `thread-title.generate`, as upstream does. Own mode generates the title as [Titles in own mode](#titles-in-own-mode) says.
+- **Model options.** The launch's model selection keeps the options it was chosen with (`ProviderOptionSelections`; the older object of values by id decodes to the array), as `thread.create` and `thread.model-selection.set` do. tern's composer starts a thread on the model of the project's latest thread, options and all, so a launch that refused them refused most new threads.
+- **A failed launch** answers with upstream's `OrchestrationV2ThreadLaunchError`, whose cause names the step and why, and is logged at warn with both. tern shows why after the message ("Failed to launch thread: …"), which upstream's client leaves out.
 
 A launch into a Git repository records the branch checked out there (`launchBranch`, `git symbolic-ref`) on the thread it creates and again when its workspace is recorded; a detached head records none.
 
