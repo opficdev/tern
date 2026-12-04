@@ -45,6 +45,12 @@ const SERVED: &[&str] = &[
     "unlink_pull_request",
     "unlink_pull_requests",
     "list_thread_pull_requests",
+    "t3_thread_list",
+    "t3_thread_read",
+    "t3_thread_send",
+    "t3_thread_wait",
+    "t3_thread_organize",
+    "t3_thread_launch",
 ];
 
 /// A scratch home whose shell profiles keep `PATH` to `path`.
@@ -359,6 +365,14 @@ async fn differential() {
             .post(&ping, &headers)
             .await;
         let own_answer = McpClient::new(own_port, token).post(&ping, &headers).await;
+        // Own mode names tern where upstream names its app (PR 16b).
+        let upstream_answer = (
+            upstream_answer.0,
+            serde_json::from_str::<Value>(
+                &upstream_answer.1.to_string().replace("T3 Code", "tern"),
+            )
+            .unwrap(),
+        );
         if upstream_answer != own_answer {
             differences.push(format!(
                 "refusal {token:?}: {upstream_answer:?} and {own_answer:?}"

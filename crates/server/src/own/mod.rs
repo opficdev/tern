@@ -406,6 +406,68 @@ impl bridge::Handler for Requests {
                         .map_err(joined)?
                         .map_err(failed)
                 }
+                // What the thread tools read (`bridge/src/mcp.ts`): records with upstream's
+                // filters, run counts, timeline pages, and the active listings. A failed read
+                // carries upstream's tagged store error as the RPC error's data.
+                "threads.records" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let fields: Vec<String> =
+                        serde_json::from_value(params["fields"].clone()).unwrap_or_default();
+                    let filter = params["filter"].as_object().cloned().unwrap_or_default();
+                    let db = own.db.clone();
+                    let read = tokio::task::spawn_blocking(move || {
+                        reads::thread_records(&db, &thread_id, &fields, &filter)
+                    })
+                    .await
+                    .map_err(joined)?;
+                    store_answer(read)
+                }
+                "threads.runCount" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let db = own.db.clone();
+                    let read =
+                        tokio::task::spawn_blocking(move || reads::run_count(&db, &thread_id))
+                            .await
+                            .map_err(joined)?;
+                    store_answer(read)
+                }
+                "threads.timelinePage" => {
+                    let thread_id = params["threadId"].as_str().unwrap_or_default().to_owned();
+                    let options = params["options"].as_object().cloned().unwrap_or_default();
+                    let db = own.db.clone();
+                    let read = tokio::task::spawn_blocking(move || {
+                        reads::timeline_page(&db, &thread_id, &options)
+                    })
+                    .await
+                    .map_err(joined)?;
+                    store_answer(read)
+                }
+                "threads.listActive" => {
+                    let project_id = params["projectId"].as_str().map(str::to_owned);
+                    let db = own.db.clone();
+                    tokio::task::spawn_blocking(move || {
+                        reads::active_threads(&db, project_id.as_deref())
+                    })
+                    .await
+                    .map_err(joined)?
+                    .map_err(failed)
+                }
+                "threads.activeShellIndex" => {
+                    let db = own.db.clone();
+                    tokio::task::spawn_blocking(move || reads::active_shell_index(&db))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
+                "threads.activeShells" => {
+                    let thread_ids: Vec<String> =
+                        serde_json::from_value(params["threadIds"].clone()).unwrap_or_default();
+                    let shell = own.shell.clone();
+                    tokio::task::spawn_blocking(move || shell.active_shells(&thread_ids))
+                        .await
+                        .map_err(joined)?
+                        .map_err(failed)
+                }
                 "projects.byWorkspaceRoot" => {
                     let root = params["workspaceRoot"]
                         .as_str()
@@ -538,6 +600,19 @@ impl bridge::Handler for Requests {
 /// The project of a thread that is not deleted (`getThreadShell`'s `projectId`).
 /// A thread request's answer to the bridge: the value, or an RPC error whose data is the error
 /// upstream answers, so the bridge raises it as upstream's own.
+/// A store read's answer, its error as the RPC error's data.
+fn store_answer(read: Result<Value, Value>) -> Result<Value, bridge::RpcError> {
+    read.map_err(|error| {
+        let message = error["message"]
+            .as_str()
+            .unwrap_or("read failed")
+            .to_owned();
+        let mut failure = bridge::RpcError::new(bridge::RpcError::FAILED, message);
+        failure.data = Some(error);
+        failure
+    })
+}
+
 fn agent_answer(answer: threads::Answer) -> Result<Value, bridge::RpcError> {
     match answer {
         threads::Answer::Exit(Ok(value)) => Ok(value),

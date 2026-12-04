@@ -434,27 +434,49 @@ impl Threads {
     /// (`TaskFolders.create`), which own mode does not lay out; then the bridge checks the base
     /// and the branch.
     pub(super) async fn check_worktree_base(&self, launch: &Launch) -> Result<(), Answer> {
-        if !matches!(launch.strategy, Strategy::Worktree { .. }) {
+        self.check_base(
+            &launch.project_id,
+            &launch.strategy,
+            Some(&launch.command_id),
+        )
+        .await
+    }
+
+    /// `ThreadLaunchService.checkWorktreeBase` itself, as an agent's launch asks it before it
+    /// launches (`threads.checkWorktreeBase`): with no command, nothing accepted to skip, and
+    /// a refusal is upstream's own check error (`ThreadLaunchBaseRefError` and the rest) rather
+    /// than the socket's `OrchestrationV2ThreadLaunchError` around it.
+    pub(super) async fn check_base(
+        &self,
+        project_id: &str,
+        strategy: &Strategy,
+        command_id: Option<&str>,
+    ) -> Result<(), Answer> {
+        if !matches!(strategy, Strategy::Worktree { .. }) {
             return Ok(());
         }
         let db = self.db.clone();
-        let (project_id, command_id) = (launch.project_id.clone(), launch.command_id.clone());
+        let (project, command) = (project_id.to_owned(), command_id.map(str::to_owned));
         let read = tokio::task::spawn_blocking(move || {
             db.read(|transaction| {
-                let accepted = super::read_receipt(transaction, &command_id)?
-                    .is_some_and(|receipt| receipt.status == "accepted");
-                Ok::<_, rusqlite::Error>((accepted, read_project(transaction, &project_id)?))
+                let accepted = match &command {
+                    Some(command) => super::read_receipt(transaction, command)?
+                        .is_some_and(|receipt| receipt.status == "accepted"),
+                    None => false,
+                };
+                Ok::<_, rusqlite::Error>((accepted, read_project(transaction, &project)?))
             })
         })
         .await;
         let Ok(Ok((false, Some(project)))) = read else {
             return Ok(());
         };
+        let command_id = command_id.unwrap_or_default();
         let wrap = |message: Value, cause: Value| {
             Answer::Exit(Err(json!({
                 "_tag": "OrchestrationV2ThreadLaunchError",
-                "commandId": launch.command_id,
-                "projectId": launch.project_id,
+                "commandId": command_id,
+                "projectId": project_id,
                 "message": message,
                 "cause": cause,
             })))
@@ -468,21 +490,28 @@ impl Threads {
                 json!("Failed to launch thread"),
                 json!({
                     "name": "ThreadLaunchError",
-                    "message": format!("Thread launch {} failed during {}.", launch.command_id, failure.operation),
+                    "message": format!("Thread launch {command_id} failed during {}.", failure.operation),
                     "cause": failure.cause,
                 }),
             ));
         }
-        let params = json!({ "project": project.wire(), "strategy": launch.strategy.encode() });
+        let params = json!({ "project": project.wire(), "strategy": strategy.encode() });
         match self
             .turns
             .ask_bridge("workspace.checkWorktreeBase", params)
             .await
         {
-            Ok(Value::Object(answer)) if answer.contains_key("error") => Err(wrap(
-                answer["error"]["message"].clone(),
-                answer["error"]["cause"].clone(),
-            )),
+            Ok(Value::Object(answer)) if answer.contains_key("error") => {
+                match answer["error"].get("tagged") {
+                    Some(error) if command_id.is_empty() && error.is_object() => {
+                        Err(Answer::Exit(Err(error.clone())))
+                    }
+                    _ => Err(wrap(
+                        answer["error"]["message"].clone(),
+                        answer["error"]["cause"].clone(),
+                    )),
+                }
+            }
             Ok(_) => Ok(()),
             // Without a bridge the preparation fails the run instead, as a failed check would.
             Err(error) => {

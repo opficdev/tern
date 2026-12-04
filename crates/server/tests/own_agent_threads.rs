@@ -1,22 +1,22 @@
-//! Own mode's server side of the thread tools against upstream's (PR 19a): the launches and
-//! messages only agents send, compared table by table once every run settled.
+//! Own mode's thread tools against upstream's (PRs 19a and 19b): the launches and messages only
+//! agents send, and the tools themselves on `/mcp`, compared table by table once every run
+//! settled and answer by answer.
 //!
 //! `differential` seeds a scratch upstream whose only provider is the Replay agent with a project
-//! in a Git repository that has an `origin`, an empty thread, an idle one, one for a running turn
-//! and one that ran a turn (left alone after the seed, as its provider session lives on only
-//! upstream), copies its database to own mode, and runs the same script through both:
+//! in a Git repository that has an `origin`, an empty thread, an idle one, one for a running turn,
+//! one that ran a turn (left alone after the seed, as its provider session lives on only
+//! upstream) and one in Full access, issues an MCP client session, copies its database to own
+//! mode, and runs the same script through both:
 //!
-//! - over the RPC socket, the launch shapes own mode refused before: one without a thread id,
+//! - over the RPC socket, the launch shapes own mode refused before 19a: one without a thread id,
 //!   one whose first message has no id, and one that reuses the empty thread (again, then
 //!   refused for a used thread and without a thread id);
-//! - the thread tools: upstream answers them on `/mcp` with an MCP client session; own mode, whose
-//!   `/mcp` does not serve them yet (step 4), gets the requests upstream's handlers make of the
-//!   server (`threads.launch`, `threads.checkWorktreeBase`, `threads.send`, `threads.wait`,
-//!   `threads.settle`, `threads.dispatch`), with the ids upstream's handlers made, read from
-//!   upstream's database. That is an agent's launch into the project's folder and into a new
+//! - on `/mcp`, with the client session: `t3_thread_launch` into the project's folder, into a new
 //!   worktree from `origin/main` on a named branch (whose setup script an agent below Full access
-//!   does not run), a send to an idle thread and to a running one, a wait, and a settle and an
-//!   unsettle.
+//!   does not run) and onto a base that resolves to nothing; `t3_thread_send` to an idle thread
+//!   and to one whose turn waits on an approval, then `t3_thread_wait`; `t3_thread_organize`
+//!   settling, unsettling, pinning and unpinning; a send and a settle refused for the thread above
+//!   the client's modes; and `t3_thread_list` and `t3_thread_read` over what the script made.
 //!
 //! Upstream's worktree and branch are removed before own mode makes its own, and both servers'
 //! homes read the same in the comparison. Run it with an installed upstream checkout and Node:
@@ -29,7 +29,7 @@
 
 mod harness;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -42,7 +42,6 @@ use hyper_util::rt::TokioExecutor;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tern_server::bridge;
-use tern_server::own::threads::Answer;
 use tern_server::own::{self, Own};
 
 use harness::replay::*;
@@ -50,12 +49,15 @@ use harness::*;
 
 const LAUNCH: &str = "orchestration.launchThread";
 const DISPATCH: &str = "orchestration.dispatchCommand";
-/// An MCP client session's modes (`clientModeCeiling`), which its tools' requests carry.
-const LIMIT: &str = r#"{"runtimeMode":"approval-required","interactionMode":"default"}"#;
 
 /// Values that differ between two runs of one turn: how long a plan step took.
 static DURATION: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(r#"(\\?"durationMs\\?":)\d+"#).unwrap());
+
+/// A thread's link. Upstream gives an outside MCP client a link into its hosted web app, which tern
+/// does not have, so own mode gives the thread link an agent in a thread gets.
+static LINK: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r#""link":"[^"]*""#).unwrap());
 
 /// Checkpoint refs name a hash of the thread id, which holds an allocated thread id's random part.
 static CHECKPOINT_REF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -111,42 +113,6 @@ fn rows(db: &Path, sql: &str) -> Vec<Value> {
         .collect()
 }
 
-fn receipts(db: &Path) -> BTreeSet<String> {
-    rows(
-        db,
-        "SELECT json_quote(command_id) FROM orchestration_command_receipts",
-    )
-    .into_iter()
-    .filter_map(|id| id.as_str().map(str::to_owned))
-    .collect()
-}
-
-/// The receipts a step wrote, oldest first, with their command types.
-fn new_receipts(db: &Path, before: &BTreeSet<String>) -> Vec<(String, String)> {
-    rows(
-        db,
-        "SELECT json_array(command_id, command_type) FROM orchestration_command_receipts \
-         ORDER BY result_sequence, accepted_at",
-    )
-    .into_iter()
-    .filter_map(|row| Some((row[0].as_str()?.to_owned(), row[1].as_str()?.to_owned())))
-    .filter(|(id, _)| !before.contains(id))
-    .collect()
-}
-
-fn record(db: &Path, table: &str, key: &str, id: &str) -> Value {
-    rows(
-        db,
-        &format!(
-            "SELECT payload_json FROM {table} WHERE {key} = '{}'",
-            id.replace('\'', "''")
-        ),
-    )
-    .into_iter()
-    .next()
-    .unwrap_or(Value::Null)
-}
-
 /// An MCP session on one server.
 struct McpClient {
     port: u16,
@@ -193,20 +159,19 @@ impl McpClient {
         client
     }
 
+    /// A tool's answer: what it returned, or its failure.
     async fn call(&mut self, name: &str, arguments: Value) -> Value {
         let answer = self
             .post(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } }))
             .await;
-        assert!(answer["result"]["isError"] != true, "{name}: {answer}");
-        answer["result"]["structuredContent"].clone()
-    }
-}
-
-fn answer(answer: Answer) -> Value {
-    match answer {
-        Answer::Exit(Ok(value)) => json!({ "ok": value }),
-        Answer::Exit(Err(error)) => json!({ "error": error }),
-        Answer::Defect(defect) => json!({ "defect": defect }),
+        match &answer["result"] {
+            Value::Null => json!({ "rpcError": answer["error"] }),
+            result if result["isError"] == true => match &result["structuredContent"] {
+                Value::Null => json!({ "failure": result["content"] }),
+                failure => json!({ "failure": failure }),
+            },
+            result => json!({ "ok": result["structuredContent"] }),
+        }
     }
 }
 
@@ -323,237 +288,134 @@ async fn approve(address: &str, db: &Path) {
     }
 }
 
-/// What upstream's `t3_thread_launch` handler passed to `ThreadMessageIntake.launchThread`, read
-/// back from what it committed.
-fn agent_launch(db: &Path, command_id: &str) -> Value {
-    let thread_id = rows(
-        db,
-        &format!(
-            "SELECT json_quote(aggregate_id) FROM orchestration_command_receipts WHERE command_id = '{command_id}'"
-        ),
-    )[0]
-    .as_str()
-    .unwrap()
-    .to_owned();
-    let thread = record(
-        db,
-        "orchestration_v2_projection_threads",
-        "thread_id",
-        &thread_id,
-    );
-    let run = rows(
-        db,
-        &format!(
-            "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = '{thread_id}' ORDER BY ordinal LIMIT 1"
-        ),
-    )[0]
-    .clone();
-    let message = record(
-        db,
-        "orchestration_v2_projection_messages",
-        "message_id",
-        run["userMessageId"].as_str().unwrap(),
-    );
-    let mut input = json!({
-        "commandId": command_id,
-        "threadId": thread_id,
-        "projectId": "p-main",
-        "title": thread["title"],
-        "modelSelection": thread["modelSelection"],
-        "runtimeMode": thread["runtimeMode"],
-        "interactionMode": thread["interactionMode"],
-        "workspaceStrategy": run["workspacePreparation"],
-        "initialMessage": { "messageId": message["id"], "text": message["text"], "attachments": [] },
-        "createdBy": "agent",
-        "creationSource": "mcp",
-    });
-    if thread["titleRenamed"] == true {
-        input["titleRenamed"] = json!(true);
-    }
-    input
-}
+const REPLAY: &str = r#"{ "instanceId": "devReplay", "model": "multi-turn" }"#;
 
-/// The tool calls on upstream, each with the server request it makes of own mode.
-struct Step {
-    name: &'static str,
-    /// The tool and its arguments.
-    tool: (&'static str, Value),
-}
-
-fn tool_steps() -> Vec<Step> {
-    vec![
-        Step {
-            name: "launch root",
-            tool: (
-                "t3_thread_launch",
-                json!({ "projectId": "p-main", "title": "Agent root", "message": "Work in the folder", "modelSelection": { "instanceId": "devReplay", "model": "multi-turn" }, "runtimeMode": "approval-required", "workspaceStrategy": { "type": "root" }, "clientRequestId": "agent-root" }),
-            ),
-        },
-        Step {
-            name: "launch worktree",
-            tool: (
-                "t3_thread_launch",
-                json!({ "projectId": "p-main", "title": "Agent worktree", "message": "Work in a worktree", "modelSelection": { "instanceId": "devReplay", "model": "multi-turn" }, "runtimeMode": "approval-required", "workspaceStrategy": { "type": "worktree", "baseRef": "main", "startFromOrigin": true, "branch": "agent/feature" }, "clientRequestId": "agent-worktree" }),
-            ),
-        },
-        Step {
-            name: "send idle",
-            tool: (
-                "t3_thread_send",
-                json!({ "threadId": "t-idle", "message": "An agent writes", "clientRequestId": "send-idle" }),
-            ),
-        },
-        Step {
-            name: "send running",
-            tool: (
-                "t3_thread_send",
-                json!({ "threadId": "t-run", "message": "An agent joins", "clientRequestId": "send-running" }),
-            ),
-        },
-        Step {
-            name: "settle",
-            tool: (
-                "t3_thread_organize",
-                json!({ "threadId": "t-idle", "action": "settle" }),
-            ),
-        },
-        Step {
-            name: "unsettle",
-            tool: (
-                "t3_thread_organize",
-                json!({ "threadId": "t-idle", "action": "unsettle" }),
-            ),
-        },
-    ]
-}
-
-/// Runs the tool steps on upstream and records, per step, the receipts it wrote.
-async fn upstream_tools(
-    port: u16,
-    token: &str,
-    db: &Path,
-    address: &str,
-) -> Vec<Vec<(String, String)>> {
+/// The thread tools on one server's `/mcp`, with the MCP client session: each step's answer.
+async fn tool_script(port: u16, token: &str, address: &str, db: &Path) -> Vec<Value> {
     let mut client = McpClient::open(port, token).await;
-    let mut written = Vec::new();
-    for step in tool_steps() {
-        if step.name == "send running" {
-            running_turn(address, db).await;
-        }
-        let before = receipts(db);
-        client.call(step.tool.0, step.tool.1.clone()).await;
-        if step.name != "send running" {
-            quiet(db).await;
-        }
-        written.push(new_receipts(db, &before));
-        if step.name == "send running" {
-            approve(address, db).await;
-            let waited = client
-                .call(
-                    "t3_thread_wait",
-                    json!({ "threadId": "t-run", "timeoutMs": 120000 }),
-                )
-                .await;
-            eprintln!("upstream's wait: {waited}");
-            quiet(db).await;
-        }
-    }
-    written
-}
-
-/// The same steps in own mode, as the server requests upstream's handlers make.
-async fn own_tools(
-    own: &Arc<Own>,
-    address: &str,
-    upstream_db: &Path,
-    written: &[Vec<(String, String)>],
-) -> Vec<Value> {
-    let db = own.db.path().to_owned();
-    let limit: Value = serde_json::from_str(LIMIT).unwrap();
+    let model: Value = serde_json::from_str(REPLAY).unwrap();
     let mut replies = Vec::new();
-    for (step, receipts) in tool_steps().iter().zip(written) {
-        let first = |kind: &str| {
-            receipts
-                .iter()
-                .find(|(_, command_type)| command_type == kind)
-                .map(|(id, _)| id.clone())
-                .unwrap_or_else(|| panic!("{}: upstream wrote no {kind}: {receipts:?}", step.name))
-        };
-        let reply = match step.name {
-            "launch root" | "launch worktree" => {
-                let input = agent_launch(upstream_db, &first("thread.create"));
-                let checked = answer(
-                    own.threads
-                        .check_launch_base(&input)
-                        .await,
-                );
-                let mut launched = answer(own.threads.launch_agent(&input).await);
-                launched["ok"]["projection"] = json!("<projection>");
-                json!({ "check": checked, "launch": launched })
-            }
-            "send idle" | "send running" => {
-                if step.name == "send running" {
-                    running_turn(address, &db).await;
-                }
-                let command_id = first("message.dispatch");
-                let thread = step.tool.1["threadId"].as_str().unwrap();
-                let message = rows(
-                    upstream_db,
-                    &format!(
-                        "SELECT json_quote(message_id) FROM orchestration_v2_projection_messages \
-                         WHERE thread_id = '{thread}' AND json_extract(payload_json, '$.createdBy') = 'agent' \
-                         AND json_extract(payload_json, '$.role') = 'user'"
-                    ),
-                )[0]
-                .clone();
-                let sent = answer(
-                    own.threads
-                        .send(&json!({
-                            "projectId": "p-main",
-                            "commandId": command_id,
-                            "threadId": thread,
-                            "messageId": message,
-                            "text": step.tool.1["message"],
-                            "attachments": [],
-                            "mode": "auto",
-                            "createdBy": "agent",
-                            "creationSource": "mcp",
-                            "limit": limit,
-                        }))
-                        .await,
-                );
-                let mut reply = json!({ "delivery": sent["ok"]["delivery"], "error": sent["error"] });
-                if step.name == "send running" {
-                    approve(address, &db).await;
-                    let waited = answer(
-                        own.threads
-                            .wait(&json!({ "projectId": "p-main", "threadId": thread, "timeoutMs": 120000 }))
-                            .await,
-                    );
-                    reply["wait"] = json!({
-                        "status": waited["ok"]["run"]["status"],
-                        "timedOut": waited["ok"]["timedOut"],
-                    });
-                }
-                quiet(&db).await;
-                reply
-            }
-            "settle" => answer(
-                own.threads
-                    .settle_thread(&json!({ "commandId": first("thread.settle"), "threadId": "t-idle", "limit": limit }))
-                    .await,
-            ),
-            _ => answer(
-                own.threads
-                    .dispatch_with(
-                        &json!({ "type": "thread.unsettle", "commandId": first("thread.unsettle"), "threadId": "t-idle", "reason": "user" }),
-                        tern_server::own::threads::agents::limit(&json!({ "limit": limit })),
-                    )
-                    .await,
-            ),
-        };
-        quiet(&db).await;
-        replies.push(json!({ "step": step.name, "reply": reply }));
+    let launches = [
+        (
+            "launch root",
+            json!({ "projectId": "p-main", "title": "Agent root", "message": "Work in the folder", "modelSelection": model, "runtimeMode": "approval-required", "workspaceStrategy": { "type": "root" }, "clientRequestId": "agent-root" }),
+        ),
+        (
+            "launch worktree",
+            json!({ "projectId": "p-main", "title": "Agent worktree", "message": "Work in a worktree", "modelSelection": model, "runtimeMode": "approval-required", "workspaceStrategy": { "type": "worktree", "baseRef": "main", "startFromOrigin": true, "branch": "agent/feature" }, "clientRequestId": "agent-worktree" }),
+        ),
+        (
+            "launch onto a missing base",
+            json!({ "projectId": "p-main", "title": "Agent nowhere", "message": "Work nowhere", "modelSelection": model, "runtimeMode": "approval-required", "workspaceStrategy": { "type": "worktree", "baseRef": "no-such-base" }, "clientRequestId": "agent-nowhere" }),
+        ),
+    ];
+    let mut root_thread = Value::Null;
+    for (step, arguments) in launches {
+        let reply = client.call("t3_thread_launch", arguments).await;
+        if step == "launch root" {
+            root_thread = reply["ok"]["threadId"].clone();
+        }
+        quiet(db).await;
+        replies.push(json!({ "step": step, "exit": reply }));
+    }
+
+    let reply = client
+        .call(
+            "t3_thread_send",
+            json!({ "threadId": "t-idle", "message": "An agent writes", "clientRequestId": "send-idle" }),
+        )
+        .await;
+    quiet(db).await;
+    replies.push(json!({ "step": "send idle", "exit": reply }));
+
+    running_turn(address, db).await;
+    let reply = client
+        .call(
+            "t3_thread_send",
+            json!({ "threadId": "t-run", "message": "An agent joins", "clientRequestId": "send-running" }),
+        )
+        .await;
+    replies.push(json!({ "step": "send running", "exit": reply }));
+    approve(address, db).await;
+    let reply = client
+        .call(
+            "t3_thread_wait",
+            json!({ "threadId": "t-run", "timeoutMs": 45000 }),
+        )
+        .await;
+    quiet(db).await;
+    replies.push(json!({ "step": "wait", "exit": reply }));
+
+    let organize = [
+        ("settle", "t-idle", "settle"),
+        ("unsettle", "t-idle", "unsettle"),
+        ("pin", "t-idle", "pin"),
+        ("unpin", "t-idle", "unpin"),
+        ("settle above the limit", "t-full", "settle"),
+    ];
+    for (step, thread, action) in organize {
+        let reply = client
+            .call(
+                "t3_thread_organize",
+                json!({ "threadId": thread, "action": action }),
+            )
+            .await;
+        quiet(db).await;
+        replies.push(json!({ "step": step, "exit": reply }));
+    }
+    let reply = client
+        .call(
+            "t3_thread_send",
+            json!({ "threadId": "t-full", "message": "Above the limit", "clientRequestId": "send-full" }),
+        )
+        .await;
+    replies.push(json!({ "step": "send above the limit", "exit": reply }));
+
+    let reads = [
+        (
+            "list",
+            "t3_thread_list",
+            json!({ "projectId": "p-main", "limit": 20 }),
+        ),
+        (
+            "list every project, settled or not",
+            "t3_thread_list",
+            json!({ "allProjects": true, "settled": false, "includeSubagents": false }),
+        ),
+        (
+            "list live",
+            "t3_thread_list",
+            json!({ "projectId": "p-main", "statuses": ["running", "waiting"] }),
+        ),
+        (
+            "read idle",
+            "t3_thread_read",
+            json!({ "threadId": "t-idle" }),
+        ),
+        (
+            "read idle's activity from the start",
+            "t3_thread_read",
+            json!({ "threadId": "t-idle", "view": "activity", "afterPosition": -1, "limit": 4 }),
+        ),
+        (
+            "read the running thread",
+            "t3_thread_read",
+            json!({ "threadId": "t-run", "view": "activity", "runLimit": 2 }),
+        ),
+        (
+            "read the launched thread",
+            "t3_thread_read",
+            json!({ "threadId": root_thread, "maxCharsPerItem": 40 }),
+        ),
+        (
+            "read a missing thread",
+            "t3_thread_read",
+            json!({ "threadId": "t-missing" }),
+        ),
+    ];
+    for (step, tool, arguments) in reads {
+        let reply = client.call(tool, arguments).await;
+        replies.push(json!({ "step": step, "exit": reply }));
     }
     replies
 }
@@ -613,14 +475,16 @@ async fn differential() {
         call(&mut socket, 1, "projects.mutate", &project).await["_tag"],
         "Success"
     );
-    for (id, thread, scenario) in [
-        (2, "t-empty", "multi-turn"),
-        (3, "t-idle", "multi-turn"),
-        (4, "t-run", "showcase"),
-        (5, "t-used", "multi-turn"),
+    // An MCP client session acts within approval-required/default, so `t-full` is above it.
+    for (id, thread, scenario, mode) in [
+        (2, "t-empty", "multi-turn", "approval-required"),
+        (3, "t-idle", "multi-turn", "approval-required"),
+        (4, "t-run", "showcase", "approval-required"),
+        (5, "t-used", "multi-turn", "approval-required"),
+        (7, "t-full", "multi-turn", "full-access"),
     ] {
         let mut create = create_thread(thread, scenario);
-        create["runtimeMode"] = json!("approval-required");
+        create["runtimeMode"] = json!(mode);
         assert_eq!(
             call(&mut socket, id, DISPATCH, &create).await["_tag"],
             "Success"
@@ -670,6 +534,12 @@ async fn differential() {
 
     let own_base = scratch.join("own");
     harness::copy_database(&upstream_db, &own_base.join("userdata"));
+    // The client session's signature and its threads' links read the same on both.
+    for file in ["secrets/server-signing-key.bin", "environment-id"] {
+        let to = own_base.join("userdata").join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(upstream.base_dir.join("userdata").join(file), to).unwrap();
+    }
     std::fs::write(
         own_base.join("userdata/settings.json"),
         settings_text(&upstream.base_dir).unwrap(),
@@ -678,8 +548,9 @@ async fn differential() {
     let (own, own_address): (Arc<Own>, String) = start_own(&own_base).await;
     own.attach_bridge(bridge_command(&node, &checkout, &scratch));
 
-    let upstream_replies = socket_launches(&upstream_address, &upstream_db).await;
-    let written = upstream_tools(upstream.port, &token, &upstream_db, &upstream_address).await;
+    let mut upstream_replies = socket_launches(&upstream_address, &upstream_db).await;
+    upstream_replies
+        .extend(tool_script(upstream.port, &token, &upstream_address, &upstream_db).await);
     // Upstream's worktree and branch go, so own mode makes its own.
     let worktree: Option<String> = rows(
         &upstream_db,
@@ -697,9 +568,15 @@ async fn differential() {
     );
     harness::git(&repository, &["branch", "-D", "agent/feature"]);
 
-    let own_replies = socket_launches(&own_address, own.db.path()).await;
-    let own_tool_replies = own_tools(&own, &own_address, &upstream_db, &written).await;
-    eprintln!("own mode's tool requests: {}", json!(own_tool_replies));
+    let own_port: u16 = own_address
+        .trim_start_matches("ws://127.0.0.1:")
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut own_replies = socket_launches(&own_address, own.db.path()).await;
+    own_replies.extend(tool_script(own_port, &token, &own_address, own.db.path()).await);
 
     let own_worktree: Option<String> = rows(
         own.db.path(),
@@ -711,7 +588,7 @@ async fn differential() {
     .and_then(|path| path.as_str().map(str::to_owned));
     let mut differences = Vec::new();
     let Some(own_worktree) = own_worktree else {
-        panic!("own mode made no worktree: {}", json!(own_tool_replies));
+        panic!("own mode made no worktree: {}", json!(own_replies));
     };
     if Path::new(&own_worktree).join("setup.txt").exists() != ran_setup {
         differences.push(format!("the setup script ran upstream: {ran_setup}"));
@@ -747,22 +624,29 @@ async fn differential() {
         &comparable_dump(&upstream_db, &upstream_worktree),
         &comparable_dump(own.db.path(), &own_worktree),
     ));
-    let normalized = |replies: &[Value]| -> Vec<Value> {
+    let normalized = |replies: &[Value], worktree: &str| -> Vec<Value> {
+        let worktree = normalize(worktree, &root);
         replies
             .iter()
-            .map(|reply| normalize_value(reply, &root))
+            .map(|reply| {
+                let text = normalize(&reply.to_string(), &root).replace(&worktree, "<worktree>");
+                serde_json::from_str(&LINK.replace_all(&text, r#""link":"<link>""#)).unwrap()
+            })
             .collect()
     };
-    differences.extend(reply_differences(
-        &normalized(&upstream_replies),
-        &normalized(&own_replies),
-    ));
-    for reply in &own_tool_replies {
-        let text = reply.to_string();
-        if text.contains("\"error\":{") || text.contains("\"defect\"") {
-            differences.push(format!("own mode refused {text}"));
-        }
+    let (upstream_replies, own_replies) = (
+        normalized(&upstream_replies, &upstream_worktree),
+        normalized(&own_replies, &own_worktree),
+    );
+    eprintln!("own mode's answers: {}", json!(own_replies));
+    if upstream_replies.len() != own_replies.len() {
+        differences.push(format!(
+            "upstream answered {} steps, own mode {}",
+            upstream_replies.len(),
+            own_replies.len()
+        ));
     }
+    differences.extend(reply_differences(&upstream_replies, &own_replies));
     eprintln!("{} differences", differences.len());
     for difference in &differences {
         eprintln!("  {difference}");
