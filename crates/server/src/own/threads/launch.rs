@@ -15,7 +15,8 @@
 //! (`worktree`), which the preparation makes through the bridge, with the project's setup script
 //! after it (`workspace`). The scratch project's folders, task folders (a worktree that names
 //! `repositories`, or of a project that tracks other folders), a thread the launch reuses, and a
-//! first message with composer context are refused.
+//! first message with composer context are refused. A launch that fails is logged with the step
+//! and why.
 //!
 //! A launch that asks for a generated title queues `thread-title.generate`, as upstream does,
 //! which `titles` runs.
@@ -440,8 +441,27 @@ impl Failure {
     }
 }
 
+/// Logs a launch that failed during `operation`, with why, which the answer carries only in its
+/// cause.
+fn log_failure(command_id: &str, operation: &str, cause: &Value) {
+    let reason = match cause {
+        Value::String(reason) => reason.clone(),
+        _ => match cause.get("message").and_then(Value::as_str) {
+            Some(message) => message.to_owned(),
+            None => cause.to_string(),
+        },
+    };
+    tracing::warn!(
+        command = command_id,
+        step = operation,
+        reason,
+        "a thread launch failed"
+    );
+}
+
 /// `OrchestrationV2ThreadLaunchError` for a failed step.
 fn launch_error(launch: &Launch, failure: Failure) -> Value {
+    log_failure(&launch.command_id, failure.operation, &failure.cause);
     let mut cause = json!({
         "name": "ThreadLaunchError",
         "message": format!(
@@ -1348,6 +1368,7 @@ fn undecoded_answer(undecoded: Undecoded, method: &str) -> Answer {
             what,
         } => {
             let cause = Failure::not_applied("create-thread", &what);
+            log_failure(&command_id, cause.operation, &cause.cause);
             Answer::Exit(Err(json!({
                 "_tag": "OrchestrationV2ThreadLaunchError",
                 "commandId": command_id,
