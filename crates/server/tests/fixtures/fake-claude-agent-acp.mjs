@@ -1,7 +1,8 @@
 // A stand-in for Claude Agent's ACP server (claude-agent-acp on ACP v2) for the own_subagents
 // differential: each prompt runs one native subagent through the `Agent` tool, as Claude does.
 // A prompt that says HOLD-SUBAGENT leaves its subagent running until the turn is cancelled. Session ids
-// follow the session's folder, so both servers derive the same child thread ids.
+// follow the session's folder, so both servers derive the same child thread ids. A session is
+// resumed by its id after a restart (own_restart_note).
 import * as Readline from "node:readline";
 import * as Path from "node:path";
 import * as Fs from "node:fs";
@@ -134,6 +135,16 @@ async function handle(message) {
       const sessionId = `session-${Path.basename(cwd)}-${created}`;
       sessions.set(sessionId, { prompts: 0, cancelled: false, cancel: undefined });
       return { sessionId };
+    }
+    // A server that restarted takes its session up again. Its turns count on from 100, so their
+    // native ids never meet those of the turns before the restart.
+    case "session/resume":
+    case "session/load": {
+      const sessionId = String(params.sessionId);
+      if (!sessions.has(sessionId)) {
+        sessions.set(sessionId, { prompts: 100, cancelled: false, cancel: undefined });
+      }
+      return {};
     }
     case "session/prompt": {
       const sessionId = String(params.sessionId);
