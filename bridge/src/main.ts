@@ -321,7 +321,7 @@ interface OpenSession {
 }
 
 /** The operations that start a turn, whose failures carry the text a person sees. */
-const TURN_STARTS = new Set(["turn.start", "thread.compact"]);
+const TURN_STARTS = new Set(["turn.start", "turn.resume", "thread.compact"]);
 
 const encodeEvent = Schema.encodeUnknownEffect(Schema.toCodecJson(ProviderAdapterV2Event));
 const encodeAdapterError = Schema.encodeUnknownSync(Schema.toCodecJson(ProviderAdapterV2Error));

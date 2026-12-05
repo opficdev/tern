@@ -28,7 +28,13 @@ const isBare = (id: string) =>
 
 export default defineConfig({
   pack: {
-    entry: { bin: NodePath.join(source, "bin.ts") },
+    // Upstream packs the Claude history worker beside the server, which its Claude adapter runs
+    // as `./claude-history-worker.mjs` next to its own chunk to read and fork a session (a
+    // resume, a fork, a rewind).
+    entry: {
+      bin: NodePath.join(source, "bin.ts"),
+      "claude-history-worker": NodePath.join(upstream, "apps/server/src/claude-history-worker.ts"),
+    },
     outDir,
     format: "esm",
     platform: "node",
