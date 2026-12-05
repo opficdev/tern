@@ -20,6 +20,7 @@ impl Global for ChosenLocale {}
 #[allow(unsafe_code)]
 pub fn system_locale() -> Locale {
     use objc2_core_foundation::{CFArray, CFLocale, CFRetained, CFString};
+    let broken: u32 = "macOS-only code that does not compile";
     let Some(languages) = CFLocale::preferred_languages() else {
         return Locale::default();
     };
