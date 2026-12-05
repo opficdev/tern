@@ -7,7 +7,7 @@
 use jiff::{Timestamp, ToSpan, ZonedDateTime as Zoned};
 use serde_json::{Map, Value, json};
 
-use crate::own::projects::format_iso;
+use tern_server_projects::format_iso;
 
 /// `MIN_SCHEDULED_TASK_INTERVAL_MS`.
 pub const MIN_INTERVAL_MS: i64 = 60_000;
@@ -22,7 +22,7 @@ pub fn iso(time: Timestamp) -> String {
 
 /// `parseTimeOfDay`: `HH:MM`, the hour with one digit or two.
 pub fn parse_time_of_day(value: &str) -> Option<(i8, i8)> {
-    let (hour, minute) = crate::orchestration::schema::js_trim(value).split_once(':')?;
+    let (hour, minute) = tern_server_wire::schema::js_trim(value).split_once(':')?;
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     if !digits(hour) || hour.len() > 2 || minute.len() != 2 || !digits(minute) {
         return None;
@@ -264,7 +264,7 @@ pub fn decode_upsert(value: &Value) -> Option<Value> {
         }
         "fixed_time" => {
             let time = object.get("timeOfDay")?.as_str()?;
-            let trimmed = crate::orchestration::schema::js_trim(time);
+            let trimmed = tern_server_wire::schema::js_trim(time);
             parse_time_of_day(trimmed).filter(|_| !trimmed.is_empty())?;
             out.insert("type".into(), json!("fixed_time"));
             out.insert("timeOfDay".into(), json!(trimmed));
@@ -279,7 +279,7 @@ pub fn decode_upsert(value: &Value) -> Option<Value> {
             }
         }
         "once" => {
-            let run_at = crate::orchestration::schema::js_trim(object.get("runAt")?.as_str()?);
+            let run_at = tern_server_wire::schema::js_trim(object.get("runAt")?.as_str()?);
             let time = parse_iso_with_offset(run_at)?;
             out.insert("type".into(), json!("once"));
             out.insert("runAt".into(), json!(iso(time)));

@@ -15,28 +15,18 @@ tier = "app"
 
 [dependencies]
 bytes.workspace = true
-# Upstream's file search runs fff 0.11.0 through `@ff-labs/fff-node`; the
-# same core crate keeps the ranking identical.
-fff-search = "=0.11.0"
 futures-util.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-# NFC and NFKD for the palette queries a thread visit records, as upstream's
-# `String.prototype.normalize`; already in the lock through `url`.
-icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 jiff.workspace = true
 # Clears the signal mask a parent hands over, so SIGTERM and SIGINT reach it.
 nix = { version = "0.32", default-features = false, features = ["signal"] }
-# fff's watcher builds against this release candidate and breaks on 9.0.0.
-notify = "=9.0.0-rc.4"
-rayon = "1"
 regex = "1"
 # HMAC for session tokens and tickets, ECDSA P-256 for DPoP proofs.
 ring = "0.17"
 # The database; bundled SQLite has FTS5, which message search uses.
 rusqlite = { version = "0.43", features = ["bundled"] }
-rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -47,6 +37,8 @@ tern-server-command-output.workspace = true
 tern-server-files.workspace = true
 tern-server-mcp.workspace = true
 tern-server-projection.workspace = true
+tern-server-projects.workspace = true
+tern-server-scheduled.workspace = true
 tern-server-store.workspace = true
 tern-server-threads.workspace = true
 tern-server-vcs.workspace = true
@@ -55,9 +47,6 @@ tokio = { workspace = true, features = ["io-std", "io-util", "process", "rt-mult
 tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-# `String.prototype.normalize`, which thread search folds queries and text with.
-unicode-normalization = "0.1"
-unicode-properties.workspace = true
 url.workspace = true
 uuid.workspace = true
 

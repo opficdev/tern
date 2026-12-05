@@ -14,6 +14,8 @@
 //! `ProjectMutationError` and nothing is written. Deleting a project that
 //! still has threads waits for thread deletion (PR 7b) and is refused too.
 
+pub mod folders;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -23,11 +25,11 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
-use super::db::Database;
-use super::folders::{self, Folder};
-use super::settings::Settings;
-use super::threads::{self, Threads};
-use crate::orchestration::enrich::{Available, Enrichment};
+use crate::folders::Folder;
+use tern_server_projection::enrich::{Available, Enrichment};
+use tern_server_store::db::Database;
+use tern_server_store::settings::Settings;
+use tern_server_threads::threads::{self, Threads};
 
 /// How often reading a project brings its found repositories back in step
 /// with the disk (`FOLDER_SYNC_INTERVAL_MS`).
@@ -391,7 +393,7 @@ struct Receipt {
 }
 
 pub use tern_server_wire::time::format_iso;
-pub(crate) use tern_server_wire::uri::encode_uri_component;
+pub use tern_server_wire::uri::encode_uri_component;
 
 /// `IdAllocatorV2.allocate.event({ commandId })`.
 fn new_event_id(command_id: &str) -> String {
@@ -1208,10 +1210,10 @@ mod tests {
         let db = Arc::new(Database::open(&dir.path().join("userdata")).unwrap());
         let settings = Settings::open(dir.path().join("userdata/settings.json"));
         std::fs::create_dir(dir.path().join("work")).unwrap();
-        let legacy = crate::own::legacy::Legacy::new(db.clone());
+        let legacy = tern_server_projection::legacy::Legacy::new(db.clone());
         let viewers = Arc::default();
-        let turns = crate::own::turns::Turns::new(db.clone(), settings.clone(), viewers);
-        let assets = crate::own::assets::Assets::new(dir.path(), &dir.path().join("userdata"));
+        let turns = tern_server_threads::turns::Turns::new(db.clone(), settings.clone(), viewers);
+        let assets = tern_server_assets::Assets::new(dir.path(), &dir.path().join("userdata"));
         let threads = Threads::new(
             db.clone(),
             legacy,
@@ -1219,8 +1221,8 @@ mod tests {
             turns,
             assets,
         );
-        let enrichment = Enrichment::new(crate::orchestration::enrich::Settled(
-            crate::orchestration::identity::Tools::system(),
+        let enrichment = Enrichment::new(tern_server_projection::enrich::Settled(
+            tern_server_projection::identity::Tools::system(),
             None,
         ));
         (dir, Projects::new(db, settings, threads, enrichment))

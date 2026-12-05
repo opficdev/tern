@@ -1,10 +1,14 @@
+//! The scheduled tasks' tests that open `Own`, so they run beside it rather than in
+//! `tern-server-scheduled`.
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::*;
 use crate::own::Own;
+use tern_server_scheduled::*;
+use tern_server_wire::Answer;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -330,14 +334,4 @@ async fn a_run_own_mode_refuses_records_why_and_moves_on() {
         ),
         json!(2)
     );
-}
-
-#[test]
-fn a_task_without_a_mode_continues_a_thread_it_is_given() {
-    let input = Upsert::decode(&task_input(json!({ "threadId": "t" }))).unwrap();
-    assert_eq!(resolve_thread_mode(&input, None), "continue");
-    let input = Upsert::decode(&task_input(json!({}))).unwrap();
-    assert_eq!(resolve_thread_mode(&input, None), "new_thread");
-    let input = Upsert::decode(&task_input(json!({ "threadMode": "fresh_session" }))).unwrap();
-    assert_eq!(resolve_thread_mode(&input, None), "fresh_session");
 }

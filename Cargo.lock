@@ -7618,20 +7618,15 @@ name = "tern-server"
 version = "0.0.0"
 dependencies = [
  "bytes",
- "fff-search",
  "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",
- "icu_normalizer",
  "jiff",
  "nix",
- "notify 9.0.0-rc.4",
- "rayon",
  "regex",
  "ring",
  "rusqlite",
- "rustix",
  "serde",
  "serde_json",
  "sysinfo 0.40.4",
@@ -7643,6 +7638,8 @@ dependencies = [
  "tern-server-files",
  "tern-server-mcp",
  "tern-server-projection",
+ "tern-server-projects",
+ "tern-server-scheduled",
  "tern-server-store",
  "tern-server-threads",
  "tern-server-vcs",
@@ -7651,8 +7648,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
- "unicode-properties",
  "url",
  "uuid",
 ]
@@ -7781,6 +7776,41 @@ dependencies = [
  "unicode-normalization",
  "unicode-properties",
  "url",
+]
+
+[[package]]
+name = "tern-server-projects"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tern-server-assets",
+ "tern-server-projection",
+ "tern-server-store",
+ "tern-server-threads",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tern-server-scheduled"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "rusqlite",
+ "serde_json",
+ "tern-server-projects",
+ "tern-server-store",
+ "tern-server-threads",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
