@@ -843,8 +843,8 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 	- **16e.** Stop on a running turn with background work, and `thread.background-work.settle`. See Stop in [Turns in own mode](#turns-in-own-mode).
 17. **Retire the proxy mode.** Splits, each stacked on the last:
 	- **17a.** The proxy, the shadow reads and forwarding go (`proxy.rs`, `rpc.rs`, `routes.rs`, `pending.rs`, `local.rs`, the `Shadow` dispatcher; the ported reads move to `orchestration/`), and with the user's decision of 2026-12-03 the copy of the T3 home and every read of `~/.t3`, `T3CODE_HOME` or T3 Code's server files, in tern and in `tern-server`. tern runs `tern-server --own` on its own folder for this Mac's server, starting fresh, with no pairing and no `t3` CLI; servers on other machines are paired with from the connect form as before. Settings, Local server keeps only the Node path. Refusals that named PR 16 say what own mode does not do. See [`server.md`](server.md#how-tern-runs-it).
-	- **17b, Codex in Rust: planned, not started.** Drive `codex app-server` (JSON-RPC over stdio) from Rust in place of the bridge's Codex adapter, as one row of the adapter registry. Upstream's `CodexAdapterV2.ts` is about 9,900 lines without tests, with its session, thread, turn, item, approval, MCP elicitation, rollback, fork and usage-limit handling, so it is several PRs, not one. Plan: (1) a Rust JSON-RPC client for `codex app-server` with a fake `codex` binary that replays recorded frames (never the real one); (2) sessions, threads and turns with their events mapped to the adapter's normalized records, compared with the bridge path on the fake binary by a differential like `own_turns.rs`; (3) runtime requests, steering and interrupts; (4) rollback, fork, compaction and usage limits; (5) the registry row switches Codex from the bridge to Rust, with the bridge path kept behind a switch until the differential has held.
-	- **17c, ACP agents in Rust: planned, not started.** The same way through the `agent-client-protocol` crate, after 17b, with a fake agent: upstream's `AcpAdapterV2.ts` and `AcpRegistryAdapterV2.ts`, and the agents' MCP stdio bridge (`mcp/AcpMcpStdioBridge.ts`), which the bridge's `acp-mcp-bridge` entry serves today.
+	- **17b and 17c** (Codex and ACP agents in Rust) were planned here and are now steps 18l and 18k of [the bridge in tern's code](bridge-to-rust.md).
+18. **The bridge in tern's code.** Everything the bridge does moves to Rust, except a thin Claude adapter tern writes on `@anthropic-ai/claude-agent-sdk`. The inventory, the crates, the steps (18a to 18p), their checks and the risks are in [`bridge-to-rust.md`](bridge-to-rust.md). Planned, not started.
 19. **Coordinator flows in tern.** Agents in tern's sessions launch and manage threads with the thread tools. Splits, each stacked on the last:
 	- **19a.** The server side of the thread tools: launches that reuse a thread or name no thread or message id, agent launches and deferred starts, sends, waits, settles and unsettles. **Done**; see [Launching threads](#launching-threads) and [Agent tools in own mode](#agent-tools-in-own-mode).
 	- **19b.** The orchestrator's and the threads toolkits on `/mcp` (step 4), with the reads `t3_thread_read` and `t3_thread_list` need. **Done**; see [the thread tools on `/mcp`](#the-thread-tools-on-mcp).
@@ -868,6 +868,8 @@ Each item is one thread and one PR unless it says it splits. "Visible" is what a
 - **Where the code lives.** Modules in `crates/server` (`store`, `orchestration`, and so on). A split into more crates is recorded in `docs/crates.md` when compile times call for it.
 
 ## Provider bridge
+
+This section describes the bridge as it runs today. The plan to move it into tern's own code, leaving Node only a thin Claude adapter, is [the bridge in tern's code](bridge-to-rust.md) (step 18).
 
 ### What upstream's adapters look like
 
