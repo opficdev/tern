@@ -98,6 +98,7 @@ fn steer_follow_up(
         steer: None,
         sender_thread_id: text("senderThreadId"),
         explicit_steer: None,
+        context: message.get("context").cloned(),
         limit: None,
     }
 }

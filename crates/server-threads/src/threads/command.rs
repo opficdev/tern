@@ -97,10 +97,11 @@ pub enum Kind {
         /// What the steer needs from the provider, asked before it is decided.
         facts: Option<crate::turns::steer::Facts>,
     },
-    /// `queued-run.edit` of the text only.
+    /// `queued-run.edit` of the text, and of the composer context when it is sent.
     QueuedRunEdit {
         run_id: String,
         text: String,
+        context: Option<Value>,
     },
     /// `thread.background-work.settle`, which only the `provider-turn.interrupt` effect sends.
     CheckpointRollback {
@@ -488,15 +489,24 @@ pub fn decode(input: &Value) -> Result<Command, Refused> {
             run_id: trimmed(object, "runId").ok_or_else(invalid)?,
         },
         "queued-run.edit" => {
-            if let Some(key) = ["modelSelection", "context", "attachments"]
+            if let Some(key) = ["modelSelection", "attachments"]
                 .iter()
                 .find(|key| object.contains_key(**key))
             {
                 return Err(not_applied(format!("`{key}` of `queued-run.edit`")));
             }
+            let context = match object.get("context") {
+                None => None,
+                Some(context) => match crate::composer_context::decode(context) {
+                    Ok(context) => Some(context),
+                    Err(None) => return Err(invalid()),
+                    Err(Some(what)) => return Err(not_applied(what)),
+                },
+            };
             Kind::QueuedRunEdit {
                 run_id: trimmed(object, "runId").ok_or_else(invalid)?,
                 text: string("text")?,
+                context,
             }
         }
         "queued-message.promote-to-steer" => Kind::PromoteToSteer {

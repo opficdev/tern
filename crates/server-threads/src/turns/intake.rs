@@ -101,6 +101,9 @@ pub struct Message {
     pub text: String,
     /// As `ChatAttachment` decodes them; claiming gives pending uploads the thread's ids.
     pub attachments: Vec<Value>,
+    /// `context`: the records behind the text's context links, as `OrchestrationMessageContext`
+    /// encodes them (`composer_context`).
+    pub context: Option<Value>,
     pub created_by: String,
     pub creation_source: String,
     /// `defer_start`'s workspace strategy: the run waits in `preparing` until its workspace is
@@ -667,6 +670,7 @@ const MESSAGE_FIELDS: &[&str] = &[
     "threadId",
     "messageId",
     "text",
+    "context",
     "attachments",
     "createdBy",
     "creationSource",
@@ -766,6 +770,10 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         Some(Value::String(task)) if !task.trim().is_empty() => Some(task.clone()),
         Some(_) => return Err(None),
     };
+    let context = match object.get("context") {
+        None => None,
+        Some(context) => Some(crate::composer_context::decode(context)?),
+    };
     Ok(Message {
         message_id: trimmed(object, "messageId").ok_or(None)?,
         text: text.clone(),
@@ -787,6 +795,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         steer: None,
         sender_thread_id,
         explicit_steer,
+        context,
         limit: None,
     })
 }
@@ -1975,6 +1984,7 @@ pub fn message(
         .map(|sender| json!(sender));
     if let Some(stored) = events.last_mut() {
         message_with_sender(&mut stored.payload, sender.as_ref());
+        crate::composer_context::insert(&mut stored.payload, message.context.as_ref());
     }
     if let Some(notification) = &message.notification
         && let Some(stored) = events.last_mut()
@@ -2037,6 +2047,7 @@ pub fn message(
             }
         }
         item_with_sender(&mut item.payload, sender.as_ref());
+        crate::composer_context::insert(&mut item.payload, message.context.as_ref());
     }
     // `notificationTurnItem`: an automatic message's item shows its notice instead.
     if let Some(Value::Object(notification)) = &message.notification
@@ -2049,6 +2060,7 @@ pub fn message(
             "messageId",
             "inputIntent",
             "text",
+            "context",
             "attachments",
             "modelSwitch",
         ] {
@@ -2436,6 +2448,7 @@ fn queue(
             .as_ref()
             .map(|sender| json!(sender));
         message_with_sender(&mut stored.payload, sender.as_ref());
+        crate::composer_context::insert(&mut stored.payload, message.context.as_ref());
     }
     Ok(Ok(Plan {
         events,

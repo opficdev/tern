@@ -14,9 +14,9 @@
 //! out there), in a worktree another thread made (`existing_worktree`), or in a new worktree
 //! (`worktree`), which the preparation makes through the bridge, with the project's setup script
 //! after it (`workspace`). The scratch project's folders, task folders (a worktree that names
-//! `repositories`, or of a project that tracks other folders), a thread the launch reuses, and a
-//! first message with composer context are refused. A launch that fails is logged with the step
-//! and why.
+//! `repositories`, or of a project that tracks other folders) and a thread the launch reuses are
+//! refused. A first message's composer context names the uploads it claims
+//! (`composer_context`). A launch that fails is logged with the step and why.
 //!
 //! A launch that asks for a generated title queues `thread-title.generate`, as upstream does,
 //! which `titles` runs.
@@ -331,9 +331,14 @@ fn decode_as(input: &Value, caller: Caller) -> Result<Launch, Undecoded> {
                     }
                 }
             }
-            if message.contains_key("context") {
-                return Err(not_applied("a first message with composer context"));
-            }
+            let context = match message.get("context") {
+                None => None,
+                Some(context) => match crate::composer_context::decode(context) {
+                    Ok(context) => Some(context),
+                    Err(None) => return Err(Undecoded::Invalid),
+                    Err(Some(what)) => return Err(not_applied(&what)),
+                },
+            };
             if message.contains_key("outputSchema") {
                 return Err(not_applied(
                     "a first message that asks for a result (`t3_submit_output` is not ported)",
@@ -379,6 +384,7 @@ fn decode_as(input: &Value, caller: Caller) -> Result<Launch, Undecoded> {
                 steer: None,
                 sender_thread_id,
                 explicit_steer: None,
+                context,
                 limit: None,
             })
         }
@@ -976,6 +982,13 @@ impl Threads {
         {
             match claims::claim(&self.assets, &launch.thread_id, &message.attachments).await {
                 Ok(claimed) => {
+                    if let Some(context) = &mut message.context {
+                        crate::composer_context::remap_attachments(
+                            context,
+                            &message.attachments,
+                            &claimed.attachments,
+                        );
+                    }
                     message.attachments = claimed.attachments;
                     claimed_paths = claimed.paths;
                 }
