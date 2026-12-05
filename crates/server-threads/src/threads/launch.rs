@@ -13,10 +13,11 @@
 //! A launch works in the project's own folder (`root`, on the branch it names or the one checked
 //! out there), in a worktree another thread made (`existing_worktree`), or in a new worktree
 //! (`worktree`), which the preparation makes through the bridge, with the project's setup script
-//! after it (`workspace`). The scratch project's folders, task folders (a worktree that names
-//! `repositories`, or of a project that tracks other folders) and a thread the launch reuses are
-//! refused. A first message's composer context names the uploads it claims
-//! (`composer_context`). A launch that fails is logged with the step and why.
+//! after it (`workspace`). A launch into the No project works in a new folder of the thread's
+//! own in this base dir's `scratch` (`scratch`). Task folders (a worktree that names
+//! `repositories`, or of a project that tracks other folders) are refused. A first message's
+//! composer context names the uploads it claims (`composer_context`). A launch that fails is
+//! logged with the step and why.
 //!
 //! A launch that asks for a generated title queues `thread-title.generate`, as upstream does,
 //! which `titles` runs.
@@ -145,6 +146,26 @@ pub struct Launch {
     /// `DispatchModeLimit` for an agent's first message to a thread it reuses: the launch's own
     /// modes.
     pub limit: Option<intake::Limit>,
+}
+
+impl Launch {
+    /// Where the launch works, with the branch and worktree its thread starts with and the
+    /// strategy its first message's run prepares, as `decode` sets them.
+    fn set_strategy(&mut self, strategy: Strategy) {
+        self.create.branch = strategy
+            .branch()
+            .map_or(Value::Null, |branch| json!(branch));
+        self.create.worktree_path = match &strategy {
+            Strategy::ExistingWorktree { worktree_path, .. } => json!(worktree_path),
+            _ => Value::Null,
+        };
+        if let Some(message) = &mut self.message
+            && message.prepare.is_some()
+        {
+            message.prepare = Some(strategy.encode());
+        }
+        self.strategy = strategy;
+    }
 }
 
 /// Why a launch's input is not applied.
@@ -511,12 +532,12 @@ pub fn project_root(
         .optional()
 }
 
-/// `scratchFolderRoot`: the folder of the No project's threads.
+/// Whether `root` is this base dir's `scratchFolderRoot`, the folder of the No project's
+/// threads.
 pub fn is_scratch_root(state_dir: &Path, root: &str) -> bool {
-    let Some(base) = state_dir.parent() else {
+    let Some(scratch) = super::scratch::scratch_root(state_dir) else {
         return false;
     };
-    let scratch = base.join("scratch");
     let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     resolve(Path::new(root)) == resolve(&scratch)
 }
@@ -921,6 +942,12 @@ impl Threads {
     /// too (a scheduled task's run). `check_base` runs `checkWorktreeBase` first, as `ws.ts`
     /// does.
     pub async fn launch_decoded(self: &Arc<Self>, mut launch: Launch, check_base: bool) -> Answer {
+        // Scratch has no Git repository: a worktree launch into the No project works in its
+        // root, which the launch turns into a folder of the thread's own below.
+        let scratch = self.scratch_project_root(&launch.project_id).await;
+        if scratch.is_some() && matches!(launch.strategy, Strategy::Worktree { .. }) {
+            launch.set_strategy(Strategy::Root { branch: None });
+        }
         // `checkWorktreeBase`: a new worktree's base and branch are checked before anything is
         // written, unless the launch was accepted already.
         if check_base && let Err(answer) = self.check_worktree_base(&launch).await {
@@ -974,6 +1001,28 @@ impl Threads {
                     &launch,
                     Failure::new("read-receipt", error.to_string()),
                 )));
+            }
+        }
+        if let Some(root) = scratch
+            && matches!(launch.strategy, Strategy::Root { .. })
+        {
+            let this = self.clone();
+            let blocking = launch.clone();
+            let folder = tokio::task::spawn_blocking(move || this.scratch_folder(&blocking, &root))
+                .await
+                .unwrap_or_else(|error| Err(format!("the launch's task ended: {error}")));
+            match folder {
+                Ok(Some(worktree_path)) => launch.set_strategy(Strategy::ExistingWorktree {
+                    worktree_path,
+                    branch: None,
+                }),
+                Ok(None) => {}
+                Err(error) => {
+                    return Answer::Exit(Err(launch_error(
+                        &launch,
+                        Failure::new("provision-worktree", error),
+                    )));
+                }
             }
         }
         let mut claimed_paths = Vec::new();
@@ -1054,6 +1103,55 @@ impl Threads {
         Answer::Exit(Ok(Value::Object(answer)))
     }
 
+    /// The project's folder when it is the No project's, this base dir's `scratch`.
+    async fn scratch_project_root(&self, project_id: &str) -> Option<String> {
+        let db = self.db.clone();
+        let state_dir = self.state_dir.clone();
+        let project_id = project_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            db.read(|transaction| project_root(transaction, &project_id))
+                .ok()
+                .flatten()
+                .filter(|root| is_scratch_root(&state_dir, root))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// `folderForThread` for a root launch into the No project: a new folder of the thread's own
+    /// directly in `root`, or, for a launch its receipt accepted already, the folder its thread
+    /// recorded then.
+    fn scratch_folder(&self, launch: &Launch, root: &str) -> Result<Option<String>, String> {
+        let recorded: Option<Option<String>> = self
+            .db
+            .read(|transaction| {
+                let Some(receipt) = read_receipt(transaction, &launch.command_id)? else {
+                    return Ok(None);
+                };
+                if receipt.status != "accepted" {
+                    return Ok(Some(None));
+                }
+                let thread = thread::read(transaction, &receipt.thread_id)?;
+                Ok(Some(thread.and_then(Result::ok).and_then(|thread| {
+                    thread.text("worktreePath").map(str::to_owned)
+                })))
+            })
+            .map_err(|error: rusqlite::Error| error.to_string())?;
+        if let Some(recorded) = recorded {
+            return Ok(recorded);
+        }
+        let text = launch
+            .message
+            .as_ref()
+            .map_or(launch.create.title.as_str(), |message| {
+                message.text.as_str()
+            });
+        let folder = super::scratch::folder_for_thread(Path::new(root), &launch.thread_id, text)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(folder.to_string_lossy().into_owned()))
+    }
+
     /// The launch's thread id and the id its message gets: the ones it names, the thread a
     /// receipt recorded for a launch that names none (a retry has no client id, and a new id
     /// would collide with the receipt), or new ones.
@@ -1110,12 +1208,6 @@ impl Threads {
             let Some(root) = project_root(transaction, &launch.project_id)? else {
                 return Ok(Err(Failure::new("resolve-project", "Project not found.")));
             };
-            if is_scratch_root(&self.state_dir, &root) {
-                return Ok(Err(Failure::not_applied(
-                    "create-thread",
-                    "a launch into the No project's folders",
-                )));
-            }
             let receipt = read_receipt(transaction, &launch.command_id)?;
             let claim = match receipt {
                 Some(receipt) if receipt.status != "accepted" => {
@@ -1136,6 +1228,16 @@ impl Threads {
                     replayed: true,
                 },
                 None => {
+                    // A new No project launch works in a folder of its own, which
+                    // `scratch_folder` made; without one it would share the folder of them all.
+                    if is_scratch_root(&self.state_dir, &root)
+                        && matches!(launch.strategy, Strategy::Root { .. })
+                    {
+                        return Ok(Err(Failure::not_applied(
+                            "create-thread",
+                            "a launch into the No project's own folder",
+                        )));
+                    }
                     if launch.reuse
                         && let Err(failure) =
                             reusable(transaction, &launch.thread_id, &launch.project_id)?
