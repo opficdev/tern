@@ -8,9 +8,10 @@ publish.workspace = true
 # `src/bin` also holds the fake bridge the tests run.
 default-run = "tern-server"
 
-# The crate's layer; see docs/crates.md.
+# The crate's layer and tier; see docs/crates.md.
 [package.metadata.tern]
 layer = "server"
+tier = "app"
 
 [dependencies]
 bytes.workspace = true
@@ -39,6 +40,9 @@ rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tern-server-bridge.workspace = true
+tern-server-files.workspace = true
+tern-server-wire.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "process", "rt-multi-thread", "signal"] }
 tokio-tungstenite.workspace = true
 tracing.workspace = true

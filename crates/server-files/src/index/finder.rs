@@ -21,7 +21,7 @@ use super::ignore::{Decision, IgnoreFile};
 use super::text::{
     image_search_constraint, is_image_path, is_lone_fuzzy_path, score_subsequence_match,
 };
-use crate::reads::{git, node, real_path};
+use crate::{git, node, real_path};
 
 /// fff 0.11 disables filename fallback above this match count.
 const FFF_FILENAME_FALLBACK_MAX_MATCHES: usize = 15_000;
@@ -485,8 +485,7 @@ impl Index {
         all.extend(links.entries.iter().cloned());
         let mut sorted = with_directory_ancestors(all);
         // Stable, as JavaScript's sort is.
-        sorted
-            .sort_by_cached_key(|entry| crate::reads::collation::SortKey::new(&entry.path, false));
+        sorted.sort_by_cached_key(|entry| crate::collation::SortKey::new(&entry.path, false));
         let total = sorted.len();
         sorted.truncate(MAX_ENTRIES);
         let truncated = incomplete || mapped.truncated || sorted.len() < total;
@@ -560,7 +559,7 @@ impl Index {
             };
             let mut result = search_files(&file_query, page_size)?;
             if image_only
-                && !crate::reads::wire::js_trim(query).is_empty()
+                && !crate::wire::js_trim(query).is_empty()
                 && result.total_files > FFF_FILENAME_FALLBACK_MAX_MATCHES
                 && result.total_matched > 0
             {
@@ -1109,7 +1108,7 @@ fn scan_directory(cwd: &str, root: &str, directory: &str) -> ScannedDirectory {
         is_repository: false,
         ignore_file: None,
     };
-    let Ok(children) = crate::reads::read_dir(&node::join(&[cwd, directory])) else {
+    let Ok(children) = crate::read_dir(&node::join(&[cwd, directory])) else {
         return scanned;
     };
     for child in children {

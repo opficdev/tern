@@ -304,7 +304,7 @@ fn git_in(
 
 /// Whether a `.t3code/vcs.json` in the folder or above it picks the VCS,
 /// found as `VcsProjectConfig` looks for it.
-pub(crate) fn picks_vcs(cwd: &str) -> bool {
+pub fn picks_vcs(cwd: &str) -> bool {
     let mut current = cwd.to_owned();
     loop {
         if std::path::Path::new(&node::join(&[&current, ".t3code", "vcs.json"])).exists() {
@@ -321,7 +321,7 @@ pub(crate) fn picks_vcs(cwd: &str) -> bool {
 /// The folder's work tree, as `VcsDriverRegistry.detect` finds one: any
 /// refusal of `git rev-parse` reads as none. The outer `None` when Git could
 /// not run.
-pub(crate) fn detect(cwd: &str) -> Option<Option<Layout>> {
+pub fn detect(cwd: &str) -> Option<Option<Layout>> {
     let output = git_in(
         cwd,
         &[
@@ -361,19 +361,19 @@ pub(crate) fn detect(cwd: &str) -> Option<Option<Layout>> {
 /// folder in a work tree. Upstream asks Git for both again when it lists
 /// refs (`resolveRepositoryPaths`); the same Git in the same folder prints
 /// the same paths, so they are read once.
-pub(crate) struct Layout {
-    pub(crate) root: String,
+pub struct Layout {
+    pub root: String,
     pub(crate) common_dir: String,
 }
 
-pub(crate) struct RepositoryPaths {
-    pub(crate) git_common_dir: String,
+pub struct RepositoryPaths {
+    pub git_common_dir: String,
     pub(crate) worktree_root: String,
     is_at_repository_root: Option<bool>,
 }
 
 /// Upstream's `resolveRepositoryPaths` for a folder in a work tree.
-pub(crate) fn repository_paths(cwd: &str, layout: &Layout) -> Option<RepositoryPaths> {
+pub fn repository_paths(cwd: &str, layout: &Layout) -> Option<RepositoryPaths> {
     let (common_dir, root) = (layout.common_dir.as_str(), layout.root.as_str());
     // Git names a relative common dir from the physical folder.
     let physical_cwd = super::real_path(cwd).ok();
@@ -693,7 +693,7 @@ fn branch_exists(cwd: &str, branch: &str) -> bool {
 
 /// `trimAsciiWhitespace`: Git's own whitespace, keeping Unicode spaces that
 /// are valid in ref names.
-pub(crate) fn trim_ascii_whitespace(value: &str) -> &str {
+pub fn trim_ascii_whitespace(value: &str) -> &str {
     value.trim_matches(|c: char| c == ' ' || ('\t'..='\r').contains(&c))
 }
 

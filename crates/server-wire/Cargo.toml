@@ -1,0 +1,23 @@
+[package]
+name = "tern-server-wire"
+description = "tern-server's wire: Effect Schema, Base64Url, an RPC's answer and JavaScript's time and URI rules, as upstream writes them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "core"
+
+[dependencies]
+bytes.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+jiff.workspace = true
+ring = "0.17"
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+
+[lints]
+workspace = true

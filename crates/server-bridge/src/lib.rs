@@ -24,4 +24,9 @@ pub const PROTOCOL_VERSION: u64 = 14;
 /// The upstream commit the bridge must be built from: tern's porting
 /// baseline, so the adapters it runs are the ones the store and the wire
 /// types were checked against.
-pub const BASELINE: &str = include_str!("../../../../UPSTREAM_REF").trim_ascii();
+pub const BASELINE: &str = include_str!("../../../UPSTREAM_REF").trim_ascii();
+
+/// Time since `started` in milliseconds, to a tenth, for logs.
+fn millis(started: tokio::time::Instant) -> String {
+    format!("{:.1}", started.elapsed().as_secs_f64() * 1000.0)
+}

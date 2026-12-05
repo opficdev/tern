@@ -139,13 +139,7 @@ impl Cause {
     }
 }
 
-/// How `orchestration.dispatchCommand` ends.
-#[derive(Debug)]
-pub enum Answer {
-    Exit(Result<Value, Value>),
-    /// An input the schema does not decode.
-    Defect(String),
-}
+pub use tern_server_wire::Answer;
 
 /// What a dispatch did.
 #[derive(Debug)]

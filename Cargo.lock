@@ -7636,6 +7636,9 @@ dependencies = [
  "serde_json",
  "sysinfo 0.40.4",
  "tempfile",
+ "tern-server-bridge",
+ "tern-server-files",
+ "tern-server-wire",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -7644,6 +7647,47 @@ dependencies = [
  "unicode-properties",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "tern-server-bridge"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "tern-server-files"
+version = "0.0.0"
+dependencies = [
+ "fff-search",
+ "jiff",
+ "notify 9.0.0-rc.4",
+ "rayon",
+ "regex",
+ "rustix",
+ "serde_json",
+ "sysinfo 0.40.4",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "unicode-properties",
+]
+
+[[package]]
+name = "tern-server-wire"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "jiff",
+ "ring",
+ "serde_json",
 ]
 
 [[package]]
