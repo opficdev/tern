@@ -390,23 +390,8 @@ struct Receipt {
     error: Option<String>,
 }
 
-/// Upstream's `DateTime.formatIso`: UTC with milliseconds.
-pub fn format_iso(time: Timestamp) -> String {
-    time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
-}
-
-/// `encodeURIComponent`, which upstream's id allocator applies to each part.
-pub(crate) fn encode_uri_component(part: &str) -> String {
-    let mut encoded = String::with_capacity(part.len());
-    for byte in part.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
+pub use tern_server_wire::time::format_iso;
+pub(crate) use tern_server_wire::uri::encode_uri_component;
 
 /// `IdAllocatorV2.allocate.event({ commandId })`.
 fn new_event_id(command_id: &str) -> String {
@@ -1203,12 +1188,6 @@ mod tests {
     fn event_ids_encode_the_command_id_as_upstream_does() {
         let id = new_event_id("a b/c:d");
         assert!(id.starts_with("event:command:a%20b%2Fc%3Ad:"), "{id}");
-    }
-
-    #[test]
-    fn times_are_utc_with_milliseconds() {
-        let time: Timestamp = "2026-12-02T01:02:03.4567Z".parse().unwrap();
-        assert_eq!(format_iso(time), "2026-12-02T01:02:03.456Z");
     }
 
     #[test]

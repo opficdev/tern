@@ -861,7 +861,7 @@ The bridge must call back into the server in only a few places:
 
 ### Shape of the bridge
 
-- **One Node process** started and supervised by `tern-server` (`crates/server/src/bridge`). It hosts upstream's own provider drivers unchanged, through upstream's own `ProviderInstanceRegistry`, behind a small JSON-RPC wrapper. Each driver's `ProviderAdapterV2` is the instance's `orchestrationAdapter`.
+- **One Node process** started and supervised by `tern-server` (`crates/server-bridge`). It hosts upstream's own provider drivers unchanged, through upstream's own `ProviderInstanceRegistry`, behind a small JSON-RPC wrapper. Each driver's `ProviderAdapterV2` is the instance's `orchestrationAdapter`.
 - **Which drivers.** Every built-in driver (`provider/builtInDrivers.ts`), Codex and Antigravity included since 15a, which gave the bridge the secret store Codex's managed token broker reads. Codex moves to Rust in step 7 anyway.
 - **The bridge reads no settings, secrets or database.** Rust sends the base folder, the effective settings (as `server.getSettings` encodes them, with their secrets resolved) and their changes; upstream's registry derives the instances from them (`deriveProviderInstanceConfigMap`) and rebuilds them on each change, as upstream's settings watcher does. Credentials are asked of Rust. The legacy subagent thread ids upstream reads from its database at startup (`layerIdAllocator` in `provider/ProviderOrchestrationAdapterInfrastructure.ts`) come in `initialize`. The SDK still reads Claude Code's own files, as it does today.
 - **What the bridge leaves out for now**: provider event logs are off. Since 11a it hosts upstream's terminal manager and port discovery ([Terminals in own mode](#terminals-in-own-mode)). Since 15a it hosts upstream's provider registry, usage limit sources, sign-in, installation, background policy with the client activity leases, the model manifest refreshed from the network, and the secret resolver ([Providers in own mode](#providers-in-own-mode)).
@@ -883,7 +883,7 @@ Newline-delimited JSON-RPC 2.0 on the bridge's stdin and stdout, with requests i
 - The pipe closing is how either side learns the other died.
 - **Cancellation.** Either side cancels a request it sent with the notification `$/cancelRequest {id}`, as LSP does; the other side interrupts the call and answers it with error `-32800` unless it already answered. In Rust, dropping a request's future cancels it.
 - **Errors.** `-32601` unknown method, `-32602` params that do not decode, `-32603` an unexpected failure, `-32000` a failure of the method itself with the error encoded with its schema as `data` (`ProviderAdapterV2Error` for adapter calls), and `-32001` an operation the session's runtime does not have, since adapters leave optional ones out.
-- **Payloads** are the contract types encoded with upstream's JSON codecs (`Schema.toCodecJson`), as upstream's RPC encodes them, so dates and defaults read as the adapters expect and Rust decodes them with the types `tern-protocol` already ports. `PROTOCOL_VERSION` in `crates/server/src/bridge/mod.rs` and `bridge/src/protocol.ts` changes with any method.
+- **Payloads** are the contract types encoded with upstream's JSON codecs (`Schema.toCodecJson`), as upstream's RPC encodes them, so dates and defaults read as the adapters expect and Rust decodes them with the types `tern-protocol` already ports. `PROTOCOL_VERSION` in `crates/server-bridge/src/lib.rs` and `bridge/src/protocol.ts` changes with any method.
 
 ### Messages
 

@@ -7,7 +7,6 @@
 //! fields only when set, defaulted ones always. Nested values are kept as stored, which is how
 //! upstream's encoder wrote them under the pinned ledger.
 
-use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value};
 
@@ -171,19 +170,7 @@ impl Thread {
     }
 }
 
-/// `DateTime.make(text)` as milliseconds: an ISO 8601 time. Upstream also takes what
-/// `new Date(text)` takes; tern sends ISO times only.
-pub fn parse_millis(text: &str) -> Option<i64> {
-    text.parse::<Timestamp>()
-        .ok()
-        .map(|time| time.as_millisecond())
-}
-
-/// A time as `toISOString` writes it.
-pub fn iso(millis: i64) -> String {
-    let time = Timestamp::from_millisecond(millis).unwrap_or(Timestamp::UNIX_EPOCH);
-    super::super::projects::format_iso(time)
-}
+pub use tern_server_wire::time::{iso, parse_millis};
 
 /// `getThread`: the stored thread, deleted ones included. `Err` when its payload cannot be
 /// written back exactly.

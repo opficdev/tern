@@ -3,14 +3,10 @@
 //! upstream's provider adapters. `docs/server.md` has the plan.
 
 pub mod auth;
-pub mod bridge;
 pub mod envelope;
 pub mod orchestration;
 pub mod own;
-pub mod reads;
 pub mod store;
 
-/// Time since `started` in milliseconds, to a tenth, for logs.
-fn millis(started: tokio::time::Instant) -> String {
-    format!("{:.1}", started.elapsed().as_secs_f64() * 1000.0)
-}
+pub use tern_server_bridge as bridge;
+pub use tern_server_files as reads;

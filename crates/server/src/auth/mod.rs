@@ -13,7 +13,7 @@
 //! answers a refused upgrade with (401 `auth_invalid`).
 
 pub mod dpop;
-pub(crate) mod encoding;
+pub(crate) use tern_server_wire::encoding;
 
 use std::sync::Arc;
 

@@ -1,5 +1,5 @@
 // JSON-RPC 2.0, one message per line, on stdin and stdout, with requests in
-// both directions. The Rust side is `crates/server/src/bridge`; keep the two
+// both directions. The Rust side is `crates/server-bridge`; keep the two
 // in step and bump PROTOCOL_VERSION in both with any change to a method.
 
 import * as Readline from "node:readline";

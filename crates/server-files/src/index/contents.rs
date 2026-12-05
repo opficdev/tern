@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::finder::{Index, IndexError, is_ignored_path};
 use super::text::{Utf16Line, cut_utf16, utf16_len_of_prefix, utf16_offset};
-use crate::reads::git;
+use crate::git;
 
 const TIME_BUDGET: Duration = Duration::from_millis(250);
 const MAX_MATCHES_PER_FILE: usize = 100;
@@ -567,7 +567,7 @@ fn search_with_git(index: &Index, input: &Query<'_>) -> Option<Value> {
         if input.whole_word && ranges.is_empty() {
             continue;
         }
-        let content_length = crate::reads::node::utf16_len(line_content);
+        let content_length = crate::node::utf16_len(line_content);
         matches.push(Match {
             path: path.to_owned(),
             line_number: line_number.parse().unwrap_or(0),

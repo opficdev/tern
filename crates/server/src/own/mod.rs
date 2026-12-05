@@ -78,8 +78,7 @@ use crate::orchestration::identity;
 pub use settings::Settings;
 pub use threads::thread::iso;
 
-/// The body of a response own mode sends.
-pub type Body = http_body_util::combinators::BoxBody<Bytes, hyper::Error>;
+pub use tern_server_wire::Body;
 
 /// What own mode serves from one base folder.
 pub struct Own {

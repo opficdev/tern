@@ -10,7 +10,7 @@
 
 pub mod enrich;
 pub mod identity;
-pub mod schema;
+pub use tern_server_wire::schema;
 pub mod search;
 pub mod shell;
 pub mod turn_item;

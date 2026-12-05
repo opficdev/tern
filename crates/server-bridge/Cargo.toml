@@ -1,0 +1,22 @@
+[package]
+name = "tern-server-bridge"
+description = "tern-server's provider bridge client: the Node process that hosts upstream's provider adapters, and the protocol it speaks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "core"
+
+[dependencies]
+futures-util.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tokio = { workspace = true, features = ["io-util", "process", "rt-multi-thread"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

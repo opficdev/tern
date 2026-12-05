@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use serde_json::value::RawValue;
-use tern_server::reads::{self, Outcome, Read, Reads, ServerPaths};
+use tern_server_files::{self as reads, Outcome, Read, Reads, ServerPaths};
 
 /// Builds the seed under `TERN_SEED_DIR`, for recording fixtures.
 #[test]

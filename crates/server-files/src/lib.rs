@@ -11,8 +11,8 @@
 //! with [`refs::list`] through `own::vcs`.
 
 pub mod browse;
-pub(crate) mod collation;
-pub(crate) mod git;
+pub mod collation;
+pub mod git;
 pub mod host;
 pub mod index;
 pub mod listing;
