@@ -79,12 +79,37 @@ pub async fn connect(address: &str, token: &str) -> Socket {
 
 /// Sends one request and returns its exit, answering pings meanwhile.
 pub async fn call(socket: &mut Socket, id: u64, method: &str, payload: &Value) -> Value {
+    answer(socket, id, method, payload, None).await
+}
+
+/// Sends one request on a socket that also carries stream `stream`, and returns its exit. What
+/// the stream sends meanwhile goes to `streamed` and is acknowledged: a stream sends its next
+/// chunk only once the last is, so one left unanswered would stop it.
+pub async fn call_beside(
+    socket: &mut Socket,
+    id: u64,
+    method: &str,
+    payload: &Value,
+    stream: u64,
+    streamed: &mut Streamed,
+) -> Value {
+    answer(socket, id, method, payload, Some((stream, streamed))).await
+}
+
+async fn answer(
+    socket: &mut Socket,
+    id: u64,
+    method: &str,
+    payload: &Value,
+    mut stream: Option<(u64, &mut Streamed)>,
+) -> Value {
     let request = json!({ "_tag": "Request", "id": id.to_string(), "tag": method, "payload": payload, "headers": [] });
     socket
         .send(Message::text(request.to_string()))
         .await
         .unwrap();
     let key = id.to_string();
+    let stream_key = stream.as_ref().map(|(id, _)| id.to_string());
     loop {
         let message = tokio::time::timeout(Duration::from_secs(60), socket.next())
             .await
@@ -96,6 +121,9 @@ pub async fn call(socket: &mut Socket, id: u64, method: &str, payload: &Value) -
         };
         let value: Value = serde_json::from_str(&text).unwrap();
         for message in value.as_array().cloned().unwrap_or_else(|| vec![value]) {
+            let of_stream = stream_key
+                .as_deref()
+                .is_some_and(|stream_key| message["requestId"] == stream_key);
             match message["_tag"].as_str() {
                 Some("Ping") => {
                     socket
@@ -105,6 +133,17 @@ pub async fn call(socket: &mut Socket, id: u64, method: &str, payload: &Value) -
                 }
                 Some("Exit") if message["requestId"] == key.as_str() => {
                     return message["exit"].clone();
+                }
+                Some("Chunk") if of_stream => {
+                    let (stream, streamed) = stream.as_mut().unwrap();
+                    streamed
+                        .items
+                        .extend(message["values"].as_array().cloned().unwrap_or_default());
+                    let ack = json!({ "_tag": "Ack", "requestId": stream.to_string() });
+                    socket.send(Message::text(ack.to_string())).await.unwrap();
+                }
+                Some("Exit") if of_stream => {
+                    stream.as_mut().unwrap().1.exit = Some(message["exit"].clone());
                 }
                 _ => {}
             }

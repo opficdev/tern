@@ -174,7 +174,7 @@ async fn terminals() {
     assert!(first.exit.is_none(), "{:?}", first.exit);
 
     let write = json!({ "threadId": "t-term", "terminalId": "first", "data": "echo tern-$((40+2)) \"$PWD\"\r" });
-    let exit = call(&mut socket, 4, "terminal.write", &write).await;
+    let exit = call_beside(&mut socket, 4, "terminal.write", &write, 3, &mut first).await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
     let expected = format!("tern-42 {}", cwd.display());
     collect(
@@ -214,10 +214,10 @@ async fn terminals() {
     );
 
     let resize = json!({ "threadId": "t-term", "terminalId": "first", "cols": 100, "rows": 30 });
-    let exit = call(&mut socket, 5, "terminal.resize", &resize).await;
+    let exit = call_beside(&mut socket, 5, "terminal.resize", &resize, 3, &mut first).await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
     let close = json!({ "threadId": "t-term", "terminalId": "first", "deleteHistory": true });
-    let exit = call(&mut socket, 6, "terminal.close", &close).await;
+    let exit = call_beside(&mut socket, 6, "terminal.close", &close, 3, &mut first).await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
     collect(
         &mut socket,
@@ -250,7 +250,7 @@ async fn terminals() {
     .await;
     let delete =
         json!({ "type": "thread.delete", "commandId": "s-t-term-delete", "threadId": "t-term" });
-    let exit = call(&mut socket, 7, DISPATCH, &delete).await;
+    let exit = call_beside(&mut socket, 7, DISPATCH, &delete, 3, &mut first).await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
     let started = Instant::now();
     while !metadata
