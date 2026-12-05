@@ -179,8 +179,9 @@ async fn terminals() {
     .await;
     assert!(
         printed(&first.items).contains(&expected),
-        "{}",
-        printed(&first.items)
+        "{}\n{:?}",
+        printed(&first.items),
+        first.items
     );
 
     collect(
