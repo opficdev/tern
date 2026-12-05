@@ -1,0 +1,32 @@
+[package]
+name = "tern-server-projects"
+description = "tern-server's projects: projects.mutate, written as upstream writes it, and the folders a project works in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "feature"
+
+[dependencies]
+jiff.workspace = true
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tern-server-assets.workspace = true
+tern-server-projection.workspace = true
+tern-server-store.workspace = true
+tern-server-threads.workspace = true
+tern-server-wire.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

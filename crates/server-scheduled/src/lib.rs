@@ -23,10 +23,10 @@ use jiff::{Timestamp, ZonedDateTime as Zoned};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
-use super::db::Database;
-use super::threads::{Answer, Threads};
-use crate::orchestration::schema::js_trim;
 use schedule::{iso, next_run_after_run, next_run_at};
+use tern_server_store::db::Database;
+use tern_server_threads::threads::{Answer, Threads};
+use tern_server_wire::schema::js_trim;
 
 /// How often the runner looks for due tasks (`Scheduler`'s tick).
 const TICK: Duration = Duration::from_secs(5);
@@ -35,10 +35,10 @@ const TICK: Duration = Duration::from_secs(5);
 const RUN_OUTCOME_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 const HELD_OCCURRENCE_ERROR: &str = "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
-const MISSED_RUN_ERROR: &str =
+pub const MISSED_RUN_ERROR: &str =
     "Missed a scheduled run because the server was not running at that time.";
-const INTERRUPTED_ERROR: &str = "Run was interrupted by a server restart.";
-const WEBHOOK_REFUSAL: &str =
+pub const INTERRUPTED_ERROR: &str = "Run was interrupted by a server restart.";
+pub const WEBHOOK_REFUSAL: &str =
     "tern-server does not save webhook tasks: their route, relay and deliveries are not ported.";
 
 const ACTORS: &[&str] = &["user", "agent", "system"];
@@ -261,7 +261,7 @@ impl Row {
             (Some(token), Some("webhook")) => Some((
                 format!(
                     "/api/hooks/{}/{token}",
-                    crate::own::projects::encode_uri_component(&self.task_id)
+                    tern_server_projects::encode_uri_component(&self.task_id)
                 ),
                 self.webhook_secret.is_some(),
             )),
@@ -678,12 +678,15 @@ impl ScheduledTasks {
             let root = self
                 .db
                 .read(|transaction| {
-                    super::threads::launch::project_root(transaction, &input.project_id)
+                    tern_server_threads::threads::launch::project_root(
+                        transaction,
+                        &input.project_id,
+                    )
                 })
                 .map_err(store("Could not save schedule task.", Some(&id)))?;
             root.as_deref().is_some_and(|root| {
-                super::threads::launch::is_scratch_root(&self.state_dir, root)
-                    || !super::turns::intake::in_repository(root)
+                tern_server_threads::threads::launch::is_scratch_root(&self.state_dir, root)
+                    || !tern_server_threads::turns::intake::in_repository(root)
             })
         };
         self.db
@@ -981,7 +984,7 @@ impl ScheduledTasks {
     }
 
     /// Rows a restart left `running`, which the due query would skip forever.
-    fn recover_interrupted(&self) {
+    pub fn recover_interrupted(&self) {
         let now = now();
         let recovered = self.db.write(|transaction| {
             let rows: Vec<Row> = transaction
@@ -1042,7 +1045,7 @@ impl ScheduledTasks {
 
     /// `runDueTasks`: each due task in turn, oldest due first. A fixed-time run found more than
     /// ten minutes late, after a server that was not running, is skipped and rescheduled.
-    async fn run_due(self: &Arc<Self>) {
+    pub async fn run_due(self: &Arc<Self>) {
         let this = self.clone();
         let now = now();
         let at = now.clone();
@@ -1454,20 +1457,21 @@ impl ScheduledTasks {
         command_id: &str,
         message_id: &str,
     ) -> Result<String, String> {
-        use super::threads::launch::{Launch, decode_strategy};
-        use super::turns::intake::{Create, Message};
+        use tern_server_threads::threads::launch::{Launch, decode_strategy};
+        use tern_server_threads::turns::intake::{Create, Message};
         let refused = |what: &str| format!("tern-server does not apply {what} yet.");
         let strategy = match task.workspace_strategy.as_object().map(decode_strategy) {
             Some(Ok(strategy)) => strategy,
             Some(Err(Some(what))) => return Err(refused(&what)),
             _ => return Err("The task's workspace does not decode.".to_owned()),
         };
-        let model_selection =
-            match super::turns::intake::model_selection(Some(&task.model_selection)) {
-                Ok(selection) => selection,
-                Err(Some(what)) => return Err(refused(&what)),
-                Err(None) => return Err("The task's model does not decode.".to_owned()),
-            };
+        let model_selection = match tern_server_threads::turns::intake::model_selection(Some(
+            &task.model_selection,
+        )) {
+            Ok(selection) => selection,
+            Err(Some(what)) => return Err(refused(&what)),
+            Err(None) => return Err("The task's model does not decode.".to_owned()),
+        };
         // An accepted launch of this command keeps the thread it made.
         let (db, command) = (self.db.clone(), command_id.to_owned());
         let accepted = tokio::task::spawn_blocking(move || {
@@ -1488,12 +1492,15 @@ impl ScheduledTasks {
         let thread_id = accepted.unwrap_or_else(|| {
             format!(
                 "thread:project:{}:{}",
-                crate::own::projects::encode_uri_component(&task.project_id),
+                tern_server_projects::encode_uri_component(&task.project_id),
                 uuid::Uuid::new_v4()
             )
         });
         let (branch, worktree_path) = match &strategy {
-            super::threads::launch::Strategy::ExistingWorktree { worktree_path, .. } => (
+            tern_server_threads::threads::launch::Strategy::ExistingWorktree {
+                worktree_path,
+                ..
+            } => (
                 strategy
                     .branch()
                     .map_or(Value::Null, |branch| json!(branch)),
@@ -1750,7 +1757,7 @@ fn run_outcome(
     if deleted.is_none_or(|deleted| deleted) {
         return Ok(Outcome::Missing);
     }
-    let runs = super::threads::control::runs(transaction, thread_id)?;
+    let runs = tern_server_threads::threads::control::runs(transaction, thread_id)?;
     let text = |run: &Map<String, Value>, key: &str| {
         run.get(key).and_then(Value::as_str).map(str::to_owned)
     };
@@ -1948,4 +1955,36 @@ where
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn task_input(fields: Value) -> Value {
+        let mut input = json!({
+            "commandId": "c-task",
+            "title": " Daily summary ",
+            "prompt": "Summarize the day",
+            "enabled": true,
+            "schedule": { "type": "interval", "everyMs": 3_600_000 },
+            "projectId": "p",
+            "workspaceStrategy": { "type": "root" },
+            "modelSelection": { "instanceId": "codex", "model": "gpt-5.5" },
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        input
+    }
+    #[test]
+    fn a_task_without_a_mode_continues_a_thread_it_is_given() {
+        let input = Upsert::decode(&task_input(json!({ "threadId": "t" }))).unwrap();
+        assert_eq!(resolve_thread_mode(&input, None), "continue");
+        let input = Upsert::decode(&task_input(json!({}))).unwrap();
+        assert_eq!(resolve_thread_mode(&input, None), "new_thread");
+        let input = Upsert::decode(&task_input(json!({ "threadMode": "fresh_session" }))).unwrap();
+        assert_eq!(resolve_thread_mode(&input, None), "fresh_session");
+    }
+}

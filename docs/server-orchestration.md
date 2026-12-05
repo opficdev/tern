@@ -531,7 +531,7 @@ Checked on 2026-12-03 against upstream `9677111` by running upstream's `pruneEve
 
 ### Scheduled tasks in own mode
 
-15d moved scheduled tasks (`crates/server/src/own/scheduled_tasks/`), ported from `ScheduledTaskService.ts` and `Schedule.ts` without the webhooks:
+15d moved scheduled tasks (`crates/server-scheduled/src/`), ported from `ScheduledTaskService.ts` and `Schedule.ts` without the webhooks:
 
 - **Methods.** `scheduledTasks.upsert`, `.setEnabled`, `.delete` and `.runNow` answer as upstream's do, with its `ScheduledTaskError` messages; `scheduledTasks.subscribe` sends the list with the server's time zone, again whenever a commit changes it, and leaves out a webhook's details for a session without `orchestration:operate`. The rows are upstream's (`scheduled_tasks`), so a database copied from T3 Code keeps its tasks.
 - **Schedules.** One-time, interval (at least a minute) and fixed-time tasks, the next run worked out in the server's zone as `nextScheduledRunAt` does. An edit keeps the next run unless the schedule or the switch changed.
