@@ -40,6 +40,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import type * as Types from "effect/Types";
 import { McpProtocol, McpServer, Toolkit } from "effect/ai";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -228,6 +229,20 @@ const normalizeMcpHttpResponse = (response: HttpServerResponse.HttpServerRespons
 // Unanswered by then, the request goes on with forge tools listed, as upstream's does.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
+/** `AuthenticatedHttpEffect` and `McpAuthMiddleware` in `McpHttpServer.ts`. */
+type AuthenticatedHttpEffect = Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  Types.unhandled,
+  McpInvocationContext.McpInvocationContext
+>;
+type McpAuthMiddleware = (
+  httpEffect: AuthenticatedHttpEffect,
+) => Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  Types.unhandled,
+  HttpServerRequest.HttpServerRequest
+>;
+
 /**
  * `makeMcpAuthMiddleware` past the credential, which Rust checked: the per-request flags
  * upstream adds to the scope. Own mode has no linked environments, so a client is never linked
@@ -265,11 +280,7 @@ const makeMiddleware = (secret: string) =>
     });
     const refused = HttpServerResponse.empty({ status: 403 });
     return Effect.fnUntraced(function* (
-      httpEffect: Effect.Effect<
-        HttpServerResponse.HttpServerResponse,
-        unknown,
-        McpInvocationContext.McpInvocationContext
-      >,
+      httpEffect: AuthenticatedHttpEffect,
     ) {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if (request.headers[SECRET_HEADER] !== secret) return refused;
@@ -314,7 +325,7 @@ const makeMiddleware = (secret: string) =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
         Effect.map(normalizeMcpHttpResponse),
       );
-    });
+    }) satisfies McpAuthMiddleware;
   });
 
 const decodeShell = Schema.decodeUnknownEffect(
@@ -446,7 +457,7 @@ const transportLayer = (secret: string) =>
   }).pipe(
     Layer.provide(
       HttpRouter.middleware<{ provides: McpInvocationContext.McpInvocationContext }>()(
-        makeMiddleware(secret) as never,
+        makeMiddleware(secret),
       ).layer,
     ),
   );

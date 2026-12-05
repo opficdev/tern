@@ -69,10 +69,12 @@ const describe = (error: unknown): Record<string, unknown> => {
   return { message: message(error) };
 };
 
+type Answer<A> = { readonly exit: string; readonly value?: A; readonly error?: unknown };
+
 /** Runs `effect`, answering `{exit: "success", value}` or `{exit: "failure", error}`. */
 const answer = <A>(effect: Effect.Effect<A, unknown, any>) =>
   Effect.exit(effect).pipe(
-    Effect.flatMap((exit) => {
+    Effect.flatMap((exit): Effect.Effect<Answer<A>> => {
       if (Exit.isSuccess(exit)) return Effect.succeed({ exit: "success", value: exit.value });
       const error = Exit.findErrorOption(exit);
       if (Option.isSome(error)) return Effect.succeed({ exit: "failure", error: describe(error.value) });
