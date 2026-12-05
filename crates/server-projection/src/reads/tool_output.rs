@@ -436,3 +436,77 @@ pub fn command_indicates_failure(item: &Map<String, Value>) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|output| output_indicates_failure(utf16_prefix(output, 32_768)))
 }
+
+/// `OPENCODE_CODE_MODE_TOOL_NAME`: OpenCode's code mode runs every tool through one.
+const OPENCODE_CODE_MODE_TOOL_NAME: &str = "execute";
+
+/// `claudeMcpToolNamePart`: each UTF-16 unit outside `[a-zA-Z0-9_-]` becomes `_`.
+fn claude_mcp_tool_name_part(name: &str) -> String {
+    name.chars()
+        .flat_map(|c| {
+            let kept = c.is_ascii_alphanumeric() || c == '_' || c == '-';
+            let units = if kept { 1 } else { c.len_utf16() };
+            std::iter::repeat_n(if kept { c } else { '_' }, units)
+        })
+        .collect()
+}
+
+/// `claudeMcpToolName`: Claude Code's `mcp__<server>__<tool>`, collapsing and trimming `_` in
+/// `claude.ai ` connector names.
+fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
+    let part = claude_mcp_tool_name_part(server);
+    let server = if server.starts_with("claude.ai ") {
+        let mut collapsed = String::with_capacity(part.len());
+        for c in part.chars() {
+            if !(c == '_' && collapsed.ends_with('_')) {
+                collapsed.push(c);
+            }
+        }
+        let collapsed = collapsed.strip_prefix('_').unwrap_or(&collapsed);
+        collapsed.strip_suffix('_').unwrap_or(collapsed).to_owned()
+    } else {
+        part
+    };
+    format!("mcp__{server}__{}", claude_mcp_tool_name_part(tool))
+}
+
+/// The file an agent tool's item rendered for its thread, as `threadHtmlRenderAttachmentIds`
+/// reads one item: `htmlRenderFromToolItem`, then `mcpAppFromToolItem`, then
+/// `previewRecordingIdFromToolItem`. The caller keeps only the thread's own ids.
+pub fn rendered_attachment_id(tool_name: Option<&str>, output: Option<&Value>) -> Option<String> {
+    let tool = tool_name.and_then(crate::shell::tools::t3_tool_id);
+    let compact = compact_dynamic_tool_output(output);
+    let field = |key: &str| compact.as_ref().and_then(|compact| compact.get(key));
+    let html_render = (tool_name == Some(OPENCODE_CODE_MODE_TOOL_NAME)
+        || tool == Some("html_render"))
+        && field("isError").is_none();
+    if html_render
+        && let Some(id) = field("htmlRender").and_then(|render| render["attachmentId"].as_str())
+    {
+        return Some(id.to_owned());
+    }
+    if let Some(app) = field(MCP_APP_OUTPUT_KEY).and_then(Value::as_object) {
+        let (server, tool) = (
+            app["server"].as_str().unwrap_or_default(),
+            app["tool"].as_str().unwrap_or_default(),
+        );
+        if tool_name.is_some_and(|name| {
+            name == format!("{server}.{tool}") || name == claude_mcp_tool_name(server, tool)
+        }) {
+            return app["attachmentId"].as_str().map(str::to_owned);
+        }
+    }
+    if tool != Some("preview_recording_stop") {
+        return None;
+    }
+    let mut budget = Budget {
+        remaining_bytes: MAX_PARSED_BYTES,
+        remaining_nodes: MAX_ENVELOPE_NODES,
+        exceeded: false,
+    };
+    let result = read_result(output, &mut budget, 0);
+    if result.failed || budget.exceeded {
+        return None;
+    }
+    bounded_id(result.data.as_ref().and_then(|data| data.get("id")))
+}
