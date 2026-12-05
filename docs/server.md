@@ -1,6 +1,6 @@
 # Server
 
-tern runs its own server in Rust, `crates/server` (`tern-server`), ported from T3 Code's server and independent of it. This page holds the direction, how tern runs the server, and what each step had to show before it counted as done. The direction is tentative: change this page when it changes.
+tern runs its own server in Rust, `crates/server` (`tern-server`) over the `tern-server-<area>` crates beside it (`docs/crates.md`, "The server's crates"), ported from T3 Code's server and independent of it. This page holds the direction, how tern runs the server, and what each step had to show before it counted as done. The direction is tentative: change this page when it changes.
 
 ## Direction
 
