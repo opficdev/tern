@@ -13,7 +13,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 | **Core** | `tern-core`, `tern-backend`, `tern-command-output` | The connection with a generic call and subscribe, the shell state, and the small types several features share. A shared type that changes often, such as command output, gets a Core crate of its own. |
 | **Foundation** | `tern-protocol`, `tern-l10n`, `tern-ui` | Wire types; the locale and the text framework; the design system. |
 
-`tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate. It is being split into crates of its own, with tiers of their own (see Splitting the server).
+The server's crates, `tern-server` and the `tern-server-<area>` crates under it, sit outside these layers. They may use only each other and `tern-protocol`, nothing else uses them, and inside they have tiers of their own (see Splitting the server).
 
 Third-party crates tern patches sit outside them too. They live on branches of tern's forks under [terndotdev](https://github.com/terndotdev), and `[patch.crates-io]` puts them in place of the registry's by commit: `markdown` is markdown-rs with CJK-friendly emphasis (branch `tern/1.0.0` of `terndotdev/markdown-rs`), and GPUI Kit's crates carry a tooltip fix (branch `tern/v0.11.0` of `terndotdev/gpui-kit`). Each fork's `TERN.md` says what changed and how to update it.
 
@@ -96,7 +96,10 @@ A crate's name says what it does without its layer's context: on 2026-12-02 `ter
 | `tern-protocol` | Foundation | Wire types shared by client and server, ported from `upstream/packages/contracts`. |
 | `tern-l10n` | Foundation | The languages tern speaks (`Locale`) and picking a table of text by them. |
 | `tern-ui` | Foundation | The design system: theme, controls, icons, surfaces, the hover card and its timing (`hover_card`), and the language a window shows (`text.rs`). |
-| `tern-server` | Server | The Rust port of `upstream/apps/server` (`docs/server.md`). |
+| `tern-server` | Server, app | The Rust port of `upstream/apps/server` (`docs/server.md`): the binary and `Own`, over the server's other crates. |
+| `tern-server-wire` | Server, core | Effect Schema, Base64Url, an RPC's answer, and JavaScript's time and URI rules, as upstream writes them, and the body of an HTTP answer. |
+| `tern-server-files` | Server, core | The stateless reads of the disk: host resources, browsing, project file reads and search, and a folder's Git refs. |
+| `tern-server-bridge` | Server, core | The provider bridge's client: the Node process, its peer and codec. |
 
 Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 
@@ -104,7 +107,7 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 
 ![The crates by layer](crates.svg)
 
-`docs/crates.svg` is drawn from `cargo metadata` and the layer tags by `python3 scripts/crate-graph.py > docs/crates.svg`; run it again when an edge changes. Every crate may use `tern-protocol` and `tern-l10n`, a feature crate `tern-core`, and a view crate `tern-ui`, and the app uses every crate but the server. The picture and this table leave those edges out; a dev-dependency is marked (dev).
+`docs/crates.svg` is drawn from `cargo metadata` and the layer tags by `python3 scripts/crate-graph.py > docs/crates.svg`; run it again when an edge changes. Every crate may use `tern-protocol` and `tern-l10n`, a feature crate `tern-core`, and a view crate `tern-ui`, the app uses every crate but the server's, and `tern-server` every server crate. The picture and this table leave those edges out; a dev-dependency is marked (dev).
 
 | Layer | Crate | Other workspace crates it uses |
 | --- | --- | --- |
@@ -146,7 +149,10 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | Foundation | `tern-protocol` | |
 | | `tern-l10n` | |
 | | `tern-ui` | |
-| Server | `tern-server` | none; the check lets it use only `tern-protocol` |
+| Server | `tern-server` | every server crate below |
+| | `tern-server-wire` | |
+| | `tern-server-files` | |
+| | `tern-server-bridge` | |
 
 Not every feature crate uses `tern-core`: `tern-composer-view`, `tern-devices-view`, `tern-terminal-view`, `tern-notifications-view`, `tern-work-board-view` and the interfaces do without it.
 
@@ -174,6 +180,7 @@ Every crate tags itself in its `Cargo.toml`:
 layer = "feature"      # app, feature, core, foundation or server
 feature = "devices"    # feature crates only
 part = "view"          # logic, view or interface; feature crates only
+tier = "core"          # app, feature or core; server crates only
 ```
 
 `scripts/check-layers.py` (Python 3, standard library only) reads `cargo metadata --format-version 1 --no-deps` and fails when a normal or build dependency between workspace crates:
@@ -181,7 +188,10 @@ part = "view"          # logic, view or interface; feature crates only
 - points up a layer (app > feature > core > foundation), or comes from a crate with no tag;
 - goes from one feature to another feature's logic or view crate;
 - goes from a logic or interface crate to a view crate, or from a logic crate to `tern-ui`;
-- goes from `tern-server` to anything but `tern-protocol`, or from anything to `tern-server`.
+- goes from a server crate to anything but a server crate or `tern-protocol`, or from anything else to a server crate;
+- points up the server's tiers (app > feature > core).
+
+It also fails when more than one server crate is the app tier.
 
 A dev-dependency may also use another feature's logic crate for its `testing` fakes. An edge that breaks a rule would be listed in `scripts/layers-allowed.txt` (`from -> to`), and the check fails on a listed edge that no longer breaks one, so the list only shrinks. Each stage deleted the lines it fixed, and the file has been empty since stage 12. Keep it so: a new edge that breaks a rule is a design question, not a line to add.
 
@@ -233,7 +243,7 @@ Six small edges point the wrong way today, and each step moves the item they nam
 
 Stacked PRs, each from the one before (`chore/server-crates-<n>`), merged in order after CI. Each moves files with `git mv` and lists old path → new path in its body.
 
-1. **The check and the leaves.** `scripts/check-layers.py` learns the server's tiers and rules 1 to 3; `scripts/crate-graph.py` draws the server's band. `tern-server-wire`, `tern-server-files` and `tern-server-bridge`.
+1. **The check and the leaves (done).** `scripts/check-layers.py` learns the server's tiers and rules 1 to 3; `scripts/crate-graph.py` draws the server's band. `tern-server-wire`, `tern-server-files` and `tern-server-bridge`.
 2. **The store.** `tern-server-store`, with the `Feed` impl moved into `orchestration` first.
 3. **The read model.** `tern-server-projection` and `tern-server-command-output`.
 4. **The areas below threads.** `tern-server-auth`, `tern-server-assets`, `tern-server-mcp` and `tern-server-vcs`.
