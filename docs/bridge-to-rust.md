@@ -1,0 +1,190 @@
+# The bridge in tern's code (server step 18)
+
+This page plans step 18 of [the server plan](server.md): moving what the provider bridge (`bridge/`) does into tern's own code. The end state is the one [`server.md`](server.md#direction) names. Node keeps one thin Claude adapter that tern writes on `@anthropic-ai/claude-agent-sdk`, and everything else runs in Rust, in the server crates ([`crates.md`](crates.md#the-servers-crates)). How the bridge runs and ships today is in [Provider bridge](server-orchestration.md#provider-bridge). This page holds only what tern decides: what moves where, in what order, how each step is checked, and what the user must decide.
+
+Sizes are lines (`wc -l`) of TypeScript without tests, testkits or generated files, measured in `upstream/` at `UPSTREAM_REF` (`9677111`) and in `bridge/src` at `92ffb24b`. Upstream paths are under `upstream/apps/server/src` unless they name a package.
+
+## Where the bridge is today
+
+- **Source.** `bridge/src` is 10,620 lines in 15 files: `main.ts` 828 (sessions and the dispatcher), `sourceControl.ts` 821, `mcp.ts` 553, `providers.ts` 465, `workspace.ts` 455, `checkpoints.ts` 411, `threads.ts` 399, `host.ts` 358 (the services the drivers run on), `textGeneration.ts` 214, `devices.ts` 203, `protocol.ts` 194, `handoffs.ts` 179, `terminals.ts` 142, `loopback.ts` 49, `bin.ts` 39. It is glue: each file builds one of upstream's service graphs and serves it over JSON-RPC (protocol 14).
+- **What it runs.** Upstream's code: 97 files of `upstream/apps/server` and 28 modules of upstream's packages imported directly, and their imports behind them. All 11 built-in provider drivers load (`provider/builtInDrivers.ts`): Codex, Claude, Cursor, Grok, Fx, OpenCode, Antigravity, Kiro, Pi, Muse and the ACP registry.
+- **What it costs.** The packed bundle in `tern.app/Contents/Resources/bridge` is 94 MB. That is a 16 MB main chunk plus 74 MB of `node_modules`: `@cursor` 32 MB, `node-pty` 26 MB, `zod` 8.1 MB and `@ff-labs` 5.7 MB. It starts in 0.82 to 1.16 s and holds 349 to 364 MB resident after a Replay turn ([cost](server-orchestration.md#where-it-lives-and-how-it-ships)). It needs Node `^22.16 || ^23.11 || >=24.10`, upstream's `engines`.
+
+## Inventory
+
+Each row is one group of the tern-server and bridge protocol (`bridge/src/protocol.ts`, `crates/server-bridge`). "Asks" are the requests the bridge sends back to Rust for that group. The Rust caller is the crate that sends the requests today.
+
+| Group | Requests and events | Asks | Bridge file | Upstream behind it | Rust caller |
+| --- | --- | --- | --- | --- | --- |
+| Lifecycle | `initialize`, `shutdown`, `settings.changed`, `rpc.clientGone` | `secrets.*`, `credentials.*`, `environment.id` | `host.ts` 358, `main.ts` | `config.ts`, `serverSettings.ts`, `auth/ServerSecretStore.ts`, `secrets/` 565 | `tern-server-bridge`, `tern-server` |
+| Provider sessions | `session.open`, `.close`, `.contextWindow`, `.mcpSignIn`; `thread.ensure`, `.resume`, `.injectHistory`, `.compact`, `.readSnapshot`, `.rollback`, `.fork`, `.applyModelSelection`, `.applyTitle`, `.unload`, `.nativeTurnKept`; `turn.start`, `.resume`, `.steer`, `.interrupt`; `runtimeRequest.respond`; `task.stop`, `tasks.await`, `subagent.stop`, `feedback.upload`; `provider.capabilities`, `.planSelectionTransition`, `.tryHandlePromptCommand`; `continuation.dispatchIfCurrent`, `.clear`, `.endedWithoutStart`, `.release`. Events: `session.event`, `session.ended`, `continuation.offer` | `continuation.run`, `thread.hasPendingWake` | `main.ts` 828 | Every adapter: Claude `ClaudeAdapterV2.ts` 16,349; Codex `CodexAdapterV2.ts` 9,906 and `packages/effect-codex-app-server` 3,359 (plus 57,499 generated); ACP `packages/provider-acp` 19,306 and `packages/effect-acp` 24,747; `provider-acp-registry` 7,636; Grok 4,128; Kiro 1,534; Fx 1,834; Antigravity (adapter 378, ACP support); Cursor 11,334; OpenCode 17,380; Pi 8,215; Muse 4,703; the shared `packages/provider-core` 9,944 (`ProviderAdapter.ts` 918, `IdAllocator.ts` 480) | `tern-server-threads` (`turns/`) |
+| Provider registry | `provider.list`, `providers.current`; `rpc.call` and `rpc.subscribe` for `server.refreshProviders`, `server.reportClientActivity`, `provider.auth.*` (6), `provider.install.*` (4), `provider.consumeResetCredit`. Events: `providers.changed`, `rpc.item`, `rpc.end` | `providerSessions.threads`, `.ofThread`, `.release`; `threads.worktreeProjectRoot` | `providers.ts` 465 | `ProviderRegistry.ts` 1,559, `ProviderInstanceRegistry.ts` 813, `ProviderAuthService.ts` 335, `providerInstallation.ts` 255, `CodexInstallation.ts` 1,062, `AntigravityInstallation.ts` 1,525, `ModelManifest.ts` 312, `usage/` 4,237, `background/` 661, `provider/Drivers/` 6,096 | `tern-server` (`own/providers.rs`) |
+| Text generation | `threadTitle.generate`, `textGeneration.generate` | | `textGeneration.ts` 214 | `textGeneration/` 2,505 (Claude 499 runs `claude -p`; Codex 439 runs its CLI) and each other provider's own text generation | `tern-server-threads` (`threads/titles.rs`) |
+| Context handoffs | `handoffs.prepare`, `.prepareLegacyImport`, `.deliver` | | `handoffs.ts` 179 | `ContextHandoffService.ts` 647, `ContextHandoffDelivery.ts` 166, `provider-core` `handoffBudget.ts` 292 | `tern-server-threads` (`turns/`) |
+| Checkpoints | `checkpoints.captureBaseline`, `.capture`, `.threadWorkspace`, `.repositoryScopes`, `.discardRepositorySnapshots`, `.restore`, `.deleteStaleRefs`, `.turnDiff` | | `checkpoints.ts` 411 | `CheckpointService.ts` 1,228, `checkpointing/` 838, `workspace/WorkspaceFolders.ts` 630, `workspace/TaskFolderStore.ts` 141, `vcs/checkpointCaptureIndex.ts` 453 | `tern-server-threads` (`turns/checkpoint.rs`) |
+| Workspace preparation | `workspace.checkWorktreeBase`, `.createWorktree`, `.currentBranch`, `.renameBranch`, `.removeWorktree`, `.runScript` | | `workspace.ts` 455 | `git/GitWorkflowService.ts` 562, `project/ProjectSetupScriptRunner.ts` 681, parts of `ThreadLaunchService.ts` 1,863 and of `vcs/GitVcsDriver.ts` 2,884 with `GitVcsDriverCore.ts` 7,953 | `tern-server-threads` (`threads/workspace.rs`) |
+| Terminals | `terminal.*` and `subscribeTerminalMetadata` through `rpc.call` and `rpc.subscribe`; `terminals.closeThread`, `.closeOnSettle`, `.hasActiveSubprocess` | `threads.worktree` | `terminals.ts` 142 | `terminal/` 4,952 (`Manager.ts` 4,304, `NodePtyAdapter.ts` 383 on `node-pty`), `preview/PortScanner.ts` 1,343, `resourceTelemetry/NativeTelemetryClient.ts` 1,219 | `tern-server` (`own/providers.rs`), `tern-server-threads` |
+| Source control | `sourceControl.remoteStatus`, `.resolveContext`, `repositoryIdentity.refine`, `pullRequests.checks`, `git.resolvePullRequest`, `git.preparePullRequestThread`, `git.runStackedAction` (through `rpc.subscribe`), `threadPullRequests.link`, `.unlink` | `projects.shells`, `projects.byWorkspaceRoot`, `threads.project`, `threads.projection`, `threads.dispatch` | `sourceControl.ts` 821 | `git/GitManager.ts` 4,451, `pullRequest/PullRequestService.ts` 4,356, `sourceControl/` 1,644, `project/RepositoryIdentityResolver.ts` 448, `packages/source-control-core` 3,956, `-github` 19,546, `-gitlab` 9,451, six other forges 23,379 | `tern-server-vcs` |
+| Devices | `device.*` (7) and `subscribeDeviceState` through `rpc.call` and `rpc.subscribe`; `deviceHub.address`, `devices.closeThread` | `settings.update`, `threads.shell`, `projects.shells` | `devices.ts` 203 | `device/` 8,868 (`DeviceService.ts` 1,723, local, SSH, Simlock and EAS hosts, `DeviceHubProxy.ts` 270) | `tern-server` (`own/devices.rs`), `tern-server-threads` |
+| Agent tools | `mcp.address`, `mcpSessions.prepare`, `.clear` | the thread tools' 14 reads and writes (`threads.launch`, `.send`, `.wait`, `.settle`, `.records`, ...), `threads.shell`, `tern.withEnvironmentReferences` | `mcp.ts` 553, `threads.ts` 399, `loopback.ts` 49 | `mcp/McpHttpServer.ts` 1,886 and the served toolkits: `thread` 727, `orchestrator` 629, `project` 877, `pullRequests` 2,337 (a subset is served), `device` 525 | `tern-server-mcp`, `tern-server` (`/mcp` route) |
+| Documents | `document.ensureText` | | `main.ts` | `provider/DocumentText.ts` 126, `provider/documentTextWorker.ts` 2,200 (`yauzl` and `saxes`) | `tern-server-assets` |
+
+What needs the Claude agent SDK, measured by imports of `@anthropic-ai/claude-agent-sdk` that are not type-only:
+
+- `ClaudeAdapterV2.ts` (16,349) calls `query()` and the query's controls (`interrupt`, `setModel`, `applyFlagSettings`, `stopTask`, `backgroundTasks`, `mcpAuthenticate`, `readMcpResource`). It passes JavaScript callbacks: `canUseTool`, `onElicitation`, and the `SubagentStart` and `Stop` hooks.
+- `ClaudeProvider.ts` (966) probes the CLI through a `query()` for its account, models and commands.
+- `ClaudeCodeModelRoutes.ts` (116) calls `resolveSettings`.
+- `claudeHistoryWorker.ts` (36) calls `getSessionMessages` and `forkSession`.
+
+Everything else Claude-related needs no SDK. `ClaudeModelCatalog.ts`, `ClaudeTurnTokenUsage.ts` and `claudeUsageLimits.ts` import types only. Claude's text generation runs `claude -p`, and the driver's home, executable, skills, maintenance and usage reader read files and run the CLI. With the adapter, Claude's code is about 21,900 lines.
+
+## Where each group goes
+
+The rules of [the server's crates](crates.md#layers-inside-the-server) hold:
+
+- Tiers point down.
+- `tern-server` is the only composition root.
+- A feature crate may use features below it, but an edge pointing up the table is a design question first.
+
+The plan adds one core crate and eight feature crates:
+
+| Crate | Tier | Uses | Takes |
+| --- | --- | --- | --- |
+| `tern-server-provider` | Core | wire, bridge | The adapter seam: the `ProviderAdapter` and session runtime traits with the normalized event, error and runtime request types that `turns/ingest.rs` already decodes; the id allocator (`turns/ids.rs` moves here); the bridge-backed adapter. Every adapter, Rust or Node, sits behind it. |
+| `tern-server-terminals` | Feature | wire, store | The terminal manager and its history, the pty (`portable-pty`), port discovery (`sysinfo` and `lsof -F pcn`, as `PortScanner` reads it), setup scripts (`workspace.runScript`). |
+| `tern-server-text-generation` | Feature | provider, store, wire | Titles, branch names, commit messages and pull request text, with Claude (`claude -p`) and Codex (its CLI) in Rust and other providers through their adapter. |
+| `tern-server-devices` | Feature | wire, store | `DeviceService` with its hosts and the hub proxy, which `own/devices.rs` now reaches through the bridge. |
+| `tern-server-acp` | Feature | provider, wire | ACP agents on the `agent-client-protocol` crate: the generic driver, the registry agents, Grok, Kiro, Fx and Antigravity, and the agents' MCP stdio bridge. |
+| `tern-server-codex` | Feature | provider, bridge (the codec), wire | `codex app-server` over stdio JSON-RPC, the Codex driver, its usage reader, installation and managed token broker. |
+| `tern-server-claude` | Feature | provider, bridge, wire | What Claude needs besides the SDK: the mapping of SDK messages to normalized events (from `ClaudeAdapterV2.ts`), the model catalog, token usage, usage limits, home, executable, skills and maintenance. It drives the Node adapter. |
+| `tern-server-agent-tools` | Feature | threads, projects, vcs, devices, mcp | The agent tools' handlers and their tool list (see the decision below). |
+| `tern-server-providers` | Feature | provider, acp, codex, claude, store, wire | The registry with each driver's status, models and usage limits on its refresh schedule, sign-in, installation, the background policy with client activity leases, and the model manifest. It replaces `own/providers.rs`. |
+
+Existing crates take the rest:
+
+- **`tern-server-vcs`**: checkpoints, workspace preparation, and the source control providers and Git actions. It gains `terminals` and `text-generation` below it.
+- **`tern-server-threads`**: handoffs. It gains `terminals`, `text-generation` and `devices`.
+- **`tern-server-assets`**: document text, on `zip` and `quick-xml`.
+- **`tern-server-mcp`**: the MCP Streamable HTTP server for `/mcp`, on the `hyper` it already uses.
+
+**Decision: the agent tools' handlers go in a new crate above threads.** The thread, orchestrator and project toolkits launch, send to, wait on and settle threads. `tern-server-mcp` sits below `tern-server-threads`, since threads open MCP sessions, so handlers there would point up. `tern-server-agent-tools` holds the handlers and the tool list, and `tern-server` hands it to the `/mcp` route. `tern-server-mcp` keeps the sessions, the credentials and the transport.
+
+**Decision: the Claude adapter's mapping goes to Rust, and Node only pipes the SDK.** The Node program owns `query()`, the streaming input queue, the query's controls, the SDK's session file functions and `resolveSettings`. It forwards each `SDKMessage` as it arrives and turns each callback into a request to Rust. Rust does what `ClaudeAdapterV2.ts` does with them. The SDK's message types are its public, typed API (`agentSdkTypes.d.ts`), unlike the CLI's internal stream format. A tern-written TypeScript copy of the 16,349-line mapping would leave most of the port in Node.
+
+**Where the Node adapter's protocol ends.** It keeps this framing (newline-delimited JSON-RPC 2.0 with `$/cancelRequest`) and has these methods only:
+
+- **Rust to Node requests:**
+	- `initialize {protocolVersion, sdkVersion}`, `shutdown`
+	- `claude.probe {executable, env, cwd}`, answered with the account, models and commands the SDK reports
+	- `claude.settings {cwd, settingSources}`, the `resolveSettings` result
+	- `query.start {queryId, options}`, with every option built in Rust: cwd, model, permission mode, MCP servers, resume or fork, setting sources, environment, executable path, and which callbacks and hooks to install
+	- `query.input {queryId, message}`, one `SDKUserMessage`
+	- `query.control {queryId, operation, input}`, for `interrupt`, `setModel`, `setPermissionMode`, `applyFlagSettings`, `stopTask`, `backgroundTasks`, `mcpAuthenticate` and `readMcpResource`
+	- `query.close {queryId}`
+	- `sessions.messages {sessionId, dir}` and `sessions.fork {sessionId, dir, upToMessageId?}`
+- **Node to Rust notifications:** `query.message {queryId, message}` (an `SDKMessage` as the SDK gives it), `query.ended {queryId, error?}`
+- **Node to Rust requests:** `query.canUseTool {queryId, toolName, input, options}`, `query.elicitation {queryId, request}`, `query.hook {queryId, event, input}`, each answered with what the SDK callback returns
+
+Nothing else stays in Node. No settings feed, secrets, registry, or upstream code.
+
+**Cursor and Muse have only Node SDKs.** `@cursor/sdk` and `@muse-code/sdk` are vendor packages with no documented wire protocol, so Rust cannot drive them without reverse-engineering. Pi (stdio RPC) and OpenCode (HTTP and SSE to `opencode serve`, through a generated client) can be driven from Rust. This is for the user to decide (below).
+
+## Order
+
+One PR per step. Each step:
+
+- moves one group;
+- removes its methods from `bridge/src` and `crates/server-bridge` and bumps `PROTOCOL_VERSION` in both;
+- leaves tern working, since everything not yet moved still runs in the bridge as before.
+
+A step that is several PRs is stacked, each PR on the last.
+
+1. **18a. The adapter seam.** `tern-server-provider` takes the session runtime traits, the event types and the id allocator. The bridge-backed adapter implements them. `tern-server` composes an instance-to-adapter registry that `tern-server-threads` reaches through the trait. There is no protocol change. Later steps switch one registry row at a time.
+2. **18b. Documents and handoffs.** `document.ensureText` goes to `tern-server-assets`, a port of `documentTextWorker.ts` with its limits (16 MB, 15 s, two at once, the `.txt` sidecar). `handoffs.*` go to `tern-server-threads` beside `turns/handoff.rs`, with `handoffBudget`. They are small, have no dependencies, and need no provider.
+3. **18c. Checkpoints** go to `tern-server-vcs`, which already runs `git` for turns. Rust already sends the project and task folder stores the bridge reads (protocol 13), so `WorkspaceFolders` needs no new state.
+4. **18d. Terminals** go to `tern-server-terminals`: every terminal RPC, `subscribeTerminalMetadata`, the three `terminals.*` effects, port discovery and `workspace.runScript`. Setup scripts run in terminals, so they move together. `node-pty` (26 MB) leaves the bundle. The process table comes from `sysinfo`, which the server already uses. Upstream's native resource monitor binary is not shipped today, so its client's fallback is what tern sees and what Rust reproduces.
+5. **18e. Text generation** goes to `tern-server-text-generation`: Claude through `claude -p` and Codex through its CLI, as upstream runs them. Other providers' text generation is asked of the bridge until their adapters move, behind the same trait.
+6. **18f. Workspace preparation** goes to `tern-server-vcs`: the worktree checks and creation, the current branch, renaming a branch (which generates its name, so after 18e), and removal.
+7. **18g. Source control reads** go to `tern-server-vcs`: `sourceControl.remoteStatus`, `.resolveContext`, `repositoryIdentity.refine`, `pullRequests.checks` and `git.resolvePullRequest`. These cover GitHub through its HTTP API with the `gh` token and GitLab through `glab`, as upstream's providers do. This needs an HTTPS client: `hyper-rustls`, already in `Cargo.lock`, with the proxy variables honored, since the harness's fake GitHub sits behind an HTTPS proxy.
+8. **18h. Source control writes** go to `tern-server-vcs`: `git.runStackedAction` (commit, push, open a pull request with generated text), `git.preparePullRequestThread`, and `threadPullRequests.link` and `.unlink`. The bridge's `threads.dispatch` and `threads.projection` asks go with them.
+9. **18i. Devices** go to `tern-server-devices`: `device.*`, `subscribeDeviceState`, the hub proxy in-process, and `devices.closeThread`, with the local (`xcrun simctl`, `adb`, `emulator`, `agent-device`), SSH, Simlock and EAS hosts.
+10. **18j. Agent tools** go to `tern-server-agent-tools` and `tern-server-mcp`: the `/mcp` server, the served toolkits, and `mcpSessions.prepare` and `.clear`. The tool list (names, descriptions, input schemas) is recorded from upstream by `bridge/scripts/record-own-baseline.ts`, as the settings defaults are. The 14 thread tool asks become direct calls. This comes after 18h and 18i, since the pull request and device tools call them. After 18j the bridge hosts only providers.
+11. **18k. ACP agents** go to `tern-server-acp` (17c, folded in). It is four PRs:
+	- the ACP client and the generic driver's sessions and turns;
+	- runtime requests, rollback and fork, and the agents' MCP stdio bridge (`mcp/AcpMcpStdioBridge.ts` 456), as a `tern-server` subcommand in place of the bridge's `acp-mcp-bridge` entry;
+	- the registry agents (`provider-acp-registry`), Grok, Kiro and Fx;
+	- Antigravity with its installation and usage.
+
+	It goes before Codex because the dev Replay agent every turn harness runs is an ACP agent (`apps/server/scripts/dev-replay-agent.ts`, seeded as `devReplay`). From the first PR on, every existing turn differential compares the Rust adapter with upstream's at no cost.
+12. **18l. Codex** goes to `tern-server-codex` (17b, folded in, with its five PRs as planned there):
+	- the JSON-RPC client on `tern-server-bridge`'s codec, with a fake `codex`;
+	- sessions, threads and turns;
+	- runtime requests, steering and interrupts;
+	- rollback, fork, compaction and usage limits;
+	- the registry row switches.
+
+	Only the app-server methods the adapter calls are typed, by hand with `serde`, not the 56,590-line generated schema. The driver's status, usage reader, installation (1,062), managed token broker and Codex text generation come with it.
+13. **18m. The other providers.** This depends on the user's decision: Pi and OpenCode in Rust, or dropped; Cursor and Muse kept on upstream's adapters in Node until 18p, then given thin tern adapters or dropped.
+14. **18n. The Claude adapter.** A new `bridge/` program that tern writes on the SDK, with the protocol above, and `tern-server-claude` for the mapping. It is four PRs:
+	- the Node pipe with sessions, turns and messages;
+	- tools, runtime requests (`canUseTool`, elicitations), the hooks, subagents, background tasks and plans;
+	- resume, fork and rollback through the session files, compaction, MCP sign-in and model changes;
+	- the registry row switches Claude, with upstream's adapter kept behind a setting until a real run holds.
+15. **18o. The provider registry and its services** go to `tern-server-providers`: status, models, usage limits with the refresh on a window's reset and on a sign-in change that `server.md` step 7 asks for, sign-in, installation, the background policy and the model manifest. Claude's status comes from `claude.probe`. This goes after every adapter, because upstream's registry builds the drivers and cannot leave the bridge while any driver runs there.
+16. **18p. Upstream leaves the bridge.**
+	- `bridge/` becomes the Claude adapter alone, with its own `package.json` pinning the SDK and its peers (`@anthropic-ai/sdk`, `@modelcontextprotocol/sdk`, `zod`), and is packed without upstream.
+	- `host.ts`, the settings feed, the secret and credential asks, `dev.mjs` and `TERN_BRIDGE_BASELINE` go.
+	- `bridge/scripts/record-own-baseline.ts`, which reads upstream's code, moves to `scripts/` with the other recorders.
+	- `scripts/bundle-macos.sh` copies the new bundle with the SDK's license.
+	- The Node floor becomes the SDK's `engines` (`>=18.14.0`), and `docs/server.md` changes with it.
+	- Size and memory are measured against the numbers above.
+
+Steps that share a crate are 18c, 18f, 18g and 18h (`tern-server-vcs`), which run in that order and can be stacked. 18b's two halves touch different crates and could split if a thread wants. 18d and 18e do not depend on each other and could run in parallel. 18k and 18l touch different crates and depend only on 18a.
+
+## How each step is checked
+
+Every step runs `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` with a scratch `HOME` and `TERN_KEYCHAIN=off`, `./scripts/check-layers.py` when it adds a crate, and the `own_*` differential harnesses that cover its group against a scratch upstream at `UPSTREAM_REF`. The harnesses already compare own mode with a separate upstream server, not with the bridge, so they still work after upstream leaves the bridge. Then a real run: `tern-server` as tern runs it on a scratch folder, and tern against it for the moved feature. No step sends a paid model message; the runs that need a real Claude or Codex turn are the user's to do.
+
+| Step | Harnesses that exist | Harnesses to write | Real run |
+| --- | --- | --- | --- |
+| 18a | Every `own_*` harness, unchanged | | A Replay turn (`cargo run -p tern-server --example bridge`) |
+| 18b | `own_switch`, `own_fresh`, `own_imports` (handoffs) | `own_documents`: generated documents of each of the nine extensions, their text recorded from upstream's worker (`TERN_RECORD=1`), compared in every test run | Attach a `.docx` to a message |
+| 18c | `own_checkpoints`, `own_rollback`, `own_forks` | | Rewind a Replay thread in a scratch repository |
+| 18d | `own_workspace` (launch setup), `own_subagents` | `own_terminals`: open, write, resize, clear, restart, close, reattach with history, metadata, port discovery, the three effects and a setup script, through both servers, with output compared after timing is stripped | Terminal panel: shell, a dev server's port, closing on settle |
+| 18e | | `own_titles`: fake `claude` and `codex` executables (the instance's `binaryPath`) that record their arguments and stdin and print a scripted answer, compared for titles, branch names and commit messages | A new thread's title, by the user (it costs a message) |
+| 18f | `own_workspace` | | Launch a worktree thread, rename its branch |
+| 18g | `own_source_control` (fake `gh`, `fixtures/fake-github.mjs`), `own_vcs` | The same for GitLab with a fake `glab` | Pull request status of a scratch repository against the fake forge |
+| 18h | `own_git_actions` | | Commit and push to a local bare remote |
+| 18i | `own_devices` | | Open and close a simulator from the Device panel |
+| 18j | `own_agent_tools`, `own_mcp_sessions`, `own_agent_threads` | A recorded `tools/list` from upstream, replayed against own mode in every test run | A tern session's thread tools (`t3_thread_list`) |
+| 18k | `own_turns`, `own_steering`, `own_requests`, `own_subagents`, `own_background_work`, `own_recovery`, `own_limit_stop`, `own_restart_note` (all on the ACP Replay agent) | A fake ACP agent playing the scenarios of upstream's `AcpAdapterV2.testkit.ts` for what Replay does not cover (permissions, MCP over stdio, registry agents) | A Replay thread in tern |
+| 18l | | `own_codex`: a fake `codex app-server` that plays upstream's replay scripts (`packages/effect-codex-app-server/src/replay.ts` format, the scenarios of `CodexAdapterV2.test.ts`), set as the instance's `binaryPath` in both servers | A Codex thread, by the user |
+| 18n | | `own_claude`: a fake Claude Code executable that speaks the stream-json control protocol the SDK uses at the pinned version and plays scripted sessions (from `ClaudeAdapterV2.testkit.ts`), set as `binaryPath` in both servers | A Claude thread, by the user, before the setting's default changes |
+| 18o | | `own_providers`: the provider list, refresh, client activity, sign-in and installation with fake CLIs and a fake package registry | Settings, Providers |
+| 18p | Every `own_*` harness | | `scripts/bundle-macos.sh`, then tern from the bundle: start time, RSS after a turn, bundle size |
+
+## Codex and ACP
+
+Both go to Rust, as `server.md` decided, and this plan replaces 17b and 17c in [the PR order](server-orchestration.md#pr-order):
+
+- **ACP (18k) comes first.** The Replay agent makes it the one provider whose port the existing harnesses check end to end. Its crate also takes the ACP-based drivers (Grok, Kiro, Fx, Antigravity, the registry), so they are not ported twice.
+- **Codex (18l)** keeps 17b's plan and fake binary. Its stdio framing is the bridge's (`packages/effect-codex-app-server/src/protocol.ts`), so `tern-server-bridge`'s codec serves it, and `tern-server-codex` uses that crate for the codec only.
+- **Shared work that 18a puts in `tern-server-provider`:** the event types, the id allocator and the runtime request flow are written once, there. 18k, 18l and 18n each implement the trait, and none of them redoes another's ingest or ids.
+- **The MCP sessions** (`tern-server-mcp`) are the same for all three: Claude and Codex get `/mcp` with a per-thread bearer token, and ACP agents reach it through the stdio bridge 18k ports.
+
+## Risks
+
+- **SDK behavior Rust cannot reproduce.** The SDK runs the callbacks (`canUseTool`, elicitations, hooks) in-process and parses Claude Code's session files (`getSessionMessages`, `forkSession`). The adapter forwards the callbacks and keeps the session file functions in Node, so Rust never reimplements them. The cost is one round trip per callback over the pipe, which a permission prompt already waits on.
+- **The SDK's message types change.** Rust decodes `SDKMessage` leniently: a type it does not know is logged and skipped, as upstream's adapter skips one. An SDK bump is its own PR with `own_claude` run again.
+- **The fake Claude Code executable** speaks the SDK's internal stream format, so it is pinned to the SDK version at `UPSTREAM_REF` and checked again with each SDK bump. Only the harness depends on it.
+- **Exact ids and records.** The differentials compare rows, so each Rust adapter must allocate ids as `IdAllocator.ts` does. 18a moves the allocator once, so every adapter uses the same one.
+- **Size of the port.** The groups above total well over 100,000 lines of upstream TypeScript once the providers are counted. Most of it is the adapters: ACP and its drivers about 61,000, Claude about 21,900, Codex about 15,000. This is the largest move after orchestration, so each step is sized to merge on its own.
+- **Upstream fixes stop arriving for free.** Today a baseline bump brings upstream's adapter fixes with it. After each step, the bump PR must read upstream's changes to the moved code (`git log` on those paths between the old and new `UPSTREAM_REF`) and port what applies.
+- **Bundle size.** Today 94 MB. 18d removes `node-pty` (26 MB) and 18p removes everything but the SDK (5.0 MB unpacked) and its peers. Dropping Cursor removes 32 MB on its own. The final size is measured in 18p.
+- **Node is still needed** for the Claude adapter, for MCP servers users configure with `npx`, for ACP registry agents distributed as npm packages, and for the harnesses (the Replay agent and the scratch upstream). So tern keeps finding Node ([`integrations.md`](integrations.md)). What changes is the required version: the SDK's `>=18.14.0` instead of upstream's `^22.16 || ^23.11 || >=24.10`. The Claude adapter still uses the user's installed `claude` (`pathToClaudeCodeExecutable` from `ClaudeExecutable.ts`), not a binary bundled with the SDK.
+
+## For the user to decide
+
+1. **Cursor and Muse** have only Node SDKs. Choose one: keep them as thin tern-written Node adapters beside Claude, which goes beyond the "Claude only" target; or drop them from tern at 18p. Until then they keep running on upstream's adapters.
+2. **Pi and OpenCode**: port to Rust in 18m, or drop.
+3. **Forges other than GitHub and GitLab** (Azure DevOps, Bitbucket, Forgejo, GitCafe, Cursor origin, TanStack source; 23,379 lines): port in 18g and 18h, port later, or drop. The plan ports GitHub and GitLab only.
