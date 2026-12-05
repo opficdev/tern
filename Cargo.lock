@@ -7637,7 +7637,9 @@ dependencies = [
  "sysinfo 0.40.4",
  "tempfile",
  "tern-server-bridge",
+ "tern-server-command-output",
  "tern-server-files",
+ "tern-server-projection",
  "tern-server-store",
  "tern-server-wire",
  "tokio",
@@ -7662,6 +7664,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-server-command-output"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tern-server-store",
+ "tern-server-wire",
+]
+
+[[package]]
 name = "tern-server-files"
 version = "0.0.0"
 dependencies = [
@@ -7677,6 +7690,27 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-properties",
+]
+
+[[package]]
+name = "tern-server-projection"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-server-files",
+ "tern-server-store",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "unicode-normalization",
+ "unicode-properties",
+ "url",
 ]
 
 [[package]]
@@ -7705,6 +7739,7 @@ dependencies = [
  "hyper",
  "jiff",
  "ring",
+ "serde",
  "serde_json",
 ]
 

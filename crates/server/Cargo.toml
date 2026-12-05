@@ -41,7 +41,9 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tern-server-bridge.workspace = true
+tern-server-command-output.workspace = true
 tern-server-files.workspace = true
+tern-server-projection.workspace = true
 tern-server-store.workspace = true
 tern-server-wire.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "process", "rt-multi-thread", "signal"] }
