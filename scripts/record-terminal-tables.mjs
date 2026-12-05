@@ -3,7 +3,7 @@
 // the `get-east-asian-width` its checkout installed, so tern-server folds text as it does.
 //
 //   node scripts/record-terminal-tables.mjs <installed upstream checkout> \
-//     > crates/server/src/own/command_output/tables.rs
+//     > crates/server-command-output/src/tables.rs
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";

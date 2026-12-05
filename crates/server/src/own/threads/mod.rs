@@ -25,7 +25,7 @@ pub mod pull_requests;
 pub use tern_server_store::purge;
 pub(crate) mod records;
 mod settlement;
-pub(crate) mod thread;
+pub(crate) use tern_server_projection::thread;
 mod titles;
 pub mod workspace;
 

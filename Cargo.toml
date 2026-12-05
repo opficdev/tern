@@ -53,7 +53,9 @@ tern-scheduled-view = { path = "crates/scheduled-view" }
 tern-search = { path = "crates/search" }
 tern-search-view = { path = "crates/search-view" }
 tern-server-bridge = { path = "crates/server-bridge" }
+tern-server-command-output = { path = "crates/server-command-output" }
 tern-server-files = { path = "crates/server-files" }
+tern-server-projection = { path = "crates/server-projection" }
 tern-server-store = { path = "crates/server-store" }
 tern-server-wire = { path = "crates/server-wire" }
 tern-connections = { path = "crates/connections" }

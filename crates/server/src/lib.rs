@@ -3,10 +3,10 @@
 //! upstream's provider adapters. `docs/server.md` has the plan.
 
 pub mod auth;
-pub mod envelope;
 pub mod orchestration;
 pub mod own;
 
 pub use tern_server_bridge as bridge;
 pub use tern_server_files as reads;
 pub use tern_server_store as store;
+pub use tern_server_wire::envelope;

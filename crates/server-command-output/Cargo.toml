@@ -1,0 +1,22 @@
+[package]
+name = "tern-server-command-output"
+description = "tern-server's command output: subscribeCommandOutput and the terminal emulation it renders a command's output with, as upstream does"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "feature"
+
+[dependencies]
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tern-server-store.workspace = true
+tern-server-wire.workspace = true
+
+[lints]
+workspace = true
