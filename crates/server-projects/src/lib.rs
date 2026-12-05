@@ -15,6 +15,7 @@
 //! still has threads waits for thread deletion (PR 7b) and is refused too.
 
 pub mod folders;
+pub mod scratch;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -121,6 +122,8 @@ enum Command {
         command_id: String,
         project_id: String,
         title: Option<String>,
+        /// Only the server moves a project (`scratch`); tern never sends it.
+        workspace_root: Option<String>,
         tracked_folders: Option<Vec<Folder>>,
     },
     Delete {
@@ -158,7 +161,8 @@ impl Command {
     fn workspace_root(&self) -> Option<&str> {
         match self {
             Self::Create { workspace_root, .. } => Some(workspace_root),
-            Self::MetaUpdate { .. } | Self::Delete { .. } => None,
+            Self::MetaUpdate { workspace_root, .. } => workspace_root.as_deref(),
+            Self::Delete { .. } => None,
         }
     }
 }
@@ -468,15 +472,27 @@ fn plan(
         Command::MetaUpdate {
             project_id,
             title,
+            workspace_root,
             tracked_folders,
             ..
         } => {
             if active.is_none() {
                 return Err(missing());
             }
+            if let Some(workspace_root) = workspace_root
+                && let Some(owner) = workspace_owner.filter(|owner| owner.project_id != *project_id)
+            {
+                return Err(Rejection::WorkspaceConflict {
+                    workspace_root: workspace_root.clone(),
+                    conflicting_project_id: owner.project_id.clone(),
+                });
+            }
             let mut payload = json!({ "projectId": project_id });
             if let Some(title) = title {
                 payload["title"] = json!(title);
+            }
+            if let Some(workspace_root) = workspace_root {
+                payload["workspaceRoot"] = json!(workspace_root);
             }
             if let Some(folders) = tracked_folders {
                 payload["trackedFolders"] =
@@ -676,6 +692,12 @@ fn apply(transaction: &Transaction<'_>, event: &Event) -> rusqlite::Result<()> {
             params![event.project_id, title],
         )?;
     }
+    if let Some(workspace_root) = text("workspaceRoot") {
+        transaction.execute(
+            "UPDATE projection_projects SET workspace_root = ?2 WHERE project_id = ?1",
+            params![event.project_id, workspace_root],
+        )?;
+    }
     if let Some(folders) = payload.get("trackedFolders") {
         transaction.execute(
             "UPDATE projection_projects SET tracked_folders_json = ?2 WHERE project_id = ?1",
@@ -801,6 +823,7 @@ impl Projects {
                         command_id: command_id.clone(),
                         project_id: project_id.clone(),
                         title: title.clone(),
+                        workspace_root: None,
                         tracked_folders: None,
                     },
                     None,
@@ -1003,6 +1026,7 @@ impl Projects {
             command_id: command_id.clone(),
             project_id: project_id.clone(),
             title: None,
+            workspace_root: None,
             tracked_folders: None,
         };
         // `row` was read before the scan: an update since may have changed
@@ -1018,6 +1042,7 @@ impl Projects {
                 command_id: command_id.clone(),
                 project_id: project_id.clone(),
                 title: None,
+                workspace_root: None,
                 tracked_folders: Some(tracked),
             })
         };
@@ -1205,7 +1230,7 @@ mod tests {
         assert_eq!(refused["commandId"], "c");
     }
 
-    fn projects() -> (tempfile::TempDir, Arc<Projects>) {
+    pub(crate) fn projects() -> (tempfile::TempDir, Arc<Projects>) {
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(Database::open(&dir.path().join("userdata")).unwrap());
         let settings = Settings::open(dir.path().join("userdata/settings.json"));

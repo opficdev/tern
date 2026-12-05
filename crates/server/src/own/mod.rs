@@ -174,6 +174,9 @@ impl Own {
             threads.clone(),
             enrichment.clone(),
         );
+        // A No project copied from another base dir moves into this one's scratch before
+        // anything runs in it.
+        projects.repair_scratch(&base_dir);
         let shell = shell::Shell::new(db.clone(), legacy.clone(), enrichment);
         let vcs = vcs::Vcs::new(db.clone(), settings.clone(), source_control.clone());
         let scheduled_tasks =
