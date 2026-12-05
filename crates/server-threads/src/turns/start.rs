@@ -1013,7 +1013,7 @@ impl Turns {
                 "driver": session.driver,
                 "status": "failed",
                 "providerThreadId": provider_thread_id,
-                "providerTurnId": ids::provider_turn(&session.driver, &format!("failed:{attempt_id}")),
+                "providerTurnId": ids::failed_provider_turn(&session.driver, &context.attempt),
                 "failureItemOrdinal": context.provider_turn_ordinal * 100 + 1,
                 "threadDisposition": "reusable",
                 "failure": failure,

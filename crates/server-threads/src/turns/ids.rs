@@ -154,6 +154,30 @@ pub fn provider_turn(driver: &str, native_turn_id: &str) -> String {
     )
 }
 
+/// `failedProviderTurnId`: the provider turn a run whose turn failed to start ends with, the
+/// attempt's own or one named for the failed attempt.
+pub fn failed_provider_turn(
+    driver: &str,
+    attempt: &serde_json::Map<String, serde_json::Value>,
+) -> String {
+    match attempt
+        .get("providerTurnId")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(turn) => turn.to_owned(),
+        None => provider_turn(
+            driver,
+            &format!(
+                "failed:{}",
+                attempt
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+            ),
+        ),
+    }
+}
+
 /// The checkpoint's turn item: the native item `checkpoint:<id>`.
 pub fn checkpoint_item(driver: &str, checkpoint_id: &str) -> String {
     provider_item(driver, &format!("checkpoint:{checkpoint_id}"))

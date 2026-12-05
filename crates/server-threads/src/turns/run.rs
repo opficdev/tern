@@ -127,6 +127,8 @@ struct State {
     children: Children,
     /// The provider's process is gone, so the run's open tool calls end with it.
     runtime_lost: bool,
+    /// The provider turn the terminal of a turn that failed to start names.
+    failed_turn_id: String,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -163,6 +165,15 @@ pub(super) fn execute(turns: Arc<Turns>, session: Arc<Session>, run: Run, mode: 
 /// `routeEvent`: whether the run takes the event. A child another run took over stops counting
 /// here.
 fn route(state: &mut State, run: &Run, event: &Value) -> bool {
+    // A turn that failed to start ends with the terminal its start published (`start.rs`), which
+    // names no provider turn the session reported. Upstream settles that run with it directly
+    // (`makeFailedTerminalEvent`), not through `routeProviderEvent`.
+    if event["type"] == "turn.terminal"
+        && event["providerTurnId"].as_str() == Some(state.failed_turn_id.as_str())
+    {
+        state.routing.root_turn_ended = true;
+        return true;
+    }
     let identity = run.identity();
     let child = event["subagent"]["childThreadId"].as_str();
     let owned_before = event["type"] == "subagent.updated"
@@ -210,6 +221,7 @@ async fn consume(
         ),
         children: Children::default(),
         runtime_lost: false,
+        failed_turn_id: ids::failed_provider_turn(&session.driver, &run.attempt),
     }));
     let stream = turns.batcher.stream(Some(Priority {
         thread_id: run.thread_id.clone(),
