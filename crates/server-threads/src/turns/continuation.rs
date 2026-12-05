@@ -256,6 +256,25 @@ pub fn message(
     }))
 }
 
+/// A user's retry of `source_run_id`, a client's message that continues it: the message
+/// [`message`] would continue it with, whatever the project's `continueThreadsAfterServerUpdate`.
+/// A retry is no crash loop, so how often the run was restarted in a row does not hold it back.
+pub fn retry_message(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    source_run_id: &str,
+    now: i64,
+) -> rusqlite::Result<Option<Message>> {
+    message(
+        transaction,
+        thread_id,
+        source_run_id,
+        Some(0),
+        &|_| true,
+        now,
+    )
+}
+
 /// `continuationFailedBeforePrompt`: a continuation that failed before its provider took the
 /// prompt.
 fn failed_before_prompt(run: &Record, delivered_attempts: &[String]) -> bool {
@@ -387,6 +406,89 @@ impl super::Turns {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
+
+    const THREAD: &str = r#"{"createdBy":"user","creationSource":"web","id":"t","projectId":"p","title":"Thread","providerInstanceId":"codex","modelSelection":{"instanceId":"codex","model":"gpt-5.5"},"runtimeMode":"full-access","interactionMode":"default","branch":null,"worktreePath":null,"pullRequests":[],"activeProviderThreadId":null,"lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"t"},"forkedFrom":null,"createdAt":"2026-12-02T07:56:46.080Z","updatedAt":"2026-12-02T07:56:46.080Z","archivedAt":null,"settledOverride":null,"settledAt":null,"snoozedUntil":null,"snoozedAt":null,"lastVisitedAt":null,"deletedAt":null}"#;
+
+    /// A thread whose runs are `runs`, each `(ordinal, status, continues)`, ended a minute apart.
+    fn thread_with(runs: &[(i64, &str, Option<i64>)]) -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path()).unwrap();
+        let thread: Record = serde_json::from_str(THREAD).unwrap();
+        db.write(|transaction| {
+            crate::threads::thread::write(transaction, &thread)?;
+            for &(ordinal, status, continues) in runs {
+                let at = format!("2026-12-02T08:{ordinal:02}:00.000Z");
+                let mut payload = json!({
+                    "id": format!("r{ordinal}"), "threadId": "t", "ordinal": ordinal,
+                    "status": status, "providerInstanceId": "codex",
+                    "activeAttemptId": format!("r{ordinal}:1"), "userMessageId": format!("m{ordinal}"),
+                    "requestedAt": at, "startedAt": at, "completedAt": at,
+                });
+                if let Some(source) = continues {
+                    payload["restartContinuationOfRunId"] = json!(format!("r{source}"));
+                }
+                transaction.execute(
+                    "INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, \
+                     provider, status, requested_at, completed_at, payload_json, provider_instance_id) \
+                     VALUES (?1, 't', ?2, 'codex', ?3, ?4, ?4, ?5, 'codex')",
+                    rusqlite::params![format!("r{ordinal}"), ordinal, status, at, payload.to_string()],
+                )?;
+            }
+            Ok::<_, rusqlite::Error>(())
+        })
+        .unwrap();
+        (dir, db)
+    }
+
+    fn retried(db: &Database, run: &str) -> Option<Message> {
+        let now = "2026-12-02T08:30:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        db.read(|transaction| retry_message(transaction, "t", run, now))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_retry_continues_a_cancelled_run_as_the_server_would_whatever_the_setting() {
+        let (_dir, db) = thread_with(&[(1, "cancelled", None)]);
+        let retry = retried(&db, "r1").expect("a continuation");
+        assert_eq!(retry.text, CONTINUE_PROMPT);
+        assert_eq!(retry.restart_continuation_of.as_deref(), Some("r1"));
+        assert_eq!(retry.notification.unwrap()["summary"], SUMMARY);
+        // The automatic continuation waits for the setting; the retry does not.
+        let automatic = db.read(|transaction| message(transaction, "t", "r1", None, &|_| false, 0));
+        assert!(automatic.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_retry_is_not_held_back_by_restarts_in_a_row_but_by_a_later_run_or_an_archive() {
+        // Cut three times in a row within minutes: the server stops continuing on its own.
+        let (_dir, db) = thread_with(&[
+            (1, "cancelled", None),
+            (2, "cancelled", Some(1)),
+            (3, "cancelled", Some(2)),
+            (4, "cancelled", Some(3)),
+        ]);
+        assert!(
+            db.read(|transaction| message(transaction, "t", "r4", None, &|_| true, 0))
+                .unwrap()
+                .is_none()
+        );
+        assert!(retried(&db, "r4").is_some());
+        // An earlier run has a later one after it.
+        assert!(retried(&db, "r3").is_none());
+        db.write(|transaction| {
+            transaction.execute(
+                "UPDATE orchestration_v2_projection_threads SET payload_json = \
+                 json_set(payload_json, '$.archivedAt', '2026-12-02T08:20:00.000Z')",
+                [],
+            )
+        })
+        .unwrap();
+        assert!(retried(&db, "r4").is_none());
+    }
 
     fn run(id: &str, status: &str, continues: Option<&str>) -> Record {
         let mut run = json!({ "id": id, "status": status, "activeAttemptId": format!("{id}:1") });

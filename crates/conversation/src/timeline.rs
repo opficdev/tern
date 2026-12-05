@@ -152,22 +152,55 @@ pub fn without_steps<'a>(
         .collect()
 }
 
+/// The notices the server writes on a turn a restart or a shutdown cancelled
+/// (`ProviderRuntimeRecoveryService` in `upstream/apps/server`).
+const CANCELLED_BY_RESTART: &str =
+    "Cancelled because the server restarted before the provider work completed.";
+const CANCELLED_BY_SHUTDOWN: &str =
+    "Cancelled because the server shut down before the provider work completed.";
+
+/// Whether a notice says a server restart or shutdown cancelled its turn.
+pub fn cancelled_by_restart(message: &str) -> bool {
+    matches!(message, CANCELLED_BY_RESTART | CANCELLED_BY_SHUTDOWN)
+}
+
 /// A notice the server wrote, in the user's language when tern knows it:
-/// why the server cancelled a turn (`ProviderRuntimeRecoveryService` in
-/// `upstream/apps/server`). Other notices show as the server wrote them.
+/// why the server cancelled a turn. Other notices show as the server wrote
+/// them.
 fn notice_text(message: &str, locale: Locale) -> String {
     let korean = match message {
-        "Cancelled because the server restarted before the provider work completed." => {
-            "에이전트가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요."
-        }
-        "Cancelled because the server shut down before the provider work completed." => {
-            "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
-        }
+        CANCELLED_BY_RESTART => "에이전트가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요.",
+        CANCELLED_BY_SHUTDOWN => "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요.",
         _ => return message.to_owned(),
     };
     match locale {
         Locale::Korean => korean.to_owned(),
         _ => message.to_owned(),
+    }
+}
+
+/// What a message the server sent in place of the user's words says, in the
+/// user's language when tern knows it: how a run a restart cut short went on
+/// (`RestartContinuation.ts` in `upstream/apps/server`, and tern's own server,
+/// which names no product). Other summaries show as the server wrote them.
+fn notification_text(summary: &str, locale: Locale) -> String {
+    let korean = match summary {
+        "The server restarted and resumed this turn"
+        | "T3 Code restarted and resumed this turn" => {
+            "서버가 다시 시작되어 작업을 이어서 진행해요."
+        }
+        "The server restarted and stopped background work"
+        | "T3 Code restarted and stopped background work" => {
+            "서버가 다시 시작되어 백그라운드 작업을 멈췄어요."
+        }
+        "The agent runtime exited and stopped background work" => {
+            "에이전트 실행 환경이 종료되어 백그라운드 작업을 멈췄어요."
+        }
+        _ => return summary.to_owned(),
+    };
+    match locale {
+        Locale::Korean => korean.to_owned(),
+        _ => summary.to_owned(),
     }
 }
 
@@ -627,7 +660,9 @@ fn work<'a>(
             Some(Detail::Text(&failure.message)),
             Tone::Error,
         ),
-        TurnItemContent::Notification { summary } => (summary.clone(), None, Tone::Info),
+        TurnItemContent::Notification { summary } => {
+            (notification_text(summary, locale), None, Tone::Info)
+        }
         TurnItemContent::Compaction { summary, .. } => (
             named(say("Compacted context", "컨텍스트 압축")),
             summary.as_deref().map(Detail::Text),
@@ -1588,6 +1623,35 @@ mod tests {
         assert_eq!(
             notice_text("Stopped: rate limited", Locale::Korean),
             "Stopped: rate limited"
+        );
+    }
+
+    #[test]
+    fn says_how_a_cut_run_went_on_in_korean_and_leaves_other_summaries() {
+        let resumed = "The server restarted and resumed this turn";
+        assert_eq!(
+            notification_text(resumed, Locale::Korean),
+            "서버가 다시 시작되어 작업을 이어서 진행해요."
+        );
+        assert_eq!(notification_text(resumed, Locale::English), resumed);
+        // An upstream server names its product; Korean says the server.
+        assert_eq!(
+            notification_text(
+                "T3 Code restarted and stopped background work",
+                Locale::Korean
+            ),
+            "서버가 다시 시작되어 백그라운드 작업을 멈췄어요."
+        );
+        assert_eq!(
+            notification_text(
+                "The agent runtime exited and stopped background work",
+                Locale::Korean
+            ),
+            "에이전트 실행 환경이 종료되어 백그라운드 작업을 멈췄어요."
+        );
+        assert_eq!(
+            notification_text("Command finished", Locale::Korean),
+            "Command finished"
         );
     }
 

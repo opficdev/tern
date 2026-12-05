@@ -47,6 +47,14 @@ pub enum Command {
         /// in place of `text`.
         #[serde(skip_serializing_if = "Option::is_none")]
         manual_continuation_of_run_id: Option<RunId>,
+        /// Continues this run, which a server restart cancelled, as the
+        /// server's own continuation does. The server checks the run may
+        /// still be continued; tern's own server also writes the text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        restart_continuation_of_run_id: Option<RunId>,
+        /// Shows the message as this notice instead of the user's words.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notification: Option<Notification>,
     },
     /// Renames a thread.
     #[serde(rename = "thread.metadata.update", rename_all = "camelCase")]
@@ -311,6 +319,29 @@ pub enum CreatedBy {
 #[serde(rename_all = "snake_case")]
 pub enum CreationSource {
     Web,
+}
+
+/// A notice a message shows in place of its text, such as a run continued
+/// after a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notification {
+    pub source: NotificationSource,
+    pub outcome: NotificationOutcome,
+    pub summary: String,
+    /// The message's text, shown when the notice opens.
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationSource {
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationOutcome {
+    Updated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -177,7 +177,7 @@ fn supports_steering(turns: &TurnCapabilities) -> bool {
 
 /// Whether Stop has reached `run`. The server refuses to steer into it,
 /// though it still reads as running.
-fn stop_requested(projection: &ThreadProjection, run: &Run) -> bool {
+pub(super) fn stop_requested(projection: &ThreadProjection, run: &Run) -> bool {
     projection
         .turn_items
         .iter()
