@@ -343,16 +343,20 @@ fn fold<'a>(
             continue;
         }
         let keep = match entry {
-            // Work after the answer stays when it still runs or failed.
+            // A notice from the server, such as why the turn was cancelled,
+            // stays in view, before the answer or after it, as upstream never
+            // folds a `system_notice`; so does one that asks for something.
+            Entry::Work(steps)
+                if steps
+                    .iter()
+                    .any(|step| step.notice || step.sign_in.is_some()) =>
+            {
+                true
+            }
+            // Other work after the answer stays when it still runs or failed.
             Entry::Work(steps) if terminal.is_some_and(|terminal| offset > terminal) => steps
                 .iter()
                 .any(|step| step.status == WorkStatus::InProgress || step.failed),
-            // A notice from the server, such as why the turn was cancelled,
-            // stays in view, as upstream never folds a `system_notice`; so
-            // does one that asks for something.
-            Entry::Work(steps) => steps
-                .iter()
-                .any(|step| step.notice || step.sign_in.is_some()),
             _ => false,
         };
         if keep {
@@ -1199,6 +1203,19 @@ mod tests {
         assert_eq!(shown.len(), 3, "{shown:?}");
         assert!(shown[1].starts_with("Turn("), "{shown:?}");
         assert_eq!(shown[2], "Step(Cancelled)");
+
+        // After the turn's last answer too, where a restart's notice lands.
+        let mut entries = long_turn();
+        entries.push(Entry::Work(vec![Work {
+            label: "Cancelled".to_owned(),
+            tone: Tone::Warning,
+            alone: true,
+            notice: true,
+            ..step("n1", Action::Update)
+        }]));
+        let shown = shape(&rows(entries, context(runs, false)));
+        assert!(shown[1].starts_with("Turn("), "{shown:?}");
+        assert_eq!(shown.last().unwrap(), "Step(Cancelled)", "{shown:?}");
     }
 
     #[test]
