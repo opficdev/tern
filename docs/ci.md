@@ -93,3 +93,4 @@ When something broke that CI let through:
 5. Say what it guarantees in [Jobs](#jobs) above.
 
 A check that fails now and then is fixed or taken out the day it is seen: a last line of defense that cries wolf gets ignored.
+
