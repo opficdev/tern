@@ -609,7 +609,51 @@ impl Threads {
     /// `orchestration.dispatchCommand` from a client: the command as the user's
     /// (`withCreationProvenance`), then dispatched.
     pub async fn dispatch_from_client(self: &Arc<Self>, input: &Value) -> Answer {
-        self.dispatch(&with_client_provenance(input)).await
+        let input = with_client_provenance(input);
+        if let Some(source) = input
+            .get("restartContinuationOfRunId")
+            .and_then(Value::as_str)
+            && let Ok(command) = command::decode(&input)
+            && let Kind::Message(sent) = &command.kind
+        {
+            let sender = (sent.created_by.clone(), sent.creation_source.clone());
+            return self.continue_restarted_run(command, sender, source).await;
+        }
+        self.dispatch(&input).await
+    }
+
+    /// A message that continues a run a restart cut short (`restartContinuationOfRunId`), sent
+    /// by a client to retry that run: the continuation the server sends itself
+    /// (`continuation::retry_message`), as the client's message. The client's own text gives
+    /// way to it. A run that can no longer be continued refuses it.
+    async fn continue_restarted_run(
+        self: &Arc<Self>,
+        mut command: Command,
+        (created_by, creation_source): (String, String),
+        source: &str,
+    ) -> Answer {
+        let now = Timestamp::now().as_millisecond();
+        let message = self.db.read(|transaction| {
+            crate::turns::continuation::retry_message(transaction, &command.thread_id, source, now)
+        });
+        let refused = match message {
+            Ok(Some(message)) => {
+                command.kind = Kind::Message(Box::new(intake::Message {
+                    created_by,
+                    creation_source,
+                    ..message
+                }));
+                return self.dispatch_command(command, None).await;
+            }
+            Ok(None) => "This run can no longer be continued.".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        let cause = Cause::dispatch(&command, Some(refused));
+        Answer::Exit(Err(dispatch_error(
+            &command.command_id,
+            command.kind_name(),
+            &cause.to_json(),
+        )))
     }
 
     /// A command the server sends itself: `{ sequence }`, or the error upstream answers.
