@@ -1059,6 +1059,7 @@ impl Turns {
             mcp_credential: std::sync::Mutex::new(
                 credential.map(|credential| (thread_id.clone(), credential)),
             ),
+            ends_work_with_process: opened["backgroundTasksEndWithProcess"] == true,
         });
         let now = iso(Timestamp::now().as_millisecond());
         let mut attached = [Domain {

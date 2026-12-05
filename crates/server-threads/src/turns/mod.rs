@@ -87,6 +87,9 @@ pub(crate) struct Session {
     pub lost: std::sync::atomic::AtomicBool,
     /// The thread and the MCP credential it was opened with, revoked when it closes.
     pub mcp_credential: Mutex<Option<(String, String)>>,
+    /// Its background tasks and tool calls end with its process
+    /// (`backgroundTasksEndWithProcess`), so its release ends them.
+    pub ends_work_with_process: bool,
 }
 
 /// The runs subscribed to a session's events (`makeEventSubscription`): each gets every event

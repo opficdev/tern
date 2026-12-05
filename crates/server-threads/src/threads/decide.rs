@@ -410,8 +410,13 @@ fn mutate(transaction: &Transaction<'_>, command: &Command, now: i64) -> rusqlit
         expected_latest_run_id,
         ..
     } = kind
-        && let Err(refusal) =
-            check_settle(transaction, id, &work, expected_latest_run_id.as_deref())?
+        && let Err(refusal) = check_settle(
+            transaction,
+            id,
+            &work,
+            thread.text("activeProviderThreadId"),
+            expected_latest_run_id.as_deref(),
+        )?
     {
         return Ok(Err(refusal));
     }
@@ -890,6 +895,7 @@ fn check_settle(
     transaction: &Transaction<'_>,
     id: &str,
     work: &Work,
+    active_provider_thread_id: Option<&str>,
     expected_latest_run_id: Option<&str>,
 ) -> rusqlite::Result<Result<(), Refusal>> {
     if let Some(expected) = expected_latest_run_id
@@ -923,22 +929,31 @@ fn check_settle(
     let blocking_request = work.pending_requests.iter().any(|request| {
         request.kind != "user_input" || request.capability.as_deref() != Some("message")
     });
+    // Settling detaches the provider session, which ends the work running inside it. It holds
+    // for the work auto-settle waits on.
+    let awaited = !running
+        && records::awaited_background_work(
+            transaction,
+            id,
+            active_provider_thread_id,
+            &work.runs,
+        )?;
     let blocker = if blocking_request {
         Some("is waiting on an approval or question. Answer it before settling.")
     } else if running {
         Some("is still running. Stop it before settling.")
     } else if user_queued {
         Some("has a queued message. Send it or remove it from the queue before settling.")
+    } else if awaited {
+        Some(
+            "is still running background agents or commands, and settling would end them. \
+             Wait for them to finish, or press Stop, then settle.",
+        )
     } else {
         None
     };
     if let Some(blocker) = blocker {
         return Ok(Err(Refusal::Dispatch(format!("Thread {id} {blocker}"))));
-    }
-    if work.background_work {
-        return Ok(Err(not_applied_yet(
-            "settling a thread whose background work may still run",
-        )));
     }
     if automatic_queued > 0 || !work.pending_requests.is_empty() {
         return Ok(Err(not_applied_yet(

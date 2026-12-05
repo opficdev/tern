@@ -133,6 +133,111 @@ pub fn read(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<
     })
 }
 
+/// The settle check's `awaitedSessionWork`: whether the background work
+/// `derivePendingBackgroundWork` finds holds completion (`backgroundWorkHoldsCompletion`), the
+/// work a settle would end. Subagents and other background tasks hold; commands and monitors
+/// only when the agent awaits them. Delegated tasks run in their own thread and survive, so
+/// app-owned subagents do not count.
+pub fn awaited_background_work(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    active_provider_thread_id: Option<&str>,
+    runs: &[Run],
+) -> rusqlite::Result<bool> {
+    use serde_json::Value;
+    if runs
+        .iter()
+        .any(|run| matches!(run.status.as_str(), "preparing" | "starting" | "running"))
+    {
+        return Ok(false);
+    }
+    let latest = runs
+        .iter()
+        .filter(|run| run.status != "queued")
+        .max_by_key(|run| run.ordinal);
+    if !latest.is_some_and(|run| {
+        matches!(
+            run.status.as_str(),
+            "cancelled" | "completed" | "failed" | "interrupted" | "waiting"
+        )
+    }) {
+        return Ok(false);
+    }
+    let decode = |stored: String| serde_json::from_str::<Value>(&stored).ok();
+    let mut listed = std::collections::HashSet::new();
+    let provider_threads: Vec<Value> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+             WHERE thread_id = ?1 AND (?2 IS NULL OR provider_thread_id = ?2)",
+        )?
+        .query_map(
+            rusqlite::params![thread_id, active_provider_thread_id],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect();
+    for task in provider_threads
+        .iter()
+        .filter_map(|thread| thread["pendingBackgroundTasks"].as_array())
+        .flatten()
+    {
+        let Some(id) = task["taskId"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if !listed.insert(id.to_owned()) {
+            continue;
+        }
+        // A kind upstream does not know decodes as a background task.
+        let command = matches!(task["kind"].as_str(), Some("command" | "monitor"));
+        if task["awaited"] == true || !command {
+            return Ok(true);
+        }
+    }
+    let rolled_back: Vec<&str> = runs
+        .iter()
+        .filter(|run| run.status == "rolled_back")
+        .map(|run| run.id.as_str())
+        .collect();
+    let items: Vec<Value> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+             WHERE thread_id = ?1 AND type IN ('command_execution', 'dynamic_tool', 'subagent') \
+               AND status IN ('pending', 'running', 'waiting') \
+             ORDER BY ordinal ASC, turn_item_id ASC",
+        )?
+        .query_map([thread_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .collect();
+    for item in &items {
+        let kind = item["type"].as_str().unwrap_or_default();
+        if (kind == "subagent" && item["origin"] == "app_owned")
+            || (kind == "dynamic_tool" && item["input"]["persistent"] == true)
+            || item["runId"]
+                .as_str()
+                .is_some_and(|run| rolled_back.contains(&run))
+        {
+            continue;
+        }
+        let id = item["nativeItemRef"]["nativeId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .or_else(|| item["id"].as_str())
+            .unwrap_or_default();
+        if !listed.insert(id.to_owned()) {
+            continue;
+        }
+        // Commands, monitors among them, never hold from an item.
+        if kind != "command_execution" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A provider session bound to a thread, as the detach decisions read it
 /// (`getThreadProviderContext`'s `providerSessions`).
 #[derive(Debug, Clone)]
