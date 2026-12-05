@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::media::infer_image_extension;
-use crate::reads::node;
+use tern_server_files::node;
 
 /// What a pending upload's id starts with until a message claims it for a thread.
 pub const PENDING_SEGMENT: &str = "pending";
@@ -51,7 +51,7 @@ pub fn resolve_relative(attachments_dir: &str, relative: &str) -> Option<String>
 
 /// `toSafeThreadAttachmentSegment`.
 pub fn thread_segment(thread_id: &str) -> Option<String> {
-    let lowered = crate::orchestration::schema::js_trim(thread_id).to_lowercase();
+    let lowered = tern_server_wire::schema::js_trim(thread_id).to_lowercase();
     let mut segment = String::with_capacity(lowered.len());
     let mut in_run = false;
     for c in lowered.chars() {

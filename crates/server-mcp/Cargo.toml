@@ -1,0 +1,31 @@
+[package]
+name = "tern-server-mcp"
+description = "tern-server's MCP sessions: the credentials agents call the tool server with, and the tools each thread is offered"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "feature"
+
+[dependencies]
+bytes.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+jiff.workspace = true
+ring = "0.17"
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tern-server-auth.workspace = true
+tern-server-bridge.workspace = true
+tern-server-store.workspace = true
+tern-server-wire.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

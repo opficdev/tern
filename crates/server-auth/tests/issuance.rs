@@ -13,10 +13,10 @@ use rusqlite::Connection;
 use rusqlite::types::Value as SqlValue;
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use tern_server::auth::{self, Upgrade};
-use tern_server::own::access::Access;
-use tern_server::own::access::http::{self, Body, Request};
-use tern_server::own::db::Database;
+use tern_server_auth::access::Access;
+use tern_server_auth::access::http::{self, Body, Request};
+use tern_server_auth::{self as auth, Upgrade};
+use tern_server_store::db::Database;
 
 const FIXTURE: &str = include_str!("fixtures/issuance.json");
 /// The port of the scratch upstream that answered, which DPoP proofs name.

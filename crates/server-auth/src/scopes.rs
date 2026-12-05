@@ -125,7 +125,9 @@ fn is_sign_out(text: Option<&str>, attachments: Option<&Value>) -> bool {
     let empty = attachments
         .and_then(Value::as_array)
         .is_none_or(Vec::is_empty);
-    empty && text.is_some_and(|text| crate::reads::wire::js_trim(text).to_lowercase() == "/logout")
+    empty
+        && text
+            .is_some_and(|text| tern_server_files::wire::js_trim(text).to_lowercase() == "/logout")
 }
 
 /// `sendsProviderSignOutPrompt`.

@@ -16,7 +16,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use tokio::sync::mpsc;
 
 use super::{ASSET_ROUTE, Assets, Resolved, Stored, UPLOAD_ROUTE, media};
-use crate::own::Body;
+use tern_server_wire::Body;
 
 const SVG_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const HTML_CONTENT_SECURITY_POLICY: &str =
@@ -177,7 +177,7 @@ fn is_plain_mime_type(mime_type: &str) -> bool {
 
 /// `isSafeDownloadMimeType`.
 fn is_safe_download_type(mime_type: &str) -> bool {
-    let trimmed = crate::orchestration::schema::js_trim(mime_type);
+    let trimmed = tern_server_wire::schema::js_trim(mime_type);
     is_plain_mime_type(mime_type)
         && !trimmed.eq_ignore_ascii_case("text/html")
         && !is_xml_document(trimmed)
@@ -186,9 +186,8 @@ fn is_safe_download_type(mime_type: &str) -> bool {
 /// `inlineAssetMimeType`.
 fn inline_type(path: &str, claimed: Option<&str>) -> String {
     if let Some(claimed) = claimed {
-        let claimed =
-            crate::orchestration::schema::js_trim(claimed.split(';').next().unwrap_or(""))
-                .to_lowercase();
+        let claimed = tern_server_wire::schema::js_trim(claimed.split(';').next().unwrap_or(""))
+            .to_lowercase();
         if is_plain_mime_type(&claimed) {
             return claimed;
         }
@@ -300,7 +299,7 @@ enum ByteRange {
 
 /// `assetByteRange`.
 fn byte_range(header: &str, size: u64) -> Option<ByteRange> {
-    let trimmed = crate::orchestration::schema::js_trim(header);
+    let trimmed = tern_server_wire::schema::js_trim(header);
     let spec = trimmed
         .get(..6)
         .filter(|start| start.eq_ignore_ascii_case("bytes="))
@@ -500,7 +499,7 @@ fn file_response(
             download,
             file,
         } => {
-            let file_name = download.then(|| crate::reads::node::basename(&path));
+            let file_name = download.then(|| tern_server_files::node::basename(&path));
             let mut headers =
                 asset_headers(&path, download, file_name.as_deref(), Some(&mime_type));
             let lower = mime_type.to_ascii_lowercase();

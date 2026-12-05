@@ -7,8 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::auth::encoding::{base64url, base64url_encode};
-use crate::own::secrets;
+use tern_server_store::secrets;
+use tern_server_wire::encoding::{base64url, base64url_encode};
 
 const KEY_NAME: &str = "asset-access-signing-key";
 const KEY_BYTES: usize = 32;

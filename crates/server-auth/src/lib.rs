@@ -12,8 +12,10 @@
 //! `packages/shared/src/dpop.ts`. A refusal carries the reason upstream
 //! answers a refused upgrade with (401 `auth_invalid`).
 
+pub mod access;
 pub mod dpop;
-pub(crate) use tern_server_wire::encoding;
+pub mod scopes;
+pub use tern_server_wire::encoding;
 
 use std::sync::Arc;
 
@@ -22,9 +24,9 @@ use hyper::header::{self, HeaderValue};
 use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value};
 
-use crate::reads::wire::js_trim;
 use dpop::{DpopFailure, ProofError};
 use encoding::base64url;
+use tern_server_files::wire::js_trim;
 
 /// The secret that signs session tokens and WebSocket tickets.
 pub const SIGNING_KEY: &str = "server-signing-key";

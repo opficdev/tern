@@ -11,8 +11,10 @@ use hyper::header::{HeaderName, HeaderValue};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use tern_server::auth::dpop::{DpopFailure, ProofError};
-use tern_server::auth::{self, Cause, Failure, SessionRow, Sessions, Undecided, Upgrade, Verified};
+use tern_server_auth::dpop::{DpopFailure, ProofError};
+use tern_server_auth::{
+    self as auth, Cause, Failure, SessionRow, Sessions, Undecided, Upgrade, Verified,
+};
 
 const BASELINE: &str = include_str!("../../server-store/src/baseline/statev2-baseline.sql");
 const FIXTURE: &str = include_str!("fixtures/auth.json");

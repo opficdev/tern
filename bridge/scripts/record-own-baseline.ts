@@ -84,6 +84,8 @@ const homes: Record<string, string> = {
   "settings-defaults.json": "server-store/src/baseline",
   "settings-secrets.json": "server-store/src/baseline",
   "text-generation.json": "server-store/src/baseline",
+  "image-extensions.json": "server-assets/src/baseline",
+  "rpc-scopes.json": "server-auth/src/baseline",
 };
 const outFor = (name: string) => NodePath.join(crates, homes[name] ?? "server/src/own/baseline");
 

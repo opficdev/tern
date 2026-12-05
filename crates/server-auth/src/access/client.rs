@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use hyper::HeaderMap;
 use regex::Regex;
 
-use crate::reads::wire::js_trim;
+use tern_server_files::wire::js_trim;
 
 /// `AuthClientMetadata`, as a session row stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]

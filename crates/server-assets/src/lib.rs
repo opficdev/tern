@@ -21,10 +21,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value, json};
 
-use crate::bridge::Bridge;
-use crate::orchestration::schema::{js_trim, utf16_len};
-use crate::reads::{ServerPaths, node};
 use signer::Signer;
+use tern_server_bridge::Bridge;
+use tern_server_files::{ServerPaths, node};
+use tern_server_wire::schema::{js_trim, utf16_len};
 
 /// `ATTACHMENT_UPLOAD_ROUTE_PREFIX` and `ASSET_ROUTE_PREFIX`.
 pub const UPLOAD_ROUTE: &str = "/api/attachments/upload/";
@@ -40,7 +40,7 @@ const SWEEP_INTERVAL_MS: f64 = 15.0 * 60_000.0;
 /// `PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES`.
 const SUPPORTED_IMAGE_TYPES: &[&str] = &["image/gif", "image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_BYTES: i64 = 10 * 1024 * 1024;
-pub(crate) const MAX_FILE_BYTES: i64 = 50 * 1024 * 1024;
+pub const MAX_FILE_BYTES: i64 = 50 * 1024 * 1024;
 /// The documents `DocumentText` extracts text from.
 const DOCUMENT_EXTENSIONS: &[&str] = &[
     "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb",
@@ -136,11 +136,13 @@ fn decode_uri_component(text: &str) -> Option<String> {
 
 /// A signed token's payload: JSON as unpadded base64url.
 fn encode_claims(claims: &Map<String, Value>) -> String {
-    crate::auth::encoding::base64url_encode(Value::Object(claims.clone()).to_string().as_bytes())
+    tern_server_wire::encoding::base64url_encode(
+        Value::Object(claims.clone()).to_string().as_bytes(),
+    )
 }
 
 fn decode_claims(payload: &str) -> Option<Map<String, Value>> {
-    let bytes = crate::auth::encoding::base64url(payload)?;
+    let bytes = tern_server_wire::encoding::base64url(payload)?;
     match serde_json::from_slice(&bytes).ok()? {
         Value::Object(claims) => Some(claims),
         _ => None,
