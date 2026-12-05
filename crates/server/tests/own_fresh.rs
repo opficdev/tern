@@ -108,10 +108,15 @@ fn command(kind: &str, id: &str, thread: &str, fields: Value) -> Value {
     command
 }
 
-/// The thread's oldest pending runtime request that was not answered yet.
-const PENDING: &str = "SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests \
+/// The thread's oldest pending runtime request that was not answered yet, once its card waits:
+/// the request's node, the request and its card land in that order, each written on its own, and
+/// with the card the turn holds still until it is answered.
+const PENDING: &str = "SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests r \
      WHERE thread_id = ?1 AND status = 'pending' \
      AND runtime_request_id NOT IN (SELECT value FROM json_each(?2)) \
+     AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i \
+       WHERE i.thread_id = r.thread_id AND i.status = 'waiting' \
+       AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id) \
      ORDER BY created_at LIMIT 1";
 
 /// Waits until the thread has a pending runtime request other than the ones answered, and
@@ -131,8 +136,6 @@ async fn pending(db: &Path, thread: &str, answered: &[String]) -> String {
                 })
                 .unwrap_or(None);
         if let Some(found) = found {
-            // Let the request's run commit its snapshot too.
-            tokio::time::sleep(Duration::from_millis(300)).await;
             return found;
         }
         assert!(

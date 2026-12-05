@@ -222,7 +222,7 @@ pub fn dump(db: &Path, root: &Path, only: Option<&[&str]>) -> BTreeMap<String, V
             .prepare(&format!("SELECT * FROM \"{table}\""))
             .unwrap();
         let columns: Vec<String> = statement.column_names().map(ToOwned::to_owned).collect();
-        let mut rows: Vec<String> = statement
+        let mut objects: Vec<serde_json::Map<String, Value>> = statement
             .query_map([], |row| {
                 let mut object = serde_json::Map::new();
                 for (index, column) in columns.iter().enumerate() {
@@ -235,15 +235,87 @@ pub fn dump(db: &Path, root: &Path, only: Option<&[&str]>) -> BTreeMap<String, V
                     };
                     object.insert(column.clone(), value);
                 }
-                Ok(normalize(&Value::Object(object).to_string(), root))
+                Ok(object)
             })
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
+        if table == "orchestration_events" {
+            order_delivered_handoffs(&mut objects);
+        }
+        let mut rows: Vec<String> = objects
+            .into_iter()
+            .map(|object| normalize(&Value::Object(object).to_string(), root))
+            .collect();
         rows.sort();
         dumped.insert(table, rows);
     }
     dumped
+}
+
+/// Whether an event was ingested from a provider session's stream.
+fn ingested(event: &serde_json::Map<String, Value>) -> bool {
+    event["event_id"]
+        .as_str()
+        .is_some_and(|id| id.contains(":provider-session:"))
+}
+
+/// Puts each context handoff a turn's start delivered ahead of the ingested events it landed
+/// among, the events keeping the positions they took.
+///
+/// Once the provider accepted a turn's prompt, the start records the handoffs it delivered
+/// (`persistHandoff` in `ProviderTurnStartService.ts`, `persist_handoffs` in own mode), while the
+/// session's stream ingests the turn's first events (`provider-turn.updated`,
+/// `provider-thread.updated`) on its own fiber, or task. Either writes first, in upstream as in
+/// own mode, so the two logs hold the same events with the handoff at different places among
+/// those. Every other event keeps its place, and a handoff with anything else between it and the
+/// ingested events still compares where it is.
+pub fn order_delivered_handoffs(events: &mut [serde_json::Map<String, Value>]) {
+    let floats = |event: &serde_json::Map<String, Value>| {
+        event["event_type"] == "context-handoff.updated"
+            && event["command_id"].is_null()
+            && !ingested(event)
+    };
+    let mut streams: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, event) in events.iter().enumerate() {
+        let stream = event["stream_id"].as_str().unwrap_or_default().to_owned();
+        streams.entry(stream).or_default().push(index);
+    }
+    for mut indices in streams.into_values() {
+        indices.sort_by_key(|&index| events[index]["sequence"].as_i64());
+        // Each run of the stream's events that are all ingested or delivered handoffs.
+        let mut start = 0;
+        while start < indices.len() {
+            let racing = |index: usize| ingested(&events[index]) || floats(&events[index]);
+            if !racing(indices[start]) {
+                start += 1;
+                continue;
+            }
+            let mut end = start;
+            while end < indices.len() && racing(indices[end]) {
+                end += 1;
+            }
+            let window = &indices[start..end];
+            let (handoffs, others): (Vec<usize>, Vec<usize>) =
+                window.iter().partition(|&&index| floats(&events[index]));
+            if !handoffs.is_empty() && !others.is_empty() {
+                let places: Vec<(Value, Value)> = window
+                    .iter()
+                    .map(|&index| {
+                        (
+                            events[index]["sequence"].clone(),
+                            events[index]["stream_version"].clone(),
+                        )
+                    })
+                    .collect();
+                for (&index, (sequence, version)) in handoffs.iter().chain(&others).zip(places) {
+                    events[index].insert("sequence".into(), sequence);
+                    events[index].insert("stream_version".into(), version);
+                }
+            }
+            start = end;
+        }
+    }
 }
 
 /// Every row in one dump and not the other, by table.
@@ -518,6 +590,100 @@ pub async fn collect(
                 _ => {}
             }
         }
+    }
+}
+
+/// A thread's `orchestration.subscribeThread` stream, read in the background.
+pub struct ThreadWatch {
+    thread: String,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    seen: Arc<std::sync::atomic::AtomicI64>,
+    task: tokio::task::JoinHandle<Streamed>,
+}
+
+/// Subscribes to a thread and reads its stream until [`ThreadWatch::finish`]. It returns once
+/// the opening snapshot arrived, so the snapshot holds what was written before and the stream's
+/// events what is written after, however long the server takes to answer.
+pub async fn watch_thread(address: &str, thread: &str) -> ThreadWatch {
+    use std::sync::atomic::Ordering;
+    let mut socket = open(address).await;
+    let payload = json!({
+        "threadId": thread,
+        "requestCompletionMarker": true,
+        "acceptBoundedSnapshot": false,
+    });
+    start_stream(&mut socket, 1, "orchestration.subscribeThread", &payload).await;
+    let mut streamed = Streamed::default();
+    collect(
+        &mut socket,
+        1,
+        &mut streamed,
+        |items| items.iter().any(|item| item["kind"] == "synchronized"),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert!(
+        streamed
+            .items
+            .iter()
+            .any(|item| item["kind"] == "synchronized"),
+        "{thread}'s stream opened"
+    );
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let (stopped, last) = (stop.clone(), seen.clone());
+    let task = tokio::spawn(async move {
+        while !stopped.load(Ordering::Relaxed) && streamed.exit.is_none() {
+            collect(
+                &mut socket,
+                1,
+                &mut streamed,
+                |_| false,
+                Duration::from_millis(50),
+            )
+            .await;
+            let newest = streamed
+                .items
+                .iter()
+                .filter_map(|item| item["sequence"].as_i64())
+                .max()
+                .unwrap_or(0);
+            last.store(newest, Ordering::Relaxed);
+        }
+        streamed
+    });
+    ThreadWatch {
+        thread: thread.to_owned(),
+        stop,
+        seen,
+        task,
+    }
+}
+
+impl ThreadWatch {
+    /// Stops reading once the stream carried the thread's last event in `db`, and returns what
+    /// it read.
+    pub async fn finish(self, db: &Path) -> Streamed {
+        use std::sync::atomic::Ordering;
+        let newest: i64 = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row(
+                "SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events WHERE stream_id = ?1",
+                [&self.thread],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let started = std::time::Instant::now();
+        while self.seen.load(Ordering::Relaxed) < newest && !self.task.is_finished() {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "{}'s stream never carried event {newest}",
+                self.thread
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.stop.store(true, Ordering::Relaxed);
+        self.task.await.unwrap()
     }
 }
 

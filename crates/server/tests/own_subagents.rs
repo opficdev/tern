@@ -39,7 +39,6 @@ use tern_server::own::{self, Own};
 use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
-const SUBSCRIBE: &str = "orchestration.subscribeThread";
 const INSTANCE: &str = "claudeFake";
 const AGENT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -175,40 +174,6 @@ async fn quiet(db: &Path, thread: &str, runs: usize) {
     tokio::time::sleep(Duration::from_millis(500)).await;
 }
 
-/// Reads the thread's `subscribeThread` stream until the flag is set.
-async fn watch(
-    address: &str,
-    thread: &str,
-) -> (
-    Arc<std::sync::atomic::AtomicBool>,
-    tokio::task::JoinHandle<Streamed>,
-) {
-    let mut socket = open(address).await;
-    let payload = json!({
-        "threadId": thread,
-        "requestCompletionMarker": true,
-        "acceptBoundedSnapshot": false,
-    });
-    start_stream(&mut socket, 1, SUBSCRIBE, &payload).await;
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = stop.clone();
-    let task = tokio::spawn(async move {
-        let mut streamed = Streamed::default();
-        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && streamed.exit.is_none() {
-            collect(
-                &mut socket,
-                1,
-                &mut streamed,
-                |_| false,
-                Duration::from_millis(200),
-            )
-            .await;
-        }
-        streamed
-    });
-    (stop, task)
-}
-
 /// The child thread a subagent of `thread` runs in.
 fn child_thread(db: &Path, thread: &str) -> String {
     read_only(db)
@@ -241,8 +206,8 @@ async fn script(address: &str, db: &Path) -> (Vec<Value>, BTreeMap<String, Vec<V
         .await;
     }
     let watchers = [
-        watch(address, "t-sub").await,
-        watch(address, "t-wait").await,
+        watch_thread(address, "t-sub").await,
+        watch_thread(address, "t-wait").await,
     ];
 
     // A turn that runs a subagent to its end, then another turn on the thread that holds it,
@@ -305,10 +270,8 @@ async fn script(address: &str, db: &Path) -> (Vec<Value>, BTreeMap<String, Vec<V
     .await;
     quiet(db, "t-wait", 2).await;
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
     for (thread, watcher) in ["t-sub", "t-wait"].into_iter().zip(watchers) {
-        watcher.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        streams.insert(thread.to_owned(), watcher.1.await.unwrap().items);
+        streams.insert(thread.to_owned(), watcher.finish(db).await.items);
     }
     (replies, streams)
 }

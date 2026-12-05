@@ -61,8 +61,12 @@ async fn until(db: &Path, thread: &str, what: &str, sql: &str) {
     }
 }
 
-const PENDING_REQUEST: &str = "SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests \
-     WHERE thread_id = ?1 AND status = 'pending'";
+/// A pending request whose card waits, which lands after the request.
+const PENDING_REQUEST: &str = "SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests r \
+     WHERE thread_id = ?1 AND status = 'pending' \
+     AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i \
+       WHERE i.thread_id = r.thread_id AND i.status = 'waiting' \
+       AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id)";
 const STREAMING: &str = "SELECT COUNT(*) FROM orchestration_v2_projection_messages \
      WHERE thread_id = ?1 AND streaming = 1";
 const RUNNING: &str = "SELECT COUNT(*) FROM orchestration_v2_projection_provider_turns \

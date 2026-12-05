@@ -67,6 +67,14 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
+    // The bridge's log, which hosts the terminals, for a test that fails.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "warn,tern_server::bridge=info".to_owned()),
+        )
+        .with_writer(std::io::stderr)
+        .try_init();
     let checkout = PathBuf::from(std::env::var("TERN_UPSTREAM_DIR").expect("TERN_UPSTREAM_DIR"));
     let node = PathBuf::from(std::env::var("TERN_NODE").expect("TERN_NODE"));
     let scratch = scratch_dir();

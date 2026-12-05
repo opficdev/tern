@@ -44,7 +44,6 @@ use harness::replay::*;
 use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
-const SUBSCRIBE: &str = "orchestration.subscribeThread";
 const LAUNCH: &str = "orchestration.launchThread";
 
 /// The threads the script runs: the Replay scenario and how many messages each gets.
@@ -113,40 +112,6 @@ async fn quiet(db: &Path, thread: &str, runs: usize) {
     }
 }
 
-/// Reads the thread's `subscribeThread` stream until the flag is set.
-async fn watch(
-    address: &str,
-    thread: &str,
-) -> (
-    Arc<std::sync::atomic::AtomicBool>,
-    tokio::task::JoinHandle<Streamed>,
-) {
-    let mut socket = open(address).await;
-    let payload = json!({
-        "threadId": thread,
-        "requestCompletionMarker": true,
-        "acceptBoundedSnapshot": false,
-    });
-    start_stream(&mut socket, 1, SUBSCRIBE, &payload).await;
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = stop.clone();
-    let task = tokio::spawn(async move {
-        let mut streamed = Streamed::default();
-        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && streamed.exit.is_none() {
-            collect(
-                &mut socket,
-                1,
-                &mut streamed,
-                |_| false,
-                Duration::from_millis(200),
-            )
-            .await;
-        }
-        streamed
-    });
-    (stop, task)
-}
-
 /// One step's answer.
 type Reply = Value;
 
@@ -161,16 +126,14 @@ async fn script(address: &str, db: &Path) -> (Vec<Reply>, BTreeMap<String, Vec<V
         id += 1;
         let exit = call(&mut socket, id, DISPATCH, &create_thread(thread, scenario)).await;
         replies.push(json!({ "step": format!("create {thread}"), "exit": exit }));
-        let watcher = watch(address, thread).await;
+        let watcher = watch_thread(address, thread).await;
         for index in 0..*messages {
             id += 1;
             let exit = call(&mut socket, id, DISPATCH, &message(thread, index)).await;
             replies.push(json!({ "step": format!("message {index} to {thread}"), "exit": exit }));
             quiet(db, thread, index + 1).await;
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        watcher.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        let streamed = watcher.1.await.unwrap();
+        let streamed = watcher.finish(db).await;
         streams.insert((*thread).to_owned(), streamed.items);
     }
     // Commands that let go of the threads' live sessions, then a message that opens one again.

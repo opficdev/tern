@@ -201,8 +201,9 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         replies.push(send(&mut socket, "message", message(thread, 0)).await);
         settle(db, thread, 1).await;
         quiet(db).await;
-        replies.push(send(&mut socket, "message", message(thread, 1)).await);
-        // Stop lands well before the Replay agent's next frame, 250 ms after the plan.
+        // The turn holds at its plan until Stop ends it.
+        let held_message = held(message(thread, 1), HOLD_AFTER_PLAN);
+        replies.push(send(&mut socket, "message", held_message).await);
         until(db, "the turn's plan", &plan(thread)).await;
         replies.push(send(&mut socket, "queue", queued(thread, 2)).await);
         arm(db, thread, 1, reset);
@@ -282,7 +283,7 @@ async fn differential() {
     std::fs::create_dir_all(root.join("main")).unwrap();
     let userdata = scratch.join("upstream/userdata");
     std::fs::create_dir_all(&userdata).unwrap();
-    let mut settings = settings(&node, &checkout);
+    let mut settings = holding_settings(&node, &checkout);
     settings["responseStreamingMode"] = json!("turn");
     settings["providerInstances"][VIBE] = json!({
         "displayName": "Vibe (fake)",
