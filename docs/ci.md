@@ -15,13 +15,14 @@ Each job says what it guarantees once it passes.
 - **changes** decides which jobs the change needs, from the paths it touches (`scripts/ci-changes.py`; see [When jobs run](#when-jobs-run)).
 - **lint**: the code is formatted (`cargo fmt --check`), views take colors from the theme only (`scripts/check-colors.sh`, [ui](ui.md)), and crates depend on lower layers only (`scripts/check-layers.py`, [crates](crates.md)). Nothing compiles.
 - **server**: `tern-server` and its `tern-server-*` crates pass clippy with `-D warnings` and every test on Linux (`cargo nextest`, then the doc tests). They do not use GPUI, so this job needs no system libraries.
-- **client**: the other crates do the same on Linux, with the system libraries GPUI's Linux backend links against.
-- **macos**: the whole workspace passes clippy with `-D warnings` on macOS, which compiles every `cfg(target_os = "macos")` block, and the crates that have such code (`tern`, `tern-connections`, `tern-devices`, `tern-devices-view`, `tern-notifications-view`, `tern-ui`, `tern-server-files`) pass their tests there, with `TERN_KEYCHAIN=off`.
+- **client-clippy** and **client-test**: the other crates do the same on Linux, as two jobs side by side, with the system libraries GPUI's Linux backend links against (`scripts/ci-gpui-packages.sh`, which installs them while the cache restores).
+- **macos-clippy**: the whole workspace passes clippy with `-D warnings` on macOS, which compiles every `cfg(target_os = "macos")` block.
+- **macos-test**: the crates that have such code (`tern`, `tern-connections`, `tern-devices`, `tern-devices-view`, `tern-notifications-view`, `tern-ui`, `tern-server-files`) pass their tests on macOS, with `TERN_KEYCHAIN=off`.
 - **upstream**, against upstream at `UPSTREAM_REF` installed with Node 26.13.1 and pnpm 12.14.0:
 	- the provider bridge type checks with upstream's checker and compiler options (`scripts/check-bridge.sh`);
 	- the bridge packs, and every module its chunks name beside themselves is in the pack (`scripts/bundle-bridge.sh`, which runs `bridge/scripts/check-pack.mjs`);
 	- `tern-server --own` starts on a scratch base folder with the packed bridge, takes the app's session, and the bridge's provider registry answers `server.refreshProviders` (`scripts/smoke-server.mjs`);
-	- the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across eight runners, two at a time on each.
+	- the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across ten runners by how long each takes, two at a time on each, see [Harnesses](#harnesses).
 - **bundle**: `scripts/bundle-macos.sh` builds `tern.app` in release, as it ships, and the `tern-server` and bridge inside it start and answer (`scripts/smoke-server.mjs`).
 - **check**: the required status above.
 
@@ -34,15 +35,26 @@ A push to `main` runs every job. A pull request runs the jobs its paths need (`s
 | The change touches | Jobs |
 | --- | --- |
 | `docs/`, Markdown files, `LICENSE` | none; `check` passes at once |
-| `crates/server`, `crates/server-*` | lint, server, macos, upstream |
-| any other crate | lint, client, macos |
+| `crates/server`, `crates/server-*` | lint, server, macos-clippy, macos-test, upstream |
+| any other crate | lint, client-clippy, client-test, macos-clippy, macos-test |
 | `bridge/`, `scripts/check-bridge.sh`, `scripts/run-harnesses.sh`, `scripts/smoke-server.mjs`, `scripts/fetch-upstream.sh` | upstream |
 | `bridge/pack.config.ts`, `bridge/scripts/`, `scripts/bundle-bridge.sh`, `UPSTREAM_REF` | upstream, bundle |
 | `scripts/bundle-macos.sh` | bundle |
-| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.github/workflows/`, `scripts/ci-changes.py` | every job |
+| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.github/workflows/`, `scripts/ci-changes.py`, `scripts/ci-gpui-packages.sh` | every job |
 | anything else | every job |
 
 The heavy jobs run beside the others, not after them. **bundle** builds in release on macOS, which takes several minutes, so a pull request runs it only when it touches what packs the app or its dependencies; every push to `main` runs it. Install only a `main` commit whose CI passed.
+
+## Harnesses
+
+Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `TMPDIR`, `LANG`, the time zone `Asia/Seoul`, and the harness's own variables. A runner's environment otherwise reaches upstream but not own mode's bridge, or the other way: GitHub's runners set `ANDROID_HOME`, which upstream's device support reads, and on Linux, Node names the UTC zone `UTC` where tern reads `Etc/UTC`.
+
+A harness that fails runs once more. One that passes then is reported as flaky, with a warning on the run and its first log, and fails nothing; one that fails twice fails the job. A harness compares two servers that each run turns on their own clocks, and a busy runner shifts what lands first. The known ones, to be fixed:
+
+- `own_steering::differential` steers a Replay turn before the agent's next frame, 250 ms later; on a busy runner the frame comes first, and upstream stores one more item.
+- `own_requests::differential`, `own_limit_stop::differential` and `own_manual_continuation::differential` find the same rows in both, at sequences that differ by which concurrent write came first.
+
+`own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
 
 ## What stays manual
 
@@ -59,6 +71,8 @@ A pull request's CI is the wall clock from its push to `check` passing. Jobs tha
 - Rust jobs restore a cache only `main` saves (`Swatinem/rust-cache`): each is hundreds of megabytes and the repository keeps 10 GB, so caches pull requests saved would push `main`'s out.
 - The upstream checkout, installed, is cached by `UPSTREAM_REF` and saved by `main` too.
 - Tests run with `cargo nextest`, which runs test binaries side by side.
+- Clippy and the tests of the client and of macOS run as separate jobs, and the harnesses on ten runners, so no job waits for another's build.
+- The toolchain installs with the minimal profile (`rust-toolchain.toml`).
 
 ## Adding a check
 

@@ -41,9 +41,9 @@ Crates follow four layers as µFeatures, and dependencies point down only. What 
 
 ## CI
 
-- CI runs on `ubuntu-latest` (fmt, clippy with `-D warnings`, test).
-- Linux CI does not compile `cfg(target_os = "macos")` code. Build and run such changes locally on macOS.
-- If CI needs another system library for GPUI's Linux backend, add it to the apt step in `.github/workflows/ci.yml`.
+- CI is the last line of defense: what can break what a user installs is caught there. What each job guarantees, when it runs, what stays manual and how to add a check are in `docs/ci.md`; `check` is the one required status.
+- CI runs on Linux and macOS: clippy with `-D warnings` compiles `cfg(target_os = "macos")` code, and the bridge, the bundle and the upstream harnesses run too.
+- If CI needs another system library for GPUI's Linux backend, add it to `scripts/ci-gpui-packages.sh`.
 - Dependabot opens grouped monthly PRs for cargo and GitHub Actions. `gpui-kit` gets its own group because its API can change between releases.
 
 ## Versions and releases

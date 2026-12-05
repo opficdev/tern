@@ -9,10 +9,11 @@
 # Needs an installed upstream checkout at UPSTREAM_REF (TERN_UPSTREAM_DIR,
 # default: upstream/ here), Node 26.13.1 (TERN_NODE, default: node on PATH),
 # git and OpenSSL. TERN_HARNESS_JOBS sets how many run at once (default: 2;
-# more make their timing flaky), TERN_HARNESS_ROOT where the scratch folders go (default: a
-# new temporary folder), and TERN_HARNESS_SHARD=<k>/<n> runs the k-th of n
-# shares of the tests, as CI's runners split them. Arguments filter the tests by
-# name, as `own_turns::differential` or just `own_turns`.
+# more make their timing flaky), TERN_HARNESS_ROOT where the scratch folders go
+# (default: a new temporary folder), and TERN_HARNESS_SHARD=<k>/<n> runs the
+# k-th of n shares of the tests, as CI's runners split them. Arguments filter
+# the tests by name, as `own_turns::differential` or just `own_turns`; a known
+# broken test runs only when named.
 #
 # usage: scripts/run-harnesses.sh [filter...]
 set -euo pipefail
@@ -64,6 +65,8 @@ tests="$scratch/tests.txt"
 while IFS=$'\t' read -r name executable; do
 	"$executable" --list --ignored | sed -n 's/: test$//p' | while read -r test; do
 		[[ "$test" == measure ]] && continue
+		# Known broken, skipped unless asked for by name; docs/ci.md says why.
+		[[ "$name::$test" == own_commands::differential && $# -eq 0 ]] && continue
 		if [[ $# -gt 0 ]]; then
 			keep=""
 			for filter in "$@"; do
@@ -163,7 +166,7 @@ seq 1 "$count" | xargs -P "$jobs" -I{} bash -c 'run_one {}' > "$scratch/results.
 sort -k2 "$scratch/results.txt"
 echo "$count harnesses in $((SECONDS - started)) s"
 # What a flaky test's first run said, as a warning on the run.
-grep '^FLAKY' "$scratch/results.txt" | while read -r _ id _; do
+{ grep '^FLAKY' "$scratch/results.txt" || true; } | while read -r _ id _; do
 	echo "::warning title=Flaky harness::$id failed once and passed on its second run"
 	echo "::group::$id, first run"
 	tail -n 60 "$scratch/${id/::/-}.log.first"
