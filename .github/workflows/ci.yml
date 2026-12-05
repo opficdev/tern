@@ -79,23 +79,21 @@ jobs:
       - run: cargo test -p 'tern-server*' --doc --locked
 
   # The client's crates on Linux, in two jobs that run side by side: clippy
-  # with -D warnings, and every test. GPUI's Linux backend links against
-  # system libraries, restored from a cache of their packages.
+  # with -D warnings, and every test, with the system libraries GPUI's Linux
+  # backend links against (scripts/ci-gpui-packages.sh).
   client-clippy:
     needs: changes
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: awalsh128/cache-apt-pkgs-action@v1
-        with:
-          packages: &gpui-packages >-
-            pkg-config libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev
-            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
-          version: 1
+      # Installed in the background while the cache restores; the step
+      # before the first build waits for it.
+      - run: ./scripts/ci-gpui-packages.sh start
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+      - run: ./scripts/ci-gpui-packages.sh wait
       - run: cargo clippy --workspace --exclude 'tern-server*' --all-targets --locked -- -D warnings
 
   client-test:
@@ -104,16 +102,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: awalsh128/cache-apt-pkgs-action@v1
-        with:
-          packages: *gpui-packages
-          version: 1
+      # Installed in the background while the cache restores; the step
+      # before the first build waits for it.
+      - run: ./scripts/ci-gpui-packages.sh start
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      - run: ./scripts/ci-gpui-packages.sh wait
       - run: cargo nextest run --workspace --exclude 'tern-server*' --locked --no-fail-fast
       - run: cargo test --workspace --exclude 'tern-server*' --doc --locked
 

@@ -376,6 +376,9 @@ async fn compare(checkout: &Path, node: &Path, scratch: &Path, continues: bool) 
     let comparable_dump = |db: &Path| -> BTreeMap<String, Vec<String>> {
         dump(db, &root, None)
             .into_iter()
+            // The search index's tables rebuild from the messages, and their row ids follow
+            // the order concurrent messages were indexed in.
+            .filter(|(table, _)| !table.contains("_search_"))
             .map(|(table, rows)| {
                 let rows = rows
                     .into_iter()

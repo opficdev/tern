@@ -61,6 +61,7 @@ RULES = [
             "rustfmt.toml",
             ".github/workflows/*",
             "scripts/ci-changes.py",
+            "scripts/ci-gpui-packages.sh",
         ),
         JOBS,
     ),
