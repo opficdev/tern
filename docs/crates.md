@@ -13,7 +13,7 @@ Four layers. Dependencies point down only, and a lower layer never knows an uppe
 | **Core** | `tern-core`, `tern-backend`, `tern-command-output` | The connection with a generic call and subscribe, the shell state, and the small types several features share. A shared type that changes often, such as command output, gets a Core crate of its own. |
 | **Foundation** | `tern-protocol`, `tern-l10n`, `tern-ui` | Wire types; the locale and the text framework; the design system. |
 
-`tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate.
+`tern-server` sits outside these layers. It may use only `tern-protocol`, and today it uses no workspace crate. It is being split into crates of its own, with tiers of their own (see Splitting the server).
 
 Third-party crates tern patches sit outside them too. They live on branches of tern's forks under [terndotdev](https://github.com/terndotdev), and `[patch.crates-io]` puts them in place of the registry's by commit: `markdown` is markdown-rs with CJK-friendly emphasis (branch `tern/1.0.0` of `terndotdev/markdown-rs`), and GPUI Kit's crates carry a tooltip fix (branch `tern/v0.11.0` of `terndotdev/gpui-kit`). Each fork's `TERN.md` says what changed and how to update it.
 
@@ -184,6 +184,71 @@ part = "view"          # logic, view or interface; feature crates only
 - goes from `tern-server` to anything but `tern-protocol`, or from anything to `tern-server`.
 
 A dev-dependency may also use another feature's logic crate for its `testing` fakes. An edge that breaks a rule would be listed in `scripts/layers-allowed.txt` (`from -> to`), and the check fails on a listed edge that no longer breaks one, so the list only shrinks. Each stage deleted the lines it fixed, and the file has been empty since stage 12. Keep it so: a new edge that breaks a rule is a design question, not a line to add.
+
+## Splitting the server (planned)
+
+`tern-server` is one crate of about 76,000 lines in about 150 files. Threads that edit its modules at once meet in rebase conflicts (a combined merge of 15d with 10j panicked), and every change, however small, rebuilds and re-checks the whole crate. It splits into crates as the app did, in stacked PRs that each move code without changing behavior. This section is the plan; each step marks itself done here, and the last one folds it into the sections above.
+
+### Layers inside the server
+
+The server keeps apart from the app's four layers: nothing outside it uses a server crate, and a server crate uses only server crates and `tern-protocol`. Inside, three tiers point down only, as the app's layers do. A crate's tier is its `tier` tag, beside `layer = "server"`.
+
+| Tier | Crates | Holds |
+| --- | --- | --- |
+| **App** | `tern-server` (`crates/server`) | The binary and the composition: `Own`, which opens a base folder and wires the features together, the `/ws` socket and its routing (`socket`, `envelope`), the HTTP routes (`http`, the `/mcp` route, the device hub proxy `devices`), the config stream (`config`), the environment descriptor, the runtime file, the provider registry's pass-through (`providers`), the fake bridge the tests run, and the integration tests and harnesses that run the binary or open `Own`. |
+| **Feature** | `tern-server-<area>` | One area of the server each: its state, its RPCs and its unit tests. |
+| **Core** | `tern-server-wire`, `tern-server-files`, `tern-server-bridge`, `tern-server-store` | What every area uses: how upstream writes things on the wire, the stateless reads of the disk, the bridge client, and the database with the files beside it. |
+
+Rules:
+
+1. **Nothing outside the server uses it, and it uses only `tern-protocol`** besides its own crates, as today.
+2. **Tiers point down.** A core crate never uses a feature crate or the app; a feature crate never uses the app.
+3. **One composition root.** Only `tern-server` is the app tier, and only it holds `Own`, the binary and code that reads `Own`.
+4. **Features may use features below them.** Unlike the app's features, a server area may use another directly: threads open MCP sessions, run Git and claim assets, and projects delete their threads. Breaking those edges with interface crates would mean traits where calls are direct today, which is a change in design, not a move. The order is the table below, and cargo refuses a cycle. An edge that would point up the table is a design question for this page first.
+5. **Public paths stay.** `tern-server` re-exports each moved module where it was (`tern_server::own::threads`, `tern_server::orchestration::shell`, `tern_server::store`, and the rest), so the binary, the tests and the examples keep their paths.
+
+### Crates
+
+| Crate | Tier | Uses (server crates) | Takes |
+| --- | --- | --- | --- |
+| `tern-server-wire` | Core | | `orchestration/schema.rs` (Effect Schema and JavaScript's string rules), `auth/encoding.rs` (Base64Url), the answer an RPC handler gives (`threads::Answer`), the times written as upstream writes them (`iso`, `parse_millis` from `own/threads/thread.rs`, `format_iso` from `own/projects.rs`), `encodeURIComponent` (`encode_uri_component` from `own/projects.rs`), and the HTTP body type (`own::Body`). |
+| `tern-server-files` | Core | | `reads/`: host resources, browsing, project file reads, search and its index, a folder's Git refs, with Node's paths and errors (`node`) and ICU's collation. |
+| `tern-server-bridge` | Core | | `bridge/`: the provider bridge's process, peer and codec, with the log time helper (`millis`) from `lib.rs`. |
+| `tern-server-store` | Core | wire | `store/` (snapshot, source, the baseline and its migration ledger `ledger.txt`), `own/db.rs`, `own/lock.rs`, `own/secrets.rs`, `own/settings.rs` and `own/settings_secrets.rs` with their baseline JSON, `own/maintenance.rs`, `own/threads/purge.rs`, which maintenance and thread deletion both run, the projection's `SCHEMA_VERSION`, and `statev2-baseline.sql` from `tests/fixtures`, which `db.rs` creates a new database from. |
+| `tern-server-auth` | Feature | wire, files, store | `auth/` (credentials, DPoP), `own/access/` (sessions, pairing, tickets, the auth routes' answers) and `own/scopes.rs` with `rpc-scopes.json`. |
+| `tern-server-projection` | Feature | wire, files, store | The read model: `orchestration/` but `schema.rs` (the shell and its stream, search, turn items, repository identity and the project enrichment), the shell's RPCs (`own/shell.rs`, as `shell_reads`), a thread's reads (`own/reads/`), the V1 transcript import (`own/legacy.rs`) and the thread row (`own/threads/thread.rs`). The legacy shell readers go where the shell reads go, and the writers read through them. |
+| `tern-server-command-output` | Feature | wire, store | `own/command_output/`: `subscribeCommandOutput` and its terminal emulation. |
+| `tern-server-assets` | Feature | wire, files, bridge, store | `own/assets/`: uploads, asset URLs and their routes, claims, with `image-extensions.json`. |
+| `tern-server-mcp` | Feature | wire, bridge, store, auth | `own/mcp.rs` but its route: the MCP sessions' credentials and the tools offered, device tools among them. The `/mcp` route reads `Own` and stays in the app. |
+| `tern-server-vcs` | Feature | wire, files, bridge, store, projection | `own/vcs/` and `own/source_control.rs`: Git in own mode, the `git` runner turns use, and the source control providers in the bridge. |
+| `tern-server-threads` | Feature | wire, bridge, store, projection, assets, mcp, vcs | `own/threads/` and `own/turns/`: thread commands, effects, launches, settlement, and turns from intake to rollback. They call each other in both directions in nearly every module (about 200 references), so they stay one crate. |
+| `tern-server-projects` | Feature | threads, projection, assets, store, wire | `own/projects.rs` and `own/folders.rs`: `projects.mutate`, which deletes a project's threads. |
+| `tern-server-scheduled` | Feature | threads, projects, store, wire | `own/scheduled_tasks/`: the tasks and their runner. Its unit tests open `Own`, so they move to `tern-server`'s tests. |
+
+`own/devices.rs` (the device hub proxy) stays in the app: it is an HTTP route over `Own` and the routes' helpers. `own/providers.rs` stays too: 433 lines that pass RPCs to the bridge and keep the registry's last list for the config stream.
+
+Six small edges point the wrong way today, and each step moves the item they name down with the move, unchanged: `threads::Answer` (read by `vcs`, `shell`, `providers`), `threads::thread::iso` and `parse_millis` (read by `access`, `legacy`, `maintenance`, `command_output`), `projects::format_iso` (read by the thread row), `projects::encode_uri_component` (read by `turns::ids`), `threads::purge` (read by `maintenance`), and `orchestration::shell::stream`'s `Feed` and `Commits`, which `db.rs` implements: the impl moves beside the traits, into `tern-server-projection`, and `db.rs` then names no reader.
+
+### Steps
+
+Stacked PRs, each from the one before (`chore/server-crates-<n>`), merged in order after CI. Each moves files with `git mv` and lists old path → new path in its body.
+
+1. **The check and the leaves.** `scripts/check-layers.py` learns the server's tiers and rules 1 to 3; `scripts/crate-graph.py` draws the server's band. `tern-server-wire`, `tern-server-files` and `tern-server-bridge`.
+2. **The store.** `tern-server-store`, with the `Feed` impl moved into `orchestration` first.
+3. **The read model.** `tern-server-projection` and `tern-server-command-output`.
+4. **The areas below threads.** `tern-server-auth`, `tern-server-assets`, `tern-server-mcp` and `tern-server-vcs`.
+5. **Threads and turns.** `tern-server-threads`.
+6. **The areas above threads, and finish.** `tern-server-projects` and `tern-server-scheduled`; this section becomes the record; `CLAUDE.md`'s Layout and `docs/server.md` name the crates.
+
+Tests move with their crate where they use only it and its fixtures (`tests/store.rs`, `tests/shell.rs`, `tests/search.rs`, `tests/turn_item.rs`, `tests/identity.rs`, `tests/reads.rs`, `tests/refs.rs`, `tests/auth.rs`, `tests/issuance.rs`), so `cargo test -p <crate>` runs them without building the binary. Tests that run the binary, the fake bridge or `Own`, and every `own_*` differential harness, stay in `tern-server`. Scripts that write into the moved files (`scripts/record-store-baseline.py`, `scripts/record-terminal-tables.mjs`, `bridge/scripts/record-own-baseline.ts`) and `docs/server-orchestration.md`'s paths follow each move.
+
+### Each step's checks
+
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` with every `own_*` differential harness passing (zero differences), `./scripts/check-layers.py`, and `cargo clippy -p <crate> --all-targets -- -D warnings` for each new crate alone;
+- `cargo build -p tern-server`, then the binary as tern runs it: `--listen 127.0.0.1:0 --own <scratch> --exit-with-stdin --no-dev-session --app-session` prints its session and listening lines and exits when its standard input closes; `scripts/bundle-macos.sh` still finds `tern-server` by its package and binary name, which no step changes;
+- its own `CARGO_TARGET_DIR`, `TERN_KEYCHAIN=off` and a scratch `HOME`;
+- measures, on the `dev` profile with a warm target folder, the time of `cargo build -p tern-server` after adding a public function to a file in `own/turns/` and to `orchestration/schema.rs`, and the time of the moved crates' tests, before and after, and puts the numbers and the server's crate graph in the PR body;
+- regenerates `docs/crates.svg` and updates this page.
 
 ## Stages
 
