@@ -100,6 +100,7 @@ A crate's name says what it does without its layer's context: on 2026-12-02 `ter
 | `tern-server-wire` | Server, core | Effect Schema, Base64Url, an RPC's answer, and JavaScript's time and URI rules, as upstream writes them, and the body of an HTTP answer. |
 | `tern-server-files` | Server, core | The stateless reads of the disk: host resources, browsing, project file reads and search, and a folder's Git refs. |
 | `tern-server-bridge` | Server, core | The provider bridge's client: the Node process, its peer and codec. |
+| `tern-server-store` | Server, core | What the server keeps on disk: own mode's database, the snapshot the reads take, its baseline and migration ledger, the owner lock, the maintenance in the background with the purge of swept and deleted threads, the secret store and the settings file. |
 
 Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 
@@ -153,6 +154,7 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | | `tern-server-wire` | |
 | | `tern-server-files` | |
 | | `tern-server-bridge` | |
+| | `tern-server-store` | `tern-server-wire` |
 
 Not every feature crate uses `tern-core`: `tern-composer-view`, `tern-devices-view`, `tern-terminal-view`, `tern-notifications-view`, `tern-work-board-view` and the interfaces do without it.
 
@@ -244,7 +246,7 @@ Six small edges point the wrong way today, and each step moves the item they nam
 Stacked PRs, each from the one before (`chore/server-crates-<n>`), merged in order after CI. Each moves files with `git mv` and lists old path → new path in its body.
 
 1. **The check and the leaves (done).** `scripts/check-layers.py` learns the server's tiers and rules 1 to 3; `scripts/crate-graph.py` draws the server's band. `tern-server-wire`, `tern-server-files` and `tern-server-bridge`.
-2. **The store.** `tern-server-store`, with the `Feed` impl moved into `orchestration` first.
+2. **The store (done).** `tern-server-store`, with the `Feed` impl moved into `orchestration` first.
 3. **The read model.** `tern-server-projection` and `tern-server-command-output`.
 4. **The areas below threads.** `tern-server-auth`, `tern-server-assets`, `tern-server-mcp` and `tern-server-vcs`.
 5. **Threads and turns.** `tern-server-threads`.
