@@ -50,6 +50,7 @@ echo '{"name":"tern-bridge-stage","private":true,"type":"module"}' > "$stage/pac
 		"$upstream/node_modules/.bin/vp" pack --logLevel warn
 )
 "$node" "$root/bridge/scripts/stage-externals.mjs" "$upstream" "$out"
+"$node" "$root/bridge/scripts/check-pack.mjs" "$out"
 cp "$upstream/LICENSE" "$out/LICENSE"
 cat > "$out/NOTICE" <<NOTICE
 This folder holds tern's provider bridge, packed with code from
