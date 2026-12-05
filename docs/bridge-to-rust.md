@@ -1,6 +1,6 @@
 # The bridge in tern's code (server step 18)
 
-This page plans step 18 of [the server plan](server.md): moving what the provider bridge (`bridge/`) does into tern's own code. The end state is the one [`server.md`](server.md#direction) names. Node keeps one thin Claude adapter that tern writes on `@anthropic-ai/claude-agent-sdk`, and everything else runs in Rust, in the server crates ([`crates.md`](crates.md#the-servers-crates)). How the bridge runs and ships today is in [Provider bridge](server-orchestration.md#provider-bridge). This page holds only what tern decides: what moves where, in what order, how each step is checked, and what the user must decide.
+This page plans step 18 of [the server plan](server.md): moving what the provider bridge (`bridge/`) does into tern's own code. The end state is the one [`server.md`](server.md#direction) names. Node keeps one thin Claude adapter that tern writes on `@anthropic-ai/claude-agent-sdk`, and everything else runs in Rust, in the server crates ([`crates.md`](crates.md#the-servers-crates)). How the bridge runs and ships today is in [Provider bridge](server-orchestration.md#provider-bridge). This page holds only what tern decides: what moves where, in what order, how each step is checked, and what the user decided.
 
 Sizes are lines (`wc -l`) of TypeScript without tests, testkits or generated files, measured in `upstream/` at `UPSTREAM_REF` (`9677111`) and in `bridge/src` at `92ffb24b`. Upstream paths are under `upstream/apps/server/src` unless they name a package.
 
