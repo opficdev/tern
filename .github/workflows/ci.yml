@@ -195,7 +195,6 @@ jobs:
         with:
           shared-key: upstream
           save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line') }}
-      - run: ls -l /bin/zsh /bin/bash; getent passwd "$USER"; ulimit -a | head -20
       - run: ./scripts/run-harnesses.sh
         env:
           TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
