@@ -168,7 +168,7 @@ pub fn project(row: &ProjectRow) -> Result<Project, Unported> {
     let mut before = Map::new();
     before.insert("id".to_owned(), Value::String(id.clone()));
     before.insert("title".to_owned(), trimmed(&row.title)?);
-    before.insert("hasCustomTitle".to_owned(), Value::Bool(!bit(&row.has_custom_title)?.as_bool().unwrap_or(false)));
+    before.insert("hasCustomTitle".to_owned(), bit(&row.has_custom_title)?);
     before.insert("workspaceRoot".to_owned(), workspace_root.clone());
 
     let mut after = Map::new();

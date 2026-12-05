@@ -33,6 +33,7 @@ export default defineConfig({
     // resume, a fork, a rewind).
     entry: {
       bin: NodePath.join(source, "bin.ts"),
+      "claude-history-worker": NodePath.join(upstream, "apps/server/src/claude-history-worker.ts"),
     },
     outDir,
     format: "esm",

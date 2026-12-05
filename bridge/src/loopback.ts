@@ -19,8 +19,6 @@ import { ErrorCode, RpcError } from "./protocol.ts";
  */
 export type ServeLayer = (secret: string) => Layer.Layer<never, any, any>;
 
-export const broken: number = "a bridge type error";
-
 export const makeLoopbackServer = (name: string, serve: ServeLayer) => {
   let started: { readonly secret: string; readonly runtime: ManagedRuntime.ManagedRuntime<any, any> } | undefined;
   const address = async (secret: unknown): Promise<{ port: number }> => {
