@@ -26,6 +26,18 @@ impl ThreadView {
                 changes::after_items(&projection.visible_turn_items, &turns)
             })
             .unwrap_or_default();
+        let retry = self
+            .thread
+            .restart_retry(jiff::Timestamp::now())
+            .map(|retry| (retry.notice.clone(), retry.run.clone()));
+        // A retry that went out ends once its notice no longer offers one.
+        if self.retrying.as_ref() != retry.as_ref().map(|(_, run)| run) {
+            self.retrying = None;
+        }
+        let retry = retry.map(|(notice, run)| {
+            let pending = self.retrying.as_ref() == Some(&run);
+            (notice, StepRetry { run, pending })
+        });
         let mut rows: Vec<Row> = Vec::new();
         let mut entries =
             self.thread
@@ -94,6 +106,7 @@ impl ThreadView {
                 &rewinds,
                 &closing,
                 &self.mcp_notices,
+                retry.as_ref(),
                 self.locale,
             );
             let mut built = with_live_output(built, &self.live_output);
@@ -544,6 +557,7 @@ pub(super) fn row(
     rewinds: &std::collections::HashMap<&TurnItemId, u64>,
     closing: &HashSet<&TurnItemId>,
     notices: &Notices,
+    retry: Option<&(TurnItemId, StepRetry)>,
     locale: Locale,
 ) -> Row {
     match shown {
@@ -651,7 +665,7 @@ pub(super) fn row(
                 .steps
                 .iter()
                 .enumerate()
-                .map(|(index, work)| step(old_steps.get(index), work, notices))
+                .map(|(index, work)| step(old_steps.get(index), work, notices, retry))
                 .collect();
             let steps = match old {
                 Some(old) if old.steps == steps => old.steps.clone(),
@@ -693,7 +707,12 @@ pub(super) fn row(
     }
 }
 
-pub(super) fn step(old: Option<&Step>, work: &Work<'_>, notices: &Notices) -> Step {
+pub(super) fn step(
+    old: Option<&Step>,
+    work: &Work<'_>,
+    notices: &Notices,
+    retry: Option<&(TurnItemId, StepRetry)>,
+) -> Step {
     let old = old.filter(|old| old.id.as_ref() == work.id.as_str());
     let old_detail = old.and_then(|old| match &old.detail {
         Some(
@@ -756,6 +775,9 @@ pub(super) fn step(old: Option<&Step>, work: &Work<'_>, notices: &Notices) -> St
             notice_at: notice.at.map(str::to_owned),
             state: notices.state(notice.thread, notice.server, notice.at),
         }),
+        retry: retry
+            .filter(|(notice, _)| notice == work.id)
+            .map(|(_, retry)| retry.clone()),
     }
 }
 
@@ -1623,6 +1645,12 @@ pub(super) fn render_step(
         .when_some(switch_account_action(step, cx), |this, action| {
             this.child(action)
         })
+        .when_some(
+            step.retry
+                .as_ref()
+                .map(|retry| restart_retry_action(row, retry, view, cx)),
+            |this, action| this.child(action),
+        )
         .when(step.detail.is_some() || step.fetch, |this| {
             let need = if step.fetch {
                 Need::Fetch
@@ -2199,6 +2227,35 @@ fn sign_in_action(
             })
             .into_any_element(),
     )
+}
+
+/// On the latest notice that a server restart cancelled a turn, while the
+/// turn can be continued: Retry, which continues it as the server's own
+/// continuation does, spinning until the run starts or the server refuses.
+fn restart_retry_action(
+    row: usize,
+    retry: &StepRetry,
+    view: &WeakEntity<ThreadView>,
+    cx: &App,
+) -> AnyElement {
+    let t = t(cx);
+    let label = if retry.pending {
+        t.restart_retrying
+    } else {
+        t.restart_retry
+    };
+    let (view, run) = (view.clone(), retry.run.clone());
+    look::row_button(("restart-retry", row), Lucide::RotateCcw, label)
+        .flex_none()
+        .loading(retry.pending)
+        .disabled(retry.pending)
+        .tooltip(t.restart_retry_title)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let run = run.clone();
+            let _ = view.update(cx, |view, cx| view.retry_restarted_run(run, cx));
+        })
+        .into_any_element()
 }
 
 /// On the notice of a Claude run a usage limit stopped, while it stays

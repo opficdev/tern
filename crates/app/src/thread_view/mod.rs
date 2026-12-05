@@ -203,6 +203,17 @@ struct Step {
     /// For the error of a run a usage limit stopped, the run, whose notice
     /// offers to switch Claude accounts while it stays stopped.
     usage_limit: Option<RunId>,
+    /// For the latest notice that a server restart cancelled a turn, while
+    /// that turn can be continued, the run a retry continues.
+    retry: Option<StepRetry>,
+}
+
+/// The run a restart notice's Retry continues, and whether a retry of it
+/// went out.
+#[derive(Debug, Clone, PartialEq)]
+struct StepRetry {
+    run: RunId,
+    pending: bool,
 }
 
 /// An MCP server a notice asks the user to sign in to.
@@ -389,6 +400,9 @@ pub struct ThreadView {
     responding: HashSet<RuntimeRequestId>,
     /// Whether a stop went out and the run has not ended yet.
     stopping: bool,
+    /// The run a retry went out for, until its notice no longer offers one
+    /// or the server refuses it.
+    retrying: Option<RunId>,
     /// The answers given so far to each pending request's questions, by
     /// question id.
     question_drafts: HashMap<RuntimeRequestId, HashMap<String, Draft>>,
@@ -639,6 +653,7 @@ impl ThreadView {
             question_attachments: HashMap::new(),
             responding: HashSet::new(),
             stopping: false,
+            retrying: None,
             question_drafts: HashMap::new(),
             question_index: HashMap::new(),
             question_folded: None,
@@ -719,6 +734,9 @@ impl ThreadView {
     pub fn command_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.command_error = Some(reason.into());
         self.stopping = false;
+        if self.retrying.take().is_some() {
+            self.set_rows(cx);
+        }
         // The failed command may be an answer, so let the user answer again,
         // with the files attached to it back in the composer.
         self.responding.clear();
@@ -731,6 +749,25 @@ impl ThreadView {
                 self.restore = Some(typed);
             }
         }
+        cx.notify();
+    }
+
+    /// Continues `run`, which a server restart cancelled: the Retry on its
+    /// notice. The button spins until the continuation starts or the server
+    /// refuses it.
+    pub(super) fn retry_restarted_run(&mut self, run: RunId, cx: &mut Context<Self>) {
+        let Some(thread) = self.open.clone() else {
+            return;
+        };
+        if self.retrying.is_some() {
+            return;
+        }
+        self.retrying = Some(run.clone());
+        self.command_error = None;
+        cx.emit(ThreadViewEvent::Dispatch(command::continue_restarted_run(
+            thread, run,
+        )));
+        self.set_rows(cx);
         cx.notify();
     }
 
@@ -762,6 +799,7 @@ impl ThreadView {
         self.closed = None;
         self.responding.clear();
         self.stopping = false;
+        self.retrying = None;
         self.question_drafts.clear();
         self.question_index.clear();
         self.question_attachments.clear();
