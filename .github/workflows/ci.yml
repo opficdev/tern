@@ -191,18 +191,22 @@ jobs:
           key: ${{ steps.upstream.outputs.cache-primary-key }}
       - if: matrix.shard == 1
         run: ./scripts/check-bridge.sh
-      - uses: Swatinem/rust-cache@v2
+      # Each check below runs whether or not the one before it passed, so a
+      # run reports every break at once; the job fails if any failed.
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: ./scripts/bundle-bridge.sh "$RUNNER_TEMP/bridge"
+      - if: ${{ !cancelled() }}
+        uses: Swatinem/rust-cache@v2
         with:
           shared-key: upstream
           save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line') }}
-      - run: ./scripts/run-harnesses.sh
+      - if: ${{ !cancelled() }}
+        run: ./scripts/run-harnesses.sh
         env:
           TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
-      - if: matrix.shard == 1
-        run: |
-          ./scripts/bundle-bridge.sh "$RUNNER_TEMP/bridge"
-          node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
+      - if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
 
   # tern.app as scripts/bundle-macos.sh ships it, in release, and its
   # tern-server started with the bridge in the bundle. Slow, so it runs on
