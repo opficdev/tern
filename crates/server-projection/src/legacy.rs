@@ -11,8 +11,9 @@
 //!
 //! Each step reads what is still missing in its own transaction, so imports of one thread from
 //! several places never write a message twice. A message own mode cannot write exactly as
-//! upstream would (an attachment with a capture source, a composer context, a time not written
-//! as `toISOString` writes it, an assistant quote) refuses the import and writes nothing for it.
+//! upstream would (an attachment with a capture source, a composer context record of a kind own
+//! mode does not decode, a time not written as `toISOString` writes it, an assistant quote)
+//! refuses the import and writes nothing for it.
 
 use std::sync::{Arc, LazyLock};
 
@@ -34,7 +35,7 @@ const BATCH: usize = 50;
 #[derive(Debug)]
 pub enum ImportError {
     /// A message own mode does not write exactly yet, such as "a message with a composer
-    /// context".
+    /// context record of kind `element`".
     NotApplied(String),
     Sqlite(rusqlite::Error),
 }
@@ -295,7 +296,7 @@ fn build(thread_id: &str, row: &Row) -> Result<Built, ImportError> {
     let updated_at = time(&row.updated_at)
         .ok_or_else(|| not_applied("a message whose time is not an ISO time"))?;
     let attachments = attachments(row.attachments_json.as_deref())?;
-    context(row.context_json.as_deref())?;
+    let context = context(row.context_json.as_deref())?;
     if row.text.contains(CITATION_LINK_START) {
         return Err(not_applied("a message that quotes an assistant"));
     }
@@ -312,6 +313,9 @@ fn build(thread_id: &str, row: &Row) -> Result<Built, ImportError> {
     message.insert("nodeId".into(), Value::Null);
     message.insert("role".into(), json!(row.role));
     message.insert("text".into(), json!(row.text));
+    if let Some(context) = &context {
+        message.insert("context".into(), context.clone());
+    }
     message.insert("attachments".into(), Value::Array(attachments.clone()));
     message.insert("streaming".into(), json!(false));
     message.insert("createdAt".into(), json!(created_at));
@@ -349,6 +353,9 @@ fn build(thread_id: &str, row: &Row) -> Result<Built, ImportError> {
         item.insert("messageId".into(), json!(row.message_id));
         item.insert("inputIntent".into(), json!("turn_start"));
         item.insert("text".into(), json!(row.text));
+        if let Some(context) = context {
+            item.insert("context".into(), context);
+        }
         item.insert("attachments".into(), Value::Array(attachments));
     } else {
         item.insert("type".into(), json!("assistant_message"));
@@ -407,17 +414,19 @@ fn attachments(json: Option<&str>) -> Result<Vec<Value>, ImportError> {
     Ok(decoded)
 }
 
-/// `contextFor`: own mode imports messages without a composer context.
-fn context(json: Option<&str>) -> Result<(), ImportError> {
+/// `contextFor`: the row's composer context, or none when it is not JSON or its schema refuses
+/// it.
+fn context(json: Option<&str>) -> Result<Option<Value>, ImportError> {
     let Some(json) = json.filter(|json| !json.is_empty()) else {
-        return Ok(());
+        return Ok(None);
     };
-    match serde_json::from_str::<Value>(json) {
-        // Not an object: the schema refuses it and the message has no context.
-        Ok(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => Ok(()),
-        _ => Err(ImportError::NotApplied(
-            "a message with a composer context".to_owned(),
-        )),
+    let Ok(value) = serde_json::from_str::<Value>(json) else {
+        return Ok(None);
+    };
+    match crate::composer_context::decode(&value) {
+        Ok(context) => Ok(Some(context)),
+        Err(None) => Ok(None),
+        Err(Some(what)) => Err(ImportError::NotApplied(format!("a message with {what}"))),
     }
 }
 
@@ -774,7 +783,7 @@ mod tests {
         let (_dir, db) = database();
         db.write(|tx| {
             tx.execute(
-                "UPDATE projection_thread_messages SET context_json = '{\"version\":1}' \
+                "UPDATE projection_thread_messages SET context_json = '{\"version\":1,\"records\":[{\"version\":1,\"contextId\":\"e\",\"label\":\"e\",\"kind\":\"element\"}]}' \
                  WHERE message_id = 'm2'",
                 [],
             )

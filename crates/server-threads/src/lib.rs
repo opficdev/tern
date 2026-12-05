@@ -9,6 +9,6 @@ pub mod turns;
 // What threads and turns name beside them, as they did under `own`.
 use tern_server_assets as assets;
 use tern_server_mcp as mcp;
-use tern_server_projection::{legacy, reads};
+use tern_server_projection::{composer_context, legacy, reads};
 use tern_server_store::{db, settings};
 use tern_server_vcs as vcs;

@@ -755,7 +755,10 @@ impl Turns {
         let message = &context.message;
         // `startWithHandoffs`: the handed over conversation rides ahead of the user's text; a
         // command's turn leaves it for the next turn.
-        let user_text = with_sender_note(message, &user_text);
+        let user_text = with_sender_note(
+            message,
+            &crate::composer_context::message_for_provider(message),
+        );
         let mut prompt = user_text.clone();
         // The note of work a restart cut rides ahead of the message, in the budget too.
         let restart_note = context.restart_note.as_str();
@@ -1387,7 +1390,7 @@ impl Turns {
                 json!({
                     "input": {
                         "instanceId": instance,
-                        "text": user_text,
+                        "text": crate::composer_context::message_for_provider(message),
                         "hasAttachments": false,
                         "sentByPerson": message["createdBy"] == "user"
                             && message.get("scheduledTaskId").is_none(),

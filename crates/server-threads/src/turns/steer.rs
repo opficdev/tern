@@ -633,6 +633,8 @@ fn steering_records(
         .map(|sender| json!(sender));
     super::intake::message_with_sender(&mut stored, sender.as_ref());
     super::intake::item_with_sender(&mut item, sender.as_ref());
+    crate::composer_context::insert(&mut stored, message.context.as_ref());
+    crate::composer_context::insert(&mut item, message.context.as_ref());
     if !model_switch.is_null() {
         item.insert("modelSwitch".into(), model_switch);
     }
@@ -975,6 +977,7 @@ pub fn promote(
         steer: None,
         sender_thread_id: text(&queued_message, "senderThreadId"),
         explicit_steer: None,
+        context: queued_message.get("context").cloned(),
         limit: None,
     };
     restart(

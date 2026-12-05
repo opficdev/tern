@@ -1471,12 +1471,13 @@ fn cancel_runs(
     Ok(events)
 }
 
-/// `dispatchQueuedRunEdit` of the text.
+/// `dispatchQueuedRunEdit` of the text, and of the composer context when one is sent.
 pub fn queued_edit(
     transaction: &Transaction<'_>,
     command: &Command,
     run_id: &str,
     new_text: &str,
+    context: Option<&Value>,
     now: i64,
 ) -> rusqlite::Result<Decided> {
     if js_trim(new_text).is_empty() {
@@ -1544,6 +1545,7 @@ pub fn queued_edit(
     }
     let mut edited = queued_message.clone();
     edited.insert("text".into(), json!(new_text));
+    crate::composer_context::insert(&mut edited, context);
     edited.insert("updatedAt".into(), json!(now_iso));
     events.push(scoped(
         "message.updated",
@@ -1563,6 +1565,7 @@ pub fn queued_edit(
     )?;
     if let Some(mut item) = item {
         item.insert("text".into(), json!(new_text));
+        crate::composer_context::insert(&mut item, context);
         item.insert("updatedAt".into(), json!(now_iso));
         events.push(scoped(
             "turn-item.updated",

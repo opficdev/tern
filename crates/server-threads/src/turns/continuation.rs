@@ -251,6 +251,7 @@ pub fn message(
         steer: None,
         sender_thread_id: None,
         explicit_steer: None,
+        context: None,
         limit: None,
     }))
 }

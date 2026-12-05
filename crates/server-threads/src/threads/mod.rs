@@ -642,6 +642,13 @@ impl Threads {
         {
             match claims::claim(&self.assets, &command.thread_id, &message.attachments).await {
                 Ok(claimed) => {
+                    if let Some(context) = &mut message.context {
+                        crate::composer_context::remap_attachments(
+                            context,
+                            &message.attachments,
+                            &claimed.attachments,
+                        );
+                    }
                     message.attachments = claimed.attachments;
                     claimed_paths = claimed.paths;
                 }
@@ -975,8 +982,12 @@ impl Threads {
                     facts.as_ref(),
                     jiff::Timestamp::now().as_millisecond().max(now),
                 )?,
-                Kind::QueuedRunEdit { run_id, text } => {
-                    control::queued_edit(transaction, command, run_id, text, now)?
+                Kind::QueuedRunEdit {
+                    run_id,
+                    text,
+                    context,
+                } => {
+                    control::queued_edit(transaction, command, run_id, text, context.as_ref(), now)?
                 }
                 Kind::CheckpointRollback {
                     restore_files,

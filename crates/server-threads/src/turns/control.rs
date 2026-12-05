@@ -90,7 +90,7 @@ impl Turns {
             "messageId": message_id,
             "text": super::start::with_sender_note(
                 &message,
-                message.get("text").and_then(Value::as_str).unwrap_or_default(),
+                &crate::composer_context::message_for_provider(&message),
             ),
             "attachments": message.get("attachments").cloned().unwrap_or(json!([])),
             "createdBy": message.get("createdBy").cloned().unwrap_or(Value::Null),

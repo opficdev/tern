@@ -283,8 +283,12 @@ fn start(
     }) else {
         return leave("its message is missing");
     };
-    if !starts_as_typed(&message) || message.contains_key("context") {
-        return leave("an automatic message or one with a context");
+    if !starts_as_typed(&message)
+        || message
+            .get("context")
+            .is_some_and(|context| context.get("guest").is_some())
+    {
+        return leave("an automatic message or a guest's");
     }
     if stored.contains_key("outputSchema") {
         return leave("a requested result (the orchestration tools, not ported)");
@@ -539,6 +543,7 @@ fn start(
         }
     }
     super::intake::item_with_sender(&mut item, message.get("senderThreadId"));
+    crate::composer_context::insert(&mut item, message.get("context"));
     // A fresh run releases the session of the active provider thread when it hosts one native
     // thread (`sessionsReleasedByFreshContext`). Nobody waits on a queued start, so a session
     // that runs background work stays up; own mode reads that work for the thread as a whole.
