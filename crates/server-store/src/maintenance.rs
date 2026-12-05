@@ -20,8 +20,8 @@ use jiff::Timestamp;
 use rusqlite::{Transaction, params};
 
 use super::db::Database;
-use super::threads::purge;
-use super::threads::thread::iso;
+use super::purge;
+use tern_server_wire::time::iso;
 
 /// `RETAINED_EVENT_HISTORY`.
 const RETAINED_EVENT_HISTORY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -138,12 +138,7 @@ fn write_metadata(
          (projection_name, schema_version, last_sequence, updated_at) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(projection_name) DO UPDATE SET \
          last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
-        params![
-            name,
-            crate::orchestration::shell::SCHEMA_VERSION,
-            sequence,
-            iso(at)
-        ],
+        params![name, crate::baseline::SCHEMA_VERSION, sequence, iso(at)],
     )?;
     Ok(())
 }

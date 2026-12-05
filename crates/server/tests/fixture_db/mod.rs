@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use tern_server::store::{ReadError, Snapshot, Source};
 
-const BASELINE: &str = include_str!("../fixtures/statev2-baseline.sql");
+const BASELINE: &str = include_str!("../../../server-store/src/baseline/statev2-baseline.sql");
 
 /// A new database at the baseline under `dir`, and the connection that writes it.
 pub fn create(dir: &Path) -> (Reader, Connection) {

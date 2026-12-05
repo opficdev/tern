@@ -133,6 +133,6 @@ pub fn credential_name(namespace: &str, binding_id: &str) -> String {
     );
     format!(
         "provider-auth-{}",
-        crate::auth::encoding::sha256_hex(tuple.as_bytes())
+        tern_server_wire::encoding::sha256_hex(tuple.as_bytes())
     )
 }

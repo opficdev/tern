@@ -22,7 +22,7 @@ pub(crate) mod effects;
 pub mod launch;
 mod opens;
 pub mod pull_requests;
-pub mod purge;
+pub use tern_server_store::purge;
 pub(crate) mod records;
 mod settlement;
 pub(crate) mod thread;

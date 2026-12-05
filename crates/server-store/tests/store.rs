@@ -1,12 +1,12 @@
 //! The baseline check own mode opens a database with, against databases built
 //! from the schema recorded from a scratch upstream
-//! (`tests/fixtures/statev2-baseline.sql`).
+//! (`src/baseline/statev2-baseline.sql`).
 
 use rusqlite::Connection;
-use tern_server::store::Mismatch;
-use tern_server::store::baseline;
+use tern_server_store::Mismatch;
+use tern_server_store::baseline;
 
-const BASELINE: &str = include_str!("fixtures/statev2-baseline.sql");
+const BASELINE: &str = include_str!("../src/baseline/statev2-baseline.sql");
 
 /// A new database at the baseline.
 fn database() -> Connection {

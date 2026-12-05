@@ -1,8 +1,17 @@
-//! How the ported reads see the database: a [`Snapshot`] of one read
-//! transaction, taken from a [`Source`] (own mode's database, `own::db`), and
-//! the schema the database must hold (`baseline`).
+//! What tern-server keeps on disk: own mode's database (`db`) and how the ported reads see it, a
+//! [`Snapshot`] of one read transaction taken from a [`Source`]; the schema the database must
+//! hold (`baseline`) and its owner lock (`lock`); its maintenance in the background
+//! (`maintenance`, with the purge of swept and deleted threads, `purge`); and the files beside
+//! it: the secret store (`secrets`) and the settings file (`settings`, `settings_secrets`).
 
 pub mod baseline;
+pub mod db;
+pub mod lock;
+pub mod maintenance;
+pub mod purge;
+pub mod secrets;
+pub mod settings;
+pub mod settings_secrets;
 
 use std::ops::Deref;
 use std::sync::Arc;

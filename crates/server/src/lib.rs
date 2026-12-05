@@ -6,7 +6,7 @@ pub mod auth;
 pub mod envelope;
 pub mod orchestration;
 pub mod own;
-pub mod store;
 
 pub use tern_server_bridge as bridge;
 pub use tern_server_files as reads;
+pub use tern_server_store as store;

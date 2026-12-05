@@ -24,8 +24,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::auth::encoding::base64url_encode;
-use crate::orchestration::schema::js_trim;
+use tern_server_wire::encoding::base64url_encode;
+use tern_server_wire::schema::js_trim;
 
 /// `SECRET_REDACTED`: what a stored credential field holds in the file and on the wire.
 pub const SECRET_REDACTED: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";

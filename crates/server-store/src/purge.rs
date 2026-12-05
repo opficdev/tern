@@ -8,7 +8,7 @@
 
 use rusqlite::{Transaction, params};
 
-use super::thread::iso;
+use tern_server_wire::time::iso;
 
 /// `DELETED_THREAD_TITLE`.
 pub const DELETED_THREAD_TITLE: &str = "Deleted thread";
