@@ -213,7 +213,6 @@ jobs:
     env:
       TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
       TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
-      TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
@@ -223,6 +222,8 @@ jobs:
       # The run below waits for this build, through cargo's lock, and shows
       # what failed in it.
       - run: nohup ./scripts/run-harnesses.sh --build-only > "$RUNNER_TEMP/harness-build.log" 2>&1 &
+        env:
+          TERN_HARNESS_ROOT: ${{ runner.temp }}/harness-build
       - uses: actions/setup-node@v5
         with:
           node-version: 26.13.1
@@ -243,6 +244,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: ./scripts/run-harnesses.sh
+        env:
+          TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
 
   # tern.app as scripts/bundle-macos.sh ships it, in release, and its
   # tern-server started with the bridge in the bundle. Slow, so it runs on

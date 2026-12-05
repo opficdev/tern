@@ -6,7 +6,7 @@ CI is tern's last line of defense. Whatever can break what a user installs is ca
 
 ## The required check
 
-`main` requires one status, `check`. It needs every other job but **harnesses** (see [Harnesses](#harnesses)), and it passes when each job the change needs passed and each job it does not need was skipped. A job that failed or was cancelled fails it. The ruleset names `check` only, so jobs can be added, split or renamed without touching the repository's settings.
+`main` requires one status, `check`. It needs every other job, and it passes when each job the change needs passed and each job it does not need was skipped. A job that failed or was cancelled fails it. The ruleset names `check` only, so jobs can be added, split or renamed without touching the repository's settings.
 
 ## Jobs
 
@@ -22,7 +22,7 @@ Each job says what it guarantees once it passes.
 	- the provider bridge type checks with upstream's checker and compiler options (`scripts/check-bridge.sh`);
 	- the bridge packs, and every module its chunks name beside themselves is in the pack (`scripts/bundle-bridge.sh`, which runs `bridge/scripts/check-pack.mjs`);
 	- `tern-server --own` starts on a scratch base folder with the packed bridge, takes the app's session, and the bridge's provider registry answers `server.refreshProviders` (`scripts/smoke-server.mjs`).
-- **harnesses**, not required yet: the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across ten Linux runners by how long each takes, two at a time on each, and the one that runs on macOS only has a macOS runner, see [Harnesses](#harnesses).
+- **harnesses**: the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across ten Linux runners by how long each takes, two at a time on each; each runner builds only the test targets of its share, in the background while it restores upstream. See [Harnesses](#harnesses).
 - **bundle**: `scripts/bundle-macos.sh` builds `tern.app` in release, as it ships, and the `tern-server` and bridge inside it start and answer (`scripts/smoke-server.mjs`).
 - **check**: the required status above.
 
@@ -49,20 +49,13 @@ The heavy jobs run beside the others, not after them. **bundle** builds in relea
 
 Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `TMPDIR`, `LANG`, the time zone `Asia/Seoul`, and the harness's own variables. A runner's environment otherwise reaches upstream but not own mode's bridge, or the other way: GitHub's runners set `ANDROID_HOME`, which upstream's device support reads, and on Linux, Node names the UTC zone `UTC` where tern reads `Etc/UTC`. GitHub's Linux runners have no zsh, so a harness's scratch servers run bash there (`harness::login_shell`); with a login shell that does not exist, a terminal's first output depended on upstream's fallback and on timing.
 
-**harnesses** is not in `check`'s `needs` yet: a required check that fails at random is not a last line of defense. A harness compares two servers that each run turns on their own clocks, and a busy runner shifts what lands first or makes a wait run out. Each such harness is to be fixed to wait on a condition or compare without the order, and **harnesses** joins `check` once none is left. Until then a failing harness shows on the pull request without blocking it, and a change to `crates/server` is read with its harness results.
+A harness compares two servers that each run turns on their own clocks, so it compares them only where both hold still, and a busy runner changes nothing it compares. A harness that fails fails the run; there is no second try, since a failure that goes away on its own is either a harness that waits on time instead of a condition or a race in own mode, and either is fixed the day it is seen. What keeps them still:
 
-A harness that fails runs once more, and one that passes then is reported as flaky, with a warning on the run and its first log. Seen on GitHub's Linux runners, to be fixed:
+- **A condition, not a sleep, before what it compares.** A harness waits for what the next step needs written: a runtime request together with its card, which lands after it and is where the turn holds until it is answered; a stream's opening snapshot before it writes anything, and the thread's last event before it stops reading.
+- **Turns that hold.** Stop and steering need the turn they interrupt at a known point. `fixtures/hold-replay-agent.mjs` puts upstream's Replay agent behind a proxy whose turns hold at their plan, or before their first frame, until the client cancels them, as the message's text says (`HOLD_AFTER_PLAN`, `HOLD_FROM_START` in `harness::replay`).
+- **Writes both servers race.** Once the provider took a turn's prompt, the start records the context handoffs it delivered while the session's stream ingests the turn's first events, in upstream as in own mode, so either lands first. The table dumps put such a handoff ahead of the ingested events it landed among (`harness::order_delivered_handoffs`); every other event keeps its place. A fake agent that would race itself does one thing after the other: the fake Claude CLI runs its MCP tool before it reports the call.
 
-- `own_forks`, `own_requests`, `own_limit_stop`, `own_manual_continuation` and `own_imports` (which failed its retry too in two runs in a row): the same rows in both, at sequences that differ by which concurrent write came first, or own mode's snapshot taken before or after a write upstream's missed.
-- `own_agent_threads`, `own_rollback` and `own_switch`: differences that a second run does not show.
-- `own_mcp_sessions`: a run that does not settle within the harness's limit on a busy runner.
-
-Two are skipped and run only when named (`scripts/run-harnesses.sh own_commands`); each comes back with its fix:
-
-- `own_commands::differential`: own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it.
-- `own_steering::differential`: it steers a Replay turn before the agent's next frame, 250 ms later. On GitHub's runners, Linux and macOS, upstream takes longer than that to interrupt, so it stores one more frame of the turn every run, even with the runner to itself; it passes on a developer's Mac. It needs a Replay scenario that waits for the steer.
-
-`own_workspace::terminals` runs on the macOS runner, not on Linux: on GitHub's Linux runners the terminal's shell starts and never prints, neither its prompt nor what is written to it, while the same test passes on macOS with zsh and with bash. It passed on the Linux runners for a while and then failed every run with the same code, so the cause is in the runner and not found yet. tern ships for macOS only.
+None is skipped.
 
 ## What stays manual
 
@@ -79,7 +72,7 @@ A pull request's CI is the wall clock from its push to `check` passing. Jobs tha
 - Rust jobs restore a cache only `main` saves (`Swatinem/rust-cache`): each is hundreds of megabytes and the repository keeps 10 GB, so caches pull requests saved would push `main`'s out.
 - The upstream checkout, installed, is cached by `UPSTREAM_REF` and saved by `main` too.
 - Tests run with `cargo nextest`, which runs test binaries side by side.
-- Clippy and the tests of the client and of macOS run as separate jobs, and the harnesses on eleven runners, so no job waits for another's build.
+- Clippy and the tests of the client and of macOS run as separate jobs, and the harnesses on ten runners, so no job waits for another's build. A harness runner builds only the test targets of its share, while it restores upstream.
 - The toolchain installs with the minimal profile (`rust-toolchain.toml`).
 
 ## Adding a check
