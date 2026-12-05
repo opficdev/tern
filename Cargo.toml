@@ -60,6 +60,7 @@ tern-server-files = { path = "crates/server-files" }
 tern-server-mcp = { path = "crates/server-mcp" }
 tern-server-projection = { path = "crates/server-projection" }
 tern-server-store = { path = "crates/server-store" }
+tern-server-threads = { path = "crates/server-threads" }
 tern-server-vcs = { path = "crates/server-vcs" }
 tern-server-wire = { path = "crates/server-wire" }
 tern-connections = { path = "crates/connections" }

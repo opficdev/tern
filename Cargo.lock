@@ -7644,6 +7644,7 @@ dependencies = [
  "tern-server-mcp",
  "tern-server-projection",
  "tern-server-store",
+ "tern-server-threads",
  "tern-server-vcs",
  "tern-server-wire",
  "tokio",
@@ -7796,6 +7797,31 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "tern-server-threads"
+version = "0.0.0"
+dependencies = [
+ "futures-util",
+ "icu_normalizer",
+ "jiff",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tern-server-assets",
+ "tern-server-bridge",
+ "tern-server-mcp",
+ "tern-server-projection",
+ "tern-server-store",
+ "tern-server-vcs",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "unicode-properties",
  "uuid",
 ]
 

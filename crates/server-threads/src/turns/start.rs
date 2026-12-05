@@ -1,0 +1,1507 @@
+//! `ProviderTurnStartService.start` for a run own mode starts: a user's message on an idle
+//! thread. It opens the thread's provider session when none is live and records it
+//! (`provider-session.attached`), loads the provider thread (`ensureThread` the first time,
+//! `resumeThread` once the session lost it), writes the running transition in one transaction
+//! guarded by the run still starting, starts ingesting the session's events, then starts the turn.
+//! The effect succeeds once the bridge accepted the turn.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use rusqlite::{OptionalExtension, Transaction};
+use serde_json::{Map, Value, json};
+
+use super::batch::Batch;
+use super::ids;
+use super::run::{self, Run};
+use super::schemas::{self, PROVIDER_THREAD};
+use super::write::{self, Domain, Writer};
+use super::{Session, Turns};
+use crate::threads::thread::{self, iso};
+use tern_server_wire::schema::js_trim;
+
+/// What the start reads of a starting run.
+pub(super) struct Context {
+    pub thread: Map<String, Value>,
+    pub run: Map<String, Value>,
+    pub attempt: Map<String, Value>,
+    pub root_node: Map<String, Value>,
+    /// The stored provider thread, decoded with its defaults.
+    pub provider_thread: Map<String, Value>,
+    pub scope_id: String,
+    /// The run's checkpoint scope, whose baseline the turn waits for.
+    pub scope: Map<String, Value>,
+    pub cwd: String,
+    pub message: Map<String, Value>,
+    pub provider_turn_ordinal: i64,
+    /// The note of background work a restart cut that the turn carries, or empty.
+    pub restart_note: String,
+}
+
+fn payload(
+    transaction: &Transaction<'_>,
+    table: &str,
+    key: &str,
+    id: &str,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    let stored: Option<String> = transaction
+        .prepare_cached(&format!(
+            "SELECT payload_json FROM orchestration_v2_projection_{table} WHERE {key} = ?1"
+        ))?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(stored.and_then(|stored| serde_json::from_str(&stored).ok()))
+}
+
+fn text<'a>(payload: &'a Map<String, Value>, key: &str) -> &'a str {
+    payload.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The run's records, when it is still starting.
+fn read(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<Option<Context>> {
+    let Some(run) = payload(transaction, "runs", "run_id", run_id)? else {
+        return Ok(None);
+    };
+    if text(&run, "status") != "starting" || text(&run, "threadId") != thread_id {
+        return Ok(None);
+    }
+    let Some(Ok(thread)) = thread::read(transaction, thread_id)? else {
+        return Ok(None);
+    };
+    let Some(attempt) = payload(
+        transaction,
+        "run_attempts",
+        "attempt_id",
+        text(&run, "activeAttemptId"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(root_node) = payload(transaction, "nodes", "node_id", text(&run, "rootNodeId"))?
+    else {
+        return Ok(None);
+    };
+    let provider_thread_id = text(&run, "providerThreadId").to_owned();
+    let Some(provider_thread) = payload(
+        transaction,
+        "provider_threads",
+        "provider_thread_id",
+        &provider_thread_id,
+    )?
+    else {
+        return Ok(None);
+    };
+    let provider_thread = schemas::provider_thread(&provider_thread).unwrap_or(provider_thread);
+    let scope_id = text(&root_node, "checkpointScopeId").to_owned();
+    let Some(scope) = payload(transaction, "checkpoint_scopes", "scope_id", &scope_id)? else {
+        return Ok(None);
+    };
+    let Some(message) = payload(
+        transaction,
+        "messages",
+        "message_id",
+        text(&run, "userMessageId"),
+    )?
+    else {
+        return Ok(None);
+    };
+    let provider_turn_ordinal: i64 = transaction
+        .prepare_cached(
+            "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM orchestration_v2_projection_provider_turns \
+             WHERE provider_thread_id = ?1",
+        )?
+        .query_row([&provider_thread_id], |row| row.get(0))?;
+    let restart_note = super::restart_note::for_turn(transaction, thread_id, &run)?;
+    Ok(Some(Context {
+        restart_note,
+        thread: thread.0,
+        cwd: text(&scope, "cwd").to_owned(),
+        run,
+        attempt,
+        root_node,
+        provider_thread,
+        scope_id,
+        scope,
+        message,
+        provider_turn_ordinal,
+    }))
+}
+
+/// `nativeThreadHasTurns`: whether an earlier run's input already reached this native thread.
+fn native_thread_has_turns(
+    transaction: &Transaction<'_>,
+    provider_thread_id: &str,
+    native_thread_id: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let Some(native) = native_thread_id else {
+        return Ok(false);
+    };
+    transaction
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts \
+             WHERE json_extract(payload_json, '$.providerThreadId') = ?1 \
+               AND json_extract(payload_json, '$.nativeThreadId') = ?2 \
+               AND status IN ('completed', 'interrupted', 'failed'))",
+        )?
+        .query_row([provider_thread_id, native], |row| row.get(0))
+}
+
+/// Whether the run is current: in `status` with this attempt (`writeIfRunCurrent`).
+pub(super) fn run_current(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    run_id: &str,
+    attempt_id: &str,
+    status: &str,
+) -> rusqlite::Result<bool> {
+    let current: Option<(String, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT status, json_extract(payload_json, '$.activeAttemptId') \
+             FROM orchestration_v2_projection_runs WHERE run_id = ?1 AND thread_id = ?2 LIMIT 1",
+        )?
+        .query_row([run_id, thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(current.is_some_and(|(stored, attempt)| {
+        stored == status && attempt.as_deref() == Some(attempt_id)
+    }))
+}
+
+/// Writes `events` as one write: positions, rows, then the touches and projected sequence.
+pub(super) fn write_events(
+    transaction: &Transaction<'_>,
+    batch: &mut Batch,
+    events: &mut [Domain],
+    writers: &[Writer<'_>],
+) -> rusqlite::Result<()> {
+    write::normalize(transaction, events)?;
+    for (event, writer) in events.iter().zip(writers) {
+        let sequence = write::store(transaction, event, *writer, Some(&mut batch.touches))?;
+        batch.projected = Some(sequence);
+    }
+    Ok(())
+}
+
+/// `providerThreadLoadKey`: the provider thread as the runtime knows it, with the model and the
+/// runtime policy it was loaded with. A turn with another model, mode or folder loads the thread
+/// again (`resumeThread`), which hands the adapter the new ones.
+fn load_key(
+    provider_thread: &Map<String, Value>,
+    model_selection: &Value,
+    policy: &Value,
+) -> String {
+    let native = &provider_thread
+        .get("nativeThreadRef")
+        .unwrap_or(&Value::Null);
+    let thread = match (native["driver"].as_str(), native["nativeId"].as_str()) {
+        (Some(driver), Some(id)) => format!("{driver}:{id}"),
+        _ => text(provider_thread, "id").to_owned(),
+    };
+    json!([thread, model_selection, policy]).to_string()
+}
+
+/// The provider thread a running turn writes: the loaded one with the stored one's identity,
+/// in schema order. Fields neither has stay absent.
+fn running_provider_thread(
+    loaded: &Map<String, Value>,
+    stored: &Map<String, Value>,
+    session: &Session,
+    run: &Map<String, Value>,
+    app_thread_id: &str,
+    now: &str,
+) -> Map<String, Value> {
+    let first = stored
+        .get("firstRunOrdinal")
+        .filter(|ordinal| !ordinal.is_null())
+        .cloned()
+        .unwrap_or_else(|| run["ordinal"].clone());
+    let overrides: [(&str, Value); 14] = [
+        ("contextUsage", Value::Null),
+        ("id", stored["id"].clone()),
+        ("driver", json!(session.driver)),
+        ("providerInstanceId", run["providerInstanceId"].clone()),
+        ("providerSessionId", json!(session.id)),
+        ("appThreadId", json!(app_thread_id)),
+        ("ownerNodeId", stored["ownerNodeId"].clone()),
+        ("firstRunOrdinal", first),
+        ("lastRunOrdinal", run["ordinal"].clone()),
+        ("handoffIds", stored["handoffIds"].clone()),
+        ("forkedFrom", stored["forkedFrom"].clone()),
+        ("status", json!("active")),
+        ("createdAt", stored["createdAt"].clone()),
+        ("updatedAt", json!(now)),
+    ];
+    let mut out = Map::new();
+    for (key, _) in PROVIDER_THREAD {
+        if let Some((_, value)) = overrides.iter().find(|(field, _)| field == key) {
+            out.insert((*key).to_owned(), value.clone());
+        } else if let Some(value) = loaded.get(*key) {
+            out.insert((*key).to_owned(), value.clone());
+        }
+    }
+    out
+}
+
+/// `RuntimePolicyV2.resolve`'s `workspace`: the tracked folders the thread reaches, which
+/// upstream announces to the agent and grants it when they lie outside its folder; `None` when
+/// there are none or they cannot be read.
+pub(super) async fn runtime_workspace(
+    bridge: &Arc<tern_server_bridge::Bridge>,
+    stores: &Value,
+) -> Option<Value> {
+    let thread = stores["thread"].clone();
+    if thread.is_null() {
+        return None;
+    }
+    let input = json!({ "thread": thread, "stores": stores["stores"] });
+    match bridge.request("checkpoints.threadWorkspace", input).await {
+        Ok(Value::Null) => None,
+        Ok(workspace) => Some(workspace),
+        Err(error) => {
+            tracing::warn!(%error, "could not resolve the thread's tracked folders");
+            None
+        }
+    }
+}
+
+impl Turns {
+    /// `stores::for_thread` for an app thread's payload.
+    pub(super) fn thread_stores(&self, thread: &Map<String, Value>) -> Result<Value, String> {
+        let project_id = text(thread, "projectId").to_owned();
+        let worktree = thread
+            .get("worktreePath")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let side_chat = thread
+            .get("lineage")
+            .is_some_and(|lineage| lineage["sideChat"] == true);
+        self.db
+            .read(|transaction| {
+                super::stores::for_thread(transaction, &project_id, worktree.as_deref(), side_chat)
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    /// The `provider-turn.start` effect. `Err` says why the turn did not start; the run is then
+    /// settled as failed.
+    pub async fn start(self: &Arc<Self>, thread_id: &str, run_id: &str) -> Result<(), String> {
+        let db = self.db.clone();
+        let (thread, run) = (thread_id.to_owned(), run_id.to_owned());
+        let context = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| read(transaction, &thread, &run))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        let Some(context) = context else {
+            return Ok(());
+        };
+        match self.start_run(context).await {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.idle_without_turn(thread_id).await;
+                Ok(())
+            }
+            Err(Failure::BeforeRunning(message)) => {
+                self.idle_without_turn(thread_id).await;
+                self.settle_start_failure(thread_id, run_id, &message).await;
+                self.retry_continuation_start(thread_id, run_id);
+                let options = super::queue::Options {
+                    failed_run_id: Some(run_id.to_owned()),
+                    ended_run_id: Some(run_id.to_owned()),
+                    ..Default::default()
+                };
+                let (turns, thread) = (self.clone(), thread_id.to_owned());
+                let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread, &options))
+                    .await;
+                Err(message)
+            }
+            // The run's stream settles it and lets the session go idle.
+            Err(Failure::Running(message)) => Err(message),
+            Err(Failure::Settled { failed }) => {
+                self.idle_without_turn(thread_id).await;
+                let options = super::queue::Options {
+                    failed_run_id: failed.then(|| run_id.to_owned()),
+                    ended_run_id: Some(run_id.to_owned()),
+                    ..Default::default()
+                };
+                let (turns, thread) = (self.clone(), thread_id.to_owned());
+                let _ = tokio::task::spawn_blocking(move || turns.start_queued(&thread, &options))
+                    .await;
+                Ok(())
+            }
+        }
+    }
+
+    /// A session that was kept for a turn that did not start goes idle again.
+    async fn idle_without_turn(self: &Arc<Self>, thread_id: &str) {
+        let kept: Vec<_> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .filter(|session| {
+                session.thread_id == thread_id
+                    && session.busy.load(std::sync::atomic::Ordering::SeqCst)
+            })
+            .cloned()
+            .collect();
+        for session in kept {
+            self.mark_idle(thread_id, &session);
+        }
+    }
+
+    /// Starts the run's turn; whether its events are ingested, which settles it.
+    async fn start_run(self: &Arc<Self>, context: Context) -> Result<bool, Failure> {
+        let Some(bridge) = self.bridge().cloned() else {
+            return Err(Failure::BeforeRunning(
+                "The provider bridge is not running.".into(),
+            ));
+        };
+        let thread_id = text(&context.thread, "id").to_owned();
+        let instance_id = text(&context.run, "providerInstanceId").to_owned();
+        let user_text = context.message["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let attachments = context.message["attachments"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        // A command the server answers itself settles the run before anything starts.
+        if attachments.is_empty()
+            && user_text
+                .trim_start_matches(tern_server_wire::schema::is_js_whitespace)
+                .starts_with('/')
+            && let Some(settle) = self
+                .command_before_start(&bridge, &context, &user_text)
+                .await?
+        {
+            let failed = settle.status == "failed";
+            self.settle_before_start(&thread_id, text(&context.run, "id"), settle)
+                .await;
+            return Err(Failure::Settled { failed });
+        }
+        let compact = super::commands::is_compaction(&user_text, &attachments);
+        let slash_command = super::commands::is_slash_command_message(&user_text);
+        let stores = self
+            .thread_stores(&context.thread)
+            .map_err(Failure::BeforeRunning)?;
+        let mut runtime_policy = json!({
+            "runtimeMode": context.thread["runtimeMode"],
+            "interactionMode": context.thread["interactionMode"],
+            "cwd": context.cwd,
+        });
+        if let Some(workspace) = runtime_workspace(&bridge, &stores).await {
+            runtime_policy["workspace"] = workspace;
+        }
+        let model_selection = context.run["modelSelection"].clone();
+        // `forkBaseline`: the folders' state before the turn, while the session opens. Side
+        // chats share the parent's worktree; a snapshot would capture the parent's edits.
+        let baseline = {
+            let bridge = bridge.clone();
+            let side_chat = stores["thread"].is_null();
+            let mut input = json!({
+                "scope": context.scope,
+                "ordinalWithinScope": (context.run["ordinal"].as_i64().unwrap_or(1) - 1).max(0),
+            });
+            input["thread"] = stores["thread"].clone();
+            input["stores"] = stores["stores"].clone();
+            tokio::spawn(async move {
+                if side_chat {
+                    return;
+                }
+                if let Err(error) = bridge.request("checkpoints.captureBaseline", input).await {
+                    tracing::warn!(
+                        %error,
+                        "checkpoint baseline capture failed; starting provider without a baseline"
+                    );
+                }
+            })
+        };
+        let session = self
+            .session(
+                &bridge,
+                &thread_id,
+                &context.provider_thread,
+                &instance_id,
+                &model_selection,
+                &runtime_policy,
+            )
+            .await
+            .map_err(Failure::BeforeRunning)?;
+        self.mark_busy(&session);
+        let (pending_handoffs, _) = self
+            .db
+            .read(|transaction| {
+                super::handoff::pending(
+                    transaction,
+                    &thread_id,
+                    &context.run,
+                    &context.provider_thread,
+                )
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        // A compaction carries no inline history, so with a full summary still pending the native
+        // session holds none of the conversation: compacting it would summarize nothing.
+        let native_id = context.provider_thread["nativeThreadRef"]["nativeId"].as_str();
+        if compact
+            && !session.has_operation("thread.injectHistory")
+            && pending_handoffs.iter().any(|handoff| {
+                let delivery = &handoff["delivery"];
+                handoff["strategy"] == "full_thread_summary"
+                    && (native_id.is_none()
+                        || delivery["nativeThreadId"].as_str() != native_id
+                        || delivery["status"] == "pending")
+            })
+        {
+            self.settle_before_start(
+                &thread_id,
+                text(&context.run, "id"),
+                Settle {
+                    signal: "empty-compaction",
+                    status: "failed",
+                    started: true,
+                    provider_instance_id: None,
+                    item_provider_thread_id: None,
+                    item: vec![
+                        ("title", json!("Nothing to compact yet")),
+                        ("type", json!("compaction")),
+                        ("driver", json!(session.driver)),
+                        (
+                            "summary",
+                            json!(
+                                "This thread's earlier conversation reaches the agent with your next message. Send a message before compacting."
+                            ),
+                        ),
+                    ],
+                    provider_thread_update: true,
+                },
+            )
+            .await;
+            return Err(Failure::Settled { failed: true });
+        }
+
+        // A provider that cannot truncate lost the kept conversation in a rewind: the run moves
+        // to a fresh native session with it handed over (`handoff`).
+        let run_ordinal = context.run["ordinal"].as_i64().unwrap_or(0);
+        let recovering = {
+            let (thread, provider_thread) = (&context.thread, &context.provider_thread);
+            self.db
+                .read(|transaction| {
+                    super::rollback::native_session_misses_kept_turns(
+                        transaction,
+                        thread,
+                        provider_thread,
+                        run_ordinal,
+                    )
+                })
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+        };
+        let recovery = if recovering {
+            match self
+                .recover_context(
+                    &bridge,
+                    &session,
+                    &context,
+                    &model_selection,
+                    &runtime_policy,
+                )
+                .await
+                .map_err(Failure::BeforeRunning)?
+            {
+                Some(recovered) => Some(recovered),
+                None => return Ok(false),
+            }
+        } else {
+            None
+        };
+
+        // Load the provider thread into the session.
+        let provider_thread_id = text(&context.provider_thread, "id").to_owned();
+        let wanted = load_key(&context.provider_thread, &model_selection, &runtime_policy);
+        let already_loaded = session
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&thread_id)
+            == Some(&wanted);
+        let loaded = if let Some((replacement, _)) = &recovery {
+            replacement.clone()
+        } else if already_loaded {
+            context.provider_thread.clone()
+        } else if context.provider_thread["nativeThreadRef"].is_null() {
+            let mut input = json!({
+                "threadId": thread_id,
+                "title": context.thread["title"],
+                "modelSelection": model_selection,
+                "runtimePolicy": runtime_policy,
+                "providerSessionId": session.id,
+                "existingProviderThread": context.provider_thread,
+            });
+            if input["title"].is_null() {
+                input
+                    .as_object_mut()
+                    .expect("an object")
+                    .shift_remove("title");
+            }
+            bridge
+                .request(
+                    "thread.ensure",
+                    json!({ "sessionId": session.id, "input": input }),
+                )
+                .await
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            bridge
+                .request(
+                    "thread.resume",
+                    json!({
+                        "sessionId": session.id,
+                        "input": {
+                            "providerThread": context.provider_thread,
+                            "threadId": thread_id,
+                            "modelSelection": model_selection,
+                            "runtimePolicy": runtime_policy,
+                        },
+                    }),
+                )
+                .await
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+                .as_object()
+                .cloned()
+                .unwrap_or_default()
+        };
+        session
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(
+                thread_id.clone(),
+                load_key(&loaded, &model_selection, &runtime_policy),
+            );
+
+        // The running transition.
+        let now = iso(Timestamp::now().as_millisecond());
+        let running_thread = running_provider_thread(
+            &loaded,
+            &context.provider_thread,
+            &session,
+            &context.run,
+            &thread_id,
+            &now,
+        );
+        let mut running_run = context.run.clone();
+        running_run.insert("status".into(), json!("running"));
+        if running_run.get("startedAt").is_none_or(Value::is_null) {
+            running_run.insert("startedAt".into(), json!(now));
+        }
+        let native_thread_id = running_thread
+            .get("nativeThreadRef")
+            .and_then(|reference| reference["nativeId"].as_str())
+            .map(str::to_owned);
+        let mut running_attempt = Map::new();
+        for (key, value) in &context.attempt {
+            running_attempt.insert(key.clone(), value.clone());
+            if key == "id"
+                && let Some(native) = &native_thread_id
+            {
+                running_attempt.insert("nativeThreadId".into(), json!(native));
+            }
+        }
+        running_attempt.insert("status".into(), json!("running"));
+        running_attempt.insert("startedAt".into(), json!(now));
+        running_attempt.insert(
+            "startedModes".into(),
+            json!({
+                "runtimeMode": context.thread["runtimeMode"],
+                "interactionMode": context.thread["interactionMode"],
+            }),
+        );
+        let mut running_root = context.root_node.clone();
+        running_root.insert("status".into(), json!("running"));
+        running_root.insert("startedAt".into(), json!(now));
+
+        let run_id = text(&context.run, "id").to_owned();
+        let attempt_id = text(&context.attempt, "id").to_owned();
+        let root_id = text(&context.root_node, "id").to_owned();
+        let run_scoped = |kind: &'static str, payload: &Map<String, Value>| Domain {
+            kind,
+            thread_id: thread_id.clone(),
+            run_id: Some(run_id.clone()),
+            node_id: Some(root_id.clone()),
+            provider_instance_id: Some(instance_id.clone()),
+            occurred_at: now.clone(),
+            payload: payload.clone(),
+            ..Domain::default()
+        };
+        let mut events = vec![
+            Domain {
+                kind: "provider-session.updated",
+                thread_id: thread_id.clone(),
+                driver: Some(session.driver.clone()),
+                provider_instance_id: Some(instance_id.clone()),
+                occurred_at: now.clone(),
+                payload: session.reported(),
+                ..Domain::default()
+            },
+            Domain {
+                kind: "provider-thread.updated",
+                thread_id: thread_id.clone(),
+                driver: Some(session.driver.clone()),
+                provider_instance_id: Some(instance_id.clone()),
+                occurred_at: now.clone(),
+                payload: running_thread.clone(),
+                ..Domain::default()
+            },
+            run_scoped("run.updated", &running_run),
+            run_scoped("run-attempt.updated", &running_attempt),
+            run_scoped("node.updated", &running_root),
+        ];
+        // Shown only once the replacement session commits with the running transition.
+        if let Some((_, recovered)) = &recovery {
+            events.insert(
+                2,
+                Domain {
+                    kind: "turn-item.updated",
+                    thread_id: thread_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    provider_instance_id: Some(instance_id.clone()),
+                    occurred_at: now.clone(),
+                    payload: recovered.item.clone(),
+                    ..Domain::default()
+                },
+            );
+        }
+        let session_writer = Writer {
+            command_id: None,
+            provider_session_id: Some(&session.id),
+        };
+        let mut writers = vec![session_writer];
+        writers.resize(events.len(), Writer::default());
+        let db = self.db.clone();
+        let (guard_thread, guard_run, guard_attempt) =
+            (thread_id.clone(), run_id.clone(), attempt_id.clone());
+        let provider_thread_for_turns = provider_thread_id.clone();
+        let native_for_turns = native_thread_id.clone();
+        // Effects run on a blocking thread, so the writes here block it.
+        let written = db
+            .write(|transaction| {
+                if !run_current(
+                    transaction,
+                    &guard_thread,
+                    &guard_run,
+                    &guard_attempt,
+                    "starting",
+                )? {
+                    return Ok::<_, rusqlite::Error>(None);
+                }
+                let has_turns = native_thread_has_turns(
+                    transaction,
+                    &provider_thread_for_turns,
+                    native_for_turns.as_deref(),
+                )?;
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut events, &writers)?;
+                batch.finish(transaction)?;
+                // The thread as the turn sees it, with the running provider thread active.
+                let app_thread = thread::read(transaction, &guard_thread)?
+                    .and_then(Result::ok)
+                    .map(|thread| thread.0);
+                let related = routable_subagents(transaction, &guard_thread)?;
+                Ok(Some((has_turns, app_thread, related)))
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        let Some((
+            native_thread_has_turns,
+            app_thread,
+            (related_threads, related_provider_threads),
+        )) = written
+        else {
+            return Ok(false);
+        };
+
+        // Ingest the session's events, then start the turn.
+        let project_id = text(&context.thread, "projectId").to_owned();
+        let run = Run {
+            thread_id: thread_id.clone(),
+            run: running_run,
+            attempt: running_attempt,
+            root_node: running_root,
+            scope_id: context.scope_id.clone(),
+            provider_thread_id: provider_thread_id.clone(),
+            provider_thread: running_thread.clone(),
+            instance_id: instance_id.clone(),
+            session_id: session.id.clone(),
+            delegated: false,
+            related_threads,
+            related_provider_threads,
+        };
+        run::execute(
+            self.clone(),
+            session.clone(),
+            run,
+            self.streaming_mode(&project_id),
+        );
+
+        // The turn starts once the baseline is captured.
+        let _ = baseline.await;
+        let message = &context.message;
+        // `startWithHandoffs`: the handed over conversation rides ahead of the user's text; a
+        // command's turn leaves it for the next turn.
+        let user_text = with_sender_note(message, &user_text);
+        let mut prompt = user_text.clone();
+        // The note of work a restart cut rides ahead of the message, in the budget too.
+        let restart_note = context.restart_note.as_str();
+        let budget_text = if restart_note.is_empty() {
+            user_text.clone()
+        } else {
+            format!("{restart_note}\n\n{user_text}")
+        };
+        let mut delivered_context = String::new();
+        let mut delivered = Vec::new();
+        let (mut handoffs, delivered_items) = self
+            .db
+            .read(|transaction| {
+                super::handoff::pending(transaction, &thread_id, &context.run, &running_thread)
+            })
+            .map_err(|error| Failure::Running(error.to_string()))?;
+        // `prepareRetryHandoff`: what earlier runs that never reached the provider said. A
+        // recovered session already starts from a summary of every earlier run.
+        let missed = if recovery.is_none() {
+            let native = running_thread["nativeThreadRef"]["nativeId"]
+                .as_str()
+                .map(str::to_owned);
+            self.db
+                .read(|transaction| {
+                    super::handoff::missed(
+                        transaction,
+                        &thread_id,
+                        &context.run,
+                        &context.provider_thread,
+                        native.as_deref(),
+                    )
+                })
+                .map_err(|error| Failure::Running(error.to_string()))?
+        } else {
+            None
+        };
+        let mut attachments = attachments;
+        if let Some(missed) = missed {
+            if !missed.items.is_empty() {
+                let prepared = bridge
+                    .request(
+                        "handoffs.prepare",
+                        json!({
+                            "threadId": thread_id,
+                            "targetRunId": run_id,
+                            "fromProviderThreadIds": [context.provider_thread["id"]],
+                            "toProviderThreadId": context.provider_thread["id"],
+                            "fromProviderInstanceId": instance_id,
+                            "toProviderInstanceId": instance_id,
+                            "coveredRunOrdinals": { "from": missed.from, "to": missed.to },
+                            "strategy": "delta_since_target_last_seen",
+                            "runs": missed.runs,
+                            "items": missed.items,
+                            "createdAt": iso(Timestamp::now().as_millisecond()),
+                        }),
+                    )
+                    .await
+                    .map_err(|error| Failure::Running(error.to_string()))?;
+                handoffs.push(prepared["handoff"].clone());
+            }
+            // Missed images ride on the prompt, as history delivery is text only.
+            if !compact && !slash_command {
+                let current: Vec<Value> = attachments
+                    .iter()
+                    .map(|attachment| attachment["id"].clone())
+                    .collect();
+                let mut carried: Vec<Value> = missed
+                    .attachments
+                    .into_iter()
+                    .filter(|attachment| !current.contains(&attachment["id"]))
+                    .collect();
+                carried.append(&mut attachments);
+                attachments = carried;
+            }
+        }
+        if !handoffs.is_empty() {
+            // The native context estimate only counts against a known model window, which the
+            // providers own mode runs do not report.
+            let delivery = bridge
+                .request(
+                    "handoffs.deliver",
+                    json!({
+                        "sessionId": session.id,
+                        "handoffs": handoffs,
+                        "providerThread": running_thread,
+                        "modelSelection": model_selection,
+                        "cwd": context.cwd,
+                        "userText": budget_text,
+                        "attachments": attachments,
+                        "nativeContextEstimate": 0,
+                        "alreadyDeliveredItemIds": delivered_items,
+                        "deferInline": compact || slash_command,
+                    }),
+                )
+                .await;
+            match delivery {
+                Ok(delivery) => {
+                    let list = |key: &str| delivery[key].as_array().cloned().unwrap_or_default();
+                    self.persist_handoffs(&thread_id, &context.run, &list("persisted"));
+                    delivered = list("delivered");
+                    delivery["context"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .clone_into(&mut delivered_context);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the kept conversation could not be handed over");
+                }
+            }
+        }
+        if !slash_command {
+            let inline: Vec<&str> = [delivered_context.as_str(), restart_note]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            prompt = super::handoff::with_inline_context(&inline.join("\n\n"), &user_text);
+        }
+        let mut input = json!({
+            "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
+            "threadId": thread_id,
+            "runId": run_id,
+            "runOrdinal": context.run["ordinal"],
+            "providerTurnOrdinal": context.provider_turn_ordinal,
+            "nativeThreadHasTurns": native_thread_has_turns,
+            "attemptId": attempt_id,
+            "rootNodeId": root_id,
+            "providerThread": running_thread,
+            "message": {
+                "messageId": message["id"],
+                "text": prompt,
+                "attachments": attachments,
+                "createdBy": message["createdBy"],
+                "creationSource": message["creationSource"],
+            },
+            "modelSelection": model_selection,
+            "runtimePolicy": runtime_policy,
+        });
+        if prompt != user_text {
+            input["inlineContextLength"] =
+                json!(prompt.encode_utf16().count() - user_text.encode_utf16().count());
+        }
+        // `/compact` alone runs the provider's compaction, which a session may not have.
+        let operation = if !compact {
+            Some("turn.start")
+        } else {
+            session
+                .has_operation("thread.compact")
+                .then_some("thread.compact")
+        };
+        let started = match operation {
+            Some(operation) => bridge
+                .request(
+                    operation,
+                    json!({ "sessionId": session.id, "input": input }),
+                )
+                .await
+                .map(|_| ())
+                .map_err(|error| described(&error).unwrap_or_else(|| failure(&error.to_string()))),
+            None => Err(failure(COMPACTION_UNSUPPORTED)),
+        };
+        if let Err(failure) = started {
+            // The run is running: end it through its stream, as a turn that failed, the failure
+            // written when the run settles. The effect that started it succeeded.
+            let terminal = json!({
+                "type": "turn.terminal",
+                "driver": session.driver,
+                "status": "failed",
+                "providerThreadId": provider_thread_id,
+                "providerTurnId": ids::provider_turn(&session.driver, &format!("failed:{attempt_id}")),
+                "failureItemOrdinal": context.provider_turn_ordinal * 100 + 1,
+                "threadDisposition": "reusable",
+                "failure": failure,
+                "failureItemPersisted": false,
+            });
+            session.hub.publish(&terminal);
+            return Ok(true);
+        }
+        // After the provider accepted the turn, the handed over conversation is delivered.
+        self.persist_handoffs(&thread_id, &context.run, &delivered);
+        Ok(true)
+    }
+
+    /// The thread's live session, or a new one: `session.open`, then `provider-session.attached`.
+    pub(super) async fn session(
+        &self,
+        bridge: &Arc<tern_server_bridge::Bridge>,
+        thread_id: &str,
+        provider_thread: &Map<String, Value>,
+        instance_id: &str,
+        model_selection: &Value,
+        runtime_policy: &Value,
+    ) -> Result<Arc<Session>, String> {
+        let thread_id = thread_id.to_owned();
+        let mut sessions = self.sessions.lock().await;
+        // The provider thread's session, or with none named, the thread's on the instance.
+        let live = match provider_thread["providerSessionId"].as_str() {
+            Some(id) => sessions.get(id),
+            None => sessions
+                .values()
+                .find(|session| session.thread_id == thread_id),
+        };
+        if let Some(session) = live
+            && session.thread_id == thread_id
+            && session.instance_id == instance_id
+        {
+            self.mcp.touch(&thread_id);
+            return Ok(session.clone());
+        }
+        // `prepareMcpSession`: a credential for T3's tools and the user's own MCP servers, which
+        // the adapter reads as the session opens.
+        let facts = self.mcp_facts(&thread_id).await;
+        let credential = match &facts {
+            Some((project_id, tool_overrides, subagent)) => {
+                self.mcp
+                    .prepare(&crate::mcp::Prepare {
+                        thread_id: &thread_id,
+                        provider_instance_id: instance_id,
+                        project_id: project_id.as_deref(),
+                        tool_overrides: tool_overrides.as_ref(),
+                        subagent: *subagent,
+                        device: crate::mcp::device_tools(&self.settings(), project_id.as_deref()),
+                    })
+                    .await
+            }
+            None => None,
+        };
+        let session_id = provider_thread["providerSessionId"].as_str().map_or_else(
+            || ids::provider_session(instance_id, &thread_id),
+            str::to_owned,
+        );
+        let hub = Arc::new(super::Hub::default());
+        self.routes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.clone(), hub.clone());
+        let mut input = json!({
+            "threadId": thread_id,
+            "providerSessionId": session_id,
+            "modelSelection": model_selection,
+            "runtimePolicy": runtime_policy,
+        });
+        // A session opened again for a thread it served before, once a detach or the idle
+        // release closed it, loads the native thread as it opens. The ACP drivers read no
+        // `resumeFromSession`, so it is not sent.
+        if provider_thread["status"] != "error"
+            && let Some(native) = provider_thread["nativeThreadRef"]["nativeId"].as_str()
+        {
+            input["initialNativeThreadId"] = json!(native);
+        }
+        let version = &provider_thread["nativeMetadata"]["itemIdentityVersion"];
+        if !version.is_null() {
+            input["initialProviderItemIdentityVersion"] = version.clone();
+        }
+        let opened = bridge
+            .request(
+                "session.open",
+                json!({ "instanceId": instance_id, "input": input }),
+            )
+            .await;
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.unroute(&session_id);
+                if let Some(credential) = &credential {
+                    self.mcp.release(&thread_id, credential).await;
+                }
+                return Err(error.to_string());
+            }
+        };
+        let provider_session = opened["providerSession"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let driver = provider_session
+            .get("driver")
+            .and_then(Value::as_str)
+            .unwrap_or("acpRegistry")
+            .to_owned();
+        let session = Arc::new(Session {
+            id: session_id.clone(),
+            thread_id: thread_id.clone(),
+            instance_id: instance_id.to_owned(),
+            driver: driver.clone(),
+            provider_session: std::sync::Mutex::new(provider_session.clone()),
+            operations: opened["operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect(),
+            loaded: Default::default(),
+            hub,
+            consumers: Default::default(),
+            busy: Default::default(),
+            idle_release: Default::default(),
+            gone: Default::default(),
+            lost: Default::default(),
+            mcp_credential: std::sync::Mutex::new(
+                credential.map(|credential| (thread_id.clone(), credential)),
+            ),
+        });
+        let now = iso(Timestamp::now().as_millisecond());
+        let mut attached = [Domain {
+            kind: "provider-session.attached",
+            thread_id: thread_id.clone(),
+            driver: Some(driver),
+            provider_instance_id: Some(instance_id.to_owned()),
+            occurred_at: now,
+            payload: provider_session,
+            ..Domain::default()
+        }];
+        let writer = [Writer {
+            command_id: None,
+            provider_session_id: Some(&session_id),
+        }];
+        self.db
+            .write(|transaction| {
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut attached, &writer)?;
+                batch.finish(transaction)
+            })
+            .map_err(|error: rusqlite::Error| error.to_string())?;
+        sessions.insert(session_id, session.clone());
+        Ok(session)
+    }
+
+    /// What a thread's MCP session is prepared from: its project, its tool overrides and
+    /// whether it is a subagent (`agentAccessSettings`, `prepareMcpSession`).
+    async fn mcp_facts(&self, thread_id: &str) -> Option<(Option<String>, Option<Value>, bool)> {
+        let (db, thread_id) = (self.db.clone(), thread_id.to_owned());
+        let payload = tokio::task::spawn_blocking(move || {
+            db.read(|transaction| {
+                transaction
+                    .query_row(
+                        "SELECT payload_json FROM orchestration_v2_projection_threads \
+                         WHERE thread_id = ?1",
+                        [&thread_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()
+            })
+        })
+        .await
+        .ok()?
+        .ok()??;
+        let thread: Value = serde_json::from_str(&payload).ok()?;
+        Some((
+            thread["projectId"].as_str().map(str::to_owned),
+            thread
+                .get("toolOverrides")
+                .filter(|value| !value.is_null())
+                .cloned(),
+            thread["lineage"]["relationshipToParent"] == "subagent",
+        ))
+    }
+
+    /// `settleRunBeforeStart` for a turn that could not start: an error item, then the run, its
+    /// attempt and its root node failed, if the run is still starting.
+    async fn settle_start_failure(&self, thread_id: &str, run_id: &str, message: &str) {
+        self.settle_before_start(
+            thread_id,
+            run_id,
+            Settle {
+                signal: "provider-turn-start-failure",
+                status: "failed",
+                started: false,
+                provider_instance_id: None,
+                item_provider_thread_id: None,
+                item: vec![
+                    ("title", json!("Turn failed to start")),
+                    ("type", json!("error")),
+                    (
+                        "failure",
+                        json!({ "class": "unknown", "message": message, "code": null, "retryable": null }),
+                    ),
+                ],
+                provider_thread_update: false,
+            },
+        )
+        .await;
+    }
+
+    /// `settleRunBeforeStart`: an item, then the run, its attempt and its root node settled, and
+    /// the provider thread let go when asked, if the run is still starting.
+    async fn settle_before_start(&self, thread_id: &str, run_id: &str, settle: Settle) {
+        let db = self.db.clone();
+        let (thread_id, run_id) = (thread_id.to_owned(), run_id.to_owned());
+        let settled = tokio::task::spawn_blocking(move || {
+            db.write(|transaction| {
+                let Some(context) = read(transaction, &thread_id, &run_id)? else {
+                    return Ok::<_, rusqlite::Error>(());
+                };
+                let now = iso(Timestamp::now().as_millisecond());
+                let ordinal: i64 = transaction
+                    .prepare_cached(
+                        "SELECT COALESCE(MAX(json_extract(payload_json, '$.ordinal')), 0) + 1 \
+                         FROM orchestration_v2_projection_turn_items WHERE run_id = ?1",
+                    )?
+                    .query_row([&run_id], |row| row.get(0))?;
+                let root_id = text(&context.root_node, "id").to_owned();
+                let mut item = vec![
+                    ("id", json!(ids::run_signal_item(&run_id, settle.signal))),
+                    ("threadId", json!(thread_id)),
+                    ("runId", json!(run_id)),
+                    ("nodeId", json!(root_id)),
+                    (
+                        "providerThreadId",
+                        settle
+                            .item_provider_thread_id
+                            .clone()
+                            .map_or_else(|| context.run["providerThreadId"].clone(), Value::from),
+                    ),
+                    ("providerTurnId", Value::Null),
+                    ("nativeItemRef", Value::Null),
+                    ("parentItemId", Value::Null),
+                    ("ordinal", json!(ordinal)),
+                    ("status", json!(settle.status)),
+                    ("startedAt", json!(now)),
+                    ("completedAt", json!(now)),
+                    ("updatedAt", json!(now)),
+                ];
+                // The item's own fields follow, its title where upstream's spread puts it.
+                for (key, value) in &settle.item {
+                    if *key == "title" {
+                        item.insert(10, (key, value.clone()));
+                    } else {
+                        item.push((key, value.clone()));
+                    }
+                }
+                let item = schemas::ordered(&item);
+                let settled = |mut payload: Map<String, Value>| {
+                    payload.insert("status".into(), json!(settle.status));
+                    if settle.started {
+                        payload.insert("startedAt".into(), json!(now));
+                    }
+                    payload.insert("completedAt".into(), json!(now));
+                    payload
+                };
+                let instance = settle.provider_instance_id.clone().or_else(|| {
+                    context.run["providerInstanceId"]
+                        .as_str()
+                        .map(str::to_owned)
+                });
+                let event = |kind: &'static str, payload: Map<String, Value>| Domain {
+                    kind,
+                    thread_id: thread_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    node_id: Some(root_id.clone()),
+                    provider_instance_id: instance.clone(),
+                    occurred_at: now.clone(),
+                    payload,
+                    ..Domain::default()
+                };
+                let mut events = vec![
+                    event("turn-item.updated", item),
+                    event("run.updated", settled(context.run.clone())),
+                    event("run-attempt.updated", settled(context.attempt.clone())),
+                    event("node.updated", settled(context.root_node.clone())),
+                ];
+                if settle.provider_thread_update {
+                    let mut thread = context.provider_thread.clone();
+                    let status = if thread.get("status") == Some(&json!("error")) {
+                        "error"
+                    } else if thread.get("nativeThreadRef").is_none_or(Value::is_null) {
+                        "not_loaded"
+                    } else {
+                        "idle"
+                    };
+                    thread.insert("status".into(), json!(status));
+                    thread.insert("updatedAt".into(), json!(now));
+                    events.push(event("provider-thread.updated", thread));
+                }
+                let writers = vec![Writer::default(); events.len()];
+                let mut batch = Batch::default();
+                write_events(transaction, &mut batch, &mut events, &writers)?;
+                batch.finish(transaction)
+            })
+        })
+        .await;
+        if !matches!(settled, Ok(Ok(()))) {
+            tracing::warn!("a run that could not start was not settled");
+        }
+    }
+}
+
+/// `makeProviderFailure` for a turn that did not start, from a failure the bridge did not
+/// describe.
+fn failure(message: &str) -> Value {
+    json!({ "class": "provider_error", "message": message, "code": null, "retryable": null })
+}
+
+/// The failure the bridge described for a turn that did not start.
+fn described(error: &tern_server_bridge::BridgeError) -> Option<Value> {
+    let tern_server_bridge::BridgeError::Call(tern_server_bridge::CallError::Failed(failed)) =
+        error
+    else {
+        return None;
+    };
+    let failure = failed.data.as_ref()?.get("providerFailure")?;
+    failure.is_object().then(|| failure.clone())
+}
+
+/// `ProviderCompactionUnsupportedError`.
+const COMPACTION_UNSUPPORTED: &str =
+    "This provider does not support /compact. Start a new thread to continue with a fresh context.";
+
+/// Whether the thread has a user message other than `/compact`.
+fn has_conversation(transaction: &Transaction<'_>, thread_id: &str) -> rusqlite::Result<bool> {
+    let mut statement = transaction.prepare_cached(
+        "SELECT json_extract(payload_json, '$.text'), json_extract(payload_json, '$.attachments') \
+         FROM orchestration_v2_projection_messages WHERE thread_id = ?1 AND role = 'user'",
+    )?;
+    let mut rows = statement.query([thread_id])?;
+    while let Some(row) = rows.next()? {
+        let text: Option<String> = row.get(0)?;
+        let attachments: Option<String> = row.get(1)?;
+        let attachments: Vec<Value> = attachments
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if !super::commands::is_compaction(text.as_deref().unwrap_or_default(), &attachments) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The native thread an account command targets: the provider thread of the latest earlier run
+/// with a native conversation, else the thread's active one, else the run's; and its instance.
+fn command_target(
+    transaction: &Transaction<'_>,
+    context: &Context,
+) -> rusqlite::Result<(Option<String>, Option<String>)> {
+    let thread_id = text(&context.thread, "id");
+    let native: Vec<(String, String)> = transaction
+        .prepare_cached(
+            "SELECT provider_thread_id, json_extract(payload_json, '$.providerInstanceId') \
+             FROM orchestration_v2_projection_provider_threads \
+             WHERE thread_id = ?1 AND owner_node_id IS NULL \
+               AND json_type(payload_json, '$.nativeThreadRef') = 'object'",
+        )?
+        .query_map([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let ordinal = context.run["ordinal"].as_i64().unwrap_or(0);
+    let previous: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.providerThreadId') \
+             FROM orchestration_v2_projection_runs WHERE thread_id = ?1 AND ordinal < ?2 \
+             ORDER BY ordinal DESC",
+        )?
+        .query_map(rusqlite::params![thread_id, ordinal], |row| {
+            row.get::<_, Option<String>>(0)
+        })?
+        .filter_map(Result::ok)
+        .flatten()
+        .find(|id| native.iter().any(|(native_id, _)| native_id == id));
+    let wanted = previous
+        .or_else(|| {
+            context.thread["activeProviderThreadId"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| text(&context.provider_thread, "id").to_owned());
+    Ok(native
+        .into_iter()
+        .find(|(id, _)| *id == wanted)
+        .map_or((None, None), |(id, instance)| (Some(id), Some(instance))))
+}
+
+impl Turns {
+    /// What the server does itself with a turn whose message opens with `/`, before it starts: an
+    /// empty thread's `/compact` fails, and a provider's sign-out command signs it out
+    /// (`tryHandlePromptCommand`). `None` when the provider takes the command.
+    async fn command_before_start(
+        &self,
+        bridge: &Arc<tern_server_bridge::Bridge>,
+        context: &Context,
+        user_text: &str,
+    ) -> Result<Option<Settle>, Failure> {
+        let thread_id = text(&context.thread, "id");
+        let ((native_thread, native_instance), conversation) = self
+            .db
+            .read(|transaction| {
+                Ok::<_, rusqlite::Error>((
+                    command_target(transaction, context)?,
+                    has_conversation(transaction, thread_id)?,
+                ))
+            })
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        let instance =
+            native_instance.unwrap_or_else(|| text(&context.run, "providerInstanceId").to_owned());
+        let settle = |signal, status, item| Settle {
+            signal,
+            status,
+            started: true,
+            provider_instance_id: Some(instance.clone()),
+            item_provider_thread_id: Some(
+                native_thread
+                    .clone()
+                    .unwrap_or_else(|| text(&context.provider_thread, "id").to_owned()),
+            ),
+            item,
+            provider_thread_update: true,
+        };
+        let failure = |title: &str, class: &str, message: &str| {
+            vec![
+                ("title", json!(title)),
+                ("type", json!("error")),
+                (
+                    "failure",
+                    json!({ "class": class, "message": message, "code": null, "retryable": null }),
+                ),
+            ]
+        };
+        if super::commands::is_compaction(user_text, &[]) && !conversation {
+            return Ok(Some(settle(
+                "empty-compaction",
+                "failed",
+                failure(
+                    "Cannot compact an empty thread",
+                    "validation_error",
+                    "Start a conversation before compacting this thread.",
+                ),
+            )));
+        }
+        let message = &context.message;
+        let answer = bridge
+            .request(
+                "provider.tryHandlePromptCommand",
+                json!({
+                    "input": {
+                        "instanceId": instance,
+                        "text": user_text,
+                        "hasAttachments": false,
+                        "sentByPerson": message["createdBy"] == "user"
+                            && message.get("scheduledTaskId").is_none(),
+                    },
+                }),
+            )
+            .await
+            .map_err(|error| Failure::BeforeRunning(error.to_string()))?;
+        if let Some(detail) = answer["failure"].as_str() {
+            return Ok(Some(settle(
+                "provider-sign-out",
+                "failed",
+                failure("Provider sign-out failed", "permission_error", detail),
+            )));
+        }
+        if answer["handled"] == true {
+            return Ok(Some(settle(
+                "provider-sign-out",
+                "completed",
+                vec![
+                    ("title", json!("Provider signed out")),
+                    ("type", json!("command_execution")),
+                    ("input", json!(js_trim(user_text))),
+                    ("output", json!("Provider signed out")),
+                    ("exitCode", json!(0)),
+                ],
+            )));
+        }
+        Ok(None)
+    }
+}
+
+/// How `settle_before_start` settles a run.
+struct Settle {
+    signal: &'static str,
+    status: &'static str,
+    /// The run, attempt and node get `startedAt`.
+    started: bool,
+    provider_instance_id: Option<String>,
+    item_provider_thread_id: Option<String>,
+    /// The item's type and its own fields.
+    item: Vec<(&'static str, Value)>,
+    provider_thread_update: bool,
+}
+
+/// How a start failed: before the running transition, which settles the run here, or after,
+/// which its stream settles.
+enum Failure {
+    BeforeRunning(String),
+    Running(String),
+    /// Settled before it started, by the server: with whether it failed.
+    Settled {
+        failed: bool,
+    },
+}
+
+/// `LEADING_COMMAND`: a slash command or a skill mention such as `$deploy`, which providers read
+/// from the start of a prompt.
+static LEADING_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^\s*(?:/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])").expect("a valid pattern")
+});
+
+/// `withMessageSenderNote`: a message an agent or a scheduled task sent tells the model who sent
+/// it, in a line before its text. Upstream's lines name its product; tern's name none.
+pub(super) fn with_sender_note(message: &Map<String, Value>, text: &str) -> String {
+    let field = |key: &str| message.get(key).and_then(Value::as_str);
+    let agent = field("createdBy") == Some("agent");
+    let quoted = |id: &str| serde_json::to_string(id).unwrap_or_default();
+    let note = match (agent, field("senderThreadId"), field("scheduledTaskId")) {
+        (true, Some(sender), _) => format!(
+            "[The agent in thread {} sent this message, not the user.]",
+            quoted(sender)
+        ),
+        (_, _, Some(task)) => format!(
+            "[Scheduled task {} sent this prompt, not the user typing in this chat.]",
+            quoted(task)
+        ),
+        (true, None, None) if field("creationSource") == Some("mcp") => {
+            "[This message came through the app's tools, not from the user typing in this chat.]"
+                .to_owned()
+        }
+        _ => return text.to_owned(),
+    };
+    if LEADING_COMMAND.is_match(text) {
+        return text.to_owned();
+    }
+    if text.is_empty() {
+        note
+    } else {
+        format!("{note}\n\n{text}")
+    }
+}
+
+/// `routableSubagents`: the child threads and provider threads of the thread's completed
+/// provider-native subagents, which the new run takes if the provider resumes one. A running one
+/// stays with the run that launched it.
+fn routable_subagents(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let rows: Vec<(Option<String>, Option<String>)> = transaction
+        .prepare_cached(
+            "SELECT child_thread_id, provider_thread_id FROM orchestration_v2_projection_subagents \
+             WHERE thread_id = ?1 AND origin = 'provider_native' AND status = 'completed' \
+             ORDER BY subagent_id ASC",
+        )?
+        .query_map([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().fold(
+        (Vec::new(), Vec::new()),
+        |(mut threads, mut provider_threads), (thread, provider_thread)| {
+            threads.extend(thread);
+            provider_threads.extend(provider_thread);
+            (threads, provider_threads)
+        },
+    ))
+}

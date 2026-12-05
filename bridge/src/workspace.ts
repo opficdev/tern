@@ -3,7 +3,7 @@
 // `worktreeFallbackBase`), and the project's setup script
 // (`ProjectSetupScriptRunner`) in a terminal of the main runtime's terminal
 // manager. Rust keeps every write: it asks for each step here and records what
-// comes back (`crates/server/src/own/threads/workspace.rs`).
+// comes back (`crates/server-threads/src/threads/workspace.rs`).
 //
 // What it leaves out: task folders (a worktree for a project that tracks other
 // folders), which Rust refuses before it asks, and the setup tracker that feeds

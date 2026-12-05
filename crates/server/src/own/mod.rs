@@ -49,10 +49,10 @@ use tern_server_store::secrets;
 pub use tern_server_store::settings;
 pub use tern_server_store::settings_secrets;
 mod socket;
-pub use tern_server_vcs::source_control;
-pub mod threads;
-pub mod turns;
+pub use tern_server_threads::threads;
+pub use tern_server_threads::turns;
 pub use tern_server_vcs as vcs;
+pub use tern_server_vcs::source_control;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
