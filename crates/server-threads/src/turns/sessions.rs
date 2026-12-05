@@ -17,8 +17,14 @@
 //! - **Requests.** The approvals and questions a released session asked that nobody answered
 //!   expire, no longer answerable, with their nodes and items cancelled.
 //!
-//! What the release leaves out, as the Replay agent needs none of it: background work to end,
-//! and the pin that keeps a session with pending background work.
+//! - **Background work.** When a session's background tasks and tool calls end with its process
+//!   (`backgroundTasksEndWithProcess`, as Claude and Codex report), its release clears the task
+//!   list of each provider thread it held and interrupts the tool calls they left open.
+//!
+//! What the release leaves out: native subagents a release cuts off (`writeReleasedSubagentEvents`)
+//! and the pin that keeps an idle session with pending background work, which own mode does not
+//! need, since a run keeps reading a session's events, and so keeps it busy, while its provider
+//! thread reports background work.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -168,6 +174,7 @@ impl Turns {
     async fn write_release(&self, thread_id: &str, session: &Arc<Session>) {
         let now = iso(Timestamp::now().as_millisecond());
         let payload = released(session, &now);
+        let released_at = now.clone();
         let (db, thread_id_owned, session_for_write) =
             (self.db.clone(), thread_id.to_owned(), session.clone());
         let written = tokio::task::spawn_blocking(move || {
@@ -192,6 +199,13 @@ impl Turns {
                     &mut batch,
                     &thread_id_owned,
                     &session_for_write,
+                )?;
+                end_released_work(
+                    transaction,
+                    &mut batch,
+                    &thread_id_owned,
+                    &session_for_write,
+                    &released_at,
                 )?;
                 batch.finish(transaction)
             })
@@ -251,6 +265,7 @@ impl Turns {
             }
         };
         if let Some(session) = detached {
+            let released_at = iso(Timestamp::now().as_millisecond());
             let (db, thread, held) = (self.db.clone(), thread_id.to_owned(), session.clone());
             let expired = tokio::task::spawn_blocking(move || {
                 db.write(|transaction| {
@@ -267,6 +282,22 @@ impl Turns {
                 );
             }
             self.close(&session).await;
+            // The work the closed process ran ended with it.
+            let (db, thread, held) = (self.db.clone(), thread_id.to_owned(), session.clone());
+            let ended = tokio::task::spawn_blocking(move || {
+                db.write(|transaction| {
+                    let mut batch = Batch::default();
+                    end_released_work(transaction, &mut batch, &thread, &held, &released_at)?;
+                    batch.finish(transaction)
+                })
+            })
+            .await;
+            if !matches!(ended, Ok(Ok(()))) {
+                tracing::warn!(
+                    session = session.id,
+                    "a released session's background work was not ended"
+                );
+            }
         }
     }
 
@@ -576,6 +607,150 @@ fn expire_requests(
     write_events(transaction, batch, &mut events, &writers)
 }
 
+/// `readReleasedProviderThreads`, `writeReleasedRosterEvents` and
+/// `writeReleasedToolCallEvents`: when a session's background tasks and tool calls end with its
+/// process (`backgroundTasksEndWithProcess`), its release clears the task list of each provider
+/// thread it held and interrupts the tool calls they left open, started before `released_at`.
+fn end_released_work(
+    transaction: &rusqlite::Transaction<'_>,
+    batch: &mut Batch,
+    thread_id: &str,
+    session: &Session,
+    released_at: &str,
+) -> rusqlite::Result<()> {
+    if !session.ends_work_with_process {
+        return Ok(());
+    }
+    let decode = |stored: String| serde_json::from_str::<Map<String, Value>>(&stored).ok();
+    let provider_threads: Vec<Map<String, Value>> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+             WHERE thread_id = ?1 AND provider_session_id = ?2 \
+             ORDER BY provider_thread_id",
+        )?
+        .query_map([thread_id, session.id.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(decode)
+        .map(|stored| schemas::provider_thread(&stored).unwrap_or(stored))
+        .collect();
+    let released = released_at.parse::<jiff::Timestamp>().ok();
+    let mut events = Vec::new();
+    for provider_thread in &provider_threads {
+        let id = provider_thread["id"].as_str().unwrap_or_default();
+        let driver = provider_thread["driver"].as_str().map(str::to_owned);
+        let now = iso(Timestamp::now().as_millisecond());
+        // Dead processes cannot report task endings; stale lists keep threads waiting.
+        let listed = provider_thread
+            .get("pendingBackgroundTasks")
+            .and_then(Value::as_array)
+            .is_some_and(|tasks| !tasks.is_empty());
+        if listed {
+            let mut cleared = provider_thread.clone();
+            cleared.insert("pendingBackgroundTasks".into(), json!([]));
+            cleared.insert("updatedAt".into(), json!(now));
+            events.push(Domain {
+                kind: "provider-thread.updated",
+                thread_id: thread_id.to_owned(),
+                driver: driver.clone(),
+                provider_instance_id: provider_thread["providerInstanceId"]
+                    .as_str()
+                    .map(str::to_owned),
+                occurred_at: now.clone(),
+                payload: cleared,
+                ..Domain::default()
+            });
+        }
+        // Tool calls the dead process started never report an end either. Items started after
+        // the release belong to a replacement session.
+        let items: Vec<Map<String, Value>> = transaction
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_turn_items \
+                 WHERE thread_id = ?1 AND provider_thread_id = ?2 \
+                   AND type IN ('command_execution', 'dynamic_tool') \
+                   AND status IN ('pending', 'running', 'waiting') \
+                 ORDER BY ordinal ASC, turn_item_id ASC",
+            )?
+            .query_map([thread_id, id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(decode)
+            .filter(|item| {
+                let started = item
+                    .get("startedAt")
+                    .filter(|at| !at.is_null())
+                    .or_else(|| item.get("updatedAt"))
+                    .and_then(Value::as_str)
+                    .and_then(|at| at.parse::<jiff::Timestamp>().ok());
+                match (started, released) {
+                    (Some(started), Some(released)) => started <= released,
+                    _ => true,
+                }
+            })
+            .collect();
+        for mut item in items {
+            let now = iso(Timestamp::now().as_millisecond());
+            let node: Option<Map<String, Value>> = match item["nodeId"].as_str() {
+                Some(node_id) => transaction
+                    .prepare_cached(
+                        "SELECT payload_json FROM orchestration_v2_projection_nodes \
+                         WHERE thread_id = ?1 AND node_id = ?2",
+                    )?
+                    .query_row([thread_id, node_id], |row| row.get::<_, String>(0))
+                    .optional()?
+                    .and_then(decode),
+                None => None,
+            };
+            let text = |value: &Value| value.as_str().map(str::to_owned);
+            if let Some(mut node) = node.filter(|node| {
+                matches!(
+                    node["status"].as_str(),
+                    Some("pending" | "running" | "waiting")
+                )
+            }) {
+                node.insert("status".into(), json!("interrupted"));
+                node.insert("completedAt".into(), json!(now));
+                events.push(Domain {
+                    kind: "node.updated",
+                    thread_id: thread_id.to_owned(),
+                    run_id: text(&node["runId"]),
+                    node_id: text(&node["id"]),
+                    driver: driver.clone(),
+                    occurred_at: now.clone(),
+                    payload: node,
+                    ..Domain::default()
+                });
+            }
+            item.insert("status".into(), json!("interrupted"));
+            item.insert("completedAt".into(), json!(now));
+            item.insert("updatedAt".into(), json!(now));
+            events.push(Domain {
+                kind: "turn-item.updated",
+                thread_id: thread_id.to_owned(),
+                run_id: text(&item["runId"]),
+                node_id: text(&item["nodeId"]),
+                driver: driver.clone(),
+                occurred_at: now,
+                payload: item,
+                ..Domain::default()
+            });
+        }
+    }
+    if events.is_empty() {
+        return Ok(());
+    }
+    let writers = vec![
+        Writer {
+            command_id: None,
+            provider_session_id: Some(&session.id),
+        };
+        events.len()
+    ];
+    write_events(transaction, batch, &mut events, &writers)
+}
+
 /// One of a thread's provider threads, decoded with its defaults.
 fn provider_thread(
     transaction: &rusqlite::Transaction<'_>,
@@ -646,6 +821,7 @@ mod tests {
             gone: Default::default(),
             lost: Default::default(),
             mcp_credential: Default::default(),
+            ends_work_with_process: false,
         };
         let payload = released(&session, "2026-12-03T00:00:00.000Z");
         assert_eq!(

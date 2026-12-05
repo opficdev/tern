@@ -576,14 +576,20 @@ fn start(
         ("startedAt", Value::Null),
         ("contextHandoffId", Value::Null),
     ];
-    // `wakeWorkStartedAt`: an agent's message the queue drains on its own continues the work
-    // before it; one someone started or resumed starts it again.
-    if text(&message, "createdBy") == Some("agent")
-        && text(&message, "creationSource") == Some("mcp")
-        && message.get("senderThreadId").is_some_and(Value::is_string)
-        && automatic_delivery(transaction, thread_id, &runs, stored, options)?
-        && let Some(started) = super::intake::previous_work_started_at(&runs)
-    {
+    // `wakeWorkStartedAt`: a continuation, such as the wake run of background work, counts its
+    // work from when the run before it started, and so does an agent's message the queue drains
+    // on its own; one someone started or resumed starts it again.
+    let continues = message
+        .get("notification")
+        .is_some_and(|notification| !notification.is_null())
+        || stored
+            .get("restartContinuationOfRunId")
+            .is_some_and(Value::is_string)
+        || (text(&message, "createdBy") == Some("agent")
+            && text(&message, "creationSource") == Some("mcp")
+            && message.get("senderThreadId").is_some_and(Value::is_string)
+            && automatic_delivery(transaction, thread_id, &runs, stored, options)?);
+    if continues && let Some(started) = super::intake::previous_work_started_at(&runs) {
         changes.push(("workStartedAt", started));
     }
     let starting_run = schemas::with(stored, &changes, RUN);

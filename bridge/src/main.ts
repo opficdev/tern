@@ -44,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -421,13 +422,22 @@ const main = async () => {
         case "rpc.clientGone":
           void run(Providers.clientGone(fields)).catch(() => undefined);
           return;
+        // What became of an offer (`ProviderContinuationService`): dropped, its run ended
+        // before it started, or done with.
         case "continuation.clear":
-        case "continuation.endedWithoutStart": {
+        case "continuation.endedWithoutStart":
+        case "continuation.release": {
           const id = String(fields.offerId);
           const offer = offers.get(id);
           offers.delete(id);
+          if (offer === undefined || method === "continuation.release") return;
           const callback =
-            method === "continuation.clear" ? offer?.clearIfCurrent : offer?.onRunEndedWithoutStarting;
+            method === "continuation.endedWithoutStart"
+              ? offer.onRunEndedWithoutStarting
+              : offer.clearIfCurrent ??
+                (offer.dispatchIfCurrent === undefined
+                  ? undefined
+                  : () => offer.dispatchIfCurrent!(Effect.void).pipe(Effect.asVoid));
           if (callback !== undefined) void run(callback()).catch(() => undefined);
           return;
         }
@@ -688,6 +698,41 @@ const main = async () => {
           return run(Handoffs.prepareLegacyImport(fields), signal);
         case "handoffs.deliver":
           return run(Handoffs.deliver(session(fields.sessionId).runtime, fields), signal);
+        case "continuation.dispatchIfCurrent": {
+          // A guarded offer dispatches inside its adapter's check: Rust runs the dispatch when
+          // asked back, and the answer says whether it ran.
+          const id = String(fields.offerId);
+          const offer = offers.get(id);
+          if (offer?.dispatchIfCurrent === undefined) return { dispatched: false };
+          const dispatched = await run(
+            offer.dispatchIfCurrent(
+              Effect.tryPromise({
+                try: () => peer.request("continuation.run", { offerId: id }),
+                catch: (error) => error,
+              }),
+            ),
+            signal,
+          );
+          return { dispatched: Option.isSome(dispatched) };
+        }
+        case "session.contextWindow": {
+          // What a turn start asks of the session when the thread's model changed
+          // (`contextUsageForHandoff`): whether the usage it measured on the earlier model still
+          // holds, and the new model's window.
+          const runtime = session(fields.sessionId).runtime;
+          return run(
+            Effect.gen(function* () {
+              const next = yield* decode(method, ModelSelection, fields.modelSelection);
+              const previous = yield* decode(method, ModelSelection, fields.previousSelection);
+              const cwd = typeof fields.cwd === "string" ? fields.cwd : undefined;
+              return {
+                reuse: runtime.canReuseContextUsage?.(previous, next) === true,
+                window: runtime.getModelContextWindow?.(next, cwd) ?? null,
+              };
+            }),
+            signal,
+          );
+        }
         case "session.close": {
           const open = session(fields.sessionId);
           sessions.delete(String(fields.sessionId));
@@ -761,7 +806,12 @@ const main = async () => {
           onRunEndedWithoutStarting: _ended,
           ...data
         } = request;
-        peer.notify("continuation.offer", { offerId, request: data });
+        peer.notify("continuation.offer", {
+          offerId,
+          request: data,
+          guarded: request.dispatchIfCurrent !== undefined,
+          watchesStart: request.onRunEndedWithoutStarting !== undefined,
+        });
       }
     });
 

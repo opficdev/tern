@@ -500,6 +500,12 @@ impl bridge::Handler for Requests {
                     };
                     agent_answer(answer)
                 }
+                // A guarded continuation's dispatch, which its adapter found still current
+                // (`threads::continuations`).
+                "continuation.run" => {
+                    let offer_id = params["offerId"].as_str().unwrap_or_default();
+                    agent_answer(own.threads.run_guarded_continuation(offer_id).await)
+                }
                 "threads.dispatch" => {
                     let Some(link) = threads::pull_requests::Link::read(&params["command"]) else {
                         // Another command an agent's tool sends, with the agent's modes.

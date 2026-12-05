@@ -1,0 +1,353 @@
+// A stand-in for the Claude Code CLI for the own_background_work harness: it speaks the
+// stream-json protocol the Claude Agent SDK drives (`--input-format stream-json`, control
+// requests on stdin, SDK messages on stdout), so upstream's Claude adapter runs on it as on the
+// real CLI, and no model runs. Each prompt picks a script by a word in it:
+//
+// - `BG-WAKE`: starts a background command and ends the turn (STARTED); the command finishes a
+//   moment later, and the CLI reports it and starts a turn of its own, as Claude Code does when
+//   a background task ends, in which the agent calls the thread's `link_pull_request` tool
+//   with the credential it was handed, then answers WAKE_DONE.
+// - `BG-HOLD`: starts a background build that runs until the process ends, and ends the turn.
+// - `BG-TIMER`: the same with `sleep 3600`, a timer upstream's adapter marks the agent waits on.
+// - anything else: answers OK.
+//
+// Every prompt and tool answer is a line of JSON in the file `FAKE_CLAUDE_LOG` names, which the
+// command that runs it sets.
+
+import * as Fs from "node:fs";
+import * as Readline from "node:readline";
+import { randomUUID } from "node:crypto";
+
+const args = process.argv.slice(2);
+if (args.includes("--version") || args.includes("-v")) {
+  process.stdout.write("2.1.281 (Claude Code)\n");
+  process.exit(0);
+}
+
+const LOG = process.env.FAKE_CLAUDE_LOG;
+const record = (entry) => {
+  if (LOG !== undefined) Fs.appendFileSync(LOG, `${JSON.stringify(entry)}\n`);
+};
+
+/** An option's value, given as `--name value` or `--name=value`. */
+const option = (name) => {
+  const index = args.indexOf(name);
+  if (index !== -1) return args[index + 1];
+  return args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+};
+const sessionId = option("--session-id") ?? option("--resume") ?? randomUUID();
+const model = option("--model") ?? "claude-sonnet-4-6";
+
+/** The thread's tool server, from `--mcp-config` (JSON, or a file holding it), or as the SDK
+ * sets the session's servers (`mcp_set_servers`). */
+let toolServer = (() => {
+  const configs = [];
+  args.forEach((arg, index) => {
+    if (arg === "--mcp-config") configs.push(args[index + 1]);
+  });
+  for (const config of configs) {
+    try {
+      const text = config.trim().startsWith("{") ? config : Fs.readFileSync(config, "utf8");
+      const server = JSON.parse(text)?.mcpServers?.["t3-code"];
+      if (server?.url !== undefined) return server;
+    } catch {}
+  }
+  return undefined;
+})();
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const base = () => ({ session_id: sessionId, uuid: randomUUID() });
+
+const init = () =>
+  send({
+    type: "system",
+    subtype: "init",
+    agents: [],
+    apiKeySource: "none",
+    claude_code_version: "2.1.281",
+    cwd: process.cwd(),
+    tools: [],
+    mcp_servers: [],
+    model,
+    permissionMode: "bypassPermissions",
+    slash_commands: [],
+    output_style: "default",
+    skills: [],
+    plugins: [],
+    fast_mode_state: "off",
+    ...base(),
+  });
+
+let messages = 0;
+const assistant = (content) => {
+  messages += 1;
+  send({
+    type: "assistant",
+    message: {
+      model,
+      id: `msg_fake_${messages}`,
+      type: "message",
+      role: "assistant",
+      content,
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+    parent_tool_use_id: null,
+    ...base(),
+  });
+};
+
+const toolResult = (toolUseId, content, extra = {}) =>
+  send({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ tool_use_id: toolUseId, type: "tool_result", content, is_error: false }],
+    },
+    parent_tool_use_id: null,
+    ...base(),
+    ...extra,
+  });
+
+const result = (text, extra = {}) =>
+  send({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    duration_ms: 10,
+    duration_api_ms: 10,
+    num_turns: 1,
+    result: text,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    usage: { input_tokens: 1, output_tokens: 1 },
+    modelUsage: {},
+    permission_denials: [],
+    terminal_reason: "completed",
+    ...extra,
+    ...base(),
+  });
+
+/** `initialize`, then `tools/call`: the tool's answer, or what refused it. */
+const callTool = async (name, toolArgs) => {
+  if (toolServer === undefined) return { error: "no tool server" };
+  const headers = {
+    ...(toolServer.headers ?? {}),
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  };
+  const answerOf = async (response) => {
+    const text = await response.text();
+    if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      return text.length === 0 ? undefined : JSON.parse(text);
+    }
+    const data = text
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .find((line) => line.length > 0);
+    return data === undefined ? undefined : JSON.parse(data);
+  };
+  const post = (body, extra = {}) =>
+    fetch(toolServer.url, {
+      method: "POST",
+      headers: { ...headers, ...extra },
+      body: JSON.stringify(body),
+    });
+  try {
+    const initialized = await post({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "fake-claude", version: "1.0.0" },
+      },
+    });
+    if (initialized.status !== 200) return { status: initialized.status };
+    await answerOf(initialized);
+    const session = initialized.headers.get("mcp-session-id");
+    const extra = {
+      "mcp-protocol-version": "2025-06-18",
+      ...(session === null ? {} : { "mcp-session-id": session }),
+    };
+    await post({ jsonrpc: "2.0", method: "notifications/initialized" }, extra).then((r) => r.text());
+    const called = await post(
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: toolArgs } },
+      extra,
+    );
+    if (called.status !== 200) return { status: called.status };
+    const answer = await answerOf(called);
+    if (answer?.error !== undefined) return { error: answer.error.message };
+    return {
+      isError: answer?.result?.isError === true,
+      text: (answer?.result?.content ?? []).map((block) => block?.text ?? "").join("\n"),
+    };
+  } catch (error) {
+    return { error: String(error) };
+  }
+};
+
+let tasks = 0;
+/** Starts a background command in the turn under way: the tool call, the task, its result. */
+const startBackground = (name, description, command) => {
+  tasks += 1;
+  const taskId = `b${name}${tasks}`;
+  const toolUseId = `toolu_fake_${tasks}`;
+  assistant([
+    {
+      type: "tool_use",
+      id: toolUseId,
+      name: "Bash",
+      input: { command, description, run_in_background: true },
+    },
+  ]);
+  send({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: [{ task_id: taskId, task_type: "local_bash", description }],
+    ...base(),
+  });
+  send({
+    type: "system",
+    subtype: "task_started",
+    task_id: taskId,
+    tool_use_id: toolUseId,
+    description,
+    is_backgrounded: true,
+    task_type: "local_bash",
+    ...base(),
+  });
+  toolResult(
+    toolUseId,
+    `Command running in background with ID: ${taskId}. You will be notified when it completes.`,
+    {
+      tool_use_result: {
+        stdout: "",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+        noOutputExpected: false,
+        backgroundTaskId: taskId,
+      },
+    },
+  );
+  return { taskId, toolUseId };
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The background command finished: Claude reports it and wakes the agent for it. */
+const wake = async ({ taskId, toolUseId }, description) => {
+  send({ type: "system", subtype: "background_tasks_changed", tasks: [], ...base() });
+  send({
+    type: "system",
+    subtype: "task_updated",
+    task_id: taskId,
+    patch: { status: "completed", end_time: Date.now() },
+    ...base(),
+  });
+  send({
+    type: "system",
+    subtype: "task_notification",
+    task_id: taskId,
+    tool_use_id: toolUseId,
+    status: "completed",
+    output_file: `/tmp/fake-claude/${taskId}.output`,
+    summary: `Background command "${description}" completed (exit code 0)`,
+    ...base(),
+  });
+  init();
+  // The model takes a moment before it calls a tool.
+  await sleep(1500);
+  const toolUseId2 = `toolu_fake_link_${taskId}`;
+  const toolArgs = { url: "https://github.com/acme/demo/pull/7" };
+  assistant([
+    { type: "tool_use", id: toolUseId2, name: "mcp__t3-code__link_pull_request", input: toolArgs },
+  ]);
+  const answer = await callTool("link_pull_request", toolArgs);
+  record({ event: "tool", tool: "link_pull_request", answer });
+  toolResult(toolUseId2, answer.text ?? answer.error ?? String(answer.status));
+  assistant([{ type: "text", text: "WAKE_DONE" }]);
+  result("WAKE_DONE", { origin: { kind: "task-notification" } });
+};
+
+const promptText = (message) => {
+  const content = message?.message?.content;
+  if (typeof content === "string") return content;
+  return (Array.isArray(content) ? content : [])
+    .map((block) => (block?.type === "text" ? block.text : ""))
+    .join("\n");
+};
+
+const turn = async (message) => {
+  const text = promptText(message);
+  record({ event: "prompt", text });
+  init();
+  if (text.includes("BG-WAKE")) {
+    const description = "Background sleep test";
+    const task = startBackground("wake", description, "sleep 1 && echo BG_DONE");
+    assistant([{ type: "text", text: "STARTED" }]);
+    result("STARTED", { num_turns: 2 });
+    setTimeout(() => void wake(task, description), 1500);
+    return;
+  }
+  if (text.includes("BG-HOLD")) {
+    startBackground("hold", "Long build", "npm run build");
+    assistant([{ type: "text", text: "STARTED" }]);
+    result("STARTED", { num_turns: 2 });
+    return;
+  }
+  if (text.includes("BG-TIMER")) {
+    startBackground("timer", "Wait an hour", "sleep 3600");
+    assistant([{ type: "text", text: "STARTED" }]);
+    result("STARTED", { num_turns: 2 });
+    return;
+  }
+  assistant([{ type: "text", text: "OK" }]);
+  result("OK");
+};
+
+const respond = (request, response = {}) =>
+  send({
+    type: "control_response",
+    response: { subtype: "success", request_id: request.request_id, response },
+  });
+
+const control = (request) => {
+  switch (request.request?.subtype) {
+    case "initialize":
+      return respond(request, {
+        commands: [],
+        agents: [],
+        output_style: "default",
+        available_output_styles: ["default"],
+        models: [{ value: "default", displayName: "Default", description: "The default model" }],
+        account: {},
+      });
+    case "mcp_status":
+      return respond(request, { mcpServers: [] });
+    case "mcp_set_servers": {
+      const servers = request.request.servers ?? {};
+      if (servers["t3-code"]?.url !== undefined) toolServer = servers["t3-code"];
+      return respond(request, { added: Object.keys(servers), removed: [], errors: {} });
+    }
+    default:
+      return respond(request);
+  }
+};
+
+const lines = Readline.createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (message.type === "control_request") control(message);
+  else if (message.type === "user") void turn(message);
+});
+lines.on("close", () => process.exit(0));

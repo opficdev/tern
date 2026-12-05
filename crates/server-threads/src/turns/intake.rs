@@ -1791,13 +1791,15 @@ pub fn message(
     {
         run.payload.shift_remove("workspacePreparation");
     }
-    // `wakeWorkStartedAt`: a continuation counts its work from when the run before it started,
-    // and so does an agent's message to a thread that runs a task it delegated.
+    // `wakeWorkStartedAt`: a continuation, such as the wake run of background work, counts its
+    // work from when the run before it started, and so does an agent's message to a thread that
+    // runs a task it delegated.
     let mut changes = Vec::new();
     if let Some(source) = &message.restart_continuation_of {
         changes.push(("restartContinuationOfRunId", json!(source)));
     }
     let wakes = message.restart_continuation_of.is_some()
+        || message.notification.is_some()
         || (agent_sent(message) && delegated_to_sender(transaction, thread_id, message)?);
     if wakes && let Some(started) = previous_work_started_at(&runs) {
         changes.push(("workStartedAt", started));
