@@ -242,6 +242,7 @@ pub fn message(
             "detail": text,
         })),
         restart_continuation_of: Some(source_run_id.to_owned()),
+        manual_continuation_of: None,
         switch: None,
         fork: None,
         import: None,

@@ -396,6 +396,7 @@ fn decode_as(input: &Value, caller: Caller) -> Result<Launch, Undecoded> {
                 delivery_intent: None,
                 notification: None,
                 restart_continuation_of: None,
+                manual_continuation_of: None,
                 switch: None,
                 fork: None,
                 import: None,

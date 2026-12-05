@@ -25,6 +25,7 @@ pub mod ids;
 pub mod imported;
 mod ingest;
 pub mod intake;
+pub mod manual;
 pub mod queue;
 pub mod recovery;
 pub mod restart_note;

@@ -36,6 +36,11 @@ pub(super) struct Context {
     pub provider_turn_ordinal: i64,
     /// The note of background work a restart cut that the turn carries, or empty.
     pub restart_note: String,
+    /// A Resume (`manualContinuationOfRunId`) the provider takes as its own native resume.
+    pub resume: bool,
+    /// The message of the run a Resume goes back to, which a steering restart never delivered:
+    /// the provider gets it in place of the Resume's empty one.
+    pub provider_message: Option<Map<String, Value>>,
 }
 
 fn payload(
@@ -116,8 +121,25 @@ fn read(
         )?
         .query_row([&provider_thread_id], |row| row.get(0))?;
     let restart_note = super::restart_note::for_turn(transaction, thread_id, &run)?;
+    // `manualResume`: a steering restart of the Resume runs the steer instead.
+    let manual = run.contains_key("manualContinuationOfRunId")
+        && text(&attempt, "reason") != "steering_restart";
+    let provider_message = match manual {
+        true => match super::manual::unsent_source(transaction, thread_id, &run)? {
+            Some(source) => payload(
+                transaction,
+                "messages",
+                "message_id",
+                text(&source, "userMessageId"),
+            )?,
+            None => None,
+        },
+        false => None,
+    };
     Ok(Some(Context {
         restart_note,
+        resume: manual && provider_message.is_none(),
+        provider_message,
         thread: thread.0,
         cwd: text(&scope, "cwd").to_owned(),
         run,
@@ -364,11 +386,16 @@ impl Turns {
         };
         let thread_id = text(&context.thread, "id").to_owned();
         let instance_id = text(&context.run, "providerInstanceId").to_owned();
-        let user_text = context.message["text"]
+        // `providerMessage`: what the provider is sent, the Resume's own or the one it resends.
+        let provider_message = context
+            .provider_message
+            .as_ref()
+            .unwrap_or(&context.message);
+        let user_text = provider_message["text"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let attachments = context.message["attachments"]
+        let attachments = provider_message["attachments"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -588,6 +615,56 @@ impl Turns {
                 load_key(&loaded, &model_selection, &runtime_policy),
             );
 
+        // `prepareRetryHandoff`: what earlier runs that never reached the provider said. A
+        // recovered session already starts from a summary of every earlier run.
+        let missed = if recovery.is_none() {
+            let native = loaded
+                .get("nativeThreadRef")
+                .and_then(|reference| reference["nativeId"].as_str())
+                .map(str::to_owned);
+            self.db
+                .read(|transaction| {
+                    super::handoff::missed(
+                        transaction,
+                        &thread_id,
+                        &context.run,
+                        &context.provider_thread,
+                        native.as_deref(),
+                    )
+                })
+                .map_err(|error| Failure::BeforeRunning(error.to_string()))?
+        } else {
+            None
+        };
+        // A Resume with no pending context to prompt with needs the provider's native resume.
+        let carries_pending_context = !pending_handoffs.is_empty()
+            || recovery.is_some()
+            || !context.restart_note.is_empty()
+            || missed
+                .as_ref()
+                .is_some_and(|missed| !missed.items.is_empty() || !missed.attachments.is_empty());
+        if context.resume && !session.has_operation("turn.resume") && !carries_pending_context {
+            self.settle_before_start(
+                &thread_id,
+                text(&context.run, "id"),
+                Settle {
+                    signal: "resume-unsupported",
+                    status: "failed",
+                    started: false,
+                    provider_instance_id: None,
+                    item_provider_thread_id: None,
+                    item: vec![
+                        ("title", json!("Native resume is unavailable")),
+                        ("type", json!("error")),
+                        ("failure", failure(RESUME_UNSUPPORTED)),
+                    ],
+                    provider_thread_update: false,
+                },
+            )
+            .await;
+            return Err(Failure::Settled { failed: true });
+        }
+
         // The running transition.
         let context_usage = self
             .handoff_usage(&bridge, &session, &context, &loaded)
@@ -762,8 +839,8 @@ impl Turns {
         // `startWithHandoffs`: the handed over conversation rides ahead of the user's text; a
         // command's turn leaves it for the next turn.
         let user_text = with_sender_note(
-            message,
-            &crate::composer_context::message_for_provider(message),
+            provider_message,
+            &crate::composer_context::message_for_provider(provider_message),
         );
         let mut prompt = user_text.clone();
         // The note of work a restart cut rides ahead of the message, in the budget too.
@@ -781,27 +858,9 @@ impl Turns {
                 super::handoff::pending(transaction, &thread_id, &context.run, &running_thread)
             })
             .map_err(|error| Failure::Running(error.to_string()))?;
-        // `prepareRetryHandoff`: what earlier runs that never reached the provider said. A
-        // recovered session already starts from a summary of every earlier run.
-        let missed = if recovery.is_none() {
-            let native = running_thread["nativeThreadRef"]["nativeId"]
-                .as_str()
-                .map(str::to_owned);
-            self.db
-                .read(|transaction| {
-                    super::handoff::missed(
-                        transaction,
-                        &thread_id,
-                        &context.run,
-                        &context.provider_thread,
-                        native.as_deref(),
-                    )
-                })
-                .map_err(|error| Failure::Running(error.to_string()))?
-        } else {
-            None
-        };
         let mut attachments = attachments;
+        // Missed images ride on the prompt, which a native resume does not send.
+        let mut carried_missed = false;
         if let Some(missed) = missed {
             if !missed.items.is_empty() {
                 let prepared = bridge
@@ -836,6 +895,7 @@ impl Turns {
                     .into_iter()
                     .filter(|attachment| !current.contains(&attachment["id"]))
                     .collect();
+                carried_missed = !carried.is_empty();
                 carried.append(&mut attachments);
                 attachments = carried;
             }
@@ -875,12 +935,21 @@ impl Turns {
                 }
             }
         }
+        let inline = [delivered_context.as_str(), restart_note]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        // Pending context or images turn a Resume into a prompted turn, which needs a request.
+        let prompted = !inline.is_empty() || carried_missed;
+        let resume = context.resume && !prompted;
         if !slash_command {
-            let inline: Vec<&str> = [delivered_context.as_str(), restart_note]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect();
-            prompt = super::handoff::with_inline_context(&inline.join("\n\n"), &user_text);
+            let request = if context.resume && prompted && user_text.is_empty() {
+                super::manual::RESUME_PROMPT
+            } else {
+                user_text.as_str()
+            };
+            prompt = super::handoff::with_inline_context(&inline, request);
         }
         let mut input = json!({
             "appThread": app_thread.map(Value::Object).unwrap_or(Value::Null),
@@ -906,8 +975,15 @@ impl Turns {
             input["inlineContextLength"] =
                 json!(prompt.encode_utf16().count() - user_text.encode_utf16().count());
         }
+        // A native resume sends no message, only the id of the one that asked for it.
+        if resume && let Some(fields) = input.as_object_mut() {
+            fields.shift_remove("message");
+            fields.insert("messageId".into(), message["id"].clone());
+        }
         // `/compact` alone runs the provider's compaction, which a session may not have.
-        let operation = if !compact {
+        let operation = if resume {
+            Some("turn.resume")
+        } else if !compact {
             Some("turn.start")
         } else {
             session
@@ -915,6 +991,10 @@ impl Turns {
                 .then_some("thread.compact")
         };
         let started = match operation {
+            // Pending context that ended up delivered natively leaves a resume to the provider.
+            Some("turn.resume") if !session.has_operation("turn.resume") => {
+                Err(failure(RESUME_UNSUPPORTED))
+            }
             Some(operation) => bridge
                 .request(
                     operation,
@@ -1268,6 +1348,10 @@ fn described(error: &tern_server_bridge::BridgeError) -> Option<Value> {
     failure.is_object().then(|| failure.clone())
 }
 
+/// `ProviderResumeUnsupportedError`.
+const RESUME_UNSUPPORTED: &str =
+    "This provider cannot resume without a new message. Send a message to continue.";
+
 /// `ProviderCompactionUnsupportedError`.
 const COMPACTION_UNSUPPORTED: &str =
     "This provider does not support /compact. Start a new thread to continue with a fresh context.";
@@ -1476,7 +1560,10 @@ impl Turns {
                 ),
             )));
         }
-        let message = &context.message;
+        let message = context
+            .provider_message
+            .as_ref()
+            .unwrap_or(&context.message);
         let answer = bridge
             .request(
                 "provider.tryHandlePromptCommand",

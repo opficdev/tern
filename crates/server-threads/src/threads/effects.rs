@@ -89,6 +89,7 @@ fn steer_follow_up(
         delivery_intent: None,
         notification,
         restart_continuation_of: None,
+        manual_continuation_of: None,
         switch: None,
         fork: None,
         import: None,
