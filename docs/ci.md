@@ -72,7 +72,7 @@ A pull request's CI is the wall clock from its push to `check` passing. Jobs tha
 - Rust jobs restore a cache only `main` saves (`Swatinem/rust-cache`): each is hundreds of megabytes and the repository keeps 10 GB, so caches pull requests saved would push `main`'s out.
 - The upstream checkout, installed, is cached by `UPSTREAM_REF` and saved by `main` too.
 - Tests run with `cargo nextest`, which runs test binaries side by side.
-- Clippy and the tests of the client and of macOS run as separate jobs, and the harnesses on ten runners, so no job waits for another's build. A harness runner builds only the test targets of its share, while it restores upstream.
+- Clippy and the tests of the client and of macOS run as separate jobs, and the harnesses on ten runners, so no job waits for another's build. A harness runner builds only the test targets of its share, while it restores upstream, and runs its share longest first, two at a time. `scripts/run-harnesses.sh` splits the harnesses by how long each took on CI; update its table when one grows.
 - The toolchain installs with the minimal profile (`rust-toolchain.toml`).
 
 ## Adding a check

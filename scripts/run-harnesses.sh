@@ -58,41 +58,42 @@ found = [
 ]
 
 # A shard takes the tests the longest first, each to the share with the least time so far,
-# by how long each took on CI's runners two at a time (seconds; a test not listed counts 30).
+# by how long each took on CI's runners two at a time (seconds; a test not listed counts 30),
+# and runs its own the longest first, so the short ones fill in beside the long.
 TAKES = {
-    "own_agent_threads::differential": 77, "own_thread_reads::differential": 74,
-    "own_limit_stop::differential": 72, "own_requests::differential": 63,
-    "own_scheduled_tasks::differential": 62, "own_steering::differential": 53,
-    "own_forks::differential": 50, "own_turns::differential": 50,
-    "own_restart_note::differential": 49, "own_shell_reads::differential": 49,
-    "own_commands::differential": 40,
-    "own_recovery::differential": 37, "own_background_work::differential": 35,
-    "own_workspace::terminals": 35, "own_manual_continuation::differential": 33,
-    "own_rendered_files::differential": 33, "own_tracked_folders::differential": 31,
-    "own_composer_context::differential": 29, "own_source_control::differential": 27,
-    "own_imports::differential": 26, "own_legacy_import::differential": 26,
-    "own_mcp_sessions::differential": 25, "own_devices::differential": 24,
-    "own_agent_tools::differential": 23, "own_fresh::differential": 23,
-    "own_projects::differential": 23, "own_threads::differential": 22,
-    "own_subagents::differential": 20, "own_vcs::differential": 20,
-    "own_git_actions::differential": 19, "own_switch::differential": 19,
-    "own_checkpoints::differential": 18, "own_attachments::differential": 17,
-    "own_rollback::differential": 16, "own_workspace::automatic_settlement": 10,
-    "own_turns::launch_titles": 9, "own_turns::idle_release": 6,
-    "own_workspace::worktree_launches": 4,
+    "own_agent_threads::differential": 76, "own_commands::differential": 76,
+    "own_limit_stop::differential": 74, "own_thread_reads::differential": 74,
+    "own_scheduled_tasks::differential": 60, "own_steering::differential": 54,
+    "own_forks::differential": 52, "own_restart_note::differential": 52,
+    "own_recovery::differential": 51, "own_requests::differential": 50,
+    "own_shell_reads::differential": 50, "own_turns::differential": 46,
+    "own_rendered_files::differential": 36, "own_tracked_folders::differential": 36,
+    "own_background_work::differential": 33, "own_manual_continuation::differential": 32,
+    "own_composer_context::differential": 30, "own_source_control::differential": 30,
+    "own_agent_tools::differential": 28, "own_fresh::differential": 28,
+    "own_legacy_import::differential": 28, "own_mcp_sessions::differential": 26,
+    "own_projects::differential": 25, "own_vcs::differential": 25,
+    "own_devices::differential": 24, "own_subagents::differential": 24,
+    "own_threads::differential": 24, "own_git_actions::differential": 22,
+    "own_imports::differential": 22, "own_checkpoints::differential": 21,
+    "own_rollback::differential": 21, "own_switch::differential": 18,
+    "own_attachments::differential": 16, "own_turns::launch_titles": 10,
+    "own_workspace::automatic_settlement": 10, "own_turns::idle_release": 6,
+    "own_workspace::worktree_launches": 6, "own_workspace::terminals": 5,
 }
+takes = lambda test: TAKES.get("::".join(test), 30)
+longest_first = sorted(sorted(found), key=takes, reverse=True)
 if shard:
     index, shards = (int(part) for part in shard.split("/"))
-    takes = lambda test: TAKES.get("::".join(test), 30)
     loads = [0] * shards
     mine = []
-    for test in sorted(sorted(found), key=takes, reverse=True):
+    for test in longest_first:
         share = loads.index(min(loads))
         loads[share] += takes(test)
         if share == index - 1:
             mine.append(test)
-    found = mine
-for target, test in sorted(found):
+    longest_first = mine
+for target, test in longest_first:
     print(target, test, sep="\t")
 PY
 count="$(wc -l < "$tests" | tr -d ' ')"
