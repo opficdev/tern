@@ -87,7 +87,7 @@ Existing crates take the rest:
 
 Nothing else stays in Node. No settings feed, secrets, registry, or upstream code.
 
-**Cursor and Muse have only Node SDKs.** `@cursor/sdk` and `@muse-code/sdk` are vendor packages with no documented wire protocol, so Rust cannot drive them without reverse-engineering. Pi (stdio RPC) and OpenCode (HTTP and SSE to `opencode serve`, through a generated client) can be driven from Rust. This is for the user to decide (below).
+**Cursor and Muse have only Node SDKs.** `@cursor/sdk` and `@muse-code/sdk` are vendor packages with no documented wire protocol, so Rust cannot drive them without reverse-engineering. Pi (stdio RPC) and OpenCode (HTTP and SSE to `opencode serve`, through a generated client) can be driven from Rust. The user decided to drop all four (below).
 
 ## Order
 
@@ -124,7 +124,7 @@ A step that is several PRs is stacked, each PR on the last.
 	- the registry row switches.
 
 	Only the app-server methods the adapter calls are typed, by hand with `serde`, not the 56,590-line generated schema. The driver's status, usage reader, installation (1,062), managed token broker and Codex text generation come with it.
-13. **18m. The other providers.** This depends on the user's decision: Pi and OpenCode in Rust, or dropped; Cursor and Muse kept on upstream's adapters in Node until 18p, then given thin tern adapters or dropped.
+13. **18m. The other providers: none.** The user dropped Cursor, Muse, Pi and OpenCode. They keep running on upstream's adapters until 18p removes them with the rest of upstream, and nothing is ported for them.
 14. **18n. The Claude adapter.** A new `bridge/` program that tern writes on the SDK, with the protocol above, and `tern-server-claude` for the mapping. It is four PRs:
 	- the Node pipe with sessions, turns and messages;
 	- tools, runtime requests (`canUseTool`, elicitations), the hooks, subagents, background tasks and plans;
@@ -180,11 +180,14 @@ Both go to Rust, as `server.md` decided, and this plan replaces 17b and 17c in [
 - **Exact ids and records.** The differentials compare rows, so each Rust adapter must allocate ids as `IdAllocator.ts` does. 18a moves the allocator once, so every adapter uses the same one.
 - **Size of the port.** The groups above total well over 100,000 lines of upstream TypeScript once the providers are counted. Most of it is the adapters: ACP and its drivers about 61,000, Claude about 21,900, Codex about 15,000. This is the largest move after orchestration, so each step is sized to merge on its own.
 - **Upstream fixes stop arriving for free.** Today a baseline bump brings upstream's adapter fixes with it. After each step, the bump PR must read upstream's changes to the moved code (`git log` on those paths between the old and new `UPSTREAM_REF`) and port what applies.
-- **Bundle size.** Today 94 MB. 18d removes `node-pty` (26 MB) and 18p removes everything but the SDK (5.0 MB unpacked) and its peers. Dropping Cursor removes 32 MB on its own. The final size is measured in 18p.
+- **Bundle size.** Today 94 MB. 18d removes `node-pty` (26 MB) and 18p removes everything but the SDK (5.0 MB unpacked) and its peers. Dropping Cursor, as decided, removes 32 MB of that at 18p. The final size is measured in 18p.
 - **Node is still needed** for the Claude adapter, for MCP servers users configure with `npx`, for ACP registry agents distributed as npm packages, and for the harnesses (the Replay agent and the scratch upstream). So tern keeps finding Node ([`integrations.md`](integrations.md)). What changes is the required version: the SDK's `>=18.14.0` instead of upstream's `^22.16 || ^23.11 || >=24.10`. The Claude adapter still uses the user's installed `claude` (`pathToClaudeCodeExecutable` from `ClaudeExecutable.ts`), not a binary bundled with the SDK.
+
+## Decided
+
+- **Cursor and Muse** are dropped from tern at 18p (2026-12-05). They have only Node SDKs, and keeping them as Node adapters beside Claude would go beyond the "Claude only" target. Until then they keep running on upstream's adapters.
+- **Pi and OpenCode** are dropped too, with no port in 18m (2026-12-05). There is no plan for them now; adding one back later starts from a new plan.
 
 ## For the user to decide
 
-1. **Cursor and Muse** have only Node SDKs. Choose one: keep them as thin tern-written Node adapters beside Claude, which goes beyond the "Claude only" target; or drop them from tern at 18p. Until then they keep running on upstream's adapters.
-2. **Pi and OpenCode**: port to Rust in 18m, or drop.
-3. **Forges other than GitHub and GitLab** (Azure DevOps, Bitbucket, Forgejo, GitCafe, Cursor origin, TanStack source; 23,379 lines): port in 18g and 18h, port later, or drop. The plan ports GitHub and GitLab only.
+1. **Forges other than GitHub and GitLab** (Azure DevOps, Bitbucket, Forgejo, GitCafe, Cursor origin, TanStack source; 23,379 lines): port in 18g and 18h, port later, or drop. The plan ports GitHub and GitLab only.
