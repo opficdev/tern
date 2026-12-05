@@ -78,13 +78,21 @@ import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "#upstream/apps/server/src/sou
 
 const baseDir = process.argv[2];
 if (!baseDir) throw new Error("pass a scratch base folder");
-const out = NodePath.join(import.meta.dirname, "../../crates/server/src/own/baseline");
-NodeFS.mkdirSync(out, { recursive: true });
+// Each file sits in the baseline folder of the server crate that reads it.
+const crates = NodePath.join(import.meta.dirname, "../../crates");
+const homes: Record<string, string> = {
+  "settings-defaults.json": "server-store/src/baseline",
+  "settings-secrets.json": "server-store/src/baseline",
+  "text-generation.json": "server-store/src/baseline",
+};
+const outFor = (name: string) => NodePath.join(crates, homes[name] ?? "server/src/own/baseline");
 
 const encode = <S extends Schema.Top>(schema: S, value: unknown) =>
   Schema.encodeUnknownSync(Schema.toCodecJson(schema))(value);
-const write = (name: string, value: unknown) =>
-  NodeFS.writeFileSync(NodePath.join(out, name), `${JSON.stringify(value, null, 2)}\n`);
+const write = (name: string, value: unknown) => {
+  NodeFS.mkdirSync(outFor(name), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(outFor(name), name), `${JSON.stringify(value, null, 2)}\n`);
+};
 
 const program = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
@@ -200,4 +208,4 @@ await Effect.runPromise(
     Effect.scoped,
   ),
 );
-process.stdout.write(`wrote ${out}\n`);
+process.stdout.write(`wrote the baselines under ${crates}\n`);

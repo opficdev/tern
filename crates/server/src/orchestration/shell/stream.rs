@@ -7,6 +7,7 @@
 //! (`own::shell::stream_end`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -18,6 +19,7 @@ use super::project::{self, Project};
 use super::rows::{self, Filter, Location};
 use super::thread::Unported;
 use crate::orchestration::enrich::{Available, Change, Enrichment};
+use crate::store::db::Database;
 use crate::store::{ReadError, Snapshot, Source};
 
 /// `SHELL_RESUME_MAX_GAP`.
@@ -122,6 +124,20 @@ pub trait Feed: Source + Clone {
 pub trait Commits: Send + 'static {
     /// Waits for the next commit: `false` once the feed stops reading.
     fn next(&mut self) -> impl Future<Output = bool> + Send;
+}
+
+impl Feed for Arc<Database> {
+    type Commits = tokio::sync::watch::Receiver<u64>;
+
+    fn commits(&self) -> Self::Commits {
+        self.changes()
+    }
+}
+
+impl Commits for tokio::sync::watch::Receiver<u64> {
+    async fn next(&mut self) -> bool {
+        self.changed().await.is_ok()
+    }
 }
 
 /// How the stream begins.

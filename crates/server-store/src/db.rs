@@ -14,21 +14,20 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use crate::orchestration::shell::stream::{Commits, Feed};
-use crate::store::baseline::{self, Mismatch};
-use crate::store::{ReadError, Snapshot, Source};
+use crate::baseline::{self, Mismatch};
+use crate::{ReadError, Snapshot, Source};
 
 pub const FILE_NAME: &str = "statev2.sqlite";
 
 /// The schema, ledger and projection metadata of a new database, recorded
 /// from a scratch upstream at the baseline by
 /// `scripts/record-store-baseline.py`.
-const SCHEMA: &str = include_str!("../../tests/fixtures/statev2-baseline.sql");
+const SCHEMA: &str = include_str!("baseline/statev2-baseline.sql");
 
 /// The CLI and the server write from separate processes; wait rather than
 /// fail on their locks.
@@ -209,20 +208,6 @@ impl Source for Database {
         read: impl FnOnce(&Snapshot<'_>) -> rusqlite::Result<T>,
     ) -> Result<T, ReadError> {
         self.snapshot(|transaction| Ok(read(&Snapshot::owned(transaction))?))
-    }
-}
-
-impl Feed for Arc<Database> {
-    type Commits = tokio::sync::watch::Receiver<u64>;
-
-    fn commits(&self) -> Self::Commits {
-        self.changes()
-    }
-}
-
-impl Commits for tokio::sync::watch::Receiver<u64> {
-    async fn next(&mut self) -> bool {
-        self.changed().await.is_ok()
     }
 }
 

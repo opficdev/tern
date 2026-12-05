@@ -32,8 +32,7 @@ pub(crate) fn refused(table: &str, id: &str, why: Unported) {
     tracing::debug!(table, id, ?why, "shell row not read");
 }
 
-/// `ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION`, which every shell snapshot names.
-pub const SCHEMA_VERSION: i64 = 2;
+pub use tern_server_store::baseline::SCHEMA_VERSION;
 
 /// `OrchestrationV2ThreadShellSnapshot`.
 #[derive(Debug, Clone, PartialEq)]

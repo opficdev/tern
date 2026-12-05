@@ -7,9 +7,9 @@ Point it at the database of a scratch upstream server, never at
 ~/.t3/userdata, that has just started on an empty base folder at the
 baseline in UPSTREAM_REF. It opens the file read-only and writes:
 
-- crates/server/src/store/ledger.txt: the ledger the read-only store accepts,
+- crates/server-store/src/ledger.txt: the ledger the read-only store accepts,
   one `<migration id> <name>` per line.
-- crates/server/tests/fixtures/statev2-baseline.sql: the schema in creation
+- crates/server-store/src/baseline/statev2-baseline.sql: the schema in creation
   order, the ledger and the projection metadata, which the store's tests
   build their databases from.
 
@@ -22,8 +22,8 @@ import sqlite3
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LEDGER = os.path.join(ROOT, "crates", "server", "src", "store", "ledger.txt")
-FIXTURE = os.path.join(ROOT, "crates", "server", "tests", "fixtures", "statev2-baseline.sql")
+LEDGER = os.path.join(ROOT, "crates", "server-store", "src", "ledger.txt")
+FIXTURE = os.path.join(ROOT, "crates", "server-store", "src", "baseline", "statev2-baseline.sql")
 
 
 def quote(value):

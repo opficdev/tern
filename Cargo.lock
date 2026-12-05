@@ -7638,6 +7638,7 @@ dependencies = [
  "tempfile",
  "tern-server-bridge",
  "tern-server-files",
+ "tern-server-store",
  "tern-server-wire",
  "tokio",
  "tokio-tungstenite",
@@ -7676,6 +7677,23 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-properties",
+]
+
+[[package]]
+name = "tern-server-store"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "notify 9.0.0-rc.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

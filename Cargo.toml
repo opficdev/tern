@@ -54,6 +54,7 @@ tern-search = { path = "crates/search" }
 tern-search-view = { path = "crates/search-view" }
 tern-server-bridge = { path = "crates/server-bridge" }
 tern-server-files = { path = "crates/server-files" }
+tern-server-store = { path = "crates/server-store" }
 tern-server-wire = { path = "crates/server-wire" }
 tern-connections = { path = "crates/connections" }
 tern-connections-view = { path = "crates/connections-view" }
