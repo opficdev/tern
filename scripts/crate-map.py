@@ -88,6 +88,17 @@ def crate_node(root, name):
     return {"name": name, "weight": sum(c["weight"] for c in children), "children": children}
 
 
+def short_name(name, layer):
+    """A crate's name on the map: without `tern-`, and a server crate also
+    without `server-`, as its column already says it is the server's."""
+    if name == "tern":
+        return "app"
+    name = name.removeprefix("tern-")
+    if layer == "server" and name != "server":
+        name = name.removeprefix("server-")
+    return name
+
+
 def workspace():
     """The crates by layer, with features grouped."""
     layers = {key: [] for key in LAYERS}
@@ -98,7 +109,7 @@ def workspace():
         if layer not in layers:
             continue
         root = os.path.dirname(package["manifest_path"])
-        node = crate_node(root, package["name"].removeprefix("tern-") if package["name"] != "tern" else "app")
+        node = crate_node(root, short_name(package["name"], layer))
         node["layer"] = layer
         if layer == "feature":
             features.setdefault(tag["feature"], []).append(node)
@@ -119,7 +130,7 @@ def workspace():
     bridge = os.path.join(ROOT, "bridge")
     if os.path.isdir(bridge) and layers["server"]:
         node = tree(bridge, "node bridge")
-        server = layers["server"][0]
+        server = next((c for c in layers["server"] if c["name"] == "server"), layers["server"][0])
         server["children"].append(node)
         server["weight"] += node["weight"]
     return layers
