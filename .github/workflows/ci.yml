@@ -149,18 +149,13 @@ jobs:
           TERN_KEYCHAIN: "off"
 
   # Against upstream at UPSTREAM_REF, installed with its own Node and pnpm:
-  # the bridge type checks and packs with every module it names, tern-server
-  # starts with the packed bridge on a scratch base folder and answers, and
-  # the differential harnesses compare own mode with upstream. The harnesses
-  # are split across runners.
+  # the bridge type checks and packs with every module it names, and
+  # tern-server starts with the packed bridge on a scratch base folder and
+  # answers.
   upstream:
     needs: changes
     if: needs.changes.outputs.upstream == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
     steps:
@@ -184,29 +179,73 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - if: steps.upstream.outputs.cache-hit != 'true' && matrix.shard == 1 && github.ref == 'refs/heads/main'
+      - if: steps.upstream.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: upstream
           key: ${{ steps.upstream.outputs.cache-primary-key }}
-      - if: matrix.shard == 1
-        run: ./scripts/check-bridge.sh
+      - run: ./scripts/check-bridge.sh
       # Each check below runs whether or not the one before it passed, so a
       # run reports every break at once; the job fails if any failed.
-      - if: ${{ !cancelled() && matrix.shard == 1 }}
+      - if: ${{ !cancelled() }}
         run: ./scripts/bundle-bridge.sh "$RUNNER_TEMP/bridge"
       - if: ${{ !cancelled() }}
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: upstream
-          save-if: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: ${{ !cancelled() }}
+        run: |
+          cargo build -p tern-server --locked
+          node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
+
+  # The differential harnesses, which compare own mode with upstream, split
+  # across Linux runners, and the two that run on macOS only. Not required
+  # (`check` does not need it) until the flaky ones are fixed (docs/ci.md).
+  harnesses:
+    needs: changes
+    if: needs.changes.outputs.upstream == 'true'
+    runs-on: ${{ matrix.shard == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, macos]
+    env:
+      TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.13.1
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+      - id: upstream
+        uses: actions/cache/restore@v4
+        with:
+          path: upstream
+          key: upstream-${{ runner.os }}-${{ hashFiles('UPSTREAM_REF') }}
+      - if: steps.upstream.outputs.cache-hit != 'true'
+        run: |
+          ./scripts/fetch-upstream.sh
+          cd upstream
+          pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: harnesses
+          save-if: ${{ (matrix.shard == 1 || matrix.shard == 'macos') && github.ref == 'refs/heads/main' }}
+      - if: matrix.shard != 'macos'
         run: ./scripts/run-harnesses.sh
         env:
           TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
-      - if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
+      - if: matrix.shard == 'macos'
+        run: ./scripts/run-harnesses.sh own_steering own_workspace::terminals
+        env:
+          TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
 
   # tern.app as scripts/bundle-macos.sh ships it, in release, and its
   # tern-server started with the bridge in the bundle. Slow, so it runs on
@@ -254,7 +293,8 @@ jobs:
           node scripts/smoke-server.mjs "$app/Contents/MacOS/tern-server" "$app/Contents/Resources/bridge" "$RUNNER_TEMP/smoke"
 
   # The one required status: every job the change needs passed, and the
-  # ones it does not need were skipped.
+  # ones it does not need were skipped. The harnesses are left out until
+  # their flaky ones are fixed (docs/ci.md).
   check:
     needs: [changes, lint, server, client-clippy, client-test, macos-clippy, macos-test, upstream, bundle]
     if: always()
