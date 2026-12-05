@@ -554,9 +554,12 @@ pub fn apply(
                 .execute(params![text(payload, "providerSessionId"), event.thread_id])?;
         }
         "provider-thread.updated" => {
+            let attributed =
+                attribute_pending_tasks(transaction, payload, event.run_id.as_deref())?;
+            let payload = attributed.as_ref().unwrap_or(payload);
             // The row holds the payload as upstream decodes the stored event, with its defaults.
             let decoded = super::schemas::provider_thread(payload).map_or_else(
-                || json.clone(),
+                || Value::Object(payload.clone()).to_string(),
                 |decoded| Value::Object(decoded).to_string(),
             );
             transaction
@@ -609,6 +612,8 @@ pub fn apply(
             }
         }
         "provider-turn.updated" => {
+            let kept = kept_token_usage(transaction, payload)?;
+            let json = kept.map_or(json, |kept| Value::Object(kept).to_string());
             transaction
                 .prepare_cached(
                     "INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, \
@@ -915,4 +920,123 @@ fn inline_work_output(payload_json: &str) -> bool {
         || TOOL_NAME
             .find(payload_json)
             .is_some_and(|found| INLINE_TOOL.is_match(&payload_json[found.end()..]))
+}
+
+/// `attributePendingBackgroundTasks`: adapters resend whole background task lists without runs,
+/// so a task keeps the run it first appeared under, and a new one takes the event's run. `None`
+/// when every task has its run.
+fn attribute_pending_tasks(
+    transaction: &Transaction<'_>,
+    payload: &Map<String, Value>,
+    run_id: Option<&str>,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    let Some(tasks) = payload
+        .get("pendingBackgroundTasks")
+        .and_then(Value::as_array)
+        .filter(|tasks| tasks.iter().any(|task| task.get("runId").is_none()))
+    else {
+        return Ok(None);
+    };
+    let previous: Option<String> = transaction
+        .prepare_cached(
+            "SELECT payload_json FROM orchestration_v2_projection_provider_threads \
+             WHERE provider_thread_id = ?1 LIMIT 1",
+        )?
+        .query_row([text(payload, "id")], |row| row.get(0))
+        .optional()?;
+    let known: HashMap<String, Option<Value>> = previous
+        .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        .and_then(|thread| thread.get("pendingBackgroundTasks").cloned())
+        .and_then(|tasks| match tasks {
+            Value::Array(tasks) => Some(tasks),
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|task| {
+            let id = task.get("taskId")?.as_str()?.to_owned();
+            Some((id, task.get("runId").cloned()))
+        })
+        .collect();
+    let tasks = tasks
+        .iter()
+        .map(|task| {
+            let Some(fields) = task.as_object().filter(|task| !task.contains_key("runId")) else {
+                return task.clone();
+            };
+            let owner = match fields
+                .get("taskId")
+                .and_then(Value::as_str)
+                .and_then(|id| known.get(id))
+            {
+                Some(known) => known.clone(),
+                None => run_id.map(|run| json!(run)),
+            };
+            owner.map_or_else(
+                || task.clone(),
+                |owner| Value::Object(with_run(fields, owner)),
+            )
+        })
+        .collect();
+    let mut attributed = payload.clone();
+    attributed.insert("pendingBackgroundTasks".to_owned(), Value::Array(tasks));
+    Ok(Some(attributed))
+}
+
+/// A background task with `runId` where `OrchestrationV2PendingBackgroundTask` encodes it:
+/// after `nativeItemId`, before `awaited` and the kind's fields.
+fn with_run(task: &Map<String, Value>, run_id: Value) -> Map<String, Value> {
+    const AFTER: &[&str] = &["awaited", "kind", "providerInstanceId", "childThreadId"];
+    let mut out = Map::new();
+    let mut run_id = Some(run_id);
+    for (key, value) in task {
+        if AFTER.contains(&key.as_str())
+            && let Some(run_id) = run_id.take()
+        {
+            out.insert("runId".to_owned(), run_id);
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    if let Some(run_id) = run_id {
+        out.insert("runId".to_owned(), run_id);
+    }
+    out
+}
+
+/// `upsertProviderTurn`: a provider turn update without `tokenUsage` keeps the usage its row
+/// has, where `OrchestrationV2ProviderTurn` encodes it (after `completedAt`). `None` when the
+/// update carries its own or the row has none.
+fn kept_token_usage(
+    transaction: &Transaction<'_>,
+    payload: &Map<String, Value>,
+) -> rusqlite::Result<Option<Map<String, Value>>> {
+    if payload.contains_key("tokenUsage") {
+        return Ok(None);
+    }
+    let usage: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.tokenUsage') \
+             FROM orchestration_v2_projection_provider_turns WHERE provider_turn_id = ?1 LIMIT 1",
+        )?
+        .query_row([text(payload, "id")], |row| row.get(0))
+        .optional()?
+        .flatten();
+    let Some(usage) = usage.and_then(|json| serde_json::from_str::<Value>(&json).ok()) else {
+        return Ok(None);
+    };
+    const AFTER: &[&str] = &["turnTokenUsage", "model", "promptDropped"];
+    let mut out = Map::new();
+    let mut usage = Some(usage);
+    for (key, value) in payload {
+        if AFTER.contains(&key.as_str())
+            && let Some(usage) = usage.take()
+        {
+            out.insert("tokenUsage".to_owned(), usage);
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    if let Some(usage) = usage {
+        out.insert("tokenUsage".to_owned(), usage);
+    }
+    Ok(Some(out))
 }

@@ -208,6 +208,7 @@ fn load_key(
 fn running_provider_thread(
     loaded: &Map<String, Value>,
     stored: &Map<String, Value>,
+    context_usage: Value,
     session: &Session,
     run: &Map<String, Value>,
     app_thread_id: &str,
@@ -219,7 +220,7 @@ fn running_provider_thread(
         .cloned()
         .unwrap_or_else(|| run["ordinal"].clone());
     let overrides: [(&str, Value); 14] = [
-        ("contextUsage", Value::Null),
+        ("contextUsage", context_usage),
         ("id", stored["id"].clone()),
         ("driver", json!(session.driver)),
         ("providerInstanceId", run["providerInstanceId"].clone()),
@@ -588,10 +589,15 @@ impl Turns {
             );
 
         // The running transition.
+        let context_usage = self
+            .handoff_usage(&bridge, &session, &context, &loaded)
+            .await
+            .map_err(Failure::BeforeRunning)?;
         let now = iso(Timestamp::now().as_millisecond());
         let running_thread = running_provider_thread(
             &loaded,
             &context.provider_thread,
+            context_usage,
             &session,
             &context.run,
             &thread_id,
@@ -1332,6 +1338,92 @@ impl Turns {
     /// What the server does itself with a turn whose message opens with `/`, before it starts: an
     /// empty thread's `/compact` fails, and a provider's sign-out command signs it out
     /// (`tryHandlePromptCommand`). `None` when the provider takes the command.
+    /// The context usage the running provider thread carries (`contextUsageForHandoff`): what
+    /// the native thread measured last (`latestNativeContextUsage`) over the usage the thread
+    /// holds, while the session runs the same native thread. On another model only the tokens
+    /// used carry over, with the window the session reports for it unless the measure still
+    /// holds (`canReuseContextUsage`, `getModelContextWindow`).
+    async fn handoff_usage(
+        &self,
+        bridge: &Arc<tern_server_bridge::Bridge>,
+        session: &Session,
+        context: &Context,
+        loaded: &Map<String, Value>,
+    ) -> Result<Value, String> {
+        let stored = &context.provider_thread;
+        let native_id = |thread: &Map<String, Value>| {
+            thread
+                .get("nativeThreadRef")
+                .and_then(|reference| reference.get("nativeId"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let thread_id = text(&context.thread, "id");
+        let (measured, earlier_selection) = self
+            .db
+            .read(|transaction| measured_usage(transaction, thread_id, stored, &context.run))
+            .map_err(|error| error.to_string())?;
+        let thread_usage = [loaded.get("contextUsage"), stored.get("contextUsage")]
+            .into_iter()
+            .flatten()
+            .find(|usage| !usage.is_null())
+            .cloned();
+        let previous_selection = measured
+            .as_ref()
+            .map(|(_, selection)| selection.clone())
+            .or(earlier_selection);
+        let previous_usage = match (measured, thread_usage) {
+            (Some((usage, _)), thread_usage) => {
+                let mut merged = match thread_usage {
+                    Some(Value::Object(thread_usage)) => thread_usage,
+                    _ => Map::new(),
+                };
+                merged.extend(usage);
+                Some(Value::Object(merged))
+            }
+            (None, thread_usage) => thread_usage,
+        };
+        let Some(previous_usage) =
+            previous_usage.filter(|_| native_id(loaded) == native_id(stored))
+        else {
+            return Ok(Value::Null);
+        };
+        let selection = &context.run["modelSelection"];
+        let Some(previous_selection) = previous_selection
+            .filter(|previous| !super::selection::selections_equal(previous, selection))
+        else {
+            return Ok(previous_usage);
+        };
+        let answer = bridge
+            .request(
+                "session.contextWindow",
+                json!({
+                    "sessionId": session.id,
+                    "modelSelection": selection,
+                    "previousSelection": previous_selection,
+                    "cwd": context.cwd,
+                }),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        let reported = previous_usage["maxTokens"]
+            .as_f64()
+            .filter(|max| *max > 0.0)
+            .map(|_| previous_usage["maxTokens"].clone());
+        let max_tokens = if answer["reuse"] == true {
+            reported
+        } else {
+            Some(answer["window"].clone())
+                .filter(|window| !window.is_null())
+                .or(reported)
+        };
+        let mut usage = json!({ "usedTokens": previous_usage["usedTokens"] });
+        if let Some(max_tokens) = max_tokens {
+            usage["maxTokens"] = max_tokens;
+        }
+        Ok(usage)
+    }
+
     async fn command_before_start(
         &self,
         bridge: &Arc<tern_server_bridge::Bridge>,
@@ -1508,4 +1600,83 @@ fn routable_subagents(
             (threads, provider_threads)
         },
     ))
+}
+
+/// `latestNativeContextUsage`: the usage the latest provider turn of the stored provider thread's
+/// native thread reported, with its run's model, and the model of the last run before this one
+/// that started on the provider thread.
+type Measured = (Option<(Map<String, Value>, Value)>, Option<Value>);
+
+fn measured_usage(
+    transaction: &Transaction<'_>,
+    thread_id: &str,
+    stored: &Map<String, Value>,
+    run: &Map<String, Value>,
+) -> rusqlite::Result<Measured> {
+    let provider_thread_id = text(stored, "id");
+    let measured = match stored
+        .get("nativeThreadRef")
+        .and_then(|reference| reference.get("nativeId"))
+        .and_then(Value::as_str)
+    {
+        None => None,
+        Some(native_id) => {
+            let mut latest: Option<(String, Map<String, Value>, Value)> = None;
+            let mut statement = transaction.prepare_cached(
+                "SELECT json_extract(t.payload_json, '$.tokenUsage'), r.payload_json \
+                 FROM orchestration_v2_projection_provider_turns t \
+                 JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id \
+                 JOIN orchestration_v2_projection_runs r ON r.run_id = a.run_id \
+                 WHERE t.thread_id = ?1 AND t.provider_thread_id = ?2 \
+                   AND json_extract(t.payload_json, '$.tokenUsage') IS NOT NULL \
+                   AND json_extract(a.payload_json, '$.nativeThreadId') = ?3 \
+                   AND a.provider_thread_id = ?2 AND a.root_node_id = t.node_id \
+                 ORDER BY t.rowid",
+            )?;
+            let rows = statement.query_map(
+                rusqlite::params![thread_id, provider_thread_id, native_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            for row in rows {
+                let (usage, run) = row?;
+                let (Ok(usage), Ok(run)) = (
+                    serde_json::from_str::<Value>(&usage),
+                    serde_json::from_str::<Value>(&run),
+                ) else {
+                    continue;
+                };
+                let reported_at = usage["updatedAt"].as_str().unwrap_or_default().to_owned();
+                if latest
+                    .as_ref()
+                    .is_some_and(|(latest, _, _)| latest.as_str() >= reported_at.as_str())
+                {
+                    continue;
+                }
+                let mut measured = Map::new();
+                measured.insert("usedTokens".into(), usage["usedTokens"].clone());
+                if usage["maxTokens"].as_f64().is_some_and(|max| max > 0.0) {
+                    measured.insert("maxTokens".into(), usage["maxTokens"].clone());
+                }
+                latest = Some((reported_at, measured, run["modelSelection"].clone()));
+            }
+            latest.map(|(_, usage, selection)| (usage, selection))
+        }
+    };
+    let ordinal = run["ordinal"].as_i64().unwrap_or(i64::MAX);
+    let earlier: Option<String> = transaction
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.modelSelection') \
+             FROM orchestration_v2_projection_runs \
+             WHERE thread_id = ?1 AND ordinal < ?2 AND provider_thread_id = ?3 \
+               AND json_extract(payload_json, '$.startedAt') IS NOT NULL \
+             ORDER BY ordinal DESC LIMIT 1",
+        )?
+        .query_row(
+            rusqlite::params![thread_id, ordinal, provider_thread_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let earlier = earlier.and_then(|selection| serde_json::from_str(&selection).ok());
+    Ok((measured, earlier))
 }

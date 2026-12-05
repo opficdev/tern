@@ -527,9 +527,14 @@ fn process(
 /// The adapter's provider thread as upstream holds it in process. The bridge decodes the turn's
 /// input, which adds `pendingBackgroundTasks` and `goal` to a running thread that had neither, and
 /// the adapter spreads that thread into its updates. Upstream's adapter gets the thread
-/// undecoded, so a default the running thread lacked is not there.
+/// undecoded, so a default the running thread lacked is not there. Claude's adapter sets both on
+/// every thread it reports (its task list, and the goal it tracks from the turn's input,
+/// `goalsByNativeThread`), so its thread stays as it came.
 fn adapter_thread(run: &Run, thread: &Value) -> Map<String, Value> {
     let mut thread = thread.as_object().cloned().unwrap_or_default();
+    if thread.get("driver").and_then(Value::as_str) == Some("claudeAgent") {
+        return thread;
+    }
     for (key, default) in [("pendingBackgroundTasks", json!([])), ("goal", Value::Null)] {
         if !run.provider_thread.contains_key(key) && thread.get(key) == Some(&default) {
             thread.shift_remove(key);

@@ -715,6 +715,24 @@ const main = async () => {
           );
           return { dispatched: Option.isSome(dispatched) };
         }
+        case "session.contextWindow": {
+          // What a turn start asks of the session when the thread's model changed
+          // (`contextUsageForHandoff`): whether the usage it measured on the earlier model still
+          // holds, and the new model's window.
+          const runtime = session(fields.sessionId).runtime;
+          return run(
+            Effect.gen(function* () {
+              const next = yield* decode(method, ModelSelection, fields.modelSelection);
+              const previous = yield* decode(method, ModelSelection, fields.previousSelection);
+              const cwd = typeof fields.cwd === "string" ? fields.cwd : undefined;
+              return {
+                reuse: runtime.canReuseContextUsage?.(previous, next) === true,
+                window: runtime.getModelContextWindow?.(next, cwd) ?? null,
+              };
+            }),
+            signal,
+          );
+        }
         case "session.close": {
           const open = session(fields.sessionId);
           sessions.delete(String(fields.sessionId));
