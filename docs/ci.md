@@ -22,7 +22,7 @@ Each job says what it guarantees once it passes.
 	- the provider bridge type checks with upstream's checker and compiler options (`scripts/check-bridge.sh`);
 	- the bridge packs, and every module its chunks name beside themselves is in the pack (`scripts/bundle-bridge.sh`, which runs `bridge/scripts/check-pack.mjs`);
 	- `tern-server --own` starts on a scratch base folder with the packed bridge, takes the app's session, and the bridge's provider registry answers `server.refreshProviders` (`scripts/smoke-server.mjs`).
-- **harnesses**, not required yet: the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across ten Linux runners by how long each takes, two at a time on each, and the two that run on macOS only have a macOS runner, see [Harnesses](#harnesses).
+- **harnesses**, not required yet: the differential harnesses in `crates/server/tests` (the `#[ignore]` tests that start a scratch upstream server) find no difference between own mode and upstream (`scripts/run-harnesses.sh`). They are split across ten Linux runners by how long each takes, two at a time on each, and the one that runs on macOS only has a macOS runner, see [Harnesses](#harnesses).
 - **bundle**: `scripts/bundle-macos.sh` builds `tern.app` in release, as it ships, and the `tern-server` and bridge inside it start and answer (`scripts/smoke-server.mjs`).
 - **check**: the required status above.
 
@@ -53,16 +53,16 @@ Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `T
 
 A harness that fails runs once more, and one that passes then is reported as flaky, with a warning on the run and its first log. Seen on GitHub's Linux runners, to be fixed:
 
-- `own_forks`, `own_requests`, `own_limit_stop`, `own_manual_continuation` and `own_imports`: the same rows in both, at sequences that differ by which concurrent write came first, or own mode's snapshot taken before or after a write upstream's missed.
+- `own_forks`, `own_requests`, `own_limit_stop`, `own_manual_continuation` and `own_imports` (which failed its retry too in two runs in a row): the same rows in both, at sequences that differ by which concurrent write came first, or own mode's snapshot taken before or after a write upstream's missed.
 - `own_agent_threads`, `own_rollback` and `own_switch`: differences that a second run does not show.
 - `own_mcp_sessions`: a run that does not settle within the harness's limit on a busy runner.
 
-`own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
+Two are skipped and run only when named (`scripts/run-harnesses.sh own_commands`); each comes back with its fix:
 
-`own_steering::differential` and `own_workspace::terminals` run on the macOS runner, not on Linux:
+- `own_commands::differential`: own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it.
+- `own_steering::differential`: it steers a Replay turn before the agent's next frame, 250 ms later. On GitHub's runners, Linux and macOS, upstream takes longer than that to interrupt, so it stores one more frame of the turn every run, even with the runner to itself; it passes on a developer's Mac. It needs a Replay scenario that waits for the steer.
 
-- `own_steering` steers a Replay turn before the agent's next frame, 250 ms later. On GitHub's Linux runners upstream takes longer than that to interrupt, so it stores one more frame of the turn every run, even with the runner to itself. It needs a Replay scenario that waits for the steer to pass anywhere.
-- `own_workspace::terminals`: on GitHub's Linux runners the terminal's shell starts and never prints, neither its prompt nor what is written to it, while the same test passes on macOS with zsh and with bash. It passed on the Linux runners for a while and then failed every run with the same code, so the cause is in the runner and not found yet. tern ships for macOS only.
+`own_workspace::terminals` runs on the macOS runner, not on Linux: on GitHub's Linux runners the terminal's shell starts and never prints, neither its prompt nor what is written to it, while the same test passes on macOS with zsh and with bash. It passed on the Linux runners for a while and then failed every run with the same code, so the cause is in the runner and not found yet. tern ships for macOS only.
 
 ## What stays manual
 

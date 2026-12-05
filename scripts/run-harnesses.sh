@@ -68,8 +68,8 @@ while IFS=$'\t' read -r name executable; do
 		# Known broken, skipped unless asked for by name; docs/ci.md says why.
 		if [[ $# -eq 0 ]]; then
 			case "$name::$test" in
-			own_commands::differential) continue ;;
-			own_workspace::terminals | own_steering::differential)
+			own_commands::differential | own_steering::differential) continue ;;
+			own_workspace::terminals)
 				[[ "$(uname)" == Linux ]] && continue
 				;;
 			esac

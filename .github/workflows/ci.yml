@@ -200,7 +200,7 @@ jobs:
           node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
 
   # The differential harnesses, which compare own mode with upstream, split
-  # across Linux runners, and the two that run on macOS only. Not required
+  # across Linux runners, and the one that runs on macOS only. Not required
   # (`check` does not need it) until the flaky ones are fixed (docs/ci.md).
   harnesses:
     needs: changes
@@ -243,7 +243,7 @@ jobs:
           TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
       - if: matrix.shard == 'macos'
-        run: ./scripts/run-harnesses.sh own_steering own_workspace::terminals
+        run: ./scripts/run-harnesses.sh own_workspace::terminals
         env:
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
 
