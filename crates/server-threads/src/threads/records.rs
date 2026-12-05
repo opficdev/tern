@@ -3,6 +3,10 @@
 //! decisions own mode makes read (`ProjectionStoreV2.getThreadRecords`).
 
 use rusqlite::{OptionalExtension, Transaction};
+use serde_json::Value;
+use tern_server_projection::reads::rendered_attachment_id;
+
+use crate::assets;
 
 /// A run, as much as the decisions read.
 #[derive(Debug, Clone)]
@@ -144,7 +148,6 @@ pub fn awaited_background_work(
     active_provider_thread_id: Option<&str>,
     runs: &[Run],
 ) -> rusqlite::Result<bool> {
-    use serde_json::Value;
     if runs
         .iter()
         .any(|run| matches!(run.status.as_str(), "preparing" | "starting" | "running"))
@@ -291,9 +294,9 @@ pub enum Attachments {
 }
 
 /// `getThreadAttachmentIds` for a thread without a guest share: the files its messages and
-/// answered questions carry that no live run fork still shows, and the files of its deleted
-/// fork sources that only it showed, each id once. HTML renders, MCP apps and preview
-/// recordings, which the agent tools make, are left to PR 13.
+/// answered questions carry, and the HTML renders, MCP apps and preview recordings its agent
+/// tools stored for it, that no live run fork still shows, and the files of its deleted fork
+/// sources that only it showed, each id once.
 pub fn attachment_ids(
     transaction: &Transaction<'_>,
     thread_id: &str,
@@ -333,23 +336,6 @@ pub fn attachment_ids(
         )?
         .query_map([thread_id], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    for thread in std::iter::once(thread_id).chain(deleted_sources.iter().map(String::as_str)) {
-        let renders = exists(
-            transaction,
-            "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 \
-               AND type = 'dynamic_tool' \
-               AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%' \
-                 OR payload_json LIKE '%preview_recording_stop%') \
-             LIMIT 1",
-            thread,
-        )?;
-        if renders {
-            return Ok(Attachments::NotApplied(
-                "deleting the files an agent tool rendered",
-                "PR 13",
-            ));
-        }
-    }
     let after = |ordinal: Option<i64>| ordinal.map_or(-1, |ordinal| ordinal + 1);
     let own = last_runs_shown_by_live_forks(transaction, thread_id, thread_id)?;
     let mut ids = unshown_run_attachment_ids(transaction, thread_id, after(own.0), i64::MAX)?;
@@ -412,8 +398,9 @@ fn last_runs_shown_by_live_forks(
         })
 }
 
-/// `runAttachmentIds`: the files of the thread's messages and answered questions whose runs'
-/// ordinals lie in `from..=through`; a row with no run predates every run (-1).
+/// `runAttachmentIds`: the files of the thread's messages, answered questions and rendering tool
+/// calls whose runs' ordinals lie in `from..=through`; a row with no run predates every run (-1).
+/// A tool call counts only the files stored for this thread, so a fork keeps its source's.
 fn run_attachment_ids(
     transaction: &Transaction<'_>,
     thread_id: &str,
@@ -444,6 +431,30 @@ fn run_attachment_ids(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         ids.extend(found.into_iter().flatten());
     }
+    // `threadHtmlRenderAttachmentIds`.
+    let Some(segment) = assets::names::thread_segment(thread_id) else {
+        return Ok(ids);
+    };
+    let renders = transaction
+        .prepare_cached(
+            "SELECT item.payload_json FROM orchestration_v2_projection_turn_items AS item \
+             WHERE item.thread_id = ?1 AND item.type = 'dynamic_tool' \
+               AND (item.payload_json LIKE '%htmlRender%' OR item.payload_json LIKE '%t3McpApp%' \
+                 OR item.payload_json LIKE '%preview_recording_stop%') \
+               AND COALESCE((SELECT run.ordinal FROM orchestration_v2_projection_runs AS run \
+                 WHERE run.run_id = item.run_id), -1) BETWEEN ?2 AND ?3",
+        )?
+        .query_map(rusqlite::params![thread_id, from, through], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.extend(renders.into_iter().filter_map(|payload| {
+        let item: Value = serde_json::from_str(&payload).ok()?;
+        let id = rendered_attachment_id(item["toolName"].as_str(), item.get("output"))?;
+        assets::names::parse(&id)
+            .is_some_and(|parsed| parsed.segment == segment)
+            .then_some(id)
+    }));
     Ok(ids)
 }
 
