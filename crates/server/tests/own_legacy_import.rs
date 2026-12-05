@@ -226,6 +226,26 @@ fn seed_v1(db: &Path) {
         ],
     );
 
+    // Composer contexts: records named as the attachments are, with a key order, a padded name
+    // and a record of a later version the schema drops; an assistant's, which its item leaves
+    // out; and two the schema refuses, so their messages have none.
+    for (message, context) in [
+        (
+            "b-1",
+            r#"{"records":[{"kind":"image","name":" shot.png ","attachmentId":"img_1","mimeType":"image/png","sizeBytes":1024,"contextId":"img_1","label":"shot.png","version":1},{"version":1,"contextId":"thread_t-1","label":"Earlier","kind":"thread","environmentId":"env-1","threadId":"t-1","title":"Earlier"},{"version":2,"contextId":"later","label":"x","kind":"skill","name":"x"}],"version":1}"#,
+        ),
+        ("b-2", r#"{"version":1,"records":[]}"#),
+        ("b-7", "not json"),
+        ("b-8", r#"{"version":2,"records":[]}"#),
+    ] {
+        connection
+            .execute(
+                "UPDATE projection_thread_messages SET context_json = ?2 WHERE message_id = ?1",
+                rusqlite::params![message, context],
+            )
+            .unwrap();
+    }
+
     v1_thread(&connection, "v-c-links", "p-main", &[]);
     let links: Vec<Message> = turns("c", 15)
         .into_iter()
