@@ -54,7 +54,7 @@ fn bridge_command(node: &Path, checkout: &Path, scratch: &Path) -> bridge::Comma
     let mut command = own::source_bridge(node, checkout)
         .env("HOME", &home)
         .env("PATH", path)
-        .env("SHELL", "/bin/zsh")
+        .env("SHELL", login_shell())
         .env("TMPDIR", &tmp);
     command.clear_env = true;
     command
@@ -179,8 +179,9 @@ async fn terminals() {
     .await;
     assert!(
         printed(&first.items).contains(&expected),
-        "{}",
-        printed(&first.items)
+        "{}\n{:?}",
+        printed(&first.items),
+        first.items
     );
 
     collect(

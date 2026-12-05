@@ -114,7 +114,7 @@ export const terminalStreams: Record<string, (input: any, caller: Caller) => Str
       }),
     ),
   subscribeTerminalMetadata: () =>
-    Stream.callback<unknown>((queue) =>
+    Stream.callback<unknown, never, TerminalManager.TerminalManager>((queue) =>
       Effect.acquireRelease(
         manager((terminals) => terminals.subscribeMetadata((event) => Queue.offer(queue, event))),
         (unsubscribe) => Effect.sync(unsubscribe),

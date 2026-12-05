@@ -53,6 +53,17 @@ pub fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} in {}", dir.display());
 }
 
+/// The login shell a scratch server's terminals and `PATH` probe run: the Mac's zsh, or bash
+/// where there is none, as on CI's Linux runners, where a missing shell leaves a terminal to
+/// upstream's fallback and its first output to timing.
+pub fn login_shell() -> &'static str {
+    if Path::new("/bin/zsh").exists() {
+        "/bin/zsh"
+    } else {
+        "/bin/bash"
+    }
+}
+
 pub fn repository(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     git(path, &["init", "-q"]);

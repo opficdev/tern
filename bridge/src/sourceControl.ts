@@ -456,6 +456,9 @@ const rpc = (tag: string) => {
   };
 };
 
+/** An RPC's exit as Rust reads it: `{exit: "success", value}` or `{exit: "failure", error}`. */
+type Answer = { readonly exit: string; readonly value?: unknown; readonly error?: unknown };
+
 /** An RPC answered as upstream's handler answers it: its exit, encoded with the RPC's schemas. */
 export const answerRpc = <A, E, R>(
   tag: string,
@@ -466,7 +469,7 @@ export const answerRpc = <A, E, R>(
   return Schema.decodeUnknownEffect(Schema.toCodecJson(payloadSchema))(payload).pipe(
     Effect.mapError((error) => new RpcError(ErrorCode.invalidParams, `${tag}: ${String(error)}`)),
     Effect.flatMap((input) => Effect.exit(handle(input))),
-    Effect.flatMap((exit) =>
+    Effect.flatMap((exit): Effect.Effect<Answer, E | Schema.SchemaError, unknown> =>
       Exit.isSuccess(exit)
         ? Schema.encodeUnknownEffect(Schema.toCodecJson(successSchema))(exit.value).pipe(
             Effect.map((value) => ({ exit: "success", value })),

@@ -177,7 +177,7 @@ const hubMiddleware = (secret: string) =>
           authenticateWebSocketUpgrade: () => Effect.succeed(session),
         } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
       );
-    }) as never,
+    }),
   ).layer;
 
 const sessionsLayer = Layer.succeed(SessionStore.SessionStore, {

@@ -267,7 +267,7 @@ async fn differential() {
     }
     let env = vec![
         ("PATH", path.clone()),
-        ("SHELL", "/bin/zsh".to_owned()),
+        ("SHELL", login_shell().to_owned()),
         ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
     ];
     let upstream = start_upstream_with(&checkout, &node, &scratch, &env);

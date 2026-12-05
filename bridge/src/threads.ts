@@ -191,7 +191,7 @@ const encodePosition = (position: number | undefined) =>
   position === Number.POSITIVE_INFINITY ? null : position;
 
 /** The run a send or a wait answers with, decoded as stored. */
-const decodedRun = (run: unknown) =>
+const decodedRun = (run: unknown): Effect.Effect<unknown> =>
   run === null || run === undefined
     ? Effect.succeed(run ?? null)
     : decodeRun(run).pipe(Effect.orElseSucceed(() => run));

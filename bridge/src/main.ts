@@ -310,9 +310,10 @@ const OpenSessionInput = Schema.Struct({
   runtimePolicy: ProviderAdapterV2RuntimePolicy,
   /** Read once at open; Rust opens again when the lab flag changes. */
   promptSuggestions: Optional(Schema.Boolean),
-  resumeFromSession: Optional(OrchestrationV2ProviderSession),
-  initialNativeThreadId: Optional(Schema.String),
-  initialProviderItemIdentityVersion: Optional(Schema.Literal(2)),
+  // Exact keys, as the adapter's input has them: JSON never carries undefined.
+  resumeFromSession: Schema.optionalKey(OrchestrationV2ProviderSession),
+  initialNativeThreadId: Schema.optionalKey(Schema.String),
+  initialProviderItemIdentityVersion: Schema.optionalKey(Schema.Literal(2)),
 });
 
 interface OpenSession {

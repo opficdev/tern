@@ -518,9 +518,18 @@ async fn differential() {
         &normalized(&upstream_replies),
         &normalized(&own_replies),
     ));
+    // Both list the newest first, and tasks created within one millisecond of each other by
+    // their ids; whether two were depends on timing, so the lists compare in id order.
+    let by_id = |list: &Value| {
+        let mut list = list.clone();
+        if let Some(tasks) = list["tasks"].as_array_mut() {
+            tasks.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        }
+        list
+    };
     let (upstream_list, own_list) = (
-        normalize_value(&upstream_list, &root),
-        normalize_value(&own_list, &root),
+        normalize_value(&by_id(&upstream_list), &root),
+        normalize_value(&by_id(&own_list), &root),
     );
     if !same_text(&upstream_list, &own_list) {
         differences.push(format!(

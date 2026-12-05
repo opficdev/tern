@@ -13,8 +13,11 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import { ErrorCode, RpcError } from "./protocol.ts";
 
-/** What `serve` needs: the server's layer for a secret, without the Node server under it. */
-export type ServeLayer = (secret: string) => Layer.Layer<any, any, any>;
+/**
+ * What `serve` needs: the server's layer for a secret, without the Node server under it. A
+ * layer's services are contravariant, so `never` takes a layer that provides any.
+ */
+export type ServeLayer = (secret: string) => Layer.Layer<never, any, any>;
 
 export const makeLoopbackServer = (name: string, serve: ServeLayer) => {
   let started: { readonly secret: string; readonly runtime: ManagedRuntime.ManagedRuntime<any, any> } | undefined;

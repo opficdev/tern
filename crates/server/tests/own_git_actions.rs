@@ -345,6 +345,7 @@ async fn answers(address: &str, root: &Path, base: &Path, db: &Path) -> Vec<Valu
         let (items, exit) = call_stream(&mut socket, id as u64 + 1, method, &payload).await;
         if label == SETTLES {
             harness::replay::settle(db, "t-turn", 1).await;
+            harness::replay::effects_done(db, "t-turn").await;
         }
         answers.push(json!({
             "step": label,

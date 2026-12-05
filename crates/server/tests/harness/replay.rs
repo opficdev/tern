@@ -85,3 +85,30 @@ pub async fn settle(db: &Path, thread: &str, runs: usize) {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
+
+/// Waits until none of `thread`'s effects is pending or running, such as the checkpoint capture
+/// a turn's end dispatches after its run settled, so the next command's sequence does not
+/// depend on which of the two came first.
+pub async fn effects_done(db: &Path, thread: &str) {
+    let started = Instant::now();
+    loop {
+        let busy: i64 = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|connection| {
+                connection.query_row(
+                    "SELECT COUNT(*) FROM orchestration_v2_effect_outbox \
+                     WHERE thread_id = ?1 AND status IN ('pending', 'running')",
+                    [thread],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap_or(1);
+        if busy == 0 {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(300),
+            "{thread}'s effects did not finish"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
