@@ -69,7 +69,9 @@ while IFS=$'\t' read -r name executable; do
 		if [[ $# -eq 0 ]]; then
 			case "$name::$test" in
 			own_commands::differential) continue ;;
-			own_workspace::terminals) [[ "$(uname)" == Linux ]] && continue ;;
+			own_workspace::terminals | own_steering::differential)
+				[[ "$(uname)" == Linux ]] && continue
+				;;
 			esac
 		fi
 		if [[ $# -gt 0 ]]; then
@@ -92,10 +94,7 @@ import sys
 TAKES = {
     "own_agent_threads::differential": 77, "own_thread_reads::differential": 74,
     "own_limit_stop::differential": 72, "own_requests::differential": 63,
-    "own_scheduled_tasks::differential": 62,
-    # Counted as a whole runner's share, so it runs alone: it steers a turn before the
-    # Replay agent's next frame, 250 ms later, which a busy runner misses.
-    "own_steering::differential": 140,
+    "own_scheduled_tasks::differential": 62, "own_steering::differential": 53,
     "own_forks::differential": 50, "own_turns::differential": 50,
     "own_restart_note::differential": 49, "own_shell_reads::differential": 49,
     "own_recovery::differential": 37, "own_background_work::differential": 35,

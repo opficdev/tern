@@ -51,10 +51,11 @@ Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `T
 
 A harness that fails runs once more. One that passes then is reported as flaky, with a warning on the run and its first log, and fails nothing; one that fails twice fails the job. A harness compares two servers that each run turns on their own clocks, and a busy runner shifts what lands first. The known ones, to be fixed:
 
-- `own_steering::differential` steers a Replay turn before the agent's next frame, 250 ms later; on a busy runner the frame comes first, and upstream stores one more item. It runs alone on its runner for that.
 - `own_forks::differential`, `own_requests::differential`, `own_limit_stop::differential` and `own_manual_continuation::differential` find the same rows in both, at sequences that differ by which concurrent write came first.
 
 `own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
+
+`own_steering::differential` is skipped on Linux: it steers a Replay turn before the agent's next frame, 250 ms later, and on GitHub's Linux runners upstream takes longer than that to interrupt, so it stores one more frame of the turn every run, even with the runner to itself. It runs on macOS; it needs a Replay scenario that waits for the steer to pass anywhere.
 
 `own_workspace::terminals` is skipped on Linux: on GitHub's Linux runners the terminal's shell starts and never prints, neither its prompt nor what is written to it, while the same test passes on macOS with zsh and with bash. It passed on the runners for a while and then failed every run with the same code, so the cause is in the runner and not found yet. tern ships for macOS only; the test runs on macOS (`scripts/run-harnesses.sh` locally).
 
