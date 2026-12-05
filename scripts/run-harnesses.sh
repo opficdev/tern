@@ -74,12 +74,46 @@ while IFS=$'\t' read -r name executable; do
 		printf '%s\t%s\t%s\n' "$name" "$test" "$executable" >> "$tests"
 	done
 done < "$binaries"
+# A shard takes the tests the longest first, each to the share with the least
+# time so far, by how long each took on CI's runners two at a time (seconds; a
+# test not listed counts 30).
 if [[ -n "${TERN_HARNESS_SHARD:-}" ]]; then
-	shard="${TERN_HARNESS_SHARD%/*}"
-	shards="${TERN_HARNESS_SHARD#*/}"
-	sort -o "$tests" "$tests"
-	awk -v k="$shard" -v n="$shards" '(NR - 1) % n == k - 1' "$tests" > "$tests.shard"
-	mv "$tests.shard" "$tests"
+	python3 - "$TERN_HARNESS_SHARD" "$tests" <<'PY'
+import sys
+
+TAKES = {
+    "own_agent_threads::differential": 77, "own_thread_reads::differential": 74,
+    "own_limit_stop::differential": 72, "own_requests::differential": 63,
+    "own_scheduled_tasks::differential": 62, "own_steering::differential": 53,
+    "own_forks::differential": 50, "own_turns::differential": 50,
+    "own_restart_note::differential": 49, "own_shell_reads::differential": 49,
+    "own_recovery::differential": 37, "own_background_work::differential": 35,
+    "own_workspace::terminals": 35, "own_manual_continuation::differential": 33,
+    "own_rendered_files::differential": 33, "own_tracked_folders::differential": 31,
+    "own_composer_context::differential": 29, "own_source_control::differential": 27,
+    "own_imports::differential": 26, "own_legacy_import::differential": 26,
+    "own_mcp_sessions::differential": 25, "own_devices::differential": 24,
+    "own_agent_tools::differential": 23, "own_fresh::differential": 23,
+    "own_projects::differential": 23, "own_threads::differential": 22,
+    "own_subagents::differential": 20, "own_vcs::differential": 20,
+    "own_git_actions::differential": 19, "own_switch::differential": 19,
+    "own_checkpoints::differential": 18, "own_attachments::differential": 17,
+    "own_rollback::differential": 16, "own_workspace::automatic_settlement": 10,
+    "own_turns::launch_titles": 9, "own_turns::idle_release": 6,
+    "own_workspace::worktree_launches": 4,
+}
+shard, shards = (int(part) for part in sys.argv[1].split("/"))
+lines = sorted(open(sys.argv[2]).read().splitlines())
+takes = lambda line: TAKES.get("::".join(line.split("\t")[:2]), 30)
+loads = [0] * shards
+mine = []
+for line in sorted(lines, key=takes, reverse=True):
+    share = loads.index(min(loads))
+    loads[share] += takes(line)
+    if share == shard - 1:
+        mine.append(line)
+open(sys.argv[2], "w").write("".join(f"{line}\n" for line in mine))
+PY
 fi
 count="$(wc -l < "$tests" | tr -d ' ')"
 if [[ "$count" -eq 0 ]]; then
@@ -98,7 +132,7 @@ run_one() {
 	mkdir -p "$dir"
 	# Only what a harness needs reaches it: a runner's own environment (an Android SDK, a
 	# proxy, a forge host) would reach upstream and not own mode's bridge, or the other way.
-	if env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 USER="${USER:-runner}" \
+	if env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=Asia/Seoul USER="${USER:-runner}" \
 		TERN_UPSTREAM_DIR="$upstream" TERN_NODE="$node" TERN_HARNESS_DIR="$dir/scratch" \
 		T3CODE_PROVIDER_COMMIT_BATCHING=false TERN_KEYCHAIN=off \
 		"$executable" --ignored --exact "$test" --nocapture > "$log" 2>&1; then

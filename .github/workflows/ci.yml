@@ -78,35 +78,60 @@ jobs:
       - run: cargo nextest run -p 'tern-server*' --locked --no-fail-fast
       - run: cargo test -p 'tern-server*' --doc --locked
 
-  # The client's crates on Linux: clippy with -D warnings and every test.
-  client:
+  # The client's crates on Linux, in two jobs that run side by side: clippy
+  # with -D warnings, and every test. GPUI's Linux backend links against
+  # system libraries, restored from a cache of their packages.
+  client-clippy:
     needs: changes
     if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # System libraries GPUI's Linux backend links against. Most are on the
-      # image already; the index is updated only when one is missing.
-      - run: |
-          sudo rm -f /var/lib/man-db/auto-update
-          packages=(pkg-config libfontconfig-dev libfreetype-dev libwayland-dev
-            libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev)
-          sudo apt-get install -y --no-install-recommends "${packages[@]}" ||
-            { sudo apt-get update && sudo apt-get install -y --no-install-recommends "${packages[@]}"; }
+      - uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: &gpui-packages >-
+            pkg-config libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev
+            libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
+          version: 1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+      - run: cargo clippy --workspace --exclude 'tern-server*' --all-targets --locked -- -D warnings
+
+  client-test:
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: *gpui-packages
+          version: 1
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo clippy --workspace --exclude 'tern-server*' --all-targets --locked -- -D warnings
       - run: cargo nextest run --workspace --exclude 'tern-server*' --locked --no-fail-fast
       - run: cargo test --workspace --exclude 'tern-server*' --doc --locked
 
   # The whole workspace on macOS, which is all tern ships for: clippy
   # compiles every cfg(target_os = "macos") block, and the crates that have
-  # such code run their tests here too.
-  macos:
+  # such code run their tests here too, beside it.
+  macos-clippy:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  macos-test:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
@@ -118,7 +143,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: >-
           cargo nextest run --locked --no-fail-fast
           -p tern -p tern-connections -p tern-devices -p tern-devices-view
@@ -138,7 +162,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
     steps:
@@ -175,7 +199,7 @@ jobs:
           save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line') }}
       - run: ./scripts/run-harnesses.sh
         env:
-          TERN_HARNESS_SHARD: ${{ matrix.shard }}/8
+          TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
       - if: matrix.shard == 1
         run: |
@@ -230,7 +254,7 @@ jobs:
   # The one required status: every job the change needs passed, and the
   # ones it does not need were skipped.
   check:
-    needs: [changes, lint, server, client, macos, upstream, bundle]
+    needs: [changes, lint, server, client-clippy, client-test, macos-clippy, macos-test, upstream, bundle]
     if: always()
     runs-on: ubuntu-latest
     steps:

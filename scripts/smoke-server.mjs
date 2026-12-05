@@ -71,7 +71,8 @@ async function check(address) {
   const started = Date.now();
   // Node's WebSocket takes headers, as tern's app sends its session.
   const socket = new WebSocket(`ws://${address}/ws`, { headers: { authorization: `Bearer ${token}` } });
-  socket.addEventListener("error", () => fail("the socket failed"));
+  let answered = false;
+  socket.addEventListener("error", () => answered || fail("the socket failed"));
   await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
   const exit = await new Promise((resolve) => {
     socket.addEventListener("message", (event) => {
@@ -89,6 +90,7 @@ async function check(address) {
   if (!Array.isArray(providers) || providers.length === 0) {
     fail(`server.refreshProviders answered no providers: ${JSON.stringify(exit).slice(0, 2_000)}`);
   }
+  answered = true;
   const names = providers.map((provider) => provider.driver ?? provider.instanceId).join(", ");
   console.log(`smoke: the bridge answered in ${Date.now() - started} ms with ${providers.length} providers (${names})`);
   socket.close();
