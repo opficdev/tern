@@ -312,7 +312,9 @@ A launch into a Git repository records the branch checked out there (`launchBran
 - **An agent's launch** (`threads.launch`, `ThreadLaunchInput` as `t3_thread_launch` builds it) keeps its caller: `createdBy`, `creationSource`, `titleRenamed`, `toolOverrides` and the first message's `senderThreadId`. Its handler checks the worktree's base first (`threads.checkWorktreeBase {input: {projectId, workspaceStrategy}}`, as `ThreadLaunchService.checkWorktreeBase` takes it), which answers with upstream's own check error (`ThreadLaunchBaseRefError`, `ThreadLaunchBranchExistsError` and the rest) rather than the socket's `OrchestrationV2ThreadLaunchError` around it (PR 19b). The first message to a thread it reuses is limited to the launch's modes (`DispatchModeLimit`). Its preparation asks who asked (`askedByAgent`): below Full access, the thread the agent asked from, or the prepared one when it named none, the project's setup script does not run (`projectCommandsForAgent`), as the agent's own commands would wait for a person.
 - **Refused:** a link's origin, a workflow run and a result asked of the first message (`outputSchema`), since own mode has no linked environments, no workflows and no `t3_submit_output`; `delegatedFrom` is kept only beside a link's origin, as upstream keeps it, so it is dropped.
 
-What it refuses, before anything is written: the No project's scratch folders, and task folders (a worktree that names `repositories`, or for a project that tracks other folders), both not ported. Stop on a run still preparing its workspace stays refused (PR 16). Upstream's setup tracker, which feeds `subscribeWorktreeSetup`, is not ported, since tern does not call it.
+**No project launches** follow `ThreadLaunchService.launch` and `ManagedProjectFolders.folderForThread`: a launch into the No project (the project whose folder is this base dir's `scratch`) works in a new folder of the thread's own directly in it, named for the day, the first words of the message (or the title) and the thread id; a worktree launch there becomes a root launch first, since the folder has no Git repository. A launch its receipt accepted already answers with the folder its thread recorded.
+
+What it refuses, before anything is written: task folders (a worktree that names `repositories`, or for a project that tracks other folders), both not ported. Stop on a run still preparing its workspace stays refused (PR 16). Upstream's setup tracker, which feeds `subscribeWorktreeSetup`, is not ported, since tern does not call it.
 
 `own_workspace.rs`'s `worktree_launches` (own mode alone, with Node and the bridge) checks a base that resolves to nothing and a branch that exists, then launches into a new worktree whose setup script runs before the Replay turn and whose temporary branch keeps its name with the notice (no text generator), into that worktree again, and into a worktree on a named branch whose setup script fails, which fails the run and keeps the worktree. tern sends no project scripts, so the test writes them as a project copied from T3 Code holds them.
 
@@ -999,7 +1001,20 @@ Orchestration does not record sessions: events carry `createdBy` and `creationSo
 
 - tern and T3 Code share nothing: no database, settings, secrets, environment id, attachments or automations. Threads made in one app do not show in the other.
 - tern's baseline no longer has to follow the user's T3 Code version; only tern's own database has to match tern's baseline.
-- A folder that an earlier tern filled with a copy (PR 16) keeps it; nothing is copied again.
+- A folder that an earlier tern filled with a copy (PR 16) keeps it; nothing is copied again. Its No project still pointed at `~/.t3/scratch`, so own mode moves it when it opens ([below](#a-copied-no-project)).
 - The schema stays upstream's, so the differential harnesses still build databases from a scratch upstream and compare own mode with it. That is test code, not a link to T3 Code.
 
 Before, own mode took one copy of the live `~/.t3/userdata` at the cutover (decided on 2026-12-02), so T3 Code kept running beside tern on its own data. The option not taken then was sharing the live folder with T3 Code.
+
+### A copied No project
+
+Upstream knows the No project only as the project whose folder is its own base dir's `scratch` (`ManagedProjectFolders.isScratchProject`), and each No project thread works in a folder of its own directly in it. A database copied from another base dir (the PR 16 copy of `~/.t3`) keeps that base's `scratch` as the No project's folder, so own mode took it for an ordinary project and its threads worked in T3 Code's folders.
+
+When own mode opens (`Projects::repair_scratch`, `crates/server-projects/src/scratch.rs`), it finds a live project whose folder is named `scratch` but is not this base's, and that keeps the No project's title or icon, and moves it into `<base dir>/scratch`:
+
+- Each folder directly in the old `scratch` that a live thread works in, or that a project made from a No project thread owns, is copied to the same name in this base's `scratch` (links as links, modes kept, a clone on APFS), then the thread (`thread.metadata.update`, keeping its `updatedAt`) or project (`project.meta.update` with `workspaceRoot`) points at the copy. A copy appears only when complete; one that fails, or a folder that is gone, leaves an empty folder, as upstream recreates a missing one.
+- The No project's own folder moves last, so a repair a crash cut short goes on at the next start.
+- The old folders are only read: nothing under the other base is moved, deleted or written, and they stay as they were for T3 Code. Their files are copied because a No project thread's folder holds the agent's work, which a new empty folder would lose.
+- Deleted threads are left as they are, since nothing runs in them again. A base that already has a No project of its own keeps the copied one where it is and logs it.
+
+A Claude session resumed in a moved folder is looked up under the new folder, so it may start without the earlier conversation's provider context; the thread's transcript is kept.
