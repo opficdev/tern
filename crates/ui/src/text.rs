@@ -1,3 +1,4 @@
+// CI timing probe, throwaway.
 //! The GPUI side of tern's text: which language a window shows, and picking
 //! a feature's table by it. `tern-l10n` holds the languages themselves.
 
