@@ -52,6 +52,8 @@ pub fn send_message(
         dispatch_mode,
         delivery_intent,
         manual_continuation_of_run_id: None,
+        restart_continuation_of_run_id: None,
+        notification: None,
     })
 }
 

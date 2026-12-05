@@ -26,6 +26,8 @@ pub fn continue_run(thread: ThreadId, run: RunId) -> Command {
         dispatch_mode: DispatchMode::StartImmediately,
         delivery_intent: None,
         manual_continuation_of_run_id: Some(run),
+        restart_continuation_of_run_id: None,
+        notification: None,
     }
 }
 

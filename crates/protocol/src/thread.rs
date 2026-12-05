@@ -346,6 +346,15 @@ pub struct AppThread {
     pub archived_at: Option<String>,
     #[serde(default)]
     pub deleted_at: Option<String>,
+    /// The provider instance new runs go to.
+    #[serde(default)]
+    pub provider_instance_id: Option<String>,
+    /// `settled` while the user has settled the thread.
+    #[serde(default)]
+    pub settled_override: Option<String>,
+    /// ISO 8601: when a snoozed thread wakes.
+    #[serde(default)]
+    pub snoozed_until: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -498,6 +507,12 @@ pub struct Run {
     /// far. Such a run cannot join another.
     #[serde(default)]
     pub fresh_context: bool,
+    /// The provider instance the run went to.
+    #[serde(default)]
+    pub provider_instance_id: Option<String>,
+    /// For a run that continues one a server restart cut short, that run.
+    #[serde(default)]
+    pub restart_continuation_of_run_id: Option<RunId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -594,6 +609,9 @@ pub struct RuntimeRequest {
     pub kind: RuntimeRequestKind,
     pub status: RuntimeRequestStatus,
     pub response_capability: ResponseCapability,
+    /// The provider turn that asked, when known.
+    #[serde(default)]
+    pub provider_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
