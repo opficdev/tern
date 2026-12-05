@@ -52,6 +52,7 @@ Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `T
 A harness that fails runs once more. One that passes then is reported as flaky, with a warning on the run and its first log, and fails nothing; one that fails twice fails the job. A harness compares two servers that each run turns on their own clocks, and a busy runner shifts what lands first. The known ones, to be fixed:
 
 - `own_forks::differential`, `own_requests::differential`, `own_limit_stop::differential` and `own_manual_continuation::differential` find the same rows in both, at sequences that differ by which concurrent write came first.
+- `own_mcp_sessions::differential` now and then waits longer than its limit for a run to settle on a busy runner.
 
 `own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
 
