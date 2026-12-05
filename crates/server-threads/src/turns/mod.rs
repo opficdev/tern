@@ -134,6 +134,9 @@ pub type EffectsRunner = Box<dyn Fn(&str) + Send + Sync>;
 /// Dispatches a command the server sends itself, as a client's is dispatched.
 pub type CommandSender = Box<dyn Fn(Value) -> BoxFuture<'static, ()> + Send + Sync>;
 
+/// Takes a continuation a provider offered (`continuation.offer`).
+pub type ContinuationHandler = Box<dyn Fn(&Value) + Send + Sync>;
+
 /// What runs turns: the bridge, the sessions it holds and the commit batcher.
 pub struct Turns {
     db: Arc<Database>,
@@ -148,6 +151,8 @@ pub struct Turns {
     run_effects: OnceLock<EffectsRunner>,
     /// Sends the commands the server dispatches itself, once `Threads` provides it.
     commands: OnceLock<CommandSender>,
+    /// What takes the continuations providers offer, which `Threads` provides.
+    continuations: OnceLock<ContinuationHandler>,
     /// How long an idle session stays, when set for every driver (`sessions`).
     idle_timeout: Mutex<Option<std::time::Duration>>,
     /// Each thread's latest predicted next prompt (`promptSuggestionStore`), most recently
@@ -172,6 +177,7 @@ impl Turns {
             routes: Arc::default(),
             run_effects: OnceLock::new(),
             commands: OnceLock::new(),
+            continuations: OnceLock::new(),
             idle_timeout: Mutex::new(None),
             suggestions: tokio::sync::watch::Sender::new(Vec::new()),
             mcp: crate::mcp::Mcp::new(),
@@ -186,6 +192,11 @@ impl Turns {
     /// Hands the command sender over, which `Threads` provides.
     pub fn set_command_sender(&self, send: CommandSender) {
         let _ = self.commands.set(send);
+    }
+
+    /// Hands the continuation handler over, which `Threads` provides.
+    pub fn set_continuation_handler(&self, handle: ContinuationHandler) {
+        let _ = self.continuations.set(handle);
     }
 
     pub(crate) fn run_effects_later(&self, thread_id: &str) {
@@ -237,6 +248,12 @@ impl Turns {
     }
 
     async fn route(&self, method: &str, params: Value) {
+        if method == "continuation.offer" {
+            if let Some(handle) = self.continuations.get() {
+                handle(&params);
+            }
+            return;
+        }
         let Some(session_id) = params["sessionId"].as_str() else {
             return;
         };
@@ -446,6 +463,18 @@ impl Turns {
             .request(method, params)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    /// A notification to the bridge only while it runs.
+    pub(crate) async fn notify_running_bridge(&self, method: &str, params: Value) {
+        let Some(bridge) = self.bridge() else {
+            return;
+        };
+        if let Some(client) = bridge.running().await
+            && let Err(error) = client.notify(method, params)
+        {
+            tracing::warn!(method, %error, "a notification did not reach the provider bridge");
+        }
     }
 
     /// One request to the bridge only while it runs: `None` when it does not, since a bridge

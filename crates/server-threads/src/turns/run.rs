@@ -298,6 +298,11 @@ async fn consume(
         if should_stop(&lock(&state)) {
             break None;
         }
+        // A run that keeps reading for background work has ended its turn: its checkpoint, and
+        // the queue behind it, do not wait for that work, as upstream's effect worker does not.
+        if std::mem::take(&mut lock(&state).queued_effects) {
+            turns.run_effects_later(&run.thread_id);
+        }
     };
     drop(stream);
     drop(events);

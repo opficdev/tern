@@ -16,6 +16,7 @@
 
 pub mod agents;
 pub(crate) mod command;
+mod continuations;
 pub mod control;
 pub(crate) mod decide;
 pub(crate) mod effects;
@@ -96,6 +97,8 @@ pub struct Threads {
     preparations: launch::Preparations,
     /// The settle script slot, one script at a time.
     settle_scripts: settlement::SettleScripts,
+    /// The continuations providers offered that are still being dispatched.
+    continuations: continuations::Continuations,
 }
 
 /// An error upstream's RPC encodes as a `Schema.Defect`: its name, message and cause.
@@ -573,11 +576,18 @@ impl Threads {
             assets,
             preparations: launch::Preparations::default(),
             settle_scripts: Default::default(),
+            continuations: Default::default(),
         });
         let weak = Arc::downgrade(&threads);
         turns.set_effects_runner(Box::new(move |thread_id| {
             if let Some(threads) = weak.upgrade() {
                 threads.run_effects_later(thread_id);
+            }
+        }));
+        let weak = Arc::downgrade(&threads);
+        turns.set_continuation_handler(Box::new(move |params| {
+            if let Some(threads) = weak.upgrade() {
+                threads.offer_continuation(params);
             }
         }));
         let weak = Arc::downgrade(&threads);
@@ -630,6 +640,15 @@ impl Threads {
                 ));
             }
         };
+        self.dispatch_command(command, limit).await
+    }
+
+    /// A decoded command, dispatched as `dispatch_with` dispatches one.
+    pub(crate) async fn dispatch_command(
+        self: &Arc<Self>,
+        command: Command,
+        limit: Option<intake::Limit>,
+    ) -> Answer {
         // `ThreadMessageIntake`: a message's uploads are claimed for its thread before the
         // command is decided, and released again unless the stored message carries them.
         let mut command = command;
