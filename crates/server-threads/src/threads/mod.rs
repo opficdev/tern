@@ -222,6 +222,21 @@ fn dispatch_error(command_id: &str, command_type: &str, cause: &Value) -> Value 
     Value::Object(error)
 }
 
+/// For a client's `message.dispatch` that continues a run a restart cut short: that run, and
+/// the message without what the server's own continuation takes the place of
+/// (`restartContinuationOfRunId` and the notice), as a message own mode decodes.
+fn restart_continuation(input: &Value) -> Option<(String, Value)> {
+    if input["type"] != "message.dispatch" {
+        return None;
+    }
+    let source = input["restartContinuationOfRunId"].as_str()?.to_owned();
+    let mut message = input.clone();
+    let object = message.as_object_mut()?;
+    object.remove("restartContinuationOfRunId");
+    object.remove("notification");
+    Some((source, message))
+}
+
 /// The answer for a command own mode does not apply yet.
 fn not_applied_error(command_id: &str, command_type: &str, what: &str) -> Value {
     let cause = json!({
@@ -610,14 +625,12 @@ impl Threads {
     /// (`withCreationProvenance`), then dispatched.
     pub async fn dispatch_from_client(self: &Arc<Self>, input: &Value) -> Answer {
         let input = with_client_provenance(input);
-        if let Some(source) = input
-            .get("restartContinuationOfRunId")
-            .and_then(Value::as_str)
-            && let Ok(command) = command::decode(&input)
+        if let Some((source, message)) = restart_continuation(&input)
+            && let Ok(command) = command::decode(&message)
             && let Kind::Message(sent) = &command.kind
         {
             let sender = (sent.created_by.clone(), sent.creation_source.clone());
-            return self.continue_restarted_run(command, sender, source).await;
+            return self.continue_restarted_run(command, sender, &source).await;
         }
         self.dispatch(&input).await
     }
@@ -1228,6 +1241,38 @@ impl Threads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clients_restart_continuation_decodes_as_a_message_that_continues_its_run() {
+        let input = with_client_provenance(&json!({
+            "type": "message.dispatch",
+            "commandId": "c",
+            "threadId": "t",
+            "messageId": "message:restart-continuation:r1",
+            "text": "Continue where you left off.",
+            "attachments": [],
+            "createdBy": "user",
+            "creationSource": "web",
+            "dispatchMode": { "type": "start_immediately" },
+            "restartContinuationOfRunId": "r1",
+            "notification": { "source": { "kind": "system" }, "outcome": "updated", "summary": "s", "detail": "d" },
+        }));
+        // Own mode refuses fields it does not apply, so the two must not reach the decoder.
+        assert!(command::decode(&input).is_err());
+        let (source, message) = restart_continuation(&input).unwrap();
+        assert_eq!(source, "r1");
+        assert!(matches!(
+            command::decode(&message).unwrap().kind,
+            Kind::Message(_)
+        ));
+        // Other messages go on as they are.
+        let mut plain = input.clone();
+        plain
+            .as_object_mut()
+            .unwrap()
+            .remove("restartContinuationOfRunId");
+        assert!(restart_continuation(&plain).is_none());
+    }
 
     #[test]
     fn the_answer_names_the_last_message_that_is_not_generic() {
