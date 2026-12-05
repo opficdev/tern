@@ -8,10 +8,11 @@ scripts/check-layers.py reads), a feature's crates in one column. The edges
 every crate of a kind may have are left out, as the graph in
 docs/crates.md leaves them out: any crate's to `tern-protocol` and
 `tern-l10n`, a feature crate's to `tern-core`, a view crate's to `tern-ui`,
-and the app's, which uses every crate but the server, and tern-server's,
-which uses every server crate. The server's crates
-sit in bands of their own under the foundation, by tier, its features in rows
-by how many of them each stands on. A dashed edge is a dev-dependency.
+a server crate's to `tern-server-wire`, and the app's, which uses every
+crate but the server, and tern-server's, which uses every server crate. The
+server's crates sit in bands of their own under the foundation, by tier,
+its features in rows by how many of them each stands on. A dashed edge is a
+dev-dependency.
 """
 
 import json
@@ -86,6 +87,8 @@ def edges(packages, tags):
         if a["layer"] == "feature" and target == "tern-core":
             continue
         if a.get("part") == "view" and target == "tern-ui":
+            continue
+        if a["layer"] == "server" and target == "tern-server-wire":
             continue
         drawn.append((source, target, (source, target) not in normal))
     return drawn
@@ -266,7 +269,7 @@ def svg(packages):
     legend = (
         "Arrows point from a crate to what it uses; a dashed arrow is a dev-dependency. "
         "Left out: every crate's edges to tern-protocol and tern-l10n, a feature crate's to tern-core, "
-        "a view crate's to tern-ui, and the app's and tern-server's."
+        "a view crate's to tern-ui, a server crate's to tern-server-wire, and the app's and tern-server's."
     )
     out.append(f'<text x="{MARGIN}" y="{height + 18}" font-size="12" fill="{TEXT}">{escape(legend)}</text>')
     out.append("</svg>")
