@@ -67,7 +67,7 @@ None is skipped.
 
 ## Speed
 
-A pull request's CI is the wall clock from its push to `check` passing. Jobs that do not depend on each other run on their own runners, so a change waits for its slowest job, not for the sum.
+A pull request's CI is the wall clock from its push to `check` passing. Jobs that do not depend on each other run on their own runners, so a change waits for its slowest job, not for the sum. A change to tern-server waits about two and a half minutes, for the harnesses: a harness runner restores Rust's cache (about 15 s) and upstream (about 35 s, while its tests build), then runs its share, which the longest harnesses (about 75 s each) set; the other jobs are done within two minutes.
 
 - Rust jobs restore a cache only `main` saves (`Swatinem/rust-cache`): each is hundreds of megabytes and the repository keeps 10 GB, so caches pull requests saved would push `main`'s out.
 - The upstream checkout, installed, is cached by `UPSTREAM_REF` and saved by `main` too.
