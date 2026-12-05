@@ -24,6 +24,9 @@ pub use tern_conversation_interface::{QueuedMessage, Sender, SentAttachment};
 mod history;
 mod queue;
 mod requests;
+mod restart;
+
+pub use restart::RestartRetry;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Thread {

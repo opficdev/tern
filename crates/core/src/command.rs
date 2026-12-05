@@ -5,7 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use tern_protocol::command::{Command, CreatedBy, CreationSource, DispatchMode, UserInputAnswer};
+use tern_protocol::command::{
+    Command, CreatedBy, CreationSource, DispatchMode, Notification, NotificationOutcome,
+    NotificationSource, UserInputAnswer,
+};
 use tern_protocol::ids::{CommandId, MessageId, RunId, RuntimeRequestId, ThreadId};
 use tern_protocol::thread::ApprovalDecision;
 use uuid::Uuid;
@@ -28,6 +31,43 @@ pub fn continue_run(thread: ThreadId, run: RunId) -> Command {
         manual_continuation_of_run_id: Some(run),
         restart_continuation_of_run_id: None,
         notification: None,
+    }
+}
+
+/// The prompt that continues a run a server restart cut short, upstream's
+/// `CONTINUE_PROMPT` in `RestartContinuation.ts`.
+pub const RESTART_CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+
+/// The notice the continuation shows, as tern's own server words it: upstream's
+/// names the product, which tern does not show.
+pub const RESTART_CONTINUE_SUMMARY: &str = "The server restarted and resumed this turn";
+
+/// The command that continues `run` of `thread`, which a server restart
+/// cancelled, the way the server's own continuation does
+/// (`continueRestartedRun`): the same prompt shown as the same notice, under
+/// the message id the server would give it, so a continuation the server
+/// still owes sees it was sent. The server refuses it once the run can no
+/// longer be continued.
+pub fn continue_restarted_run(thread: ThreadId, run: RunId) -> Command {
+    Command::MessageDispatch {
+        command_id: new_id(),
+        thread_id: thread,
+        message_id: MessageId(format!("message:restart-continuation:{}", run.0)),
+        text: RESTART_CONTINUE_PROMPT.to_owned(),
+        attachments: Vec::new(),
+        context: None,
+        created_by: CreatedBy::User,
+        creation_source: CreationSource::Web,
+        dispatch_mode: DispatchMode::StartImmediately,
+        delivery_intent: None,
+        manual_continuation_of_run_id: None,
+        restart_continuation_of_run_id: Some(run),
+        notification: Some(Notification {
+            source: NotificationSource::System,
+            outcome: NotificationOutcome::Updated,
+            summary: RESTART_CONTINUE_SUMMARY.to_owned(),
+            detail: RESTART_CONTINUE_PROMPT.to_owned(),
+        }),
     }
 }
 
@@ -121,6 +161,32 @@ mod tests {
                 assert_eq!(text, "");
                 assert_eq!(dispatch_mode, DispatchMode::StartImmediately);
                 assert_eq!(manual_continuation_of_run_id, Some(run));
+            }
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn continuing_a_cancelled_run_asks_as_the_server_would_and_starts_now() {
+        let run = RunId("r1".into());
+        match continue_restarted_run(thread(), run.clone()) {
+            Command::MessageDispatch {
+                message_id,
+                text,
+                dispatch_mode,
+                manual_continuation_of_run_id,
+                restart_continuation_of_run_id,
+                notification,
+                ..
+            } => {
+                assert_eq!(message_id.0, "message:restart-continuation:r1");
+                assert_eq!(text, RESTART_CONTINUE_PROMPT);
+                assert_eq!(dispatch_mode, DispatchMode::StartImmediately);
+                assert_eq!(manual_continuation_of_run_id, None);
+                assert_eq!(restart_continuation_of_run_id, Some(run));
+                let notification = notification.expect("a notice");
+                assert_eq!(notification.summary, RESTART_CONTINUE_SUMMARY);
+                assert_eq!(notification.detail, RESTART_CONTINUE_PROMPT);
             }
             other => panic!("expected a message, got {other:?}"),
         }

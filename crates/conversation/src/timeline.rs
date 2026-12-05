@@ -152,17 +152,25 @@ pub fn without_steps<'a>(
         .collect()
 }
 
+/// The notices the server writes on a turn a restart or a shutdown cancelled
+/// (`ProviderRuntimeRecoveryService` in `upstream/apps/server`).
+const CANCELLED_BY_RESTART: &str =
+    "Cancelled because the server restarted before the provider work completed.";
+const CANCELLED_BY_SHUTDOWN: &str =
+    "Cancelled because the server shut down before the provider work completed.";
+
+/// Whether a notice says a server restart or shutdown cancelled its turn.
+pub fn cancelled_by_restart(message: &str) -> bool {
+    matches!(message, CANCELLED_BY_RESTART | CANCELLED_BY_SHUTDOWN)
+}
+
 /// A notice the server wrote, in the user's language when tern knows it:
-/// why the server cancelled a turn (`ProviderRuntimeRecoveryService` in
-/// `upstream/apps/server`). Other notices show as the server wrote them.
+/// why the server cancelled a turn. Other notices show as the server wrote
+/// them.
 fn notice_text(message: &str, locale: Locale) -> String {
     let korean = match message {
-        "Cancelled because the server restarted before the provider work completed." => {
-            "에이전트가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요."
-        }
-        "Cancelled because the server shut down before the provider work completed." => {
-            "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요."
-        }
+        CANCELLED_BY_RESTART => "에이전트가 작업을 마치기 전에 서버가 다시 시작되어 취소됐어요.",
+        CANCELLED_BY_SHUTDOWN => "에이전트가 작업을 마치기 전에 서버가 종료되어 취소됐어요.",
         _ => return message.to_owned(),
     };
     match locale {

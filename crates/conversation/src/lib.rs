@@ -29,6 +29,6 @@ pub mod user_message;
 pub mod work_log;
 
 pub use thread::{
-    Author, Message, PendingApproval, PendingQuestions, QueuedMessage, Sender, SentAttachment,
-    Thread,
+    Author, Message, PendingApproval, PendingQuestions, QueuedMessage, RestartRetry, Sender,
+    SentAttachment, Thread,
 };

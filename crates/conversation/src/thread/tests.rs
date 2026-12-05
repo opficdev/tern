@@ -1220,3 +1220,144 @@ fn a_thread_counts_older_prompts_only_while_it_has_older_rows() {
     assert_eq!(thread.older_turns(), 0);
     assert_eq!(recorded_thread().older_turns(), 0);
 }
+
+const RESTARTED: &str =
+    "Cancelled because the server restarted before the provider work completed.";
+
+/// Shortly after the restart in [`cancelled_by_restart`].
+fn after_restart() -> jiff::Timestamp {
+    "2026-12-01T10:00:00Z".parse().unwrap()
+}
+
+/// A thread whose run `r1` a server restart cancelled, with the server's
+/// notice on it.
+fn cancelled_by_restart(message: &str) -> Thread {
+    let mut thread = recorded_thread();
+    let projection = thread.projection.as_mut().unwrap();
+    let mut run = run_at(1, RunStatus::Cancelled, true);
+    run.completed_at = Some("2026-12-01T09:05:00.000Z".into());
+    run.provider_instance_id = Some("codex".into());
+    run.active_attempt_id = Some(tern_protocol::ids::RunAttemptId("r1:1".into()));
+    projection.thread.provider_instance_id = Some("codex".into());
+    projection.runs = vec![run];
+    let mut notice = run_row(1, Part::Work);
+    notice.item.id = TurnItemId("notice-r1".into());
+    notice.item.content = TurnItemContent::SystemNotice {
+        message: message.into(),
+        level: None,
+        mcp_sign_in: None,
+    };
+    projection.visible_turn_items = vec![run_row(1, Part::Prompt), run_row(1, Part::Work), notice];
+    projection.turn_items.clear();
+    projection.runtime_requests.clear();
+    projection.provider_turns.clear();
+    thread
+}
+
+fn retried_run(thread: &Thread) -> Option<&str> {
+    thread
+        .restart_retry(after_restart())
+        .map(|retry| retry.run.0.as_str())
+}
+
+fn with(mut thread: Thread, change: impl FnOnce(&mut ThreadProjection)) -> Thread {
+    change(thread.projection.as_mut().unwrap());
+    thread
+}
+
+#[test]
+fn offers_to_retry_a_turn_a_restart_or_shutdown_cancelled_on_its_notice() {
+    let thread = cancelled_by_restart(RESTARTED);
+    let retry = thread.restart_retry(after_restart()).unwrap();
+    assert_eq!(retry.notice.0, "notice-r1");
+    assert_eq!(retry.run.0, "r1");
+    let shut_down = cancelled_by_restart(
+        "Cancelled because the server shut down before the provider work completed.",
+    );
+    assert_eq!(retried_run(&shut_down), Some("r1"));
+    // Other notices, and a run that was not cancelled, offer none.
+    assert_eq!(
+        retried_run(&cancelled_by_restart("Stopped: rate limited")),
+        None
+    );
+    let failed = with(cancelled_by_restart(RESTARTED), |projection| {
+        projection.runs[0].status = RunStatus::Failed;
+    });
+    assert_eq!(retried_run(&failed), None);
+}
+
+#[test]
+fn a_retry_is_offered_only_until_another_run_starts() {
+    let later = |status: RunStatus, started: bool| {
+        with(cancelled_by_restart(RESTARTED), move |projection| {
+            let mut run = run_at(2, status, started);
+            run.completed_at = Some("2026-12-01T09:30:00.000Z".into());
+            projection.runs.push(run);
+        })
+    };
+    assert_eq!(retried_run(&later(RunStatus::Completed, true)), None);
+    assert_eq!(retried_run(&later(RunStatus::Starting, false)), None);
+    // A run cancelled before it started supersedes nothing.
+    assert_eq!(retried_run(&later(RunStatus::Cancelled, false)), Some("r1"));
+    // Nor does a queue a stop held, which waits for the user.
+    let held = with(cancelled_by_restart(RESTARTED), |projection| {
+        let mut run = run_at(2, RunStatus::Queued, false);
+        run.queue_held = true;
+        projection.runs.push(run);
+    });
+    assert_eq!(retried_run(&held), Some("r1"));
+}
+
+#[test]
+fn a_retry_is_not_offered_where_the_server_would_not_continue_the_run() {
+    let blocked = |change: fn(&mut ThreadProjection)| {
+        retried_run(&with(cancelled_by_restart(RESTARTED), change)).is_none()
+    };
+    assert!(blocked(|projection| {
+        projection.thread.archived_at = Some("2026-12-01T09:10:00.000Z".into());
+    }));
+    assert!(blocked(|projection| {
+        projection.thread.settled_override = Some("settled".into());
+    }));
+    assert!(blocked(|projection| {
+        projection.thread.snoozed_until = Some("2026-12-02T09:00:00.000Z".into());
+    }));
+    // The model moved to another provider since.
+    assert!(blocked(|projection| {
+        projection.thread.provider_instance_id = Some("claude".into());
+    }));
+    // The user had stopped it.
+    assert!(blocked(|projection| {
+        let mut stop = projection.visible_turn_items[2].item.clone();
+        stop.content = TurnItemContent::RunInterruptRequest;
+        projection.turn_items.push(stop);
+    }));
+    // Its turn had ended before the restart.
+    assert!(blocked(|projection| {
+        projection.provider_turns.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "turn-1",
+                "ordinal": 1,
+                "runAttemptId": "r1:1",
+                "status": "completed",
+            }))
+            .unwrap(),
+        );
+    }));
+    // An approval still waits on the user.
+    assert!(blocked(|projection| {
+        projection.runtime_requests.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "request-1",
+                "kind": "command",
+                "status": "pending",
+                "responseCapability": { "type": "live" },
+            }))
+            .unwrap(),
+        );
+    }));
+    // A snooze that has ended no longer holds it.
+    assert!(!blocked(|projection| {
+        projection.thread.snoozed_until = Some("2026-12-01T09:30:00.000Z".into());
+    }));
+}
