@@ -9,6 +9,10 @@
 //   with the credential it was handed, then answers WAKE_DONE.
 // - `BG-HOLD`: starts a background build that runs until the process ends, and ends the turn.
 // - `BG-TIMER`: the same with `sleep 3600`, a timer upstream's adapter marks the agent waits on.
+// - `LIMIT`: fails the turn on Claude's usage limit (an API error with status 429).
+// - `SLOW`: starts answering and ends only when interrupted, as a long turn Stop ends.
+// - an empty prompt, which the SDK sends to resume a turn the CLI was told to pick up
+//   (`CLAUDE_CODE_RESUME_INTERRUPTED_TURN`): answers RESUMED.
 // - anything else: answers OK.
 //
 // Every prompt and tool answer is a line of JSON in the file `FAKE_CLAUDE_LOG` names, which the
@@ -282,10 +286,47 @@ const promptText = (message) => {
     .join("\n");
 };
 
+/** The turn `SLOW` leaves running until an interrupt ends it. */
+let slow;
+
 const turn = async (message) => {
   const text = promptText(message);
+  const content = message?.message?.content;
+  if (Array.isArray(content) && content.length === 0) {
+    record({
+      event: "resume",
+      interrupted: process.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN ?? null,
+      reason: process.env.CLAUDE_CODE_RESUME_REASON ?? null,
+      resumed: option("--resume") !== undefined,
+    });
+    init();
+    assistant([{ type: "text", text: "RESUMED" }]);
+    result("RESUMED");
+    return;
+  }
   record({ event: "prompt", text });
   init();
+  if (text.includes("LIMIT")) {
+    result("API Error: 429 Rate limit reached.", {
+      is_error: true,
+      api_error_status: 429,
+      stop_reason: null,
+      terminal_reason: "api_error",
+    });
+    return;
+  }
+  if (text.includes("SLOW")) {
+    assistant([{ type: "text", text: "WORKING" }]);
+    slow = () =>
+      result("", {
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [],
+        stop_reason: null,
+        terminal_reason: "aborted_streaming",
+      });
+    return;
+  }
   if (text.includes("BG-WAKE")) {
     const description = "Background sleep test";
     const task = startBackground("wake", description, "sleep 1 && echo BG_DONE");
@@ -329,6 +370,13 @@ const control = (request) => {
       });
     case "mcp_status":
       return respond(request, { mcpServers: [] });
+    case "interrupt": {
+      respond(request);
+      const end = slow;
+      slow = undefined;
+      end?.();
+      return;
+    }
     case "mcp_set_servers": {
       const servers = request.request.servers ?? {};
       if (servers["t3-code"]?.url !== undefined) toolServer = servers["t3-code"];
