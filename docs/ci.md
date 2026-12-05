@@ -56,6 +56,8 @@ A harness that fails runs once more. One that passes then is reported as flaky, 
 
 `own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
 
+`own_workspace::terminals` is skipped on Linux: on GitHub's Linux runners the terminal's shell starts and never prints, neither its prompt nor what is written to it, while the same test passes on macOS with zsh and with bash. It passed on the runners for a while and then failed every run with the same code, so the cause is in the runner and not found yet. tern ships for macOS only; the test runs on macOS (`scripts/run-harnesses.sh` locally).
+
 ## What stays manual
 
 - **How the UI looks.** CI runs the views' logic, not their pixels. The coordinator compares light and dark screenshots with T3 Code before a UI pull request merges.
