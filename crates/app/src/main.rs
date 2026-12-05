@@ -12,6 +12,7 @@ mod thread_view;
 mod window_state;
 mod workspace;
 
+use gpui_kit::base::TooltipDefaults;
 use gpui_kit::*;
 use tern_composer_view::text::t as composer_text;
 use tern_connections::saved;
@@ -362,6 +363,11 @@ fn main() {
         .with_assets(tern_ui::assets::AppAssets)
         .run(|cx| {
             gpui_kit::init(cx);
+            // A tooltip that takes over from another one shows in its own
+            // place at once, so its text and key binding do not slide.
+            TooltipDefaults::new()
+                .with_move_transition(false)
+                .install(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             // Heard wherever focus is. Deferred, because a shortcut runs while
             // its window is borrowed, and the settings open in that window.
