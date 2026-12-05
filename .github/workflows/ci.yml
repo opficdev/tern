@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
     steps:
@@ -175,7 +175,7 @@ jobs:
           save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line') }}
       - run: ./scripts/run-harnesses.sh
         env:
-          TERN_HARNESS_SHARD: ${{ matrix.shard }}/6
+          TERN_HARNESS_SHARD: ${{ matrix.shard }}/8
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
       - if: matrix.shard == 1
         run: |

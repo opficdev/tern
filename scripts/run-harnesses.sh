@@ -8,8 +8,8 @@
 #
 # Needs an installed upstream checkout at UPSTREAM_REF (TERN_UPSTREAM_DIR,
 # default: upstream/ here), Node 26.13.1 (TERN_NODE, default: node on PATH),
-# git and OpenSSL. TERN_HARNESS_JOBS sets how many run at once (default: the
-# number of CPUs), TERN_HARNESS_ROOT where the scratch folders go (default: a
+# git and OpenSSL. TERN_HARNESS_JOBS sets how many run at once (default: 2;
+# more make their timing flaky), TERN_HARNESS_ROOT where the scratch folders go (default: a
 # new temporary folder), and TERN_HARNESS_SHARD=<k>/<n> runs the k-th of n
 # shares of the tests, as CI's runners split them. Arguments filter the tests by
 # name, as `own_turns::differential` or just `own_turns`.
@@ -37,7 +37,7 @@ if [[ -z "$node" || "$("$node" --version)" != "v26.13.1" ]]; then
 fi
 node="$(cd "$(dirname "$node")" && pwd)/$(basename "$node")"
 
-jobs="${TERN_HARNESS_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+jobs="${TERN_HARNESS_JOBS:-2}"
 scratch="${TERN_HARNESS_ROOT:-$(mktemp -d "${TMPDIR:-/tmp}/tern-harness.XXXXXX")}"
 mkdir -p "$scratch"
 scratch="$(cd "$scratch" && pwd)"
@@ -96,7 +96,9 @@ run_one() {
 	local log="$scratch/$name-$test.log"
 	local started=$SECONDS
 	mkdir -p "$dir"
-	if env -u TERN_RECORD -u TERN_UPSTREAM_ONLY -u TERN_UPSTREAM_PORT \
+	# Only what a harness needs reaches it: a runner's own environment (an Android SDK, a
+	# proxy, a forge host) would reach upstream and not own mode's bridge, or the other way.
+	if env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 USER="${USER:-runner}" \
 		TERN_UPSTREAM_DIR="$upstream" TERN_NODE="$node" TERN_HARNESS_DIR="$dir/scratch" \
 		T3CODE_PROVIDER_COMMIT_BATCHING=false TERN_KEYCHAIN=off \
 		"$executable" --ignored --exact "$test" --nocapture > "$log" 2>&1; then
