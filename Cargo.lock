@@ -2185,7 +2185,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.11.0"
-source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=12cd504a50ecfc1553d4c22c93e9134840118430#12cd504a50ecfc1553d4c22c93e9134840118430"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2227,7 +2227,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.11.0"
-source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=12cd504a50ecfc1553d4c22c93e9134840118430#12cd504a50ecfc1553d4c22c93e9134840118430"
 dependencies = [
  "anyhow",
  "core-text",
@@ -2287,7 +2287,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.11.0"
-source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=12cd504a50ecfc1553d4c22c93e9134840118430#12cd504a50ecfc1553d4c22c93e9134840118430"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2623,7 +2623,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.11.0"
-source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=12cd504a50ecfc1553d4c22c93e9134840118430#12cd504a50ecfc1553d4c22c93e9134840118430"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -2638,7 +2638,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.11.0"
-source = "git+https://github.com/terndotdev/gpui-kit?rev=994853fdb9cab97c5056b1d5ae8006dc7ef839e3#994853fdb9cab97c5056b1d5ae8006dc7ef839e3"
+source = "git+https://github.com/terndotdev/gpui-kit?rev=12cd504a50ecfc1553d4c22c93e9134840118430#12cd504a50ecfc1553d4c22c93e9134840118430"
 dependencies = [
  "anyhow",
  "gpui-pre",
