@@ -119,6 +119,9 @@ pub struct Message {
     pub notification: Option<Value>,
     /// `restartContinuationOfRunId`: the run a restart cut short that the message continues.
     pub restart_continuation_of: Option<String>,
+    /// `manualContinuationOfRunId`: the run a usage limit or Stop ended that the message resumes
+    /// (`super::manual`).
+    pub manual_continuation_of: Option<String>,
     /// The handoff a message after a provider switch carries, prepared before it is decided.
     pub switch: Option<super::switch::Prepared>,
     /// The handoff a fork's first message carries, prepared before it is decided.
@@ -677,6 +680,7 @@ const MESSAGE_FIELDS: &[&str] = &[
     "dispatchMode",
     "deliveryIntent",
     "senderThreadId",
+    "manualContinuationOfRunId",
 ];
 
 pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded> {
@@ -774,6 +778,10 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         None => None,
         Some(context) => Some(crate::composer_context::decode(context)?),
     };
+    let manual_continuation_of = match object.get("manualContinuationOfRunId") {
+        None => None,
+        Some(_) => Some(trimmed(object, "manualContinuationOfRunId").ok_or(None)?),
+    };
     Ok(Message {
         message_id: trimmed(object, "messageId").ok_or(None)?,
         text: text.clone(),
@@ -786,6 +794,7 @@ pub fn decode_message(object: &Map<String, Value>) -> Result<Message, Undecoded>
         delivery_intent,
         notification: None,
         restart_continuation_of: None,
+        manual_continuation_of,
         switch: None,
         fork: None,
         import: None,
@@ -1034,6 +1043,15 @@ pub fn message(
             message: SUBAGENT_READ_ONLY.to_owned(),
         }));
     }
+    // A Resume starts at once from the run that ran last, while it can still go on.
+    if let Some(source) = &message.manual_continuation_of
+        && (message.queue
+            || message.explicit_steer.is_some()
+            || message.prepare.is_some()
+            || !super::manual::resumable(transaction, thread_id, &thread, source)?)
+    {
+        return Ok(Err(Refusal::Dispatch(super::manual::REFUSED.to_owned())));
+    }
     if thread.deleted() || thread.archived() {
         return Ok(Err(not_applied(
             "a message to a deleted or archived thread",
@@ -1061,6 +1079,11 @@ pub fn message(
     }
     let text = message.text.as_str();
     let maintenance = super::commands::is_maintenance(text, &message.attachments);
+    // A Resume's message carries no text and shows a notice; the provider resumes its own turn.
+    let (stored_text, stored_notification) = match &message.manual_continuation_of {
+        Some(_) => ("", Some(super::manual::notification())),
+        None => (text, message.notification.clone()),
+    };
     if text.encode_utf16().count() > MAX_INPUT_CHARS {
         return Ok(Err(not_applied("a message longer than a turn takes")));
     }
@@ -1798,6 +1821,9 @@ pub fn message(
     if let Some(source) = &message.restart_continuation_of {
         changes.push(("restartContinuationOfRunId", json!(source)));
     }
+    if let Some(source) = &message.manual_continuation_of {
+        changes.push(("manualContinuationOfRunId", json!(source)));
+    }
     let wakes = message.restart_continuation_of.is_some()
         || message.notification.is_some()
         || (agent_sent(message) && delegated_to_sender(transaction, thread_id, message)?);
@@ -1970,7 +1996,7 @@ pub fn message(
                     ("runId", json!(run_id)),
                     ("nodeId", json!(root_node_id)),
                     ("role", json!("user")),
-                    ("text", json!(text)),
+                    ("text", json!(stored_text)),
                     ("attachments", json!(message.attachments)),
                     ("streaming", json!(false)),
                     ("createdAt", json!(now)),
@@ -1988,7 +2014,7 @@ pub fn message(
         message_with_sender(&mut stored.payload, sender.as_ref());
         crate::composer_context::insert(&mut stored.payload, message.context.as_ref());
     }
-    if let Some(notification) = &message.notification
+    if let Some(notification) = &stored_notification
         && let Some(stored) = events.last_mut()
     {
         // The schema writes it first.
@@ -2030,7 +2056,7 @@ pub fn message(
                 if fresh { json!(true) } else { Value::Null },
             ),
             ("inputIntent", json!("turn_start")),
-            ("text", json!(text)),
+            ("text", json!(stored_text)),
             ("attachments", json!(message.attachments)),
             (
                 "modelSwitch",
@@ -2052,7 +2078,7 @@ pub fn message(
         crate::composer_context::insert(&mut item.payload, message.context.as_ref());
     }
     // `notificationTurnItem`: an automatic message's item shows its notice instead.
-    if let Some(Value::Object(notification)) = &message.notification
+    if let Some(Value::Object(notification)) = &stored_notification
         && let Some(item) = events.last_mut()
     {
         for key in [
