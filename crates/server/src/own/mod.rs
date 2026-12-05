@@ -25,8 +25,8 @@
 //! itself at `/.well-known/t3/environment` (`environment`) and says where it listens in the
 //! runtime file (`runtime`).
 
-pub mod access;
-pub mod assets;
+pub use tern_server_assets as assets;
+pub use tern_server_auth::access;
 pub use tern_server_command_output as command_output;
 mod config;
 pub use tern_server_store::db;
@@ -43,16 +43,16 @@ pub mod providers;
 pub use tern_server_projection::reads;
 pub mod runtime;
 pub mod scheduled_tasks;
-mod scopes;
+use tern_server_auth::scopes;
 pub use tern_server_projection::shell_reads as shell;
 use tern_server_store::secrets;
 pub use tern_server_store::settings;
 pub use tern_server_store::settings_secrets;
 mod socket;
-pub mod source_control;
+pub use tern_server_vcs::source_control;
 pub mod threads;
 pub mod turns;
-pub mod vcs;
+pub use tern_server_vcs as vcs;
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};

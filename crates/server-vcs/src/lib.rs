@@ -14,8 +14,9 @@
 //! ([`SourceControl`]).
 
 mod checkout;
-pub(crate) mod git;
+pub mod git;
 mod provider;
+pub mod source_control;
 mod status;
 
 use std::collections::HashMap;
@@ -24,12 +25,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::db::Database;
-use super::settings::Settings;
-use super::source_control::{Exit, SourceControl};
-use super::threads::Answer;
-use crate::reads::{Outcome, node, real_path, refs, wire};
+use crate::source_control::{Exit, SourceControl};
 use git::Fail;
+use tern_server_files::{Outcome, node, real_path, refs, wire};
+use tern_server_store::db::Database;
+use tern_server_store::settings::Settings;
+use tern_server_wire::Answer;
 
 /// `STATUS_UPSTREAM_REFRESH_INTERVAL`: how long a fetch for status stays fresh.
 const FETCH_FRESH: Duration = Duration::from_secs(15);

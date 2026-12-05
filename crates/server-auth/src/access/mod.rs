@@ -4,7 +4,7 @@
 //!
 //! - **Sessions** are rows in `auth_sessions` with a token signed by
 //!   `secrets/server-signing-key.bin` (HMAC-SHA256 over the base64url claims). Checking one
-//!   reads its row every time ([`crate::auth::verify`]), since the `t3` CLI and `tern-server
+//!   reads its row every time ([`crate::verify`]), since the `t3` CLI and `tern-server
 //!   auth` write rows from another process.
 //! - **Pairing links** (`pairing`) are one-time codes in `auth_pairing_links`, spent by the
 //!   token exchange (`http`).
@@ -32,15 +32,16 @@ use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 
-use super::db::Database;
-use super::secrets;
-use super::threads::thread::iso;
-use crate::auth::dpop::Proof;
-use crate::auth::encoding::{base64url_encode, sha256_base64url};
-use crate::auth::{
-    self, Cause, Failure, Refusal, SIGNING_KEY, SessionRow, Sessions, Undecided, Upgrade, Verified,
+use crate::dpop::Proof;
+use crate::{
+    self as auth, Cause, Failure, Refusal, SIGNING_KEY, SessionRow, Sessions, Undecided, Upgrade,
+    Verified,
 };
 pub use client::Client;
+use tern_server_store::db::Database;
+use tern_server_store::secrets;
+use tern_server_wire::encoding::{base64url_encode, sha256_base64url};
+use tern_server_wire::time::iso;
 
 /// `AuthStandardClientScopes`: what a pairing link grants unless told otherwise.
 pub const STANDARD_SCOPES: &[&str] = &[

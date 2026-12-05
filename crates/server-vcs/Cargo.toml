@@ -1,0 +1,28 @@
+[package]
+name = "tern-server-vcs"
+description = "tern-server's Git: a folder's refs, status and checkout as upstream answers them, the git runner, and the source control providers in the bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The crate's layer and tier; see docs/crates.md.
+[package.metadata.tern]
+layer = "server"
+tier = "feature"
+
+[dependencies]
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value"] }
+tern-server-bridge.workspace = true
+tern-server-files.workspace = true
+tern-server-projection.workspace = true
+tern-server-store.workspace = true
+tern-server-wire.workspace = true
+tokio = { workspace = true, features = ["process", "rt-multi-thread"] }
+tracing.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

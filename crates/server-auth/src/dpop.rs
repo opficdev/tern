@@ -9,7 +9,7 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::{Map, Value};
 
 use super::encoding::{base64url, sha256_base64url};
-use crate::reads::wire::js_trim;
+use tern_server_files::wire::js_trim;
 
 /// How far a proof's `iat` may sit from the clock, either way
 /// (`DPOP_MAX_CLOCK_SKEW_SECONDS`).

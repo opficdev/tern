@@ -7636,11 +7636,15 @@ dependencies = [
  "serde_json",
  "sysinfo 0.40.4",
  "tempfile",
+ "tern-server-assets",
+ "tern-server-auth",
  "tern-server-bridge",
  "tern-server-command-output",
  "tern-server-files",
+ "tern-server-mcp",
  "tern-server-projection",
  "tern-server-store",
+ "tern-server-vcs",
  "tern-server-wire",
  "tokio",
  "tokio-tungstenite",
@@ -7648,6 +7652,51 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "unicode-properties",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "tern-server-assets"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "jiff",
+ "regex",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-server-bridge",
+ "tern-server-files",
+ "tern-server-store",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "tern-server-auth"
+version = "0.0.0"
+dependencies = [
+ "hyper",
+ "jiff",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tern-server-files",
+ "tern-server-store",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -7693,6 +7742,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-server-mcp"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "ring",
+ "serde_json",
+ "tern-server-auth",
+ "tern-server-bridge",
+ "tern-server-store",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "tern-server-projection"
 version = "0.0.0"
 dependencies = [
@@ -7728,6 +7797,23 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "tern-server-vcs"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "tern-server-bridge",
+ "tern-server-files",
+ "tern-server-projection",
+ "tern-server-store",
+ "tern-server-wire",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

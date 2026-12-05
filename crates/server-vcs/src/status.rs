@@ -8,8 +8,8 @@ use serde_json::{Map, Value, json};
 
 use super::git::{self, Call, Fail, Result};
 use super::provider;
-use crate::reads::collation::SortKey;
-use crate::reads::{node, real_path};
+use tern_server_files::collation::SortKey;
+use tern_server_files::{node, real_path};
 
 /// What a folder's checkout says about itself, as `VcsStatusLocalResult` encodes it.
 pub struct Local {
@@ -528,7 +528,7 @@ fn remote_url(cwd: &str, remote: &str) -> Option<String> {
     .run()
     .ok()?;
     let first = out.stdout.split('\n').next().unwrap_or_default();
-    let first = crate::reads::wire::js_trim(first);
+    let first = tern_server_files::wire::js_trim(first);
     (!first.is_empty()).then(|| first.to_owned())
 }
 

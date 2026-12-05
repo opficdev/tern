@@ -16,9 +16,9 @@ use super::{
     Access, Error, GRANT_SCOPES, Issue, RENEWABLE_TOKEN_TTL_MS, RENEWAL_WINDOW_MS, SESSION_TTL_MS,
     iso,
 };
-use crate::auth::dpop::{self, Proof};
-use crate::auth::{Cause, Refusal, Upgrade};
-use crate::reads::wire::js_trim;
+use crate::dpop::{self, Proof};
+use crate::{Cause, Refusal, Upgrade};
+use tern_server_files::wire::js_trim;
 
 pub const TOKEN_ROUTE: &str = "/oauth/token";
 pub const TICKET_ROUTE: &str = "/api/auth/websocket-ticket";

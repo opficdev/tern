@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::bridge::{self, BridgeError};
+use tern_server_bridge::{self as bridge, BridgeError};
 
 #[derive(Default)]
 pub struct SourceControl {

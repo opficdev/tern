@@ -52,11 +52,15 @@ tern-scheduled = { path = "crates/scheduled" }
 tern-scheduled-view = { path = "crates/scheduled-view" }
 tern-search = { path = "crates/search" }
 tern-search-view = { path = "crates/search-view" }
+tern-server-assets = { path = "crates/server-assets" }
+tern-server-auth = { path = "crates/server-auth" }
 tern-server-bridge = { path = "crates/server-bridge" }
 tern-server-command-output = { path = "crates/server-command-output" }
 tern-server-files = { path = "crates/server-files" }
+tern-server-mcp = { path = "crates/server-mcp" }
 tern-server-projection = { path = "crates/server-projection" }
 tern-server-store = { path = "crates/server-store" }
+tern-server-vcs = { path = "crates/server-vcs" }
 tern-server-wire = { path = "crates/server-wire" }
 tern-connections = { path = "crates/connections" }
 tern-connections-view = { path = "crates/connections-view" }

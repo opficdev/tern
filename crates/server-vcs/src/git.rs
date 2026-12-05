@@ -6,8 +6,8 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::reads::git as process;
-use crate::reads::refs::trim_ascii_whitespace;
+use tern_server_files::git as process;
+use tern_server_files::refs::trim_ascii_whitespace;
 
 /// `DEFAULT_TIMEOUT_MS` and `DEFAULT_MAX_OUTPUT_BYTES`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);

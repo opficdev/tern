@@ -10,7 +10,7 @@ use bytes::Bytes;
 use http_body_util::BodyExt;
 
 use super::media;
-use crate::reads::{ServerPaths, node};
+use tern_server_files::{ServerPaths, node};
 
 /// Node's JavaScript `fs.realpath`: links resolved one name at a time, every other name kept as
 /// written, so on a case-insensitive disk a name keeps the case it was given.
