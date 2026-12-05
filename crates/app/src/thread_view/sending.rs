@@ -136,6 +136,18 @@ impl ThreadView {
         reason: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A retry the server refused offers itself again.
+        if self
+            .retrying
+            .as_ref()
+            .is_some_and(|run| *message == command::restart_continuation_message(run))
+        {
+            self.retrying = None;
+            self.command_error = Some(reason.into());
+            self.set_rows(cx);
+            cx.notify();
+            return true;
+        }
         let Some(sent) = self.outbox.fail(message) else {
             return false;
         };

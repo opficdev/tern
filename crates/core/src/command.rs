@@ -42,6 +42,11 @@ pub const RESTART_CONTINUE_PROMPT: &str = "Continue where you left off. Your las
 /// names the product, which tern does not show.
 pub const RESTART_CONTINUE_SUMMARY: &str = "The server restarted and resumed this turn";
 
+/// The id the server's own continuation of `run` gives its message.
+pub fn restart_continuation_message(run: &RunId) -> MessageId {
+    MessageId(format!("message:restart-continuation:{}", run.0))
+}
+
 /// The command that continues `run` of `thread`, which a server restart
 /// cancelled, the way the server's own continuation does
 /// (`continueRestartedRun`): the same prompt shown as the same notice, under
@@ -52,7 +57,7 @@ pub fn continue_restarted_run(thread: ThreadId, run: RunId) -> Command {
     Command::MessageDispatch {
         command_id: new_id(),
         thread_id: thread,
-        message_id: MessageId(format!("message:restart-continuation:{}", run.0)),
+        message_id: restart_continuation_message(&run),
         text: RESTART_CONTINUE_PROMPT.to_owned(),
         attachments: Vec::new(),
         context: None,
