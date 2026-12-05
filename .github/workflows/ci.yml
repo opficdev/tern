@@ -70,7 +70,7 @@ jobs:
       # 10 GB, so caches saved by PRs pushed main's out. PRs restore main's.
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
@@ -92,7 +92,7 @@ jobs:
       - run: ./scripts/ci-gpui-packages.sh start
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: ./scripts/ci-gpui-packages.sh wait
       - run: cargo clippy --workspace --exclude 'tern-server*' --all-targets --locked -- -D warnings
 
@@ -107,7 +107,7 @@ jobs:
       - run: ./scripts/ci-gpui-packages.sh start
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   macos-test:
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
@@ -184,7 +184,7 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - if: steps.upstream.outputs.cache-hit != 'true' && matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line')
+      - if: steps.upstream.outputs.cache-hit != 'true' && matrix.shard == 1 && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: upstream
@@ -199,7 +199,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: upstream
-          save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line') }}
+          save-if: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' }}
       - if: ${{ !cancelled() }}
         run: ./scripts/run-harnesses.sh
         env:
@@ -238,14 +238,14 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - if: steps.upstream.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line')
+      - if: steps.upstream.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: upstream
           key: ${{ steps.upstream.outputs.cache-primary-key }}
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'chore/ci-last-line' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: ./scripts/bundle-macos.sh
         env:
           TERN_SIGN_IDENTITY: "-"
