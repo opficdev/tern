@@ -101,6 +101,7 @@ A crate's name says what it does without its layer's context: on 2026-12-02 `ter
 | `tern-server-files` | Server, core | The stateless reads of the disk: host resources, browsing, project file reads and search, and a folder's Git refs. |
 | `tern-server-bridge` | Server, core | The provider bridge's client: the Node process, its peer and codec. |
 | `tern-server-projection` | Server, feature | The read model: the shell and its stream, thread search, turn items, repository identity and the project enrichment, the shell's RPCs (`shell_reads`), a thread's reads (`reads`), the V1 transcript import (`legacy`) and the thread row (`thread`). |
+| `tern-server-threads` | Server, feature | Threads and turns in own mode: thread commands, their effects, launches and settlement (`threads`), and turns from a user's message to the settled run, with steering, forks, rollback and recovery (`turns`). |
 | `tern-server-auth` | Server, feature | The credential a socket or request carries and DPoP, own mode's sessions, pairing links and tickets with the auth routes' answers (`access`), and the scope each RPC needs (`scopes`). |
 | `tern-server-assets` | Server, feature | Uploads and their route, asset URLs and the asset route, and claiming a message's uploads for its thread. |
 | `tern-server-mcp` | Server, feature | The MCP sessions' credentials and the tools each thread is offered; the `/mcp` route, which reads `Own`, stays in `tern-server`. |
@@ -157,6 +158,7 @@ Every logic, interface and Core crate is GPUI-free, so its tests link no window.
 | | `tern-l10n` | |
 | | `tern-ui` | |
 | Server | `tern-server` | every server crate below |
+| | `tern-server-threads` | `tern-server-wire`, `tern-server-bridge`, `tern-server-store`, `tern-server-projection`, `tern-server-assets`, `tern-server-mcp`, `tern-server-vcs` |
 | | `tern-server-auth` | `tern-server-wire`, `tern-server-files`, `tern-server-store` |
 | | `tern-server-assets` | `tern-server-wire`, `tern-server-files`, `tern-server-bridge`, `tern-server-store` |
 | | `tern-server-mcp` | `tern-server-wire`, `tern-server-bridge`, `tern-server-store`, `tern-server-auth` |
@@ -261,7 +263,7 @@ Stacked PRs, each from the one before (`chore/server-crates-<n>`), merged in ord
 2. **The store (done).** `tern-server-store`, with the `Feed` impl moved into `orchestration` first.
 3. **The read model (done).** `tern-server-projection` and `tern-server-command-output`; `envelope.rs` moved to `tern-server-wire` with them, so the read model's recorded tests (`tests/shell.rs`, `search.rs`, `turn_item.rs`, `identity.rs`, with `fixture_db/`, their fixtures and recorders) moved too.
 4. **The areas below threads (done).** `tern-server-auth`, `tern-server-assets`, `tern-server-mcp` and `tern-server-vcs`.
-5. **Threads and turns.** `tern-server-threads`.
+5. **Threads and turns (done).** `tern-server-threads`.
 6. **The areas above threads, and finish.** `tern-server-projects` and `tern-server-scheduled`; this section becomes the record; `CLAUDE.md`'s Layout and `docs/server.md` name the crates.
 
 Tests move with their crate where they use only it and its fixtures (`tests/store.rs`, `tests/shell.rs`, `tests/search.rs`, `tests/turn_item.rs`, `tests/identity.rs`, `tests/reads.rs`, `tests/refs.rs`, `tests/auth.rs`, `tests/issuance.rs`), so `cargo test -p <crate>` runs them without building the binary. Tests that run the binary, the fake bridge or `Own`, and every `own_*` differential harness, stay in `tern-server`. Scripts that write into the moved files (`scripts/record-store-baseline.py`, `scripts/record-terminal-tables.mjs`, `bridge/scripts/record-own-baseline.ts`) and `docs/server-orchestration.md`'s paths follow each move.
