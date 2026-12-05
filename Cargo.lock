@@ -7762,6 +7762,7 @@ name = "tern-server-projection"
 version = "0.0.0"
 dependencies = [
  "jiff",
+ "markdown",
  "regex",
  "rusqlite",
  "rustix",
