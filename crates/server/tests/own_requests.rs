@@ -34,7 +34,6 @@ use harness::replay::*;
 use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
-const SUBSCRIBE: &str = "orchestration.subscribeThread";
 const SHELL: &str = "orchestration.subscribeShell";
 
 fn read_only(db: &Path) -> Connection {
@@ -57,16 +56,20 @@ fn bridge_command(node: &Path, checkout: &Path, scratch: &Path) -> bridge::Comma
     command
 }
 
-/// Waits until the thread has a pending runtime request other than the ones answered, and
-/// returns its id.
+/// Waits until the thread has a pending runtime request other than the ones answered, with its
+/// card waiting, and returns its id. The request's node, the request and its card land in that
+/// order, each written on its own, and with the card the turn holds still until it is answered.
 async fn pending(db: &Path, thread: &str, answered: &[String]) -> String {
     let started = Instant::now();
     loop {
         let found: Option<String> = read_only(db)
             .query_row(
-                "SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests \
+                "SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests r \
                  WHERE thread_id = ?1 AND status = 'pending' \
                  AND runtime_request_id NOT IN (SELECT value FROM json_each(?2)) \
+                 AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i \
+                   WHERE i.thread_id = r.thread_id AND i.status = 'waiting' \
+                   AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id) \
                  ORDER BY created_at LIMIT 1",
                 rusqlite::params![thread, serde_json::to_string(answered).unwrap()],
                 |row| row.get(0),
@@ -74,9 +77,6 @@ async fn pending(db: &Path, thread: &str, answered: &[String]) -> String {
             .optional()
             .unwrap();
         if let Some(found) = found {
-            // The request's node and card land in the same moment; let its run's snapshot
-            // commit too.
-            tokio::time::sleep(Duration::from_millis(300)).await;
             return found;
         }
         assert!(
@@ -176,40 +176,6 @@ fn command(kind: &str, id: &str, thread: &str, fields: Value) -> Value {
     payload
 }
 
-/// Reads the thread's `subscribeThread` stream until the flag is set.
-async fn watch(
-    address: &str,
-    thread: &str,
-) -> (
-    Arc<std::sync::atomic::AtomicBool>,
-    tokio::task::JoinHandle<Streamed>,
-) {
-    let mut socket = open(address).await;
-    let payload = json!({
-        "threadId": thread,
-        "requestCompletionMarker": true,
-        "acceptBoundedSnapshot": false,
-    });
-    start_stream(&mut socket, 1, SUBSCRIBE, &payload).await;
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = stop.clone();
-    let task = tokio::spawn(async move {
-        let mut streamed = Streamed::default();
-        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && streamed.exit.is_none() {
-            collect(
-                &mut socket,
-                1,
-                &mut streamed,
-                |_| false,
-                Duration::from_millis(200),
-            )
-            .await;
-        }
-        streamed
-    });
-    (stop, task)
-}
-
 /// One script step.
 enum Step {
     /// Sends a command and keeps its answer.
@@ -232,7 +198,8 @@ fn steps(thread: &'static str) -> Vec<Step> {
     match thread {
         // Answered: a turn waits on its approval while two messages queue behind it, one of them
         // edited. Accepting lets the turn end and the first queued message start, which asks
-        // again; declining ends that turn and starts the edited one, which Stop ends.
+        // again; the answered request is answered again once that one waits, where both servers
+        // hold still; declining ends that turn and starts the edited one, which Stop ends.
         "r-approve" => vec![
             Dispatch("m0", to(0, "auto")),
             Pending,
@@ -245,8 +212,8 @@ fn steps(thread: &'static str) -> Vec<Step> {
                 json!({ "text": "Edited message 2" }),
             ),
             Respond("accept", json!({ "decision": "accept" })),
-            RespondAgain("accept again", json!({ "decision": "accept" })),
             Pending,
+            RespondAgain("accept again", json!({ "decision": "accept" })),
             Respond("decline", json!({ "decision": "decline" })),
             Pending,
             Dispatch(
@@ -370,7 +337,7 @@ async fn script(address: &str, db: &Path) -> (Vec<Value>, BTreeMap<String, Vec<V
         id += 1;
         let exit = call(&mut socket, id, DISPATCH, &create_thread(thread, scenario)).await;
         replies.push(json!({ "step": format!("create {thread}"), "exit": exit }));
-        let watcher = watch(address, thread).await;
+        let watcher = watch_thread(address, thread).await;
         let mut answered: Vec<String> = Vec::new();
         let mut respond_index = 0;
         for step in steps(thread) {
@@ -437,9 +404,7 @@ async fn script(address: &str, db: &Path) -> (Vec<Value>, BTreeMap<String, Vec<V
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         idle(db, thread).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        watcher.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        let streamed = watcher.1.await.unwrap();
+        let streamed = watcher.finish(db).await;
         streams.insert((*thread).to_owned(), streamed.items);
     }
     (replies, streams)

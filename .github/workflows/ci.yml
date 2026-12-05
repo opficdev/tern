@@ -200,31 +200,43 @@ jobs:
           node scripts/smoke-server.mjs target/debug/tern-server "$RUNNER_TEMP/bridge" "$RUNNER_TEMP/smoke"
 
   # The differential harnesses, which compare own mode with upstream, split
-  # across Linux runners, and the one that runs on macOS only. Not required
-  # (`check` does not need it) until the flaky ones are fixed (docs/ci.md).
+  # across Linux runners by how long each takes. Each runner builds only the
+  # test targets of its share, in the background while it restores upstream.
   harnesses:
     needs: changes
     if: needs.changes.outputs.upstream == 'true'
-    runs-on: ${{ matrix.shard == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, macos]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       TERN_UPSTREAM_DIR: ${{ github.workspace }}/upstream
+      TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: harnesses
+          save-if: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' }}
+      # The run below waits for this build, through cargo's lock, and shows
+      # what failed in it.
+      - run: nohup ./scripts/run-harnesses.sh --build-only > "$RUNNER_TEMP/harness-build.log" 2>&1 &
+        env:
+          TERN_HARNESS_ROOT: ${{ runner.temp }}/harness-build
       - uses: actions/setup-node@v5
         with:
           node-version: 26.13.1
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12.14.0
       - id: upstream
         uses: actions/cache/restore@v4
         with:
           path: upstream
           key: upstream-${{ runner.os }}-${{ hashFiles('UPSTREAM_REF') }}
+      # The harnesses run upstream with Node alone; pnpm only installs it.
+      - if: steps.upstream.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
       - if: steps.upstream.outputs.cache-hit != 'true'
         run: |
           ./scripts/fetch-upstream.sh
@@ -233,17 +245,7 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: harnesses
-          save-if: ${{ (matrix.shard == 1 || matrix.shard == 'macos') && github.ref == 'refs/heads/main' }}
-      - if: matrix.shard != 'macos'
-        run: ./scripts/run-harnesses.sh
-        env:
-          TERN_HARNESS_SHARD: ${{ matrix.shard }}/10
-          TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
-      - if: matrix.shard == 'macos'
-        run: ./scripts/run-harnesses.sh own_workspace::terminals
+      - run: ./scripts/run-harnesses.sh
         env:
           TERN_HARNESS_ROOT: ${{ runner.temp }}/harness
 
@@ -293,10 +295,9 @@ jobs:
           node scripts/smoke-server.mjs "$app/Contents/MacOS/tern-server" "$app/Contents/Resources/bridge" "$RUNNER_TEMP/smoke"
 
   # The one required status: every job the change needs passed, and the
-  # ones it does not need were skipped. The harnesses are left out until
-  # their flaky ones are fixed (docs/ci.md).
+  # ones it does not need were skipped.
   check:
-    needs: [changes, lint, server, client-clippy, client-test, macos-clippy, macos-test, upstream, bundle]
+    needs: [changes, lint, server, client-clippy, client-test, macos-clippy, macos-test, upstream, harnesses, bundle]
     if: always()
     runs-on: ubuntu-latest
     steps:

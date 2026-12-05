@@ -268,10 +268,12 @@ const wake = async ({ taskId, toolUseId }, description) => {
   await sleep(1500);
   const toolUseId2 = `toolu_fake_link_${taskId}`;
   const toolArgs = { url: "https://github.com/acme/demo/pull/7" };
+  // The tool runs before the call is reported, so the link the tool writes and the call's items,
+  // which the server writes as it reads them, land in one order in either server.
+  const answer = await callTool("link_pull_request", toolArgs);
   assistant([
     { type: "tool_use", id: toolUseId2, name: "mcp__t3-code__link_pull_request", input: toolArgs },
   ]);
-  const answer = await callTool("link_pull_request", toolArgs);
   record({ event: "tool", tool: "link_pull_request", answer });
   toolResult(toolUseId2, answer.text ?? answer.error ?? String(answer.status));
   assistant([{ type: "text", text: "WAKE_DONE" }]);

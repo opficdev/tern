@@ -35,7 +35,6 @@ use tern_server::own::{self, Own};
 use harness::*;
 
 const DISPATCH: &str = "orchestration.dispatchCommand";
-const SUBSCRIBE: &str = "orchestration.subscribeThread";
 const INSTANCE: &str = "claudeFake";
 const AGENT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -186,40 +185,6 @@ const ROSTER: &str = "SELECT COALESCE((SELECT json_group_array(value) FROM \
      orchestration_v2_projection_provider_threads, \
      json_each(payload_json, '$.pendingBackgroundTasks') WHERE thread_id = ?1), '[]')";
 
-/// Reads the thread's `subscribeThread` stream until the flag is set.
-async fn watch(
-    address: &str,
-    thread: &str,
-) -> (
-    Arc<std::sync::atomic::AtomicBool>,
-    tokio::task::JoinHandle<Streamed>,
-) {
-    let mut socket = open(address).await;
-    let payload = json!({
-        "threadId": thread,
-        "requestCompletionMarker": true,
-        "acceptBoundedSnapshot": false,
-    });
-    start_stream(&mut socket, 1, SUBSCRIBE, &payload).await;
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = stop.clone();
-    let task = tokio::spawn(async move {
-        let mut streamed = Streamed::default();
-        while !stopped.load(std::sync::atomic::Ordering::Relaxed) && streamed.exit.is_none() {
-            collect(
-                &mut socket,
-                1,
-                &mut streamed,
-                |_| false,
-                Duration::from_millis(200),
-            )
-            .await;
-        }
-        streamed
-    });
-    (stop, task)
-}
-
 /// The fake agent's records of one side.
 fn records(log: &Path) -> Vec<Value> {
     std::fs::read_to_string(log)
@@ -253,9 +218,9 @@ async fn script(
         .await;
     }
     let watchers = [
-        watch(address, "t-wake").await,
-        watch(address, "t-hold").await,
-        watch(address, "t-timer").await,
+        watch_thread(address, "t-wake").await,
+        watch_thread(address, "t-hold").await,
+        watch_thread(address, "t-timer").await,
     ];
 
     // A background command that finishes after the turn: the provider's own turn reports it
@@ -330,10 +295,8 @@ async fn script(
     send(&mut socket, "settle t-timer", settle("t-timer", 0)).await;
     quiet(db, "t-timer", 1).await;
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
     for (thread, watcher) in ["t-wake", "t-hold", "t-timer"].into_iter().zip(watchers) {
-        watcher.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        streams.insert(thread.to_owned(), watcher.1.await.unwrap().items);
+        streams.insert(thread.to_owned(), watcher.finish(db).await.items);
     }
     (replies, streams)
 }

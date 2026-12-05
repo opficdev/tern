@@ -2,8 +2,10 @@
 //! running Replay turn, which the Replay agent takes by interrupting its turn and starting it
 //! again (`supportsSteeringByInterruptRestart`), compared table by table once the run settled.
 //!
-//! The steer is sent once the turn's plan is stored, well before the Replay agent's next
-//! frame (250 ms later), so what the interrupted turn stored does not depend on timing.
+//! Each steered turn holds at its plan until the steer interrupts it, and the turn the first of
+//! two steers restarts holds before its first frame until the second one interrupts it
+//! (`fixtures/hold-replay-agent.mjs`), so what an interrupted turn stored does not depend on
+//! timing.
 //!
 //! ```sh
 //! TERN_UPSTREAM_DIR=<installed checkout> TERN_NODE=<node 26.13.1> \
@@ -102,7 +104,14 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         )
         .await,
     );
-    replies.push(send(&mut socket, "message t-steer", message("t-steer", 0)).await);
+    replies.push(
+        send(
+            &mut socket,
+            "message t-steer",
+            held(message("t-steer", 0), HOLD_AFTER_PLAN),
+        )
+        .await,
+    );
     until(db, "the turn's plan", &plan("t-steer")).await;
     let mut steer = message("t-steer", 1);
     steer["deliveryIntent"] = json!("steer");
@@ -117,7 +126,14 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         )
         .await,
     );
-    replies.push(send(&mut socket, "message t-promote", message("t-promote", 0)).await);
+    replies.push(
+        send(
+            &mut socket,
+            "message t-promote",
+            held(message("t-promote", 0), HOLD_AFTER_PLAN),
+        )
+        .await,
+    );
     let mut queued = message("t-promote", 1);
     queued["dispatchMode"] = json!({ "type": "queue_after_active" });
     replies.push(send(&mut socket, "queue", queued).await);
@@ -141,10 +157,20 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         )
         .await,
     );
-    replies.push(send(&mut socket, "message t-parked", message("t-parked", 0)).await);
+    replies.push(
+        send(
+            &mut socket,
+            "message t-parked",
+            held(message("t-parked", 0), HOLD_AFTER_PLAN),
+        )
+        .await,
+    );
     until(db, "the turn's plan", &plan("t-parked")).await;
     for index in [1, 2] {
         let mut steer = message("t-parked", index);
+        if index == 1 {
+            steer = held(steer, HOLD_FROM_START);
+        }
         steer["deliveryIntent"] = json!("steer");
         let mut reply = send(&mut socket, &format!("steer {index}"), steer).await;
         if index == 2 {
@@ -163,7 +189,14 @@ async fn script(address: &str, db: &Path) -> Vec<Value> {
         )
         .await,
     );
-    replies.push(send(&mut socket, "message t-model", message("t-model", 0)).await);
+    replies.push(
+        send(
+            &mut socket,
+            "message t-model",
+            held(message("t-model", 0), HOLD_AFTER_PLAN),
+        )
+        .await,
+    );
     until(db, "the turn's plan", &plan("t-model")).await;
     let model = json!({
         "type": "thread.model-selection.set",
@@ -205,7 +238,7 @@ async fn differential() {
     std::fs::create_dir_all(root.join("main")).unwrap();
     let userdata = scratch.join("upstream/userdata");
     std::fs::create_dir_all(&userdata).unwrap();
-    let mut settings = settings(&node, &checkout);
+    let mut settings = holding_settings(&node, &checkout);
     settings["responseStreamingMode"] = json!("turn");
     std::fs::write(userdata.join("settings.json"), settings.to_string()).unwrap();
     let upstream = start_upstream(&checkout, &node, &scratch);

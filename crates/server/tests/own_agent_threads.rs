@@ -241,8 +241,11 @@ async fn running_turn(address: &str, db: &Path) {
     until(
         db,
         "the edit's approval request",
-        "SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests \
-         WHERE thread_id = 't-run' AND resolved_at IS NULL",
+        "SELECT COUNT(*) FROM orchestration_v2_projection_runtime_requests r \
+         WHERE thread_id = 't-run' AND resolved_at IS NULL \
+         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i \
+           WHERE i.thread_id = r.thread_id AND i.status = 'waiting' \
+           AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id)",
     )
     .await;
 }
@@ -254,10 +257,14 @@ async fn approve(address: &str, db: &Path) {
     let started = Instant::now();
     let mut approved = 0;
     loop {
+        // The request's card lands after the request, and only with it the turn holds still.
         let open_request = rows(
             db,
-            "SELECT json_quote(runtime_request_id) FROM orchestration_v2_projection_runtime_requests \
-             WHERE thread_id = 't-run' AND resolved_at IS NULL",
+            "SELECT json_quote(runtime_request_id) FROM orchestration_v2_projection_runtime_requests r \
+             WHERE thread_id = 't-run' AND resolved_at IS NULL \
+             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i \
+               WHERE i.thread_id = r.thread_id AND i.status = 'waiting' \
+               AND json_extract(i.payload_json, '$.requestId') = r.runtime_request_id)",
         )
         .into_iter()
         .next();
