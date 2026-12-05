@@ -8,8 +8,10 @@ scripts/check-layers.py reads), a feature's crates in one column. The edges
 every crate of a kind may have are left out, as the graph in
 docs/crates.md leaves them out: any crate's to `tern-protocol` and
 `tern-l10n`, a feature crate's to `tern-core`, a view crate's to `tern-ui`,
-and the app's, which uses every crate but the server. A dashed edge is a
-dev-dependency.
+and the app's, which uses every crate but the server, and tern-server's,
+which uses every server crate. The server's crates
+sit in bands of their own under the foundation, by tier, its features in rows
+by how many of them each stands on. A dashed edge is a dev-dependency.
 """
 
 import json
@@ -79,7 +81,7 @@ def edges(packages, tags):
     drawn = []
     for source, target in sorted(normal | (dev - normal)):
         a, b = tags[source], tags[target]
-        if a["layer"] == "app" or target in ("tern-protocol", "tern-l10n"):
+        if a["layer"] == "app" or a.get("tier") == "app" or target in ("tern-protocol", "tern-l10n"):
             continue
         if a["layer"] == "feature" and target == "tern-core":
             continue
@@ -89,7 +91,7 @@ def edges(packages, tags):
     return drawn
 
 
-def layout(tags):
+def layout(tags, packages):
     """Returns each crate's box (x, y), the bands, and the picture's size."""
     features = sorted(
         {tag["feature"] for tag in tags.values() if tag["layer"] == "feature"},
@@ -129,13 +131,39 @@ def layout(tags):
 
     centered(ordered("core", CORE_ORDER), band("core", "Core", 1), left, width - left - MARGIN)
 
-    # The server stands apart, beside the foundation it shares one crate of.
-    top = band("foundation", "Foundation", 1)
-    servers = sorted(n for n, t in tags.items() if t["layer"] == "server")
-    split = width - MARGIN - COLUMN * max(len(servers), 1) - MARGIN
-    centered(ordered("foundation", FOUNDATION_ORDER), top, left, split - left)
-    centered(servers, top, split + MARGIN, width - MARGIN - split - MARGIN)
-    return boxes, bands, width, y - ROW_GAP + MARGIN, split
+    centered(ordered("foundation", FOUNDATION_ORDER), band("foundation", "Foundation", 1), left, width - left - MARGIN)
+
+    # The server stands apart, under the foundation it shares one crate of: a band per tier,
+    # its features in rows by how many features each stands on, so that edges point down.
+    def tier(name):
+        return [n for n, t in tags.items() if t["layer"] == "server" and t.get("tier") == name]
+
+    features = set(tier("feature"))
+    uses = {n: set() for n in features}
+    for package in packages:
+        if package["name"] in features:
+            for dep in package["dependencies"]:
+                if dep["name"] in features and dep["kind"] != "dev":
+                    uses[package["name"]].add(dep["name"])
+    depth = {}
+
+    def level(name):
+        if name not in depth:
+            depth[name] = 1 + max((level(n) for n in uses[name]), default=-1)
+        return depth[name]
+
+    rows = {}
+    for name in features:
+        rows.setdefault(level(name), []).append(name)
+    if tier("app"):
+        centered(sorted(tier("app")), band("server", "Server app", 1), left, width - left - MARGIN)
+    if rows:
+        top = band("server", "Server feature", len(rows))
+        for row in range(len(rows)):
+            centered(sorted(rows.get(row, [])), top + (len(rows) - 1 - row) * (BOX_H + ROW_GAP), left, width - left - MARGIN)
+    if tier("core"):
+        centered(sorted(tier("core")), band("server", "Server core", 1), left, width - left - MARGIN)
+    return boxes, bands, width, y - ROW_GAP + MARGIN
 
 
 def svg(packages):
@@ -145,7 +173,7 @@ def svg(packages):
         if not tag:
             sys.exit(f"{package['name']} has no [package.metadata.tern] tag")
         tags[package["name"]] = tag
-    boxes, bands, width, height, split = layout(tags)
+    boxes, bands, width, height = layout(tags, packages)
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height + 40}" '
         f'width="{width}" height="{height + 40}" font-family="-apple-system, Helvetica, Arial, sans-serif">',
@@ -156,23 +184,14 @@ def svg(packages):
     ]
     for layer, title, y, h in bands:
         fill, stroke = COLORS[layer]
-        right = split if layer == "foundation" else width - MARGIN
+        dash = ' stroke-dasharray="5 4"' if layer == "server" else ""
         out.append(
-            f'<rect x="{MARGIN}" y="{y}" width="{right - MARGIN}" height="{h}" rx="10" '
-            f'fill="{fill}" stroke="{stroke}" stroke-opacity="0.5"/>'
+            f'<rect x="{MARGIN}" y="{y}" width="{width - 2 * MARGIN}" height="{h}" rx="10" '
+            f'fill="{fill}" stroke="{stroke}" stroke-opacity="0.5"{dash}/>'
         )
         out.append(
             f'<text x="{MARGIN + 14}" y="{y + 26}" font-size="15" font-weight="600" fill="{stroke}">{title}</text>'
         )
-        if layer == "foundation":
-            fill, stroke = COLORS["server"]
-            out.append(
-                f'<rect x="{split + MARGIN}" y="{y}" width="{width - split - 2 * MARGIN}" height="{h}" rx="10" '
-                f'fill="{fill}" stroke="{stroke}" stroke-opacity="0.5" stroke-dasharray="5 4"/>'
-            )
-            out.append(
-                f'<text x="{split + MARGIN + 10}" y="{y + 18}" font-size="12" font-weight="600" fill="{stroke}">Server</text>'
-            )
         if layer == "feature":
             top = y + BAND_PAD
             for part, row in PART_ROW.items():
@@ -187,6 +206,13 @@ def svg(packages):
         f'<text x="{ax + BOX_W + 16}" y="{ay + BOX_H / 2 + 4}" font-size="12" fill="{TEXT}">'
         "uses every crate below but the server</text>"
     )
+    for name, tag in tags.items():
+        if tag.get("tier") == "app":
+            sx, sy = boxes[name]
+            out.append(
+                f'<text x="{sx + BOX_W + 16}" y="{sy + BOX_H / 2 + 4}" font-size="12" fill="{TEXT}">'
+                "uses every server crate below</text>"
+            )
 
     for source, target, dev in edges(packages, tags):
         sx, sy = boxes[source]
@@ -240,7 +266,7 @@ def svg(packages):
     legend = (
         "Arrows point from a crate to what it uses; a dashed arrow is a dev-dependency. "
         "Left out: every crate's edges to tern-protocol and tern-l10n, a feature crate's to tern-core, "
-        "a view crate's to tern-ui, and the app's."
+        "a view crate's to tern-ui, and the app's and tern-server's."
     )
     out.append(f'<text x="{MARGIN}" y="{height + 18}" font-size="12" fill="{TEXT}">{escape(legend)}</text>')
     out.append("</svg>")

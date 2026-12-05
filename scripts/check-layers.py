@@ -7,6 +7,7 @@ Every crate tags itself in its Cargo.toml:
     layer = "feature"   # app, feature, core, foundation or server
     feature = "devices" # feature crates only
     part = "view"       # logic, view or interface; feature crates only
+    tier = "feature"    # app, feature or core; server crates only
 
 Edges that break a rule today are listed in scripts/layers-allowed.txt, one
 `from -> to` per line. The list only shrinks: a listed edge that no longer
@@ -24,6 +25,8 @@ ALLOWED = os.path.join(ROOT, "scripts", "layers-allowed.txt")
 RANK = {"foundation": 0, "core": 1, "feature": 2, "app": 3}
 LAYERS = set(RANK) | {"server"}
 PARTS = {"logic", "view", "interface"}
+# The server's own tiers, which point down as the layers do.
+TIER = {"core": 0, "feature": 1, "app": 2}
 UI = "tern-ui"
 PROTOCOL = "tern-protocol"
 
@@ -57,7 +60,15 @@ def read_tags(packages):
                 problems.append(f"{name}: a feature crate needs `part` (logic, view or interface)")
         elif "feature" in tag or "part" in tag:
             problems.append(f"{name}: only feature crates take `feature` and `part`")
+        if layer == "server":
+            if tag.get("tier") not in TIER:
+                problems.append(f"{name}: a server crate needs `tier` (app, feature or core)")
+        elif "tier" in tag:
+            problems.append(f"{name}: only server crates take `tier`")
         tags[name] = tag
+    apps = sorted(n for n, t in tags.items() if t and t.get("tier") == "app")
+    if len(apps) > 1:
+        problems.append(f"only one server crate is the app tier, not {', '.join(apps)}")
     return tags, problems
 
 
@@ -68,10 +79,16 @@ def broken_rule(source, target, tags, dev):
         return f"{source} has no [package.metadata.tern] tag"
     if b is None:
         return f"{target} has no [package.metadata.tern] tag"
-    if b["layer"] == "server":
-        return "nothing may use the server"
     if a["layer"] == "server":
-        return None if target == PROTOCOL else "the server uses only tern-protocol"
+        if b["layer"] == "server":
+            if TIER.get(b.get("tier"), 0) > TIER.get(a.get("tier"), 0):
+                return f"points up the server from {a.get('tier')} to {b.get('tier')}"
+            return None
+        if target == PROTOCOL:
+            return None
+        return "the server uses only its own crates and tern-protocol"
+    if b["layer"] == "server":
+        return "nothing outside the server may use it"
     if RANK[b["layer"]] > RANK[a["layer"]]:
         return f"points up from {a['layer']} to {b['layer']}"
     if a["layer"] == "feature" and b["layer"] == "feature" and a["feature"] != b["feature"]:
