@@ -10,7 +10,7 @@ pub mod rows;
 pub mod schemas;
 pub mod stream;
 pub mod thread;
-mod tools;
+pub(crate) mod tools;
 
 use std::collections::{HashMap, HashSet};
 
