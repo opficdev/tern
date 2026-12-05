@@ -47,12 +47,12 @@ The heavy jobs run beside the others, not after them. **bundle** builds in relea
 
 ## Harnesses
 
-Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `TMPDIR`, `LANG`, the time zone `Asia/Seoul`, and the harness's own variables. A runner's environment otherwise reaches upstream but not own mode's bridge, or the other way: GitHub's runners set `ANDROID_HOME`, which upstream's device support reads, and on Linux, Node names the UTC zone `UTC` where tern reads `Etc/UTC`.
+Each harness runs with only what it needs in its environment: `HOME`, `PATH`, `TMPDIR`, `LANG`, the time zone `Asia/Seoul`, and the harness's own variables. A runner's environment otherwise reaches upstream but not own mode's bridge, or the other way: GitHub's runners set `ANDROID_HOME`, which upstream's device support reads, and on Linux, Node names the UTC zone `UTC` where tern reads `Etc/UTC`. The runners have no zsh, so a harness's scratch servers run bash there (`harness::login_shell`); with a login shell that does not exist, a terminal's first output depended on upstream's fallback and on timing.
 
 A harness that fails runs once more. One that passes then is reported as flaky, with a warning on the run and its first log, and fails nothing; one that fails twice fails the job. A harness compares two servers that each run turns on their own clocks, and a busy runner shifts what lands first. The known ones, to be fixed:
 
 - `own_steering::differential` steers a Replay turn before the agent's next frame, 250 ms later; on a busy runner the frame comes first, and upstream stores one more item.
-- `own_requests::differential`, `own_limit_stop::differential` and `own_manual_continuation::differential` find the same rows in both, at sequences that differ by which concurrent write came first.
+- `own_forks::differential`, `own_requests::differential`, `own_limit_stop::differential` and `own_manual_continuation::differential` find the same rows in both, at sequences that differ by which concurrent write came first.
 
 `own_commands::differential` is skipped (it runs only when named, `scripts/run-harnesses.sh own_commands`): own mode's `/compact` after a turn never ends since #284 (4bd4ef4a, provider-native subagents), and the harness waits five minutes for it. It comes back with the fix.
 

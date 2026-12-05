@@ -9,11 +9,10 @@
 # Needs an installed upstream checkout at UPSTREAM_REF (TERN_UPSTREAM_DIR,
 # default: upstream/ here), Node 26.13.1 (TERN_NODE, default: node on PATH),
 # git and OpenSSL. TERN_HARNESS_JOBS sets how many run at once (default: 2;
-# more make their timing flaky), TERN_HARNESS_ROOT where the scratch folders go
-# (default: a new temporary folder), and TERN_HARNESS_SHARD=<k>/<n> runs the
-# k-th of n shares of the tests, as CI's runners split them. Arguments filter
-# the tests by name, as `own_turns::differential` or just `own_turns`; a known
-# broken test runs only when named.
+# more make their timing flaky), TERN_HARNESS_ROOT where the scratch folders go (default: a
+# new temporary folder), and TERN_HARNESS_SHARD=<k>/<n> runs the k-th of n
+# shares of the tests, as CI's runners split them. Arguments filter the tests by
+# name, as `own_turns::differential` or just `own_turns`.
 #
 # usage: scripts/run-harnesses.sh [filter...]
 set -euo pipefail
@@ -65,7 +64,6 @@ tests="$scratch/tests.txt"
 while IFS=$'\t' read -r name executable; do
 	"$executable" --list --ignored | sed -n 's/: test$//p' | while read -r test; do
 		[[ "$test" == measure ]] && continue
-		# Known broken, skipped unless asked for by name; docs/ci.md says why.
 		[[ "$name::$test" == own_commands::differential && $# -eq 0 ]] && continue
 		if [[ $# -gt 0 ]]; then
 			keep=""
@@ -125,39 +123,27 @@ if [[ "$count" -eq 0 ]]; then
 fi
 echo "running $count harnesses, $jobs at a time, in $scratch"
 
-# Runs the test on line $1 of the list, in an empty scratch folder of its own.
-attempt() {
-	local name="$1" test="$2" executable="$3" dir="$4" log="$5"
-	rm -rf "$dir"
-	mkdir -p "$dir"
-	# Only what a harness needs reaches it: a runner's own environment (an Android SDK, a
-	# proxy, a forge host, its time zone's name) would reach upstream and not own mode's
-	# bridge, or the other way.
-	env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=Asia/Seoul \
-		USER="${USER:-runner}" TERN_UPSTREAM_DIR="$upstream" TERN_NODE="$node" \
-		TERN_HARNESS_DIR="$dir/scratch" T3CODE_PROVIDER_COMMIT_BATCHING=false TERN_KEYCHAIN=off \
-		"$executable" --ignored --exact "$test" --nocapture > "$log" 2>&1
-}
-
-# A test that fails is run once more: one that passes then is reported as flaky, and
-# fails nothing, since its failure says more about the runner's timing than about own
-# mode (docs/ci.md lists the known ones); one that fails twice fails the run.
+# Runs the test on line $1 of the list.
 run_one() {
 	local name test executable
 	IFS=$'\t' read -r name test executable < <(sed -n "$1p" "$tests")
 	local dir="$scratch/$name-$test"
 	local log="$scratch/$name-$test.log"
 	local started=$SECONDS
-	if attempt "$name" "$test" "$executable" "$dir" "$log"; then
-		echo "ok    $name::$test ($((SECONDS - started)) s)"
-	elif mv "$log" "$log.first" && attempt "$name" "$test" "$executable" "$dir" "$log"; then
-		echo "FLAKY $name::$test ($((SECONDS - started)) s)"
+	mkdir -p "$dir"
+	# Only what a harness needs reaches it: a runner's own environment (an Android SDK, a
+	# proxy, a forge host) would reach upstream and not own mode's bridge, or the other way.
+	if env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=Asia/Seoul USER="${USER:-runner}" \
+		TERN_UPSTREAM_DIR="$upstream" TERN_NODE="$node" TERN_HARNESS_DIR="$dir/scratch" \
+		T3CODE_PROVIDER_COMMIT_BATCHING=false TERN_KEYCHAIN=off \
+		"$executable" --ignored --exact "$test" --nocapture > "$log" 2>&1; then
+		echo "ok   $name::$test ($((SECONDS - started)) s)"
 	else
-		echo "FAIL  $name::$test ($((SECONDS - started)) s)"
+		echo "FAIL $name::$test ($((SECONDS - started)) s)"
 		return 1
 	fi
 }
-export -f attempt run_one
+export -f run_one
 export scratch tests upstream node
 
 started=$SECONDS
@@ -165,13 +151,6 @@ status=0
 seq 1 "$count" | xargs -P "$jobs" -I{} bash -c 'run_one {}' > "$scratch/results.txt" || status=$?
 sort -k2 "$scratch/results.txt"
 echo "$count harnesses in $((SECONDS - started)) s"
-# What a flaky test's first run said, as a warning on the run.
-{ grep '^FLAKY' "$scratch/results.txt" || true; } | while read -r _ id _; do
-	echo "::warning title=Flaky harness::$id failed once and passed on its second run"
-	echo "::group::$id, first run"
-	tail -n 60 "$scratch/${id/::/-}.log.first"
-	echo "::endgroup::"
-done
 if [[ "$status" -ne 0 ]]; then
 	grep '^FAIL' "$scratch/results.txt" | while read -r _ id _; do
 		echo "::group::$id"
